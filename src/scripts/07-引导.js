@@ -52,14 +52,19 @@
     try {
       var d = w.document;
       if (!d) { return false; }
-      return !!(w.SillyTavern || d.getElementById('chat') || d.getElementById('send_textarea'));
-    } catch (e) { return false; }
+      if (d.getElementById('send_textarea')) { return true; }
+      if (d.querySelector('#chat')) { return true; }
+      if (d.querySelector('.mes_text')) { return true; }
+      if (d.querySelector('#sheld')) { return true; }
+    } catch (e) { }
+    return false;
   }
   var HOST = (function () {
     var c = [window], i, w;
     try { if (window.parent && window.parent !== window) { c.push(window.parent); } } catch (e) { }
     try { if (window.top && window.top !== window && window.top !== window.parent) { c.push(window.top); } } catch (e) { }
     for (i = 0; i < c.length; i++) { if (looksLikeTavern(c[i])) { return c[i]; } }
+    try { if (window.parent && window.parent !== window && window.parent.document) { return window.parent; } } catch (e) { }
     for (i = 0; i < c.length; i++) {
       w = c[i];
       try { if (w && w.document && w.document.documentElement) { return w; } } catch (e) { }
@@ -176,6 +181,7 @@
       localVisitKey = 'kami-guide-v2:' + encodeURIComponent(handle) + ':' + GUIDE_VERSION;
       readGuideVars();
       readLocalVisit();
+      readAccept();
     } catch (e) { if (!disposed) { log('无法读取账号本机引导记录，使用脚本记录'); } }
     finally {
       if (identityTimer) { clearTimeout(identityTimer); identityTimer = null; }
@@ -458,6 +464,7 @@
 
   function boot(r) {
     if (disposed) { return; }
+    if (timer) { clearTimeout(timer); timer = null; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     rt = r;
     registerButton();

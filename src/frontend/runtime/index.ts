@@ -188,7 +188,11 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
 declare const window: Window & typeof globalThis;
 if (typeof window !== 'undefined') {
   const looksLikeTavern = (w: Window): boolean => {
-    try { return !!(w as unknown as { SillyTavern?: unknown }).SillyTavern || !!w.document?.getElementById('chat'); } catch (e) { return false; }
+    try {
+      const d = w.document;
+      if (!d) { return false; }
+      return !!(d.getElementById('send_textarea') || d.getElementById('chat') || d.querySelector('.mes_text') || d.querySelector('#sheld'));
+    } catch (e) { return false; }
   };
   let host: Window & typeof globalThis = window;
   while (host.parent && host.parent !== host) {

@@ -195,4 +195,23 @@ for (const source of ['custom','openai','claude','makersuite','deepseek','xai','
   [...e.timers.values()][0]();await p;
   check(e.notices.some(n=>n.text.includes('超时'))&&e.c.fetchState==='idle','Timeout restores usable fetch button');
 }
+{
+  const hostFiles = [
+    'src/scripts/03-消息前端.js',
+    'src/scripts/04-显示.js',
+    'src/scripts/07-引导.js',
+    'src/scripts/10-脚本按钮.js',
+    'src/scripts/40-预设设置.js',
+    'src/scripts/46-思维链.js',
+    'src/scripts/60-工具箱.js',
+    'src/scripts/70-远程更新.js',
+    'src/frontend/runtime/index.ts',
+  ];
+  for (const rel of hostFiles) {
+    const src = read(rel);
+    const m = /looksLikeTavern[\s\S]{0,450}/.exec(src);
+    check(!!m, rel + ' defines looksLikeTavern');
+    check(m && !/\bSillyTavern\b/.test(m[0]), rel + ' looksLikeTavern only checks Tavern DOM, never window.SillyTavern');
+  }
+}
 console.log('✓ Audit regression checks: '+count+' passed');
