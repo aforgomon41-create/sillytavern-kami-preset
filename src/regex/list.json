@@ -174,7 +174,7 @@
   },
   {
     "disabled": false,
-    "findRegex": "/<medium_content>[\\s\\S]*?</medium_content>/gs",
+    "findRegex": "/(<\\/medium>\\s*)<medium_content>[\\s\\S]*?<\\/medium_content>/gs",
     "id": "d7d10d94-2782-4b0d-b849-a6da9fa07140",
     "markdownOnly": true,
     "maxDepth": null,
@@ -183,7 +183,7 @@
       2
     ],
     "promptOnly": false,
-    "replaceString": "",
+    "replaceString": "$1",
     "runOnEdit": false,
     "scriptName": "隐藏|HTML美化留档文字",
     "substituteRegex": 0,
@@ -195,12 +195,12 @@
     "id": "c9f59db1-483b-4a08-a604-2d0489fff812",
     "markdownOnly": false,
     "maxDepth": null,
-    "minDepth": null,
+    "minDepth": 2,
     "placement": [
       2
     ],
     "promptOnly": true,
-    "replaceString": "",
+    "replaceString": "<!-- [历史轮次已折叠 <medium> HTML卡片以节省上下文；新回复若触发具象媒介，仍须完整输出 <medium>...</medium> 与 <medium_content>...</medium_content>] -->",
     "runOnEdit": false,
     "scriptName": "屏蔽|HTML美化代码",
     "substituteRegex": 0,

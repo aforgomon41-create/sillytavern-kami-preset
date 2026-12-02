@@ -6,7 +6,7 @@ export function createKamiManualSearchUi(env) {
   var copy={model:Object.assign({},env.copy.model,{section:'手动搜索模型',note:'此模型仅用于手动搜索。自动搜索跟随剧情连接，压缩模型独立保存。',customHint:'自定义接口请填写完整地址、密钥和模型后再搜索。'}),prompts:Object.assign({},env.copy.prompts,{section:'手动搜索提示词',task:'任务正文（结合本次查询要求）',hint:'仅手动查询使用。头部、任务正文和尾部的编辑方式与摘要提示词一致；不修改网络搜索头部任务。'}),toasts:env.copy.toasts};
   var bridgeEditor=null;
   function changed(){try{if(env.changed)env.changed();}catch(e){}}
-  function llmEditor(){var state=api.manualSettings().llm;if(!bridgeEditor||bridgeEditor.__state!==state){bridgeEditor=createKamiLlmSettingsController({state:state,copy:copy,defaultTask:env.defaultTask,save:api.saveManual,render:changed,toast:env.toast,invalidate:invalidate});bridgeEditor.__state=state;}return bridgeEditor;}
+  function llmEditor(){var state=api.manualSettings().llm;if(!bridgeEditor||bridgeEditor.__state!==state){bridgeEditor=createKamiLlmSettingsController({state:state,copy:copy,defaultTask:env.defaultTask,save:api.saveManual,render:changed,toast:env.toast,invalidate:invalidate,onDeleteKey:api.deleteManualKey});bridgeEditor.__state=state;}return bridgeEditor;}
   function cachedModels(cur){var cached=models[cur.name];return cached&&cached.key===configKey(cur)?cached.ids:null;}
   function configKey(cur){return JSON.stringify([cur.source,cur.apiurl,cur.key]);}
   function invalidate(name){delete models[name];fetchSeq++;if(fetchAbort)fetchAbort.abort();fetchAbort=null;fetchState='idle';if(fetchTimer!==null){host.clearTimeout(fetchTimer);fetchTimer=null;}changed();}

@@ -160,8 +160,27 @@ for (const name of ['openai', 'google', 'anthropic', 'token']) {
   const stopCot = pipe.register('cot', 15, async (next, ctx, args) => { const r = await next(args); sequence.push('cot'); r.text += ':cot'; return r; });
   eq((await host.fetch('/api/backends/chat-completions/generate', { body: 'unaltered' })).text, 'model:early:cot:late', '响应顺序 10 → 15 → 20');
   eq(sequence, ['early', 'cot', 'late'], '处理器执行顺序');
+  sequence.length = 0;
+  eq((await host.fetch('/proxy/api/backends/chat-completions/generate', { body: 'unaltered' })).text, 'model:early:cot:late', '反代子路径同样命中响应管线');
   stopCot(); stopEarly(); stopLate();
   eq(host.fetch, original, '注销后还原 fetch');
+}
+
+/* Anthropic SSE 分块结构化响应：剥除 CoT 后保留事件帧与完整正文 */
+{
+  const h = harness();
+  const body =
+    'event: content_block_start\r\ndata: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}\r\n\r\n' +
+    'event: content_block_delta\r\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"<out_body><introduction>' + COT_OPEN + '思考' + COT_CLOSE + '</introduction>"}}\r\n\r\n' +
+    'event: content_block_delta\r\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"<content>Anthropic正文</content></out_body>"}}\r\n\r\n' +
+    'event: content_block_stop\r\ndata: {"type":"content_block_stop","index":0}\r\n\r\n' +
+    'event: message_stop\r\ndata: {"type":"message_stop"}\r\n\r\n';
+  const res = await h.rewrite(response(body, 'text/event-stream; charset=utf-8', 17));
+  const outText = await res.text();
+  const evTexts = packets(outText).map(raw => { try { return JSON.parse(raw); } catch { return null; } }).filter(Boolean);
+  const assembled = evTexts.filter(e => e.type === 'content_block_delta').map(e => e.delta.text).join('');
+  eq(assembled, '<out_body><introduction></introduction><content>Anthropic正文</content></out_body>', 'Anthropic SSE 流式剥除 CoT 保留正文');
+  eq(h.collector.text, '思考', 'Anthropic SSE 扣留 CoT 文本');
 }
 
 console.log('思维链响应管线：' + checks + ' 项通过');

@@ -61,9 +61,10 @@
   var disposed = false;
   var unsubs = [], timers = [], records = [];
   var pipelineRelease = null;
-  var scanTimer = null, refreshTimer = null;
+  var scanTimer = null;
   var chatObserver = null, skinObserver = null;
   var streamHint = null;
+  var apiRef = null, ownStyle = false;
 
   function log(msg) {
     try { if (window.console && console.log) { console.log('[思维链] ' + msg); } } catch (e) { }
@@ -186,7 +187,10 @@
     var text = typeof c.text === 'string' ? c.text : '';
     var partial = typeof c.partial === 'string' ? c.partial : '';
     if (!text && !partial) { return null; }
-    if (Date.now() - (c.at || 0) > STASH_TTL) { return null; }
+    if (c.done && Date.now() - (c.at || 0) > STASH_TTL) {
+      log('暂存思维链超过保鲜期（' + Math.round((Date.now() - (c.at || 0)) / 1000) + 's），已放弃');
+      return null;
+    }
     return c;
   }
   function clearStash() {
@@ -243,14 +247,19 @@
   }
   function makeCotStream(collector) {
     var inner = createCotStream(collector);
+    function syncStash() {
+      if (collector && (collector.diverting || collector.text || collector.partial)) { stash(collector); }
+    }
     return {
       push: function (text) {
         var out = inner.push(text);
+        syncStash();
         updateStreamHint(collector);
         return out;
       },
       finish: function () {
         var out = inner.finish();
+        syncStash();
         hideStreamHint();
         return out;
       },
@@ -267,17 +276,18 @@
     try {
       var transport = createKamiResponseTransport();
       pipelineRelease = kamiResponsePipeline(HOST).register('cot-move', 15, async function (next, ctx, args) {
+        var processOk = false;
+        try { processOk = await shouldProcess(args); } catch (e) { processOk = false; }
         var response = await next(args);
-        if (disposed) { return response; }
-        try { if (!(await shouldProcess(args))) { return response; } } catch (e) { return response; }
+        if (disposed || !processOk) { return response; }
         var collector = newCotCollector();
         var rewrite = createTagReferenceResponse(transport,
           function () { return makeCotStream(collector); },
-          function () { collector.done = true; });
-        stash(collector);
+          function () { collector.at = Date.now(); collector.done = true; });
         try {
           return await rewrite(response);
         } catch (e) {
+          if (e && e.name === 'AbortError') { throw e; }
           log('管线改写失败，原样放行：' + ((e && e.message) || e));
           return response;
         }
@@ -319,7 +329,7 @@
       : (typeof msg.mes === 'string' ? msg.mes : '');
     var wroteMessage = cleanedMessage !== (typeof msg.mes === 'string' ? msg.mes : '');
     var payload = { message_id: idx, message: cleanedMessage, extra: extra };
-    var postRender = !!mesElement(idx);
+    var hadEl = !!mesElement(idx);
     var write = null;
     try {
       if (typeof setChatMessages !== 'function') { log('拿不到 setChatMessages，放弃写回'); return null; }
@@ -332,7 +342,10 @@
       if (disposed) { return; }
       var ctx = stCtx();
       try {
-        if (postRender) { renderReasoning(idx, wroteMessage, ctx); }
+        var elNow = mesElement(idx);
+        var bodyNode = elNow ? elNow.querySelector('.mes_reasoning') : null;
+        var emptyReasoning = !bodyNode || !String(bodyNode.textContent || '').trim();
+        if (elNow && (hadEl || wroteMessage || emptyReasoning)) { renderReasoning(idx, wroteMessage, ctx); }
       } catch (e) { log('重画失败：' + ((e && e.message) || e)); }
       scheduleScan(40);
       log('第 ' + (idx + 1) + ' 楼：思维链已搬到原生块（' + add.length + ' 字）');
@@ -422,10 +435,16 @@
       st.id = STYLE_ID;
       st.textContent = STRUCT_CSS;
       (HDOC.head || HDOC.documentElement).appendChild(st);
+      ownStyle = true;
     } catch (e) { log('注入结构样式失败：' + ((e && e.message) || e)); }
   }
   function dropCss() {
-    try { var st = HDOC.getElementById(STYLE_ID); if (st && st.parentNode) { st.parentNode.removeChild(st); } } catch (e) { }
+    try {
+      if (!ownStyle) { return; }
+      ownStyle = false;
+      var st = HDOC.getElementById(STYLE_ID);
+      if (st && st.parentNode) { st.parentNode.removeChild(st); }
+    } catch (e) { }
   }
 
   var RE_TRIM = /^[\s\u3000]+|[\s\u3000]+$/g;
@@ -473,10 +492,21 @@
     for (var i = 0; i < records.length; i++) { if (records[i].details === details) { return records[i]; } }
     return null;
   }
+  function pruneRecords() {
+    for (var i = records.length - 1; i >= 0; i--) {
+      var rec = records[i];
+      if (!rec.details || !rec.details.isConnected) {
+        if (rec.refreshTimer) { cancelLater(rec.refreshTimer); rec.refreshTimer = null; }
+        try { if (rec.observer) { rec.observer.disconnect(); } } catch (e) { }
+        records.splice(i, 1);
+      }
+    }
+  }
   function undress(details) {
     var rec = findRecord(details);
     if (!rec) { return; }
     try {
+      if (rec.refreshTimer) { cancelLater(rec.refreshTimer); rec.refreshTimer = null; }
       if (rec.observer) { rec.observer.disconnect(); }
       if (rec.onToggle) { details.removeEventListener('toggle', rec.onToggle); }
       if (rec.onHeadClick) { rec.summary.removeEventListener('click', rec.onHeadClick); }
@@ -484,10 +514,16 @@
       if (rec.onRaw) { rec.btnRaw.removeEventListener('click', rec.onRaw); }
       /* 原生三按钮搬回 summary；思维链节点搬回 details，再拆外壳。 */
       if (rec.nativeActions && rec.nativeActions.parentNode) {
-        if (rec.actionsHome) { rec.actionsHome.insertBefore(rec.nativeActions, rec.actionsNext || null); }
-        else { rec.nativeActions.parentNode.removeChild(rec.nativeActions); }
+        if (rec.actionsHome && (!rec.actionsNext || rec.actionsNext.parentNode === rec.actionsHome)) {
+          rec.actionsHome.insertBefore(rec.nativeActions, rec.actionsNext || null);
+        } else if (rec.actionsHome) {
+          rec.actionsHome.appendChild(rec.nativeActions);
+        } else {
+          rec.nativeActions.parentNode.removeChild(rec.nativeActions);
+        }
       }
-      if (rec.reasoning && rec.wrapper) { details.insertBefore(rec.reasoning, rec.wrapper); }
+      if (rec.reasoning && rec.wrapper && rec.wrapper.parentNode === details) { details.insertBefore(rec.reasoning, rec.wrapper); }
+      else if (rec.reasoning && rec.reasoning.parentNode !== details) { details.appendChild(rec.reasoning); }
       if (rec.wrapper && rec.wrapper.parentNode) { rec.wrapper.parentNode.removeChild(rec.wrapper); }
       if (rec.title && rec.title.parentNode) { rec.title.parentNode.removeChild(rec.title); }
       if (rec.dot && rec.dot.parentNode) { rec.dot.parentNode.removeChild(rec.dot); }
@@ -535,7 +571,7 @@
     if (!isFinite(idx) || idx < 0) { return; }
     var raw = reasoningOf(idx);
     var existing = findRecord(details);
-    if (existing) { refreshRecord(existing); return; }
+    if (existing) { existing.idx = idx; refreshRecord(existing); return; }
     if (!raw) { return; }
     var summary = details.querySelector('.mes_reasoning_summary') || details.querySelector('summary');
     var header = details.querySelector('.mes_reasoning_header') || summary;
@@ -604,7 +640,7 @@
       details: details, summary: summary, reasoning: reasoning, wrapper: wrapper, mdWrap: mdWrap, rootWrap: rootWrap,
       nativeActions: nativeActions, actionsHome: actionsHome, actionsNext: actionsNext,
       rawEl: rawEl, sub: sub, title: title, chev: chev, dot: dot, actions: actions,
-      btnRender: btnRender, btnRaw: btnRaw, idx: idx, observer: null, onToggle: null, onRender: null, onRaw: null, onHeadClick: null
+      btnRender: btnRender, btnRaw: btnRaw, idx: idx, observer: null, refreshTimer: null, onToggle: null, onRender: null, onRaw: null, onHeadClick: null
     };
     records.push(rec);
 
@@ -641,8 +677,8 @@
       if (HOST.MutationObserver) {
         rec.observer = new HOST.MutationObserver(function () {
           if (disposed) { return; }
-          if (refreshTimer) { return; }
-          refreshTimer = later(function () { refreshTimer = null; refreshRecord(rec); }, 160);
+          if (rec.refreshTimer) { return; }
+          rec.refreshTimer = later(function () { rec.refreshTimer = null; refreshRecord(rec); }, 160);
         });
         rec.observer.observe(reasoning, { childList: true, subtree: true, characterData: true });
       }
@@ -652,6 +688,7 @@
   function scan() {
     if (disposed) { return; }
     try {
+      pruneRecords();
       var chat = HDOC.getElementById('chat');
       if (!chat) { return; }
       var list = chat.querySelectorAll('.mes[mesid]');
@@ -678,7 +715,7 @@
           if (!ev) { return; }
           listen(ev, function () { hideStreamHint(); scheduleScan(80); });
         });
-      listen(tavern_events.CHAT_CHANGED, function () { clearStash(); scheduleScan(120); });
+      listen(tavern_events.CHAT_CHANGED, function () { clearStash(); pruneRecords(); scheduleScan(120); });
       listen(tavern_events.GENERATION_STARTED, function () { clearStash(); scheduleScan(60); });
     }
     /* 新楼层/重渲染：只看新增节点里有没有消息或原生块，避免流式期间全量重扫。 */
@@ -744,6 +781,7 @@
       },
       shutdown: function () { teardown(); }
     };
+    apiRef = api;
     try { HOST[API_NAME] = api; } catch (e) { }
     try { window[API_NAME] = api; } catch (e) { }
   }
@@ -757,14 +795,14 @@
     for (var i = 0; i < unsubs.length; i++) { try { if (unsubs[i] && unsubs[i].stop) { unsubs[i].stop(); } } catch (e) { } }
     unsubs = [];
     if (scanTimer) { cancelLater(scanTimer); scanTimer = null; }
-    if (refreshTimer) { cancelLater(refreshTimer); refreshTimer = null; }
+    while (timers.length) { cancelLater(timers[0]); }
     try { if (chatObserver) { chatObserver.disconnect(); chatObserver = null; } } catch (e) { }
     try { if (skinObserver) { skinObserver.disconnect(); skinObserver = null; } } catch (e) { }
     undressAll();
     dropCss();
     clearStash();
-    try { if (HOST[API_NAME]) { delete HOST[API_NAME]; } } catch (e) { }
-    try { if (window[API_NAME]) { delete window[API_NAME]; } } catch (e) { }
+    try { if (HOST[API_NAME] === apiRef) { delete HOST[API_NAME]; } } catch (e) { }
+    try { if (window[API_NAME] === apiRef) { delete window[API_NAME]; } } catch (e) { }
     try { if (hideHandler) { window.removeEventListener('pagehide', hideHandler); } } catch (e) { }
     try { if (hideHandler && HOST !== window) { HOST.removeEventListener('pagehide', hideHandler); } } catch (e) { }
     hideHandler = null;
@@ -773,6 +811,7 @@
 
   var hideHandler = null;
   function boot() {
+    try { if (HOST[API_NAME] && typeof HOST[API_NAME].shutdown === 'function') { HOST[API_NAME].shutdown(); } } catch (e) { }
     log('启动 v' + VERSION);
     injectCss();
     installPipeline();
@@ -780,7 +819,7 @@
     later(function () { scan(); }, 300);
     later(function () { scan(); }, 1200);
     expose();
-    hideHandler = function () { try { teardown(); } catch (e) { } };
+    hideHandler = function (ev) { if (ev && ev.persisted) { return; } try { teardown(); } catch (e) { } };
     try { window.addEventListener('pagehide', hideHandler); } catch (e) { }
     if (HOST !== window) { try { HOST.addEventListener('pagehide', hideHandler); } catch (e) { } }
   }

@@ -256,7 +256,7 @@
       ],
       "sourceHint": "接口格式须与接口地址匹配。例如选 Claude 格式时，地址必须支持 Anthropic 协议。",
       "apiUrlHint": "自定义格式请填写完整请求地址。其他格式一般填反代地址，留空则使用官方地址。",
-      "keyHint": "密钥仅保存在当前浏览器本地，不会写入聊天记录或世界书。",
+      "keyHint": "密钥按酒馆账号分别保存在当前浏览器的本地存储中，不随预设导出，也不会写入聊天记录或世界书。",
       "modelHint": "可直接填写模型名称，也可点击下方按钮在线获取模型列表。",
       "fetchModels": "获取模型列表",
       "fetching": "获取中…",
@@ -517,12 +517,82 @@
     promptTpls: [],   // [{name, head, taskRole, task, tail}]
     promptTplCurrent: ''
   };
-  var compressLlmEditor = createKamiLlmSettingsController({state:cfg,copy:COPY,defaultTask:DEFAULT_TASK,save:saveVars,render:renderContent,toast:toast,invalidate:invalidateModelList});
-  function clonePromptList(list){ return compressLlmEditor.cloneList(list); }
+  var INSTANCE_ID = 'sum-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+  var DEFAULT_API_URLS = {
+    openai: 'https://api.openai.com/v1', claude: 'https://api.anthropic.com/v1',
+    makersuite: 'https://generativelanguage.googleapis.com', deepseek: 'https://api.deepseek.com',
+    xai: 'https://api.x.ai/v1', openrouter: 'https://openrouter.ai/api/v1'
+  };
+  function defaultApiUrl(source) { return DEFAULT_API_URLS[source] || ''; }
+  var llmKeyScope = 'local', llmKeyScopePromise = null;
+  function llmKeyPrefix(scope) { return 'kami-llm-keys-v1:' + encodeURIComponent(scope || 'local') + ':compress:'; }
+  function hostLocalStorage() {
+    try { var ls = HOST && HOST.localStorage; return (ls && typeof ls.getItem === 'function') ? ls : null; } catch (e) { return null; }
+  }
+  function readLocalCompressKey(name) {
+    var ls = hostLocalStorage();
+    if (!ls || !name) { return ''; }
+    try {
+      var v = ls.getItem(llmKeyPrefix(llmKeyScope) + encodeURIComponent(name));
+      if (!v && llmKeyScope !== 'local') { v = ls.getItem(llmKeyPrefix('local') + encodeURIComponent(name)); }
+      return typeof v === 'string' ? v.trim() : '';
+    } catch (e) { return ''; }
+  }
+  function writeLocalCompressKey(name, val) {
+    var ls = hostLocalStorage();
+    if (!ls || !name) { return; }
+    try {
+      var k = llmKeyPrefix(llmKeyScope) + encodeURIComponent(name);
+      var cleaned = String(val || '').trim();
+      if (cleaned) { ls.setItem(k, cleaned); }
+      else { ls.removeItem(k); }
+    } catch (e) { }
+  }
+  function deleteLocalCompressKey(name) {
+    var ls = hostLocalStorage();
+    if (!ls || !name) { return; }
+    try {
+      ls.removeItem(llmKeyPrefix(llmKeyScope) + encodeURIComponent(name));
+      if (llmKeyScope !== 'local') { ls.removeItem(llmKeyPrefix('local') + encodeURIComponent(name)); }
+    } catch (e) { }
+  }
+  function syncCompressKeys(migrateLocal) {
+    var hadLegacy = false;
+    for (var i = 0; i < cfg.sumConfigs.length; i++) {
+      var row = cfg.sumConfigs[i];
+      if (!row || !row.name) { continue; }
+      var storedKey = readLocalCompressKey(row.name);
+      if (row.key && String(row.key).trim()) {
+        hadLegacy = true;
+        if (!storedKey) { writeLocalCompressKey(row.name, row.key); }
+        else { row.key = storedKey; }
+      } else if (storedKey) {
+        row.key = storedKey;
+        if (migrateLocal) { writeLocalCompressKey(row.name, storedKey); }
+      }
+    }
+    return hadLegacy;
+  }
+  async function ensureCompressKeyScope() {
+    if (llmKeyScopePromise) { return llmKeyScopePromise; }
+    llmKeyScopePromise = (async function () {
+      try {
+        var fetcher = HOST && HOST.fetch ? HOST.fetch.bind(HOST) : fetch;
+        var headers = await modelListHeaders(fetcher);
+        var h = await kamiUserHandle(fetcher, headers);
+        if (h && typeof h === 'string') {
+          llmKeyScope = h;
+          syncCompressKeys(true);
+          if (!disposed) { renderContent(); }
+        }
+      } catch (e) { llmKeyScopePromise = null; }
+      return llmKeyScope;
+    })();
+    return llmKeyScopePromise;
+  }
+  var compressLlmEditor = createKamiLlmSettingsController({state:cfg,copy:COPY,defaultTask:DEFAULT_TASK,save:saveVars,render:renderContent,toast:toast,invalidate:invalidateModelList,onDeleteKey:deleteLocalCompressKey});
   function snapPrompts(){ return compressLlmEditor.snapshot(); }
-  function findTpl(name) { return cfg.promptTpls.find(function(row){return row.name===name;}) || null; }
   function currentTpl(){ return compressLlmEditor.currentTemplate(); }
-  function syncCurrentTpl(){ return compressLlmEditor.syncCurrent(); }
   function currentSumConfig(){ return compressLlmEditor.currentConfig(); }
   var pingTimer = null, saveTimer = null, hideHandler = null;
   var armTimer = null;        // 两段式确认的 4 秒定时器（注销时清）
@@ -684,30 +754,44 @@
       }
       if (!currentTpl()) { cfg.promptTplCurrent = cfg.promptTpls[0].name; }
     }
-    if (saved && ['compress', 'search', 'other'].indexOf(saved.toolboxTab) >= 0) { toolboxTab = saved.toolboxTab; }
+    if (saved && ['compress', 'search', 'other', 'update'].indexOf(saved.toolboxTab) >= 0) { toolboxTab = saved.toolboxTab; }
+    if (syncCompressKeys(false) && hostLocalStorage()) { flushVarsNow(true); }
+  }
+  function serializeSumConfigsForVars() {
+    var out = [];
+    for (var i = 0; i < cfg.sumConfigs.length; i++) {
+      var c = cfg.sumConfigs[i];
+      if (!c) { continue; }
+      writeLocalCompressKey(c.name, c.key);
+      out.push({ name: c.name, source: c.source || 'custom', apiurl: c.apiurl || '', key: '', model: c.model || '' });
+    }
+    return out;
+  }
+  function flushVarsNow(force) {
+    if (disposed && !force) { return; }
+    try {
+      if (typeof replaceVariables !== 'function') { return; }
+      var all = (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {};
+      all[VARS_KEY] = {
+        toolboxTab: toolboxTab,
+        panel: { x: geom.x, y: geom.y, w: geom.w, h: geom.h },
+        cfg: {
+          grandOn: cfg.grandOn, threshold: cfg.threshold, keep: cfg.keep, chunk: cfg.chunk,
+          sumModel: { mode: cfg.sumModel.mode, current: cfg.sumModel.current, tavernPick: cfg.sumModel.tavernPick },
+          sumConfigs: serializeSumConfigsForVars(),
+          prompts: { head: cfg.prompts.head, taskRole: cfg.prompts.taskRole, task: cfg.prompts.task, tail: cfg.prompts.tail },
+          promptTpls: cfg.promptTpls,
+          promptTplCurrent: cfg.promptTplCurrent
+        }
+      };
+      replaceVariables(all, { type: 'script' });
+    } catch (e) { log('写脚本变量失败：' + msgOf(e)); }
   }
   function saveVars() {
     if (saveTimer) { try { clearTimeout(saveTimer); } catch (e) { } }
     saveTimer = setTimeout(function () {
       saveTimer = null;
-      if (disposed) { return; }
-      try {
-        if (typeof replaceVariables !== 'function') { return; }
-        var all = (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {};
-        all[VARS_KEY] = {
-          toolboxTab: toolboxTab,
-          panel: { x: geom.x, y: geom.y, w: geom.w, h: geom.h },
-          cfg: {
-            grandOn: cfg.grandOn, threshold: cfg.threshold, keep: cfg.keep, chunk: cfg.chunk,
-            sumModel: { mode: cfg.sumModel.mode, current: cfg.sumModel.current, tavernPick: cfg.sumModel.tavernPick },
-            sumConfigs: cfg.sumConfigs,
-            prompts: { head: cfg.prompts.head, taskRole: cfg.prompts.taskRole, task: cfg.prompts.task, tail: cfg.prompts.tail },
-            promptTpls: cfg.promptTpls,
-            promptTplCurrent: cfg.promptTplCurrent
-          }
-        };
-        replaceVariables(all, { type: 'script' });
-      } catch (e) { log('写脚本变量失败：' + msgOf(e)); }
+      flushVarsNow(false);
     }, 250);
   }
 
@@ -953,6 +1037,7 @@
   async function saveChatState() { return wbWrite(saveChatStateNow); }
   async function saveChatStateNow(stamp, st) {
     requireChat(stamp);
+    if (st && st.error) { throw new Error('压缩状态读取异常，为防止损坏数据已阻止写入，请先刷新或清除压缩数据'); }
     if (!hasNativeLorebook()) { throw new Error('拿不到酒馆原生的世界书读写接口'); }
     var ctx = stCtx();
     var lb = null;
@@ -1045,7 +1130,7 @@
      未隐藏楼层数"变化；有出入就只改受影响的条目（读是内存缓存操作，零成本）。 */
   async function syncBlockDepths(reason) { return wbWrite(function (stamp, state) { return syncBlockDepthsNow(reason, stamp, state); }); }
   async function syncBlockDepthsNow(reason, stamp, st) {
-    if (disposed || !st.blocks.length || !st.lbName) { return; }
+    if (disposed || !st || st.error || !st.blocks.length || !st.lbName) { return; }
     if (!hasNativeLorebook()) { return; }
     var ctx = stCtx();
     try {
@@ -1063,6 +1148,7 @@
       if (changed) {
         await ctx.saveWorldInfo(st.lbName, raw, true);
         requireChat(stamp);
+        try { if (typeof ctx.reloadWorldInfoEditor === 'function') { ctx.reloadWorldInfoEditor(false, false); } } catch (e) { }
         log('已同步 ' + changed + ' 个块的注入深度（' + reason + '）');
         renderContent();
       }
@@ -1261,7 +1347,7 @@
       try { url = urlOf(args[0]); } catch (e) { }
       var p = native.apply(ctx2, args);        // 先放行，绝不为测量耽搁请求
       try {
-        if (url && ENDPOINT.test(url) && !pipeline.running) {
+        if (!disposed && measure.installed && url && ENDPOINT.test(url) && !pipeline.running) {
           var raw = (args[1] && typeof args[1].body === 'string') ? args[1].body : null;
           if (raw) { measureAsync(raw); }      // 异步补记，不 await
         }
@@ -1336,11 +1422,11 @@
     if (typeof res.content === 'string' && res.content.trim()) { return res.content; }
     var calls = res.tool_calls;
     if (Array.isArray(calls) && calls.length) {
-      var pick = null, i, one;
+      var pick = null, i, one, schemaName = (summaryJsonSchema && summaryJsonSchema().name) || '';
       for (i = 0; i < calls.length; i++) {
         one = calls[i];
         var nm = one && one.function && one.function.name;
-        if (nm === SUMMARY_SCHEMA.name) { pick = one; break; }
+        if (schemaName && nm === schemaName) { pick = one; break; }
         if (!pick) { pick = one; }
       }
       var args = pick && pick.function && typeof pick.function.arguments === 'string' ? pick.function.arguments : '';
@@ -1425,9 +1511,10 @@
     var customApi = null;
     if (cfg.sumModel.mode === 'custom') {
       var cc = currentSumConfig();
-      if (cc && cc.apiurl && cc.key && cc.model) {
+      var ccUrl = cc ? (cc.apiurl || defaultApiUrl(cc.source)) : '';
+      if (cc && ccUrl && cc.key && cc.model) {
         customApi = {
-          apiurl: cc.apiurl,
+          apiurl: ccUrl,
           key: cc.key,
           model: cc.model,
           source: cc.source || 'custom'   // 请求格式跟所选接口格式走（custom=OpenAI 兼容自定义）
@@ -1435,8 +1522,9 @@
       } else { toast('warning', COPY.model.customHint); }
     }
     var send = async function (useSchema) {
+      var genId = baseReq.generation_id + (useSchema ? '' : '-plain');
       var req = {
-        generation_id: baseReq.generation_id + (useSchema ? '' : '-plain'),
+        generation_id: genId,
         ordered_prompts: baseReq.ordered_prompts,
         should_silence: true,
         tools: baseReq.tools,
@@ -1444,13 +1532,26 @@
       };
       if (useSchema) { req.json_schema = summaryJsonSchema(); }
       if (customApi) { req.custom_api = customApi; }
-      if (customApi) { return withTavernProfile('', function () { return generateRaw(req); }); }
-      if (cfg.sumModel.tavernPick) {
-        var got = null;
-        await withTavernProfile(cfg.sumModel.tavernPick, async function () { got = await generateRaw(req); });
-        return got;
+      var callPromise;
+      if (customApi) { callPromise = withTavernProfile('', function () { return generateRaw(req); }); }
+      else if (cfg.sumModel.tavernPick) {
+        callPromise = withTavernProfile(cfg.sumModel.tavernPick, function () { return generateRaw(req); });
+      } else {
+        callPromise = withTavernProfile('', function () { return generateRaw(req); });
       }
-      return withTavernProfile('', function () { return generateRaw(req); });
+      var timerId = null;
+      var deadline = new Promise(function (_, reject) {
+        timerId = setTimeout(function () {
+          try { if (typeof stopGenerationById === 'function') { stopGenerationById(genId); } } catch (e) { }
+          reject(new Error('单块摘要超时（180 秒），请检查接口或模型响应'));
+        }, 180000);
+      });
+      pipeline.activeGenId = genId;
+      try { return await Promise.race([Promise.resolve(callPromise), deadline]); }
+      finally {
+        if (timerId !== null) { clearTimeout(timerId); }
+        if (pipeline.activeGenId === genId) { pipeline.activeGenId = ''; }
+      }
     };
     /* 上次哪一种模式通过，下次就先试它（省一次往返）；失败会自己换边再试。 */
     var order = (schemaMode === 'off') ? [false, true] : [true, false];
@@ -1675,9 +1776,14 @@
              只能退化成"报个警等用户点按钮"。 */
           var ownedMap = {};
           for (var b2 = 0; b2 < newBlocks.length; b2++) {
-            for (var f = newBlocks[b2].from; f <= newBlocks[b2].to; f++) { if (!pinMap[f]) { ownedMap[f] = 1; } }
+            for (var f = newBlocks[b2].from; f <= newBlocks[b2].to; f++) {
+              if (!pinMap[f]) {
+                ownedMap[f] = 1;
+                if (all[f] && !all[f].is_hidden && hideIds.indexOf(f) < 0) { hideIds.push(f); }
+              }
+            }
           }
-          for (var t2 = 0; t2 < targets.length; t2++) { if (ownedMap[targets[t2]]) { hideIds.push(targets[t2]); } }
+          hideIds.sort(function (x, y) { return x - y; });
           for (var ok in ownedMap) {
             if (Object.prototype.hasOwnProperty.call(ownedMap, ok) && st.hiddenByUs.indexOf(Number(ok)) < 0) {
               st.hiddenByUs.push(Number(ok));
@@ -1754,7 +1860,7 @@
     requireChat(stamp);
     if (reason === 'autosync') {
       log('世界书有变动，已重新对账（块 ' + st.blocks.length + '，待重做 ' + st.pending.length + ' 段）');
-    } else if (reason === 'manual') {
+    } else if (reason === 'manual' || reason === '手动刷新') {
       toast('info', COPY.toasts.refreshed);
     }
     renderContent();
@@ -1823,10 +1929,6 @@
   /* ── 面板内容（数据变了就整片重画正文；几何与手势不动） ── */
 
 
-  function toggleModelMode(mode){ return compressLlmEditor.mode(mode); }
-  function applyModelInput(field, value){ return compressLlmEditor.modelInput(field, value); }
-  function saveConfigAs(name){ return compressLlmEditor.saveConfig(name); }
-  function deleteCurrentConfig(){ return compressLlmEditor.deleteConfig(); }
   /* 酒馆「连接配置」直接拿来用（不复制、不落地）。
      名单从酒馆的 extension_settings.connectionManager.profiles 只读；真正请求时，
      把选中那套的「源格式 / 地址 / 模型」临时套到活的 oai_settings 上，跑完立刻还原。
@@ -1870,7 +1972,7 @@
     /* 酒馆按来源读取 custom_model / deepseek_model 等字段，model 只是兼容字段。 */
     var source = pf.api || s.chat_completion_source;
     var modelField = source && /^[a-z_]+$/.test(source) ? (source === 'makersuite' ? 'google' : source) + '_model' : null;
-    var keys = ['chat_completion_source', 'reverse_proxy', 'custom_url', 'model'];
+    var keys = ['chat_completion_source', 'reverse_proxy', 'proxy_password', 'custom_url', 'model'];
     if (modelField) { keys.push(modelField); }
     var old = {};
     var owned = {};
@@ -1881,8 +1983,13 @@
       if (pf.model) { s.model = pf.model; if (modelField) { s[modelField] = pf.model; } }
       var url = (typeof pf['api-url'] === 'string') ? pf['api-url'] : '';
       if (url) {
-        if (pf.api === 'custom') { s.custom_url = url; } else { s.reverse_proxy = url; }
+        if (pf.api === 'custom') { s.custom_url = url; delete s.reverse_proxy; }
+        else { s.reverse_proxy = url; }
+      } else {
+        delete s.reverse_proxy;
       }
+      if (typeof pf['proxy-password'] === 'string' && pf['proxy-password']) { s.proxy_password = pf['proxy-password']; }
+      else { delete s.proxy_password; }
       for (var a = 0; a < keys.length; a++) { applied[keys[a]] = s[keys[a]]; }
       return await fn();
     } finally {
@@ -1907,10 +2014,9 @@
     bridgeNotify();
   }
   function modelListRequest(cur) {
-    var defaults = { openai: 'https://api.openai.com/v1', claude: 'https://api.anthropic.com/v1',
-      makersuite: 'https://generativelanguage.googleapis.com', deepseek: 'https://api.deepseek.com',
-      xai: 'https://api.x.ai/v1', openrouter: 'https://openrouter.ai/api/v1' };
-    var source = cur.source || 'custom', base = String(cur.apiurl || defaults[source] || '').trim().replace(/\/+$/, '');
+    var source = cur.source || 'custom';
+    var def = (typeof defaultApiUrl === 'function') ? defaultApiUrl(source) : ({ openai: 'https://api.openai.com/v1', claude: 'https://api.anthropic.com/v1', makersuite: 'https://generativelanguage.googleapis.com', deepseek: 'https://api.deepseek.com', xai: 'https://api.x.ai/v1', openrouter: 'https://openrouter.ai/api/v1' }[source] || '');
+    var base = String(cur.apiurl || def || '').trim().replace(/\/+$/, '');
     if (!base) { throw new Error('请先填写接口根地址，例如 https://服务地址/v1'); }
     var url;
     try { url = new URL(base); } catch (e) { throw new Error('接口地址无效，请填写以 http:// 或 https:// 开头的完整地址'); }
@@ -2000,13 +2106,6 @@
     }
   }
 
-  function applyPromptChange(list, pi, pf, value){ return compressLlmEditor.promptChange(list, pi, pf, value); }
-  function addPromptEntry(list){ return compressLlmEditor.addPrompt(list); }
-  function removePromptEntry(list, idx){ return compressLlmEditor.removePrompt(list, idx); }
-  function resetTask(){ return compressLlmEditor.resetTask(); }
-  function switchPromptTpl(name){ return compressLlmEditor.switchTemplate(name); }
-  function savePromptTplAs(name){ return compressLlmEditor.saveTemplate(name); }
-  function deletePromptTpl(){ return compressLlmEditor.deleteTemplate(); }
   /* 数字输入统一写回：depth 写正则，其余写 cfg。
      **不整片重画面板**（交接铁律）：写完后只把夹取后的值回填进输入框、刷状态栏，
      焦点与光标都不丢。el 是触发变化的那个 input。 */
@@ -2126,8 +2225,14 @@
     };
   }
   function inspect() {
+    var safeCfg = JSON.parse(JSON.stringify(cfg));
+    if (Array.isArray(safeCfg.sumConfigs)) {
+      for (var i = 0; i < safeCfg.sumConfigs.length; i++) {
+        if (safeCfg.sumConfigs[i] && safeCfg.sumConfigs[i].key) { safeCfg.sumConfigs[i].key = '***'; }
+      }
+    }
     return {
-      cfg: JSON.parse(JSON.stringify(cfg)),
+      cfg: safeCfg,
       state: {
         lbName: st.lbName, covered: st.covered, pins: st.pins.slice(), updatedAt: st.updatedAt,
         error: st.error || null, adopted: !!st.adopted, notice: st.notice.slice(),
@@ -2141,6 +2246,7 @@
   function expose() {
     var api = {
       version: VERSION,
+      __instance: INSTANCE_ID,
       open: openPanel, close: closePanel, toggle: togglePanel,
       status: status, inspect: inspect,
       runOnce: function () { return runPipeline('manual'); },
@@ -2167,13 +2273,19 @@
 
   function teardown() {
     if (disposed) { return; }
+    if (pipeline.activeGenId && typeof stopGenerationById === 'function') {
+      try { stopGenerationById(pipeline.activeGenId); } catch (e) { }
+    }
+    if (saveTimer) {
+      try { clearTimeout(saveTimer); saveTimer = null; } catch (e) { }
+      flushVarsNow(true);
+    }
     disposed = true;
     disposeToolboxServices();
     modelFetchSeq++;
     if (modelFetchAbort) { modelFetchAbort.abort(); modelFetchAbort = null; }
     log('正在注销：摘事件 / 停实测钩子 / 删全局');
     try { if (pingTimer) { clearInterval(pingTimer); pingTimer = null; } } catch (e) { }
-    try { if (saveTimer) { clearTimeout(saveTimer); saveTimer = null; } } catch (e) { }
     try { if (armTimer) { clearTimeout(armTimer); armTimer = null; } } catch (e) { }   /* R1：两段确认的 4 秒定时器 */
     try { if (wiSyncTimer) { clearTimeout(wiSyncTimer); wiSyncTimer = null; } } catch (e) { }   /* 世界书同步的 400ms 防抖 */
     for (var i = 0; i < unsubs.length; i++) { try { if (unsubs[i] && unsubs[i].stop) { unsubs[i].stop(); } } catch (e) { } }
@@ -2183,16 +2295,18 @@
     try { if (hideHandler && HOST !== window) { HOST.removeEventListener('pagehide', hideHandler); } } catch (e) { }
     hideHandler = null;
     /* 按钮登记归末尾的「界面接线」管（它有自己的 pagehide 注销），这里不碰中转站 */
-    try { if (HOST[API_NAME]) { delete HOST[API_NAME]; } } catch (e) { }
-    try { if (window[API_NAME]) { delete window[API_NAME]; } } catch (e) { }
+    try { if (HOST[API_NAME] && HOST[API_NAME].__instance === INSTANCE_ID) { delete HOST[API_NAME]; } } catch (e) { }
+    try { if (window[API_NAME] && window[API_NAME].__instance === INSTANCE_ID) { delete window[API_NAME]; } } catch (e) { }
     log('注销完成：面板、样式、登记、实测钩子、全局 API 都已收回；世界书条目、隐藏楼层、正则状态按设计保持原样');
   }
 
   /* ───────── 启动 ───────── */
 
   function boot() {
+    try { if (HOST[API_NAME] && typeof HOST[API_NAME].shutdown === 'function') { HOST[API_NAME].shutdown(); } } catch (e) { }
     log('启动 v' + VERSION + '（手势与兜底皮肤已内联）');
     readVars();
+    ensureCompressKeyScope();
     loadChatState().then(function () { renderStatus(); }).catch(function (e) { if (!e.chatCancelled) { log(msgOf(e)); } });
     installMeasureHook();
 
@@ -2212,7 +2326,7 @@
     expose();
     initToolboxServices();
     pingTimer = setInterval(function () { if (!disposed) { if (SEARCH) { SEARCH.syncTask(); } if (MANUAL_SEARCH_UI) { MANUAL_SEARCH_UI.ping(); } } }, 2500);
-    hideHandler = function () { try { teardown('脚本关闭'); } catch (e) { } };
+    hideHandler = function (ev) { if (ev && ev.persisted) { return; } try { teardown('脚本关闭'); } catch (e) { } };
     try { window.addEventListener('pagehide', hideHandler); } catch (e) { }
     if (HOST !== window) { try { HOST.addEventListener('pagehide', hideHandler); } catch (e) { } }
     log('就绪：' + JSON.stringify({
@@ -2272,7 +2386,7 @@
     try { if (window.parent && window.parent !== window && window.parent.document) { return window.parent; } } catch (e) { }
     return window;
   })();
-  var disposed = false, rt = null, ownDef = null, timer = null, isOpen = false, tab = 'compress';
+  var disposed = false, rt = null, ownDef = null, timer = null, isOpen = false, tab = 'compress', uiHideHandler = null;
   var pingTimer = null, offBridge = null;
   function log(msg) { try { console.log('[工具箱·界面] ' + msg); } catch (e) { } }
 
@@ -2288,12 +2402,21 @@
   function open(which) {
     if (disposed || !rt) { return; }
     if (which) { tab = which; }
+    else {
+      try {
+        var curSt = HOST.KamiToolbox && typeof HOST.KamiToolbox.status === 'function' ? HOST.KamiToolbox.status() : null;
+        if (curSt && curSt.tab) { tab = curSt.tab; }
+      } catch (e) { }
+    }
     var b = bridges();
     if (offBridge) { offBridge(); offBridge = null; }
     if (b.toolbox) { offBridge = b.toolbox.subscribe(paintButton); }
     rt.layer().open(LAYER_ID, h()(rt.panels.ToolboxPanel, {
       toolbox: b.toolbox, other: b.other, update: b.update, tab: tab,
-      onTabChange: function (t) { tab = t; },
+      onTabChange: function (t) {
+        tab = t;
+        try { if (HOST.KamiToolbox && typeof HOST.KamiToolbox.setTab === 'function') { HOST.KamiToolbox.setTab(t); } } catch (e) { }
+      },
       onClose: close, onManualSearch: manualSearch
     }));
     isOpen = true;
@@ -2317,7 +2440,10 @@
     rt.layer().open('kami-manual-search', h()(rt.panels.ManualSearchDialog, { manual: manual, onClose: function () { try { rt.layer().close('kami-manual-search'); } catch (e) { } } }));
   }
   function toast(kind, msg) {
-    try { if (typeof toastr !== 'undefined' && toastr[kind]) { toastr[kind](msg, '工具箱'); return; } } catch (e) { }
+    try {
+      var box = (HOST && HOST.toastr) || (typeof toastr !== 'undefined' ? toastr : null);
+      if (box && typeof box[kind] === 'function') { box[kind](msg, '工具箱'); return; }
+    } catch (e) { }
     log(msg);
   }
 
@@ -2388,6 +2514,7 @@
 
   function boot(r) {
     if (disposed) { return; }
+    try { if (HOST.KamiToolboxNext && typeof HOST.KamiToolboxNext.shutdown === 'function') { HOST.KamiToolboxNext.shutdown(); } } catch (e) { }
     rt = r;
     try {
       HOST.KamiToolboxNext = { version: VERSION, alive: function () { return !disposed; }, open: open, close: close, toggle: toggle, isOpen: function () { return isOpen; }, manualSearch: manualSearch, shutdown: shutdown };
@@ -2422,9 +2549,10 @@
     ownDef = null;
     try { if (HOST.KamiToolboxNext && HOST.KamiToolboxNext.shutdown === shutdown) { delete HOST.KamiToolboxNext; } } catch (e) { }
     try { if (HOST.KamiUpdateUi === updateUi) { delete HOST.KamiUpdateUi; } } catch (e) { }
-    try { window.removeEventListener('pagehide', shutdown); } catch (e) { }
+    try { if (uiHideHandler) { window.removeEventListener('pagehide', uiHideHandler); uiHideHandler = null; } } catch (e) { }
     log('已注销');
   }
-  try { window.addEventListener('pagehide', shutdown); } catch (e) { }
+  uiHideHandler = function (ev) { if (ev && ev.persisted) { return; } shutdown(); };
+  try { window.addEventListener('pagehide', uiHideHandler); } catch (e) { }
   wait();
 })();

@@ -15,7 +15,12 @@ export async function kamiUserHandle(fetcher, headers, signal) {
   if (endpointMissing) { throw new Error('读不到当前酒馆账号，已改用公共前缀继续'); }
   var response = await fetcher('/api/users/me', { method: 'GET', headers: headers || {},
     credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: signal });
-  if (!response.ok) { throw new Error('读不到当前酒馆账号（HTTP ' + response.status + '）'); }
+  if (!response.ok) {
+    if (response.status === 404 || response.status === 405 || response.status === 501) { endpointMissing = true; }
+    var httpErr = new Error('读不到当前酒馆账号（HTTP ' + response.status + '）');
+    httpErr.transient = response.status >= 500 || response.status === 429;
+    throw httpErr;
+  }
   /* 真实 fetch 响应一定有 text()；测试替身只有 json() 时退回它。 */
   var raw = typeof response.text === 'function' ? await response.text() : JSON.stringify(await response.json()), user = null;
   try { user = JSON.parse(raw); }

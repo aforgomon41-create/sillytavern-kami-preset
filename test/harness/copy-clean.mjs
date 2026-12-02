@@ -313,5 +313,21 @@ function noMarkup(s, label) {
   ok(clickAt > 0 && disableAt > 0 && disableAt < clickAt, '⑧ 置灰分支排在复制分支之前，失败时根本挂不上点击');
 }
 
+/* ── ⑨ 2026-12 回归：annotation、TH-render、hidden/data-kami-msg-hidden、布尔属性 false ── */
+{
+  const box = el('div', { class: 'kami-md' });
+  box.appendChild(p('保留正文。'));
+  box.appendChild(wrap('annotation', null, '公式注释'));
+  box.appendChild(wrap('div', { class: 'TH-render' }, '前端脚本噪声'));
+  box.appendChild(wrap('div', { attrs: { hidden: '' } }, '隐藏节点'));
+  box.appendChild(wrap('div', { attrs: { 'data-kami-msg-hidden': '1' } }, '隐藏消息'));
+  box.appendChild(wrap('div', { attrs: { hidden: 'false' } }, '显式false保留'));
+  const got = cleanCopyText(box);
+  ok(got.indexOf('保留正文。') >= 0, '⑨ 正常段落保留');
+  ok(got.indexOf('显式false保留') >= 0, '⑨ hidden="false" 不误判为隐藏');
+  ok(got.indexOf('公式注释') < 0 && got.indexOf('前端脚本噪声') < 0 && got.indexOf('隐藏节点') < 0 && got.indexOf('隐藏消息') < 0,
+    '⑨ annotation / TH-render / hidden / data-kami-msg-hidden 全部剥除');
+}
+
 console.log((fail ? '✗ ' : '✓ ') + '复制干净正文：' + pass + ' 项' + (fail ? '，' + fail + ' 项失败' : '全部通过'));
 if (fail) { console.log('\n' + bad.join('\n')); process.exitCode = 1; }

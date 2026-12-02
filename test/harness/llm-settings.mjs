@@ -16,4 +16,7 @@ first.addPrompt('head');first.promptChange('head',0,'role','user');first.promptC
 eq(b.prompts.task,defaults.llm.prompts.task,'独立编辑器不改另一页提示词');eq(b.prompts.head,[]);
 first.removePrompt('head',0);eq(a.prompts.head,[]);first.resetTask();eq(a.prompts.task,defaults.llm.prompts.task);first.deleteTemplate();eq(a.promptTpls.length,1);assert.ok(saves>10);count++;
 const legacy=[{name:'从压缩迁移',source:'custom',apiurl:'https://example.org',key:'TEST_OLD_KEY',model:'old-model'}];const migrated=normalizeWebSearchManualSettings(null,'config:从压缩迁移',legacy);migrated.llm.sumConfigs[0].model='new-model';eq(legacy[0].model,'old-model','迁移只复制旧连接，不共享压缩可变对象');
+let deletedKey='';const trimmed=createKamiLlmSettingsController({state:{sumModel:{mode:'custom',current:'默认',tavernPick:''},sumConfigs:[{name:'默认',source:'custom',apiurl:'',key:'',model:''}],prompts:{head:[],taskRole:'system',task:'默认',tail:[]},promptTpls:[],promptTplCurrent:''},copy,defaultTask:'默认',save(){},render(){},toast(){},onDeleteKey(n){deletedKey=n;}});
+trimmed.modelInput('key','  sk-trimmed  ');trimmed.modelInput('apiurl','  https://api.example.com  ');eq(trimmed.currentConfig().key,'sk-trimmed','输入密钥首尾空白自动裁剪');eq(trimmed.currentConfig().apiurl,'https://api.example.com','输入地址首尾空白自动裁剪');
+trimmed.saveConfig('临时');trimmed.deleteConfig();eq(deletedKey,'临时','删除配置时通知清理本机密钥');
 console.log('共用模型与提示词设置：'+count+' 项通过');

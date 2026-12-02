@@ -739,7 +739,11 @@
   /* 工具箱没在跑（被关掉 / 还没加载）时：直接用「🧩 运行库」的同一套窗口画「要不要更新」与进度
      （2026-11-04 起；以前这里是旧运行库的一棵 React 树 + 一份自带 CSS）。
      运行库也没有 → 返回 null：询问走酒馆原生弹窗，进度不显示，更新照常进行。 */
-  var directUiObj = null;
+  var directUiObj = null, directOpenDialogs = {};
+  function closeDirectDialog(rt, id) {
+    delete directOpenDialogs[id];
+    try { rt.layer().close(id); } catch (e) { }
+  }
   function directUi() {
     var rt = null;
     try { rt = HOST.KamiRuntimeNext || null; } catch (e) { rt = null; }
@@ -750,11 +754,13 @@
       rt: rt,
       alive: function () { return !disposed; },
       ask: function (remote, local) {
+        if (!rt.panels.UpdateAskDialog) { return null; }
         return new Promise(function (resolve) {
           var done = false;
+          directOpenDialogs['kami-update-ask'] = true;
           rt.layer().open('kami-update-ask', h(rt.panels.UpdateAskDialog, {
             remote: remote, local: local,
-            onAnswer: function (yes) { if (done) { return; } done = true; try { rt.layer().close('kami-update-ask'); } catch (e) { } resolve(!!yes); }
+            onAnswer: function (yes) { if (done) { return; } done = true; closeDirectDialog(rt, 'kami-update-ask'); resolve(!!yes); }
           }));
         });
       },
@@ -765,6 +771,21 @@
           onRetry: function () { if (handlers && handlers.retry) { handlers.retry(); } },
           onClose: function () { if (handlers && handlers.close) { handlers.close(); } else { try { rt.layer().close('kami-update-progress'); } catch (e) { } } }
         }));
+      },
+      review: function (plan, done) {
+        if (!rt.panels.MergeReviewDialog) { return false; }
+        var settled = false;
+        directOpenDialogs['kami-merge-review'] = true;
+        rt.layer().open('kami-merge-review', h(rt.panels.MergeReviewDialog, {
+          plan: plan,
+          onDone: function (p) {
+            if (settled) { return; }
+            settled = true;
+            closeDirectDialog(rt, 'kami-merge-review');
+            done(p);
+          }
+        }));
+        return true;
       }
     };
     return directUiObj;
@@ -846,6 +867,13 @@
 
   /* 引导向导、酒馆原生弹窗（dialog.popup[open]）正开着 → 先让路 */
   function busyOnScreen() {
+    try {
+      var g = HOST.KamiGuide;
+      if (g && typeof g.status === 'function') {
+        var gs = g.status();
+        if (gs && gs.open) { return true; }
+      }
+    } catch (e) { }
     return visible('#kami-guide-panel') || visible('dialog.popup[open]');
   }
 
@@ -902,7 +930,9 @@
           released: cleanStr(rel.published_at).slice(0, 10),
           notes: typeof rel.body === 'string' ? rel.body : '',
           url: cleanStr(pick.browser_download_url),
-          assetId: pick.id || null        /* API 附件接口（下载链第②条）要用它来定位附件 */
+          assetId: pick.id || null,       /* API 附件接口（下载链第②条）要用它来定位附件 */
+          bytes: Number(pick.size) > 0 ? Number(pick.size) : null,
+          sha256: null
         };
       }
       throw new Error('仓库里没有一个带预设 JSON 附件的 Release');
@@ -932,6 +962,7 @@
         notes: typeof m.notes === 'string' ? m.notes : '',
         url: jsdUrl(cfg, 'main', file),
         assetId: null,                 /* 清单路径没有 Release 附件 id，API 附件通道上不了链 */
+        bytes: Number(m.bytes) > 0 ? Number(m.bytes) : null,
         sha256: cleanStr(m.sha256) || null,
         from: 'manifest'
       };
@@ -1142,8 +1173,8 @@
       return (i + 1) + '. ' + c.name + '：' + c.fields.join('、');
     }).join('\n')).replace(/\r\n|\r|\n/g, '<br>'));
     h.push('</div>');
-    h.push('<div style=\'margin:8px 0 0;opacity:.72;font-size:12px;\'>默认是「全部保留我的」（宁可少更新，' +
-      '也不动你的东西）。逐条裁决要打开「🌟 预设设置」面板的「更新合并」页。</div>');
+    h.push("<div style='margin:8px 0 0;opacity:.72;font-size:12px;'>默认是「全部保留我的」（宁可少更新，" +
+      '也不动你的东西）。逐条裁决可在「🧰 工具箱」或运行库裁决窗口里完成。</div>');
     h.push('</div>');
     return h.join('');
   }
@@ -1238,7 +1269,7 @@
     return '合并报告：应用新版 ' + rep.applied + ' 处，保留你的 ' + rep.kept + ' 处，新增 ' + rep.added +
       ' 条，待裁决 ' + rep.conflicts + ' 处（保留我的 ' + rep.decidedMine + ' / 用新版 ' + rep.decidedNext + '）' +
       (rep.scriptsDeduplicated ? '，按ID合并重复脚本 ' + rep.scriptsDeduplicated + ' 份（保留首份配置）' : '') +
-      (rep.degraded ? '（退化模式：认不出你的旧版，全部按冲突处理）' : '');
+      (rep.degraded ? '（退化模式：缺少原版基准，仅将两版差异交给你确认）' : '');
   }
 
   /* 下载到 next 之后 → 合并 → 先备份 → 导入合并结果 → toast。 */
@@ -1247,6 +1278,8 @@
     var theirs = currentPresetSnapshot();
     if (!theirs) {
       log('读不到当前预设的完整内容（theirs），做不了三方合并与备份 → 按老办法整份导入（不备份）');
+      enterStage(progState, 'write', Date.now());
+      paintProgress();
       yieldScreen('马上要整份导入并触发酒馆切换预设，让出屏幕给原生确认框');
       return writePreset(remote.name, nextJson, nextText).then(function (r) {
         finishImported(remote, null, (r && r.via) || 'importRawPreset');
@@ -1267,6 +1300,8 @@
         var latest = currentPresetSnapshot();
         if (latest && JSON.stringify(latest) !== JSON.stringify(theirs)) { throw new Error('合并期间预设又有改动，请重新检查更新；本次未写入'); }
         var applied = applyMergePlan(base, theirs, nextJson, chosen.plan);
+        enterStage(progState, 'write', Date.now());
+        paintProgress();
         return writeMergedFiles(remote, theirs, applied.merged).then(function (w) {
           finishImported(remote, applied.report, w && w.via);
           return last;
@@ -1301,7 +1336,7 @@
      原来那个是 askUpdate() 里的 /popup 斜杠命令，也就是**酒馆原生弹窗**；它点任一按钮就自己关了，
      我们代码里没有任何关闭动作。想"不关"就只能自己开一个面板 —— 就是下面这个。
      样式全用内联（与 buildPopupHtml 同一路子），不依赖皮肤，也不给 .kami-root 以外的东西写样式。 */
-  var progEls = null, progState = newProgress(0), progTimer = null, progSpin = 0, progLastPaint = 0;
+  var progEls = null, progState = newProgress(0), progLastPaint = 0;
   var progressCloseTimer = null, hideHandler = null;
   var progRetry = null;   /* 面板上点「重试」时重跑的那个 remote */
 
@@ -1341,21 +1376,9 @@
     }
   }
 
-  /* 不确定进度的"动"由这个计时器负责（每 120ms 挪一格条纹）；
-     有百分比时它也留着，用来处理"字节到了但 UI 还没重画"的空档，开销可以忽略。 */
-  function startProgressTimer() {
-    stopProgressTimer();
-    if (disposed) { return; }
-    progTimer = hsetTimeout(function tick() {
-      if (disposed) { progTimer = null; return; }
-      progSpin = (progSpin + 6) % 34;
-      paintProgress();
-      progTimer = hsetTimeout(tick, 120);
-    }, 120);
-  }
-  function stopProgressTimer() {
-    if (progTimer) { hclear(progTimer); progTimer = null; }
-  }
+  /* 新前端 Progress 组件自带不确定进度动画，不再开 120ms 轮询重绘定时器 */
+  function startProgressTimer() { }
+  function stopProgressTimer() { }
 
   /* 关掉进度窗口。**可重复调用**（没人开过、已关过都安全）。
      （progOutsideCloser 声明在上面 progressRoot 那一带，别在这儿再声明一次 ——
@@ -1392,17 +1415,19 @@
   function doUpdate(remote, isRetry) {
     if (disposed) { return Promise.resolve(last); }
     var cfg = repoConfig();
+    var tookBusy = !busy;
+    if (tookBusy) { busy = true; }
+    last.error = null;
     if (!isRetry) { progState.attempts = 0; }
     log('开始下载预设：' + remote.url);
     /* 连点确定的守卫：已经在跑就直接回上一次的结果，不再开一轮 */
     if (!beginProgress(progState, Date.now())) {
+      if (tookBusy) { busy = false; }
       log('上一次更新还在进行中，忽略这次点击');
       return Promise.resolve(last);
     }
     progRetry = remote;
-    var els = progressRoot();
-    if (els && els.retry && els.close) { els.retry.style.display = 'none'; els.close.style.display = 'none'; }
-    startProgressTimer();
+    progressRoot();
     paintProgress();
     var hooks = {
       onOpen: function (fallbackTotal) {
@@ -1448,26 +1473,17 @@
            用它会让 await check() 直接挂住（2026-10-05 实测踩到）。 */
         return Promise.resolve().then(function () {
           if (disposed) { throw new Error('脚本已注销，更新已停止'); }
-          enterStage(progState, 'write', Date.now());
-          paintProgress();
           return mergeAndWrite(remote, json, text);
         });
       });
     }).then(function (r) {
+      if (tookBusy) { busy = false; }
       if (disposed) { return last; }
       if (r && r.action === 'merge-cancelled') { closeProgress(); return r; }
       if (!r || r.action !== 'imported' || r.error) { throw new Error((r && r.error) || '新版尚未保存，更新未完成'); }
-      stopProgressTimer();
       doneProgress(progState, remote.version || remote.name, Date.now());
       paintProgress();
       log('更新流程结束：' + (r && r.action ? r.action : 'ok'));
-      /* ── 更新成功后**自动关掉进度窗口**（2026-10-11 用户报"关闭按钮点了没反应"）──
-         用户的原话就是这个窗口关不掉。修完阻挡确认框之后，它在正常路径上本来就会被
-         写盘前的 yieldScreen 收掉；但你手机上那份仍然停在"更新完成"，
-         说明还存在我这边复现不到的路径（WebView 里 tap 被吃掉之类）。
-         与其继续猜"为什么点不动"，不如**让它不需要点**：
-         完成后 2.5 秒自己收掉，窗口上那句话也改成会走的说法。
-         失败时**不自动关** —— 那种情况用户要看原因、还要点重试，留着才对。 */
       progressCloseTimer = hsetTimeout(function () {
         progressCloseTimer = null;
         if (!progEls || !progEls.next) { return; }
@@ -1478,6 +1494,7 @@
       }, 2500);
       return r;
     })['catch'](function (e) {
+      if (tookBusy) { busy = false; }
       if (disposed) { return last; }
       last.ok = false;
       last.action = 'failed';
@@ -1487,12 +1504,9 @@
         ? ''   /* 人话汇总里已经带了「换网络 / 手动下载」两句指引，toast 不再叠加 */
         : '（可以手动去仓库下载导入）';
       toast('error', '更新失败：' + last.error + tip, 12000);
-      /* ⚠️ 失败时**弹窗留在原地**：把原因写进面板，给重试按钮，绝不静默关掉。
-         网络全挂那种错很长（几条通道的原因都串在一起），原样显示，不截断、不换成错误码。 */
-      stopProgressTimer();
+      /* ⚠️ 失败时**弹窗留在原地**：把原因写进面板，给重试按钮，绝不静默关掉。 */
       failProgress(progState, last.error, Date.now());
-      var elsF = progressRoot();
-      if (elsF && elsF.detail) { elsF.detail.textContent = last.error; }
+      progressRoot();
       paintProgress();
       return last;
     });
@@ -1593,6 +1607,7 @@
        { ok:false, cancelled:true }                      → 用户在裁决页关掉了面板
        { ok:false, msg }                                 → 读不到 / 失败（msg 是人话） */
   function inheritFrom(oldName) {
+    if (disposed) { return Promise.resolve({ ok: false, msg: '更新脚本已注销' }); }
     var name = cleanStr(oldName);
     if (!name) { return Promise.resolve({ ok: false, msg: '没给要继承的预设名' }); }
     if (busy) { return Promise.resolve({ ok: false, msg: '更新脚本正忙着（在下载或检查），稍等一下再试' }); }
@@ -1600,6 +1615,7 @@
     /* ★ 当前预设名**必须在动任何东西之前**抓好：写盘那一步要靠它把结果放回原处，
        而动过活设置之后再解析，万一解析层读到刚被覆盖的字段就会认成别的预设。 */
     var targetName = cleanStr(resolvePresetName().name);
+    if (!targetName && parseVersion(SELF_NAME)) { targetName = SELF_NAME; }
     if (!targetName) {
       return Promise.resolve({ ok: false, msg: '拿不到当前预设名，不知道要把设置搬回哪一份，已中止' });
     }
@@ -1624,11 +1640,13 @@
       '」（' + next.prompts.length + ' 条）· base = ' + (v ? versionLabel(v) : '认不出（退化模式）'));
 
     return fetchBaseSnapshot(v ? versionLabel(v) : '', cfg, name).then(function (base) {
+      ensureActive();
       var plan = computeMergePlan(base, theirs, next);
       plan.inherit = true;   /* 让裁决页把措辞换成「你的旧预设 / 现在这份」 */
       log('继承合并计划就绪：待裁决 ' + plan.conflicts.length + ' 处 / 新版新增 ' + plan.stats.added +
         ' 条 / 应用 ' + plan.stats.applied + ' 处' + (plan.degraded ? '（退化模式：base 取不到）' : ''));
       return decidePlan(plan).then(function (chosen) {
+        ensureActive();
         if (!chosen) {
           busy = false;
           last.action = 'inherit-cancelled';
@@ -1638,6 +1656,7 @@
         var applied = applyMergePlan(base, theirs, next, chosen.plan);
         pinIdentity(applied.merged, targetName);
         return backupCurrentPreset(next).then(function (b) {
+          ensureActive();
           busy = false;
           last.action = 'inherit-ready';
           last.merge = {
@@ -1730,6 +1749,15 @@
     if (calmResolve) { calmResolve(last); calmResolve = null; }
     activeRequests.forEach(function (ctrl) { try { ctrl.abort(); } catch (e) { } }); activeRequests.clear();
     try { closeProgress(); } catch (e) { }
+    try {
+      var rtD = HOST.KamiRuntimeNext;
+      if (rtD && typeof rtD.layer === 'function') {
+        Object.keys(directOpenDialogs).forEach(function (id) {
+          try { rtD.layer().close(id); } catch (e) { }
+        });
+      }
+    } catch (e) { }
+    directOpenDialogs = {};
     try { window.removeEventListener('pagehide', hideHandler); } catch (e) { }
     try { if (HOST !== window) { HOST.removeEventListener('pagehide', hideHandler); } } catch (e) { }
     hideHandler = null;
@@ -1751,7 +1779,8 @@
      手动 KamiUpdate.check() 不受此限，随时可以查。 */
   function autoCheck() {
     var intervalMs = CHECK_INTERVAL_HOURS * 3600 * 1000;
-    if (vars.lastCheckAt && (Date.now() - vars.lastCheckAt) < intervalMs) {
+    var elapsed = Date.now() - vars.lastCheckAt;
+    if (vars.lastCheckAt && elapsed >= 0 && elapsed < intervalMs) {
       last.action = 'cooldown';
       log('距上次检查不满 ' + CHECK_INTERVAL_HOURS + ' 小时，本次启动不连网（KamiUpdate.check() 可手动查）');
       return Promise.resolve(last);

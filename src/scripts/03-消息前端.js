@@ -14,12 +14,26 @@
   var ENABLE_KEY = 'kami.msgfe';   /* localStorage：'0' = 关（显示面板「消息前端」开关） */
   var PARTS_KEY = 'kami.msgfe.parts';   /* localStorage：分块开关 {"body":false,…}，只记关掉的；显示面板「消息前端」下面那一组 */
   var PART_IDS = ['body', 'think', 'search', 'options'];
+  function looksLikeTavern(w) {
+    try {
+      var d = w.document;
+      if (!d) { return false; }
+      return !!(w.SillyTavern || d.getElementById('chat') || d.getElementById('send_textarea'));
+    } catch (e) { return false; }
+  }
   var HOST = (function () {
-    try { if (window.parent && window.parent !== window && window.parent.document) { return window.parent; } } catch (e) { }
+    var c = [window], i, w;
+    try { if (window.parent && window.parent !== window) { c.push(window.parent); } } catch (e) { }
+    try { if (window.top && window.top !== window && window.top !== window.parent) { c.push(window.top); } } catch (e) { }
+    for (i = 0; i < c.length; i++) { if (looksLikeTavern(c[i])) { return c[i]; } }
+    for (i = 0; i < c.length; i++) {
+      w = c[i];
+      try { if (w && w.document && w.document.documentElement) { return w; } } catch (e) { }
+    }
     return window;
   })();
   var HDOC = HOST.document;
-  var disposed = false, cf = null, unsubs = [], timer = null, rtRef = null;
+  var disposed = false, cf = null, unsubs = [], timer = null, rtRef = null, hideHandler = null, readyHandler = null;
   function log(msg) { try { console.log('[消息前端] ' + msg); } catch (e) { } }
 
   /* 酒馆的 getContext() 每次都新拼一个大对象：流式时每个片段都要扫描，一轮里取消息、数楼层、渲染各叫一次，手机上很显眼。
@@ -90,18 +104,22 @@
     if (!el || !btn) { return; }
     var keep = String(el.value || '');
     setInput(el, text);
-    btn.click();
-    if (!keep.trim()) { return; }
+    try { btn.click(); } catch (e) { setInput(el, keep); return; }
     var tries = 0;
     (function restore() {
       if (disposed) { return; }
-      if (el.value === '') { setInput(el, keep); return; }
-      if (++tries < 40) { setTimeout(restore, 50); }
+      if (el.value === '') { if (keep.trim()) { setInput(el, keep); } return; }
+      if (++tries < 40) { setTimeout(restore, 50); return; }
+      if (el.value === text) { setInput(el, keep); }
     })();
   }
 
   function boot(rt) {
     if (disposed) { return; }
+    try { if (HOST.KamiChatFrontend && typeof HOST.KamiChatFrontend.shutdown === 'function' && HOST.KamiChatFrontend.instance !== cf) { HOST.KamiChatFrontend.shutdown(); } } catch (e) { }
+    unsubs.forEach(function (u) { try { if (typeof u === 'function') { u(); } else if (u && typeof u.stop === 'function') { u.stop(); } } catch (e) { } });
+    unsubs = [];
+    if (cf) { try { cf.stop(); } catch (e) { } cf = null; }
     /* 皮肤归「🎨 显示」管（它记住用户选的皮肤）；它没在运行、运行库还是兜底皮肤时，才先套内置的「碎光」 */
     var skin = (SKINS_NEXT || [])[0];   /* 构建只内联默认皮肤（碎光） */
     var managed = false;
@@ -169,9 +187,16 @@
 
   /* 显示面板的「消息前端」开关 */
   function setEnabled(v) {
-    try { HOST.localStorage.setItem(ENABLE_KEY, v ? '1' : '0'); } catch (e) { }
-    if (v) { startFrontend(); } else { stopFrontend(); }
-    return true;
+    if (disposed) { return false; }
+    try { HOST.localStorage.setItem(ENABLE_KEY, v ? '1' : '0'); } catch (e) { return false; }
+    if (v) {
+      if (!rtRef) { return false; }
+      startFrontend();
+      return !!cf;
+    } else {
+      stopFrontend();
+      return true;
+    }
   }
 
   /* 运行库由另一个脚本加载，脚本是并行跑的：最多等 15 秒 */
@@ -188,13 +213,21 @@
     if (disposed) { return; }
     disposed = true;
     if (timer) { clearTimeout(timer); timer = null; }
-    unsubs.forEach(function (u) { try { u.stop(); } catch (e) { } });
+    unsubs.forEach(function (u) { try { if (typeof u === 'function') { u(); } else if (u && typeof u.stop === 'function') { u.stop(); } } catch (e) { } });
     unsubs = [];
     if (cf) { try { cf.stop(); } catch (e) { } cf = null; oldScripts('scan'); }
     try { if (HOST.KamiChatFrontend && HOST.KamiChatFrontend.shutdown === shutdown) { delete HOST.KamiChatFrontend; } } catch (e) { }
-    try { window.removeEventListener('pagehide', shutdown); } catch (e) { }
+    try { if (hideHandler) { window.removeEventListener('pagehide', hideHandler); hideHandler = null; } } catch (e) { }
+    try { if (readyHandler && HDOC) { HDOC.removeEventListener('kami-runtime-ready', readyHandler); readyHandler = null; } } catch (e) { }
     log('已注销');
   }
-  try { window.addEventListener('pagehide', shutdown); } catch (e) { }
+  hideHandler = function (ev) { if (ev && ev.persisted) { return; } shutdown(); };
+  readyHandler = function () {
+    if (disposed) { return; }
+    var nr = HOST.KamiRuntimeNext;
+    if (nr && nr.chatFrontend && nr !== rtRef) { boot(nr); }
+  };
+  try { window.addEventListener('pagehide', hideHandler); } catch (e) { }
+  try { if (HDOC) { HDOC.addEventListener('kami-runtime-ready', readyHandler); } } catch (e) { }
   wait();
 })();

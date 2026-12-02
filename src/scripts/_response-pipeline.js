@@ -8,7 +8,7 @@ export function kamiResponsePipeline(host) {
   function generation(input) {
     try {
       var url = new URL(typeof input === 'string' ? input : input.url || input.href, host.location.href);
-      return url.origin === host.location.origin && /^\/api\/backends\/[^/]+\/generate$/.test(url.pathname);
+      return url.origin === host.location.origin && /\/api\/backends\/[^/]+\/generate$/.test(url.pathname);
     } catch (e) { return false; }
   }
   hooked = function () {

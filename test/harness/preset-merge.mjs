@@ -370,5 +370,29 @@ console.log('--- 计划的统计口径 ---');
   ok(typeof plan.stats.applied === 'number', '统计里有「应用新版」计数', plan.stats);
 }
 
+console.log('--- 2026-12 回归：顺序锚定、新版删正则跟随、rxrm 冲突键与新增字段识别 ---');
+{
+  const base = preset({ prompts: ['a', 'b', 'c'] });
+  base.extensions = { regex_scripts: [
+    { id: 'r1', script_name: '官方旧正则', find_regex: 'x', replace_string: 'y', disabled: false },
+    { id: 'r2', script_name: '待删正则', find_regex: 'x2', replace_string: 'y2', disabled: false }
+  ] };
+  const theirs = preset({ prompts: ['a', 'b', 'c'] });
+  theirs.extensions = { regex_scripts: [{ id: 'r1', script_name: '官方旧正则', find_regex: 'x', replace_string: 'y', disabled: false }] };
+  const next = preset({ prompts: ['a', 'mid', 'b', 'c'] });
+  next.prompts[0].injection_depth = 7;
+  next.extensions = { regex_scripts: [{ id: 'r2', script_name: '待删正则', find_regex: '新版改过', replace_string: 'y2', disabled: false }] };
+  const plan = eng.computeMergePlan(base, theirs, next);
+  ok(plan.conflicts.some(c => c.key === 'rxrm:r2'), '用户删除而新版修改的正则使用 rxrm: 前缀不与条目冲突撞键', plan.conflicts);
+  const res = eng.applyMergePlan(base, theirs, next, null);
+  ok(!res.merged.extensions.regex_scripts.some(r => r.id === 'r1'), '用户未改而新版删掉的官方正则跟随清理');
+  ok(res.report.followedRemovals >= 1, '正则跟随删除计入 followedRemovals');
+  ok(res.merged.prompts.find(p => p.identifier === 'a').injection_depth === 7, 'diffPair 识别新版新增字段 injection_depth');
+  eq_order: {
+    const ids = res.merged.prompt_order[0].order.map(o => o.identifier);
+    ok(JSON.stringify(ids) === JSON.stringify(['a', 'mid', 'b', 'c']), '新版中间新增条目按前驱/后继锚定到 a 与 b 之间', ids);
+  }
+}
+
 console.log('\n结果：' + (total - bad) + ' / ' + total + ' 通过');
 process.exit(bad ? 1 : 0);

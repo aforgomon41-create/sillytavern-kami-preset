@@ -63,10 +63,14 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
     if (!cur) { return; }
     if (field === 'source') {
       cur.source = ['custom', 'openai', 'claude', 'makersuite', 'deepseek', 'xai', 'openrouter', 'azure_openai'].indexOf(value) >= 0 ? value : 'custom';
+      invalidateModelList(cur.name);
+      saveVars();
+      renderContent();
+      return;
     } else if (field === 'apiurl' || field === 'key' || field === 'model') {
-      cur[field] = String(value === undefined || value === null ? '' : value);
+      cur[field] = String(value === undefined || value === null ? '' : value).trim();
     }
-    if (field === 'source' || field === 'apiurl' || field === 'key') { invalidateModelList(cur.name); }
+    if (field === 'apiurl' || field === 'key') { invalidateModelList(cur.name); }
     saveVars();   // 不重画：保住输入焦点
   }
   function saveConfigAs(name) {
@@ -93,6 +97,7 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
     cfg.sumConfigs = cfg.sumConfigs.filter(function (c) { return c.name !== cur.name; });
     if (cfg.sumModel.current === cur.name) { cfg.sumModel.current = cfg.sumConfigs[0].name; }
     invalidateModelList(cur.name);
+    if (typeof env.onDeleteKey === 'function') { try { env.onDeleteKey(cur.name); } catch (e) { } }
     saveVars();
     toast('success', COPY.model.delDone.replace('{name}', cur.name));
     renderContent();

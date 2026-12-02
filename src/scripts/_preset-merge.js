@@ -138,19 +138,26 @@ function orderIdMap(list, key) {
   return m;
 }
 
-/* 差异字段集合：x 相对 b 在哪些**两边都有**的字段上不同（identifier / skipKey 不算）。
-   一边独有的字段不算差异：一边是酒馆运行时挂上的标准字段、或是对方版本还没有的
-   新结构，都不该被当成「用户动过」或「新版动过」。 */
+/* 差异字段集合：x 相对 b 在哪些字段上不同（identifier / skipKey 不算）。
+   b 缺失时，x 自身所有非跳过且非 undefined 的字段都算变化；
+   两边都存在时，一侧新增或删掉字段也算差异，避免新版加了新字段（如 injection_depth）被静默忽略。 */
 function diffPair(b, x, skipKey) {
   if (!x || typeof x !== 'object') { return []; }
   var keys = {}, k, out = [];
   for (k in x) { if (Object.prototype.hasOwnProperty.call(x, k)) { keys[k] = 1; } }
-  if (b) { for (k in b) { if (Object.prototype.hasOwnProperty.call(b, k)) { keys[k] = 1; } } }
+  if (b && typeof b === 'object') {
+    for (k in b) { if (Object.prototype.hasOwnProperty.call(b, k)) { keys[k] = 1; } }
+  }
   for (k in keys) {
     if (!Object.prototype.hasOwnProperty.call(keys, k)) { continue; }
     if (k === 'identifier' || k === skipKey) { continue; }
-    if (!hasKey(b, k) || !hasKey(x, k)) { continue; }
-    if (!deepEq(x[k], b[k])) { out.push(k); }
+    if (!b || typeof b !== 'object') {
+      if (x[k] !== undefined) { out.push(k); }
+      continue;
+    }
+    var inB = hasKey(b, k) && b[k] !== undefined;
+    var inX = hasKey(x, k) && x[k] !== undefined;
+    if (inB !== inX || (inB && !deepEq(x[k], b[k]))) { out.push(k); }
   }
   return out;
 }
@@ -319,20 +326,35 @@ function analyze(base, theirs, next, decisions) {
     var seqT = identsOf(arrOf(tE && tE.order));
     var seqN = identsOf(arrOf(nE && nE.order));
     var baseSeq = (winner === 'next') ? seqN : seqT;
+    var otherSeq = (winner === 'next') ? seqT : seqN;
     var seq = [];
     for (var p = 0; p < baseSeq.length; p++) {
       var idp = baseSeq[p];
       if (mergedSet[idp] && seq.indexOf(idp) < 0) { seq.push(idp); }
     }
-    /* 合并后还存在的条目补进表尾：用户自加的在 theirs 段、新版新增的在 next 段 */
-    for (var q = 0; q < seqT.length; q++) {
-      var idT = seqT[q];
-      if (mergedSet[idT] && seq.indexOf(idT) < 0) { seq.push(idT); }
+    /* 把另一边独有但合并后还存在的条目尽量锚定在它原有的前驱后面或后继前面 */
+    function insertAnchored(sourceSeq) {
+      for (var q = 0; q < sourceSeq.length; q++) {
+        var cid = sourceSeq[q];
+        if (!mergedSet[cid] || seq.indexOf(cid) >= 0) { continue; }
+        var pos = -1;
+        for (var bIdx = q - 1; bIdx >= 0; bIdx--) {
+          var prevPos = seq.indexOf(sourceSeq[bIdx]);
+          if (prevPos >= 0) { pos = prevPos + 1; break; }
+        }
+        if (pos < 0) {
+          for (var fIdx = q + 1; fIdx < sourceSeq.length; fIdx++) {
+            var nextPos = seq.indexOf(sourceSeq[fIdx]);
+            if (nextPos >= 0) { pos = nextPos; break; }
+          }
+        }
+        if (pos >= 0) { seq.splice(pos, 0, cid); }
+        else { seq.push(cid); }
+      }
     }
-    for (var r = 0; r < seqN.length; r++) {
-      var idN = seqN[r];
-      if (mergedSet[idN] && seq.indexOf(idN) < 0) { seq.push(idN); }
-    }
+    insertAnchored(otherSeq);
+    insertAnchored(seqT);
+    insertAnchored(seqN);
     var me = cloneObj(tE) || {};
     me.order = [];
     for (var s = 0; s < seq.length; s++) {
@@ -458,8 +480,17 @@ function analyze(base, theirs, next, decisions) {
       var rid = cleanArrId(t2);
       if (!rid) { out2.push(cloneObj(t2)); continue; }
       var n3 = nMap2[rid] || null;
-      if (!n3) { out2.push(cloneObj(t2)); report.kept++; continue; }  /* 新版删了的正则：留用户的那份 */
       var b3 = degraded ? null : (bMap2[rid] || null);
+      if (!n3) {
+        var userR0 = degraded ? [] : diffPair(b3, t2, skip);
+        if (!degraded && b3 && !userR0.length) {
+          report.followedRemovals++;
+        } else {
+          out2.push(cloneObj(t2));
+          report.kept++;
+        }
+        continue;
+      }
       var userF = degraded ? diffPair(t2, n3, skip) : diffPair(b3, t2, skip);
       var nextF = degraded ? userF : diffPair(b3, n3, skip);
       if (userF.length && nextF.length) {
@@ -491,9 +522,9 @@ function analyze(base, theirs, next, decisions) {
       var bb2 = degraded ? null : (bMap2[nid5] || null);
       if (!degraded && bb2) {
         var nCh4 = diffPair(bb2, nArr2[i2], skip);
-        var keyR4 = 'rm:' + nid5;
+        var keyR4 = 'rxrm:' + nid5;
         if (nCh4.length) {
-          plan.conflicts.push({ key: keyR4, kind: 'delete', id: nid5, name: cleanStr(nArr2[i2] && nArr2[i2].script_name) || nid5, fields: nCh4 });
+          pushConflict('delete', keyR4, nid5, cleanStr(nArr2[i2] && nArr2[i2].script_name) || nid5, nCh4);
           if (isNext(keyR4)) {
             out2.push(cloneObj(nArr2[i2]));
             report.applied++; report.restored++; report.decidedNext++;

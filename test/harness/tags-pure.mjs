@@ -328,7 +328,7 @@ function ok(cond, label) { eq(!!cond, true, label); }
 
   /* ⑯-l 接口级断言（HTML_TAGS / isHtmlTag / coverSpec / 覆盖下的扫描读数） */
   ok(Array.isArray(HTML_TAGS) && HTML_TAGS.length > 0, '⑯ HTML_TAGS 是非空数组');
-  eq(HTML_TAGS.length, 127, '⑯ HTML 自带标签共 127 个');
+  eq(HTML_TAGS.length, 128, '⑯ HTML 自带标签共 128 个');
   eq(HTML_TAGS.filter(n => n !== n.toLowerCase()).length, 0, '⑯ 豁免名单全小写');
   eq(new Set(HTML_TAGS).size, HTML_TAGS.length, '⑯ 豁免名单没有重复项');
   eq(TAG_SPECS.map(s => s.tag).filter(n => isHtmlTag(n)).length, 0, '⑯ 登记表里的标签一个都没被误列进豁免名单');
@@ -421,6 +421,17 @@ function ok(cond, label) { eq(!!cond, true, label); }
   eq(repairTags('<2状态栏>甲', 'close', TAG_SPECS, true).text, '<2状态栏>甲', '⑰ 首字是数字不认');
   eq(parseCustomTags('状态栏'.repeat(10) + '心声').length, 1, '⑰ 自定义中文名到 32 字（上限）照收');
   eq(parseCustomTags('状态栏'.repeat(11)).length, 0, '⑰ 自定义中文名 33 字超长丢弃');
+}
+
+/* ── ⑱ 2026-12 回归：details 豁免、未闭合容器上限、自闭合与代码块跳过 ── */
+{
+  eq(isHtmlTag('details'), true, '⑱ HTML_TAGS 含 details');
+  eq(repairTags('<content><details>卡片内未闭合</content>', 'close', TAG_SPECS, false).text,
+    '<content><details>卡片内未闭合</content>', '⑱ 未闭合 details 在 </content> 前收束，不吞掉 </content>');
+  eq(repairTags('```\n<medium>\n```\n<content>正文', 'close', TAG_SPECS, false).closed.join(','),
+    'content', '⑱ 代码块里的假 <medium> 不吞掉后续真实标签');
+  eq(repairTags('<medium/><content>正文', 'close', TAG_SPECS, false).closed.join(','),
+    'content', '⑱ 自闭合 <medium/> 不启用跳过区间');
 }
 
 console.log('=== 「自动标签处理」纯逻辑单测 ===');

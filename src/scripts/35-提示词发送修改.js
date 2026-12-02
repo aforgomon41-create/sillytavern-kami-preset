@@ -195,11 +195,29 @@
       if (readGlobal(VAR_GODCMD_ON) !== '1') { return; }
       var text = readGlobal(VAR_GODCMD);
       if (!text || !shouldInject(data && data.chat)) { return; }
-      var last = data.chat[data.chat.length - 1];
-      if (typeof last.content !== 'string') { return; }
-      var next = appendGodCmd(last.content, text);
-      if (next === last.content) { return; }
-      last.content = next;
+      var last = (typeof findGodCmdTarget === 'function') ? findGodCmdTarget(data.chat) : data.chat[data.chat.length - 1];
+      if (!last) { return; }
+      if (typeof last.content === 'string') {
+        var next = appendGodCmd(last.content, text);
+        if (next === last.content) { return; }
+        last.content = next;
+      } else if (Array.isArray(last.content)) {
+        var idx = -1, i;
+        for (i = last.content.length - 1; i >= 0; i--) {
+          if (last.content[i] && last.content[i].type === 'text' && typeof last.content[i].text === 'string') { idx = i; break; }
+        }
+        if (idx >= 0) {
+          var nextPart = appendGodCmd(last.content[idx].text, text);
+          if (nextPart === last.content[idx].text) { return; }
+          last.content[idx].text = nextPart;
+        } else {
+          var block = buildGodCmdBlock(text);
+          if (!block) { return; }
+          last.content.push({ type: 'text', text: block.replace(/^\n+/, '') });
+        }
+      } else {
+        return;
+      }
       /* 这条属于另一件事，不能顶着「[角色名包裹]」前缀 —— 用户看控制台会以为是包裹功能 */
       console.log('[常驻指令] 已把附加指令接到最后一条 user 消息末尾（' + text.length + ' 字）');
     } catch (e) {

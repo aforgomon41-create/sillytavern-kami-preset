@@ -705,6 +705,9 @@
     try { if (defEvtHandler) { HOST.removeEventListener(EVT_DEF, defEvtHandler); } } catch (e) { }
     try { if (defEvtHandler && HOST !== window) { window.removeEventListener(EVT_DEF, defEvtHandler); } } catch (e) { }
     defEvtHandler = null;
+    try { if (hideWinHandler) { window.removeEventListener('pagehide', hideWinHandler); } } catch (e) { }
+    try { if (hideHostHandler && HOST !== window) { HOST.removeEventListener('pagehide', hideHostHandler); } } catch (e) { }
+    hideWinHandler = null; hideHostHandler = null;
     /* 酒馆助手里的按钮表 */
     try {
       if (typeof replaceScriptButtons === 'function') {
@@ -729,7 +732,7 @@
 
   /* ───────── 启动 ───────── */
 
-  var pollTimer = null, moBtn = null, hbTimer = null, defEvtHandler = null;
+  var pollTimer = null, moBtn = null, hbTimer = null, defEvtHandler = null, hideWinHandler = null, hideHostHandler = null;
 
   /* 手机上也能一眼看到“它到底跑没跑” */
   function announce() {
@@ -760,8 +763,10 @@
         return false;
       }
       log('发现同版本中转站的残留（心跳已过期，说明旧实例已停止）→ 本实例接管');
+      try { if (typeof prev.teardown === 'function') { prev.teardown('新中转站接管'); } } catch (e) { }
     } else if (prev) {
       log('发现其它版本的中转站（v' + (prev.version || '?') + '）→ 本实例接管');
+      try { if (typeof prev.teardown === 'function') { prev.teardown('新中转站接管'); } } catch (e) { }
     }
 
     /* 先挂全局，再慢慢初始化：其它脚本随时可能来登记 */
@@ -806,8 +811,10 @@
     /* 脚本关闭：酒馆助手会在【本脚本 iframe 自己】身上触发 pagehide；
        监听父窗口的 pagehide 只在整页刷新时才有用（以前只监听宿主，
        导致脚本被关掉时没人清理，__hub 一直“假活着”）。两条都挂，清理是幂等的。 */
-    try { window.addEventListener('pagehide', function () { try { api.teardown('脚本关闭'); } catch (e) { } }); } catch (e) { }
-    if (HOST !== window) { try { HOST.addEventListener('pagehide', function () { try { api.teardown('页面刷新/关闭'); } catch (e) { } }); } catch (e) { } }
+    hideWinHandler = function (ev) { if (ev && ev.persisted) { return; } try { api.teardown('脚本关闭'); } catch (e) { } };
+    hideHostHandler = function (ev) { if (ev && ev.persisted) { return; } try { api.teardown('页面刷新/关闭'); } catch (e) { } };
+    try { window.addEventListener('pagehide', hideWinHandler); } catch (e) { }
+    if (HOST !== window) { try { HOST.addEventListener('pagehide', hideHostHandler); } catch (e) { } }
 
     log('就绪：' + JSON.stringify(api.status()));
     var aud = audit();
@@ -821,7 +828,7 @@
   }
 
   var upgradeAlive = true, upgradeRelease = null;
-  var upgradeHide = function () { upgradeAlive = false; if (upgradeRelease) { upgradeRelease(); } };
+  var upgradeHide = function (ev) { if (ev && ev.persisted) { return; } upgradeAlive = false; if (upgradeRelease) { upgradeRelease(); } };
   try { window.addEventListener('pagehide', upgradeHide, { once: true }); } catch (e) { }
   runKamiScriptUpgrade({ host: HOST, catalog: SCRIPT_UPGRADE_CATALOG, merge: mergeScriptTrees,
     alive: function () { return upgradeAlive; },

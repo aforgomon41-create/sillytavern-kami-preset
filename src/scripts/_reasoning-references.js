@@ -23,15 +23,19 @@ export function createReasoningReferenceStream() {
       run += ch; lineStart = false; afterTag = false; prev = ch; return;
     }
     finishRun();
-    if (ch === '\n' || ch === '\r') { lineStart = true; }
-    else {
+    if (ch === '\n' || ch === '\r') {
+      lineStart = true;
+      inline = 0;
+      if (quote === "'" || quote === '"') { quote = ''; }
+    } else {
       if (!fence && !inline) {
         if (quote) { if (ch === quote && prev !== '\\') { quote = ''; } }
         else if (ch === '“') { quote = '”'; }
         else if (ch === '‘') { quote = '’'; }
         else if (ch === '「') { quote = '」'; }
         else if (ch === '『') { quote = '』'; }
-        else if ((ch === '"' || ch === "'") && !/[A-Za-z0-9]/.test(prev)) { quote = ch; }
+        else if (ch === '"' && !/[A-Za-z0-9]/.test(prev)) { quote = ch; }
+        else if (ch === "'" && !/[A-Za-z0-9>*_\)\]]/.test(prev)) { quote = ch; }
       }
       if (!/[ \t]/.test(ch)) { lineStart = false; }
     }

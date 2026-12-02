@@ -20,8 +20,14 @@
   'use strict';
   /* @@KAMI_USER_SCOPE@@ */
 
-  /* ── 预设结构解析器（规则真相：test/harness/preset-parse.mjs，构建期内联；这里只用 firstComment） ── */
-  /* @@KAMI_PRESET_PARSE@@ */
+  /* 只保留免责声明正文所需的 {{// 注释 }} 提取，省去内联完整解析器 */
+  function firstComment(content) {
+    if (typeof content !== 'string') { return null; }
+    var start = content.indexOf('{{//');
+    if (start < 0) { return null; }
+    var end = content.indexOf('}}', start);
+    return end < 0 ? null : content.slice(start + 4, end);
+  }
 
   var VERSION = '1.0';
   var HUB_NAME = '🧭 引导';
@@ -42,11 +48,25 @@
   var GUIDE_DEFAULTS = null; /* @@KAMI_GUIDE_DEFAULTS_JS@@ */
   var ACCEPT_KEY = 'kami-guide-accept';
 
+  function looksLikeTavern(w) {
+    try {
+      var d = w.document;
+      if (!d) { return false; }
+      return !!(w.SillyTavern || d.getElementById('chat') || d.getElementById('send_textarea'));
+    } catch (e) { return false; }
+  }
   var HOST = (function () {
-    try { if (window.parent && window.parent !== window && window.parent.document) { return window.parent; } } catch (e) { }
+    var c = [window], i, w;
+    try { if (window.parent && window.parent !== window) { c.push(window.parent); } } catch (e) { }
+    try { if (window.top && window.top !== window && window.top !== window.parent) { c.push(window.top); } } catch (e) { }
+    for (i = 0; i < c.length; i++) { if (looksLikeTavern(c[i])) { return c[i]; } }
+    for (i = 0; i < c.length; i++) {
+      w = c[i];
+      try { if (w && w.document && w.document.documentElement) { return w; } } catch (e) { }
+    }
     return window;
   })();
-  var disposed = false, rt = null, ownDef = null, timer = null, isOpen = false, pingTimer = null;
+  var disposed = false, rt = null, ownDef = null, timer = null, isOpen = false, pingTimer = null, hideHandler = null, readyHandler = null;
   var seen = 0, autoOpened = false, readyTimer = null, openTimer = null;
   function log(msg) { try { console.log('[引导] ' + msg); } catch (e) { } }
   function toast(kind, msg) {
@@ -164,6 +184,9 @@
     if (disposed) { return; }
     /* 展示/重置可能发生在账号查询之前；此时保留用户刚做的操作，不能被旧记录盖回去。 */
     if (visitDirty || visit.shown) { saveGuideVars(); }
+    if (accept.hash && accountHandle) {
+      try { HOST.localStorage.setItem(ACCEPT_KEY + ':' + encodeURIComponent(accountHandle), JSON.stringify(accept)); } catch (e) { }
+    }
   }
 
 
@@ -282,6 +305,7 @@
     if (fresh && fresh !== rt && fresh.panels && fresh.panels.GuidePanel) { rt = fresh; }
     if (!rt) { toast('warning', '引导还没就绪（🧩 运行库 是否开着？）'); return false; }
     var preset = call(function () { return HOST.KamiPreset && HOST.KamiPreset.presetBridge ? HOST.KamiPreset.presetBridge() : null; });
+    if (!preset) { toast('info', '「🌟 预设设置」未就绪，引导里的条目与模型改动将暂时不可用'); }
     var skins = call(function () { return HOST.KamiDisplay && HOST.KamiDisplay.alive() ? HOST.KamiDisplay.manager : null; });
     var tb = call(function () { return HOST.KamiToolbox && HOST.KamiToolbox.bridge ? HOST.KamiToolbox.bridge() : null; });
     /* 2026-11-18：反截断并入「🛡 防护」后，这里优先读新接口；旧 AntiTruncation 仍有兼容映射 */
@@ -335,7 +359,14 @@
     isOpen = false;
     try { if (rt) { rt.layer().close(LAYER_ID); } } catch (e) { }
   }
-  function toggle() { if (isOpen) { closeWizard(); } else { openWizard(); } }
+  function toggle() {
+    if (isOpen) {
+      if (!isAccepted()) { toast('warning', '请先阅读并确认免责声明与开源许可'); return; }
+      closeWizard();
+    } else {
+      openWizard();
+    }
+  }
 
   /* ───────── 首次自动弹 ───────── */
 
@@ -427,6 +458,7 @@
 
   function boot(r) {
     if (disposed) { return; }
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     rt = r;
     registerButton();
     pingTimer = setInterval(function () { if (ownDef && !disposed) { ownDef.ping = Date.now(); } }, 2500);
@@ -464,12 +496,21 @@
     } catch (e) { }
     ownDef = null;
     try { if (HOST[API_NAME] && HOST[API_NAME].shutdown === shutdown) { delete HOST[API_NAME]; } } catch (e) { }
-    try { window.removeEventListener('pagehide', shutdown); } catch (e) { }
+    try { if (hideHandler) { window.removeEventListener('pagehide', hideHandler); hideHandler = null; } } catch (e) { }
+    try { if (readyHandler && HOST.document) { HOST.document.removeEventListener('kami-runtime-ready', readyHandler); readyHandler = null; } } catch (e) { }
     log('已注销');
   }
+  try { if (HOST[API_NAME] && typeof HOST[API_NAME].shutdown === 'function') { HOST[API_NAME].shutdown(); } } catch (e) { }
   readGuideVars();
   readAccept();
   expose();
-  try { window.addEventListener('pagehide', shutdown); } catch (e) { }
+  hideHandler = function (ev) { if (ev && ev.persisted) { return; } shutdown(); };
+  readyHandler = function () {
+    if (disposed) { return; }
+    var nr = HOST.KamiRuntimeNext;
+    if (nr && nr.panels && nr.panels.GuidePanel && nr !== rt) { boot(nr); }
+  };
+  try { window.addEventListener('pagehide', hideHandler); } catch (e) { }
+  try { if (HOST.document) { HOST.document.addEventListener('kami-runtime-ready', readyHandler); } } catch (e) { }
   wait();
 })();

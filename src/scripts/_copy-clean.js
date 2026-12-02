@@ -25,19 +25,20 @@
 /* 整块跳过的标签：要么不是正文，要么是前端自己的控件 */
 export var COPY_DROP_TAGS = {
   BUTTON: 1, INPUT: 1, SELECT: 1, OPTION: 1, TEXTAREA: 1, SCRIPT: 1, STYLE: 1,
-  NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, CANVAS: 1, IFRAME: 1
+  NOSCRIPT: 1, TEMPLATE: 1, SVG: 1, CANVAS: 1, IFRAME: 1, ANNOTATION: 1, 'ANNOTATION-XML': 1
 };
 
 /* 带这些属性的节点是界面（前端自己标的，见两个前端各自的根节点） */
 export var COPY_DROP_ATTRS = [
   'data-kami-ui', 'data-kami-nocopy', 'data-kami-act',
-  'data-kami-slot', 'data-kami-view-btn', 'data-kami-body-copy'
+  'data-kami-slot', 'data-kami-view-btn', 'data-kami-body-copy',
+  'data-kami-msg-hidden', 'hidden'
 ];
 
 /* 带这些类名的节点是界面。**明确列举，不用通配** —— 理由见文件头。 */
 export var COPY_DROP_CLASSES = [
   'kami-raw', 'kami-collapse-head', 'kami-head', 'kami-seg', 'kami-seg-item',
-  'kami-actions', 'kami-title', 'kami-sub', 'kami-count', 'kami-toast', 'kami-empty'
+  'kami-actions', 'kami-title', 'kami-sub', 'kami-count', 'kami-toast', 'kami-empty', 'TH-render'
 ];
 
 /* 段级元素：前后各补一个换行 —— 相邻两段之间因此空一行，和看到的排版一致 */
@@ -64,7 +65,7 @@ export function isCopyUiNode(el) {
   var i, v;
   for (i = 0; i < COPY_DROP_ATTRS.length; i++) {
     v = el.getAttribute(COPY_DROP_ATTRS[i]);
-    if (v !== null && v !== undefined && v !== '') { return true; }
+    if (v !== null && v !== undefined && v !== 'false') { return true; }
   }
   var cls = ' ' + String(el.className || '') + ' ';
   for (i = 0; i < COPY_DROP_CLASSES.length; i++) {
@@ -111,9 +112,7 @@ export function tidyCopyText(s) {
  */
 export function cleanCopyText(node) {
   if (!node) { return ''; }
-  var clone = null;
-  try { clone = node.cloneNode(true); } catch (e) { clone = node; }
   var text = '';
-  try { text = copyWalk(clone); } catch (e2) { text = String(node.textContent || ''); }
+  try { text = copyWalk(node); } catch (e2) { text = String(node.textContent || ''); }
   return tidyCopyText(text);
 }

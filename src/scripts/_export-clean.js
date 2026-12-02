@@ -179,6 +179,11 @@ export function buildExportText(picks, withRole) {
  */
 export function fallbackCleanText(raw) {
   var s = String(raw === null || raw === undefined ? '' : raw);
+  /* 正文内的 <medium>/<medium_content>/<style>/<script> 卡片/样式代码整段剥除 */
+  s = s.replace(/<(medium|medium_content|style|script)\b[^>]*>[\s\S]*?<\/\1>/gi, '');
+  var unclosedRe = /<(medium|medium_content|style|script)\b[^>]*>/i;
+  var um = unclosedRe.exec(s);
+  if (um) { s = s.slice(0, um.index); }
   s = s.replace(/<[^<>]*>/g, '');
   return tidyCopyText(s);
 }

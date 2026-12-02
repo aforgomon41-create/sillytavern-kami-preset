@@ -1,13 +1,18 @@
 /* 工具箱入口与服务装配：界面由运行库的工具箱面板画（本脚本第二段「界面接线」），这里只留全局 API 与搜索服务。 */
   var toolboxTab = 'compress';
   var SEARCH = null, MANUAL_SEARCH_UI = null;
-export function openToolbox(key) { if (key) { toolboxTab = key; } var n = nextUi(); if (n) { n.open(toolboxTab); } }
+export function openToolbox(key) {
+    if (key && ['compress', 'search', 'other', 'update'].indexOf(key) >= 0 && toolboxTab !== key) { toolboxTab = key; saveVars(); }
+    var n = nextUi(); if (n) { n.open(toolboxTab); }
+  }
   function toggleToolbox() { togglePanel(); }
 
   function exposeToolbox() {
     var api = {
+      __instance: INSTANCE_ID,
       open: openToolbox, close: closePanel, toggle: toggleToolbox,
       selectTab: function (key) { openToolbox(key); },
+      setTab: function (key) { if (key && ['compress', 'search', 'other', 'update'].indexOf(key) >= 0 && toolboxTab !== key) { toolboxTab = key; saveVars(); } },
       status: function () { return { open: isOpen(), tab: toolboxTab, compression: status(), search: SEARCH ? SEARCH.status() : null }; },
       manualSearch: function () { if (MANUAL_SEARCH_UI) { MANUAL_SEARCH_UI.open(); } },
       bridge: function () { return toolboxBridge(); },
@@ -74,8 +79,9 @@ export function openToolbox(key) { if (key) { toolboxTab = key; } var n = nextUi
           if (selection && selection.indexOf('config:') === 0) {
             var name = selection.slice(7), picked = null;
             for (var i = 0; i < cfg.sumConfigs.length; i++) { if (cfg.sumConfigs[i].name === name) { picked = cfg.sumConfigs[i]; break; } }
-            if (!picked || !picked.apiurl || !picked.key || !picked.model) { throw new Error('所选自定义连接不存在或配置不完整，请在压缩页检查'); }
-            request.custom_api = { apiurl: picked.apiurl, key: picked.key, model: picked.model, source: picked.source || 'custom' };
+            var pickedUrl = picked ? (picked.apiurl || defaultApiUrl(picked.source)) : '';
+            if (!picked || !pickedUrl || !picked.key || !picked.model) { throw new Error('所选自定义连接不存在或配置不完整，请在压缩页检查'); }
+            request.custom_api = { apiurl: pickedUrl, key: picked.key, model: picked.model, source: picked.source || 'custom' };
           }
           return withTavernProfile('', function () { return callRaw(); });
         },
@@ -103,6 +109,6 @@ export function openToolbox(key) { if (key) { toolboxTab = key; } var n = nextUi
   function disposeToolboxServices() {
     if (MANUAL_SEARCH_UI) { try { MANUAL_SEARCH_UI.dispose(); } catch (e) { } MANUAL_SEARCH_UI = null; }
     if (SEARCH) { try { SEARCH.shutdown(); } catch (e) { } SEARCH = null; }
-    try { delete HOST.KamiToolbox; } catch (e3) { }
-    try { delete window.KamiToolbox; } catch (e4) { }
+    try { if (HOST.KamiToolbox && HOST.KamiToolbox.__instance === INSTANCE_ID) { delete HOST.KamiToolbox; } } catch (e3) { }
+    try { if (window.KamiToolbox && window.KamiToolbox.__instance === INSTANCE_ID) { delete window.KamiToolbox; } } catch (e4) { }
   }

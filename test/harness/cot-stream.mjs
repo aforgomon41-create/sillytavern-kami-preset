@@ -127,4 +127,14 @@ eq(longRun.collector.text.length, 30000, '长文本扣留正确');
   eq(hint3.diverting, false, '提示：代码块里的标签不触发');
 }
 
+/* 块内未闭合引号 / 行内反引号不吞掉闭合标签 */
+{
+  const r1 = run(COT_OPEN + '她说了"半句话\n' + COT_CLOSE + '恢复正文');
+  eq(r1.out, '恢复正文', '块内跨行未闭合引号不吞掉 </nyaruko_think>');
+  eq(r1.collector.closed, 1, '块内跨行未闭合引号仍计闭合');
+
+  const r2 = run(COT_OPEN + '末尾没关"就结束' + COT_CLOSE + '后面正文');
+  eq(r2.out, '后面正文', '块内同行未闭合引号兜底闭合，正文正常输出');
+}
+
 console.log('显式思维链切流：' + checks + ' 项通过');

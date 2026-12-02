@@ -83,7 +83,6 @@ export function presetFlat(t) { return String(t || '').replace(/\s+/g, ' ').trim
   /* 一次写入成功之后：旧面板（如果开着）就地改卡、内存模型同步，再通知新界面 */
   function presetAfterCommit(pairs) {
     for (var i = 0; i < pairs.length; i++) {
-      if (panelRoot) { paintItemAll(pairs[i].identifier, pairs[i].value); }
       syncModel(pairs[i].identifier, pairs[i].value);
     }
     renderStatus();
@@ -119,25 +118,34 @@ export function presetFlat(t) { return String(t || '').replace(/\s+/g, ' ').trim
         if (target && group && group.mode === 'one') {
           for (k = 0; k < group.items.length; k++) { if (group.items[k].id !== id && v.state.on[group.items[k].id]) { pairs.push({ identifier: group.items[k].id, value: false }); } }
         }
+        var prevDialog = dialogSaved, leavingDialog = false, dialogExtra = [];
         try {
           if (isModeLayerEntry(id)) {
-            var extra = isDialogModeEntry(id) ? enterDialogMode() : leaveDialogMode();
-            for (var mi = 0; mi < extra.length; mi++) {
-              if (!pairs.some(function (p) { return p.identifier === extra[mi].identifier; })) { pairs.push(extra[mi]); }
+            var enteringDialog = target && isDialogModeEntry(id);
+            leavingDialog = (target && !isDialogModeEntry(id)) || (!target && isDialogModeEntry(id));
+            dialogExtra = enteringDialog ? enterDialogMode() : (leavingDialog ? leaveDialogMode() : []);
+            for (var mi = 0; mi < dialogExtra.length; mi++) {
+              if (!pairs.some(function (p) { return p.identifier === dialogExtra[mi].identifier; })) { pairs.push(dialogExtra[mi]); }
             }
-            if (!isDialogModeEntry(id) && dialogSaved && extra.length) { dialogSaved = null; saveVars(); }
           }
         } catch (e0) { log('对话模式联动出错（不拦写入）：' + ((e0 && e0.message) || e0)); }
         var res = commit(pairs);
-        if (!res.ok) { toolsNotify(); return { ok: false, msg: res.msg }; }
+        if (!res.ok) {
+          if (dialogSaved !== prevDialog) { dialogSaved = prevDialog; saveVars(); }
+          toolsNotify();
+          return { ok: false, msg: res.msg };
+        }
+        if (leavingDialog && dialogSaved && dialogExtra.length) { dialogSaved = null; saveVars(); }
         presetAfterCommit(pairs);
         return { ok: true, on: target, pairs: pairs.length };
       },
       setVar: function (key, value) {
         var v = presetView(), ix = v.varIndex && v.varIndex[key];
         if (!ix) { return { ok: false, msg: '找不到变量 ' + key }; }
-        if (String(value) === ix.value) { return { ok: true, changed: 0 }; }
-        var r = commitVars([{ identifier: ix.identifier, name: key, old: ix.value, value: String(value) }]);
+        var sv = String(value === undefined || value === null ? '' : value).trim();
+        if (!/^\d+$/.test(sv)) { return { ok: false, msg: '变量值只认非负整数' }; }
+        if (sv === ix.value) { return { ok: true, changed: 0 }; }
+        var r = commitVars([{ identifier: ix.identifier, name: key, old: ix.value, value: sv }]);
         if (r && r.ok) { refresh(false); }
         toolsNotify();
         return r;

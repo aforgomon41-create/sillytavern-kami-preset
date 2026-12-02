@@ -54,9 +54,14 @@ export function toolsNotify() {
         var m = idx < 0 ? null : chatMsgAt(idx);
         if (!m) { return { ok: false, message: TAGFIX_COPY.noFloor }; }
         var res = tagFixText(m.message);
-        if (!res) { tagPlan = null; return { ok: true, nothing: true, message: TAGFIX_COPY.nothing }; }
+        if (!res) {
+          tagPlan = null;
+          if (tagFixLastIncomplete) { return { ok: false, message: '思维链结束边界缺失，已保留原文（请先补全思维链闭合标签）' }; }
+          return { ok: true, nothing: true, message: TAGFIX_COPY.nothing };
+        }
         var rows = describeChanges(res, 8), groups = { close: [], remove: [], reference: [] };
         for (var i = 0; i < rows.length; i++) {
+          if (typeof rows[i] === 'string') { groups.close.push({ text: rows[i], label: '' }); continue; }
           var k = rows[i].kind === 'close' ? 'close' : rows[i].kind === 'reference' ? 'reference' : 'remove';
           groups[k].push({ text: String(rows[i].text), label: String(rows[i].label || '') });
         }
@@ -79,7 +84,6 @@ export function toolsNotify() {
           tagFixStat.fixed++;
           tagFixStat.lastFloor = p.idx;
           tagFixStat.lastText = describeFix(p.res);
-          paintTagFixStat();
           toast('success', TAGFIX_COPY.confirmDone);
           log('手动处理第 ' + p.idx + ' 楼：' + tagFixStat.lastText);
           return true;
@@ -93,6 +97,7 @@ export function toolsNotify() {
       /* 导出：分片清洗（每片约 60ms，片间让出主线程），onProgress(i, n) 报进度；结果是一句人话 */
       exportChat: function (from, to, aiOnly, onProgress) {
         return new Promise(function (resolve) {
+          if (disposed) { resolve({ ok: false, text: '脚本已关闭' }); return; }
           var ctx = stCtx();
           if (!ctx) { resolve({ ok: false, text: exportErrorText('NO_CTX') }); return; }
           var chat = ctx.chat || [];
@@ -100,8 +105,10 @@ export function toolsNotify() {
           if (!plan.ok) { resolve({ ok: false, text: exportErrorText(plan.code, plan) }); return; }
           var picks = plan.picks, i = 0;
           function step() {
+            if (disposed) { resolve({ ok: false, text: '脚本已关闭' }); return; }
             var t0 = Date.now();
-            while (i < picks.length && (Date.now() - t0) < 60) { picks[i].text = exportCleanOne(ctx, chat[picks[i].index], picks[i]); i++; }
+            while (!disposed && i < picks.length && (Date.now() - t0) < 60) { picks[i].text = exportCleanOne(ctx, chat[picks[i].index], picks[i]); i++; }
+            if (disposed) { resolve({ ok: false, text: '脚本已关闭' }); return; }
             try { if (onProgress) { onProgress(i, picks.length); } } catch (e) { }
             if (i < picks.length) { setTimeout(step, 0); return; }
             var text = buildExportText(picks, !aiOnly);

@@ -119,6 +119,7 @@ export class ChatFrontend {
   private touchLast = false;
   private all = true;
   private prevLatest = -2;
+  private stopped = false;
   private mode: OptionMode;
   /** 内容容器上次写进去的源（没变就不重写——插件插进去的节点留着） */
   private readonly written = new WeakMap<Element, string>();
@@ -158,6 +159,7 @@ export class ChatFrontend {
   start(): void {
     const chat = this.o.chat();
     if (!chat || this.observer) { return; }
+    this.stopped = false;
     if (!this.o.doc.getElementById(STYLE_ID)) {
       const st = this.o.doc.createElement('style');
       st.id = STYLE_ID; st.textContent = HOST_CSS;
@@ -183,6 +185,7 @@ export class ChatFrontend {
 
   /** 外部事件（生成结束、切换回复、编辑完成……）或设置变了：重画一次 */
   refresh(): void {
+    if (this.stopped) { return; }
     this.reloadMode();
     const c = this.colors();
     for (const s of this.surfaces.values()) { s.last = ''; if (s.surface) { s.surface.setAttribute('data-k-colors', c); } }
@@ -193,12 +196,14 @@ export class ChatFrontend {
   /** 聊天有变动（生成开始 / 结束、切换聊天、新消息）：全部重查，但只重画内容真变了的（不像 refresh() 那样强制每块都重画——
    *  长聊天里每次生成结束都把一百多块全重画三遍，用户 2026-11-15 报卡顿时一起查出） */
   rescan(): void {
+    if (this.stopped) { return; }
     this.all = true;
     this.schedule();
   }
 
   /** 某一楼的内容变了（流式片段、单条消息的编辑 / 切换回复事件）：只重查这一楼，不重画别的楼。id 省略 = 最后一楼 */
   touch(id?: number): void {
+    if (this.stopped) { return; }
     const chat = this.o.chat();
     if (!chat) { return; }
     /* 没给楼层号（流式每个片段的事件）：扫描时再找最后一楼——每个片段都数一遍楼层要取一次酒馆上下文，手机上很显眼 */
@@ -228,6 +233,7 @@ export class ChatFrontend {
    *  每个片段（每秒几十个）都扫一遍纯属白占主线程，手机上滑动不跟手（用户 2026-11-15 报）。
    *  要全部重查的（生成开始 / 结束、切换聊天、开关）照旧立刻扫 */
   private schedule(): void {
+    if (this.stopped) { return; }
     const win = this.o.doc.defaultView;
     const live = !this.all && !!win && this.o.generating();
     if (this.scheduled) {
@@ -239,7 +245,7 @@ export class ChatFrontend {
     else { Promise.resolve().then(() => this.flush()); }
   }
   private flush(): void {
-    if (!this.scheduled) { return; }
+    if (this.stopped || !this.scheduled) { return; }
     this.scheduled = false;
     this.scan();
   }
@@ -263,6 +269,7 @@ export class ChatFrontend {
   }
 
   scan(): void {
+    if (this.stopped) { return; }
     /* 自己改 DOM 时观察器会再叫一次：改动期间不排队（改完的状态本来就是这次扫描的结果） */
     this.busy = true;
     try { this.scanNow(); } finally {
@@ -532,6 +539,7 @@ export class ChatFrontend {
 
   /** 皮肤属性变化：同步到所有渲染面根、重建内容样式并重画 */
   refreshAttrs(): void {
+    if (this.stopped) { return; }
     const a = this.o.attrs ? this.o.attrs() : {};
     const c = this.colors();
     for (const s of this.surfaces.values()) {
@@ -546,6 +554,8 @@ export class ChatFrontend {
   get size(): number { return this.surfaces.size; }
 
   stop(): void {
+    this.stopped = true;
+    this.scheduled = false;
     if (this.observer) { this.observer.disconnect(); this.observer = null; }
     if (this.timer) { try { this.o.doc.defaultView!.clearTimeout(this.timer); } catch (e) { /* 已卸载 */ } this.timer = 0; this.scheduled = false; }
     try { this.o.doc.defaultView!.removeEventListener('storage', this.onStorage); } catch (e) { /* 已卸载 */ }

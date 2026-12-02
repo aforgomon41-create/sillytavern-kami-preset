@@ -89,7 +89,7 @@ export var FIX_MODES = ['off', 'close', 'del'];
    （它本来就在 <details> 区间里被跳过）。 */
 export var HTML_TAGS = ('area base br col embed hr img input link meta param source track wbr ' +
   'a abbr address article aside audio b bdi bdo big blockquote body button canvas caption cite ' +
-  'code colgroup data dd del dfn dialog div dl dt em fieldset figcaption figure font footer form ' +
+  'code colgroup data dd del dfn details dialog div dl dt em fieldset figcaption figure font footer form ' +
   'h1 h2 h3 h4 h5 h6 head header hgroup html i iframe ins kbd label legend li main map mark menu ' +
   'meter nav noscript object ol optgroup option output p picture pre progress q rp rt ruby s samp ' +
   'script section select slot small span strike strong style sub sup table tbody td template ' +
@@ -163,15 +163,41 @@ export function codeRanges(text) {
    返回的是夹在两个标签中间的部分，**不含标签自己** —— 含进去的话，`<medium>` 自己没写闭合时
    连它这个开始标签都会被跳过，于是「补一个 `</medium>`」这件事根本不会发生（踩过）。
    没写闭合标签就一路算到消息末尾。 */
-export function htmlRegions(text, name) {
-  var out = [], low = text.toLowerCase(), close = '</' + name.toLowerCase() + '>';
-  var re = new RegExp('<' + name + '\\b[^>]*>', 'gi'), m;
+export function htmlRegions(text, name, code) {
+  var out = [], low = text.toLowerCase(), lname = name.toLowerCase(), close = '</' + lname + '>';
+  var codes = code || codeRanges(text);
+  var re = new RegExp('<' + name + '\\b((?:"[^"]*"|\x27[^\x27]*\x27|/(?!>)|[^<>"\x27/])*)(/?)>', 'gi'), m;
+  var outerCloses = ['content', 'out_body', 'appendix', 'introduction'];
+  if (lname === 'details') { outerCloses.push('medium', 'medium_content'); }
   while ((m = re.exec(text))) {
+    if (inRanges(codes, m.index)) { continue; }
+    if (m[2] === '/') { continue; }
     var inner = m.index + m[0].length;
-    var end = low.indexOf(close, inner);
-    out.push([inner, end < 0 ? text.length : end]);
-    if (end < 0) { break; }
-    re.lastIndex = end;                     /* 从闭合标签后面接着找下一个 */
+    var end = -1, pos = inner;
+    while (pos <= low.length) {
+      var found = low.indexOf(close, pos);
+      if (found < 0) { break; }
+      if (!inRanges(codes, found)) { end = found; break; }
+      pos = found + close.length;
+    }
+    if (end < 0) {
+      var cap = text.length;
+      for (var i = 0; i < outerCloses.length; i++) {
+        var oc = '</' + outerCloses[i] + '>', oPos = inner;
+        while (oPos < cap) {
+          var oFound = low.indexOf(oc, oPos);
+          if (oFound < 0 || oFound >= cap) { break; }
+          if (!inRanges(codes, oFound)) { cap = oFound; break; }
+          oPos = oFound + oc.length;
+        }
+      }
+      out.push([inner, cap]);
+      if (cap >= text.length) { break; }
+      re.lastIndex = cap;
+      continue;
+    }
+    out.push([inner, end]);
+    re.lastIndex = end + close.length;       /* 从闭合标签后面接着找下一个 */
   }
   return out;
 }
@@ -180,9 +206,10 @@ export function htmlRegions(text, name) {
    `<details>` 那一条是**防误伤**：预设允许 AI 在卡片里写 `<details><summary>标题</summary>…</details>`，
    不排除的话那个 `summary` 会被当成本预设的摘要块，凭空补一个 `</summary>` 到卡片外面去。 */
 export function skipRanges(text) {
-  var out = codeRanges(text);
+  var codes = codeRanges(text);
+  var out = codes.slice();
   ['medium', 'medium_content', 'details'].forEach(function (n) {
-    var r = htmlRegions(text, n);
+    var r = htmlRegions(text, n, codes);
     for (var i = 0; i < r.length; i++) { out.push(r[i]); }
   });
   return out;

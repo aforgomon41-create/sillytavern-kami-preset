@@ -1,6 +1,6 @@
 /* 从20号抽取的共同流传输层；保留SSE/JSON数组拆包、取消与UTF-8增量解码。 */
 export function createKamiResponseTransport() {
-  const SNIFF_BYTES=12, BACKSLASH=String.fromCharCode(92), QUOTE='"';
+  const SNIFF_BYTES=12, SNIFF_LIMIT=4096, BACKSLASH=String.fromCharCode(92), QUOTE='"';
   function peek(response, signal) {
     const reader = response.body.getReader();
     const decoder = new TextDecoder();
@@ -13,7 +13,7 @@ export function createKamiResponseTransport() {
       const stop=function(){reader.cancel().catch(function(){});};
       if(signal){if(signal.aborted)stop();else signal.addEventListener('abort',stop,{once:true});}
       try {
-        while (!ended && head.length < SNIFF_BYTES) {
+        while (!ended && head.length < SNIFF_LIMIT && (head.length < SNIFF_BYTES || head.trim() === '')) {
           const step = await reader.read();
           if (step.done) { ended = true; break; }
           if (!step.value || step.value.length === 0) continue;
@@ -51,46 +51,58 @@ export function createKamiResponseTransport() {
     const trimmed = head.trim();
     if (trimmed.charAt(0) === '[') return 'json-array';
     if (/^(data|event|id|retry):/.test(trimmed) || trimmed.charAt(0) === ':') return 'sse';
-    if (contentType.indexOf('text/event-stream') >= 0) return 'sse';
+    if (String(contentType || '').toLowerCase().indexOf('text/event-stream') >= 0) return 'sse';
     return 'json';
   }
 
-  function cleanHeaders(headers) {
+  function cleanHeaders(headers, contentType) {
     const out = new Headers(headers);
     out.delete('content-length');
     out.delete('content-encoding');
+    if (contentType) { out.set('content-type', contentType); }
     return out;
   }
 
-  function restream(stream, response) {
+  function restream(stream, response, contentType) {
     return new Response(stream, {
       status: response.status,
       statusText: response.statusText,
-      headers: cleanHeaders(response.headers),
+      headers: cleanHeaders(response.headers, contentType),
     });
   }
 
   function jsonResponse(text, response) {
-    const headers = cleanHeaders(response.headers);
-    headers.set('content-type', 'application/json');
-    return new Response(text, { status: response.status, statusText: response.statusText, headers: headers });
+    return new Response(text, { status: response.status, statusText: response.statusText, headers: cleanHeaders(response.headers, 'application/json') });
+  }
+
+  function formatSseItem(item, otherLines) {
+    if (item && typeof item === 'object') {
+      const lines = [];
+      if (item.event) { lines.push('event: ' + item.event); }
+      else { for (const l of otherLines) { if (l.indexOf('event:') !== 0) { lines.push(l); } } }
+      lines.push('data: ' + item.data);
+      return lines.join('\n');
+    }
+    const lines = otherLines.slice();
+    lines.push('data: ' + item);
+    return lines.join('\n');
   }
 
   function rewriteEvent(event, session) {
-    const out = [];
-    let dataSeen = false;
-    let dataKept = false;
+    const other = [];
+    const dataLines = [];
     for (const line of event.split('\n')) {
-      if (line.indexOf('data:') !== 0) { out.push(line); continue; }
-      dataSeen = true;
-      const raw = line.slice(5).replace(/^ /, '');
-      const next = session.consume(raw);
-      if (next === undefined) continue;
-      out.push('data: ' + next);
-      dataKept = true;
+      if (line.indexOf('data:') === 0) { dataLines.push(line.slice(5).replace(/^ /, '')); }
+      else { other.push(line); }
     }
-    if (!dataSeen) return out.join('\n');
-    return dataKept ? out.join('\n') : null;
+    if (!dataLines.length) return other.join('\n');
+    const next = session.consume(dataLines.join('\n'));
+    if (next === undefined) return null;
+    if (Array.isArray(next)) {
+      if (!next.length) return null;
+      return next.map(function (item) { return formatSseItem(item, other); }).join('\n\n');
+    }
+    return formatSseItem(next, other);
   }
 
   function sseRelay(source, session) {
@@ -129,8 +141,14 @@ export function createKamiResponseTransport() {
           buffer = '';
         }
         emitEvent(controller);
-        for (const payload of session.drain()) controller.enqueue(encoder.encode('data: ' + payload + '\n\n'));
-        if (!session.stats.sawDone) console.warn('[生成响应] 上游流没有正常收尾');
+        for (const payload of session.drain()) {
+          if (payload && typeof payload === 'object') {
+            controller.enqueue(encoder.encode((payload.event ? 'event: ' + payload.event + '\n' : '') + 'data: ' + payload.data + '\n\n'));
+          } else {
+            controller.enqueue(encoder.encode('data: ' + payload + '\n\n'));
+          }
+        }
+        if (!session.stats.sawDone && !session.stats.sawStop) console.warn('[生成响应] 上游流没有正常收尾');
         session.report();
       },
     }));

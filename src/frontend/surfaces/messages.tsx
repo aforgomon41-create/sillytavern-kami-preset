@@ -75,6 +75,7 @@ export class MessageMounts {
   private readonly mounted = new Map<Element, Mounted>();
   private observer: MutationObserver | null = null;
   private scheduled = false;
+  private stopped = false;
   /** 统计：累计挂载次数（测试与排障用） */
   mounts = 0;
 
@@ -83,6 +84,7 @@ export class MessageMounts {
   start(): void {
     const chat = this.o.chat();
     if (!chat || this.observer) { return; }
+    this.stopped = false;
     const win = this.o.doc.defaultView as (Window & typeof globalThis);
     this.observer = new win.MutationObserver(() => this.schedule());
     this.observer.observe(chat, { childList: true, subtree: true });
@@ -91,12 +93,13 @@ export class MessageMounts {
 
   /** 同一帧里的多次变化合并成一次扫描 */
   private schedule(): void {
-    if (this.scheduled) { return; }
+    if (this.stopped || this.scheduled) { return; }
     this.scheduled = true;
-    Promise.resolve().then(() => { this.scheduled = false; this.scan(); });
+    Promise.resolve().then(() => { this.scheduled = false; if (!this.stopped) { this.scan(); } });
   }
 
   scan(): void {
+    if (this.stopped) { return; }
     /* 先卸载已离开文档的 */
     for (const [el, m] of this.mounted) { if (!el.isConnected) { this.unmount(el, m); } }
     const chat = this.o.chat();
@@ -135,6 +138,7 @@ export class MessageMounts {
 
   /** 皮肤属性变化时同步到所有挂载点的渲染面根 */
   refreshAttrs(): void {
+    if (this.stopped) { return; }
     const a = this.o.attrs ? this.o.attrs() : {};
     for (const [el, m] of this.mounted) {
       const s = el.shadowRoot && el.shadowRoot.querySelector('[data-k-surface]');
@@ -146,6 +150,8 @@ export class MessageMounts {
   get size(): number { return this.mounted.size; }
 
   stop(): void {
+    this.stopped = true;
+    this.scheduled = false;
     if (this.observer) { this.observer.disconnect(); this.observer = null; }
     for (const [el, m] of Array.from(this.mounted)) { this.unmount(el, m); }
   }

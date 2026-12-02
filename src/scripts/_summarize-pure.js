@@ -278,7 +278,7 @@ export function parseSummaryResponse(raw) {
   if (obj.error && !obj.plot && !obj.summary && !obj.text && !obj.content) { res.reason = 'errorJson'; return res; }
   var f = normalizeSummaryFields(obj);
   if (!f) { res.reason = 'noFields'; return res; }
-  if (looksLikeProviderError(f.plot)) { res.reason = 'errorText'; return res; }
+  if (looksLikeProviderError(f.plot) || looksLikeProviderError(f.timeline) || (f.changes && f.changes.some(looksLikeProviderError))) { res.reason = 'errorText'; return res; }
   res.ok = true; res.fields = f; res.text = assembleBlockText(f);
   return res;
 }

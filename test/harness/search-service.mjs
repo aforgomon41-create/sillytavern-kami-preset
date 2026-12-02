@@ -576,4 +576,37 @@ for(const stop of ['GENERATION_STOPPED','CHAT_CHANGED']){
     e.api.shutdown();
   }
 }
+
+/* ── 手动搜索 LLM 密钥迁移到本地存储：preset 变量中的 key 必须被清成空串 ── */
+{
+  const legacyVars = {
+    'kami-web-search': {
+      enabled: true, mode: 'service', provider: 'tavily',
+      manual: {
+        shortcut: false,
+        llm: {
+          sumModel: { mode: 'custom', current: '默认', tavernPick: '' },
+          sumConfigs: [{ name: '默认', source: 'custom', apiurl: 'https://api.example.com/v1', key: 'LEGACY_SECRET_123', model: 'gpt-4o-mini' }]
+        }
+      }
+    }
+  };
+  let savedVars = legacyVars;
+  const localMap = new Map();
+  const envSvc = createKamiSearchService({
+    pure, taskDefinition: null,
+    providers: { list: providerModule.webSearchProviders, get: providerModule.webSearchProvider, endpoint: providerModule.webSearchEndpoint, request: providerModule.webSearchRequest, rows: providerModule.webSearchRows },
+    host: { localStorage: { getItem: k => localMap.get(k) || null, setItem: (k, v) => localMap.set(k, v), removeItem: k => localMap.delete(k) }, fetch: async () => ({ ok: true, json: async () => ({}) }) },
+    document: null, context: () => ({ chatId: 'm1', chat: [{ is_user: true, mes: 'hi' }], chatCompletionSettings: {} }),
+    headers: async () => ({}), stamp: () => ({ id: 'm1' }), validStamp: () => true,
+    readVariables: () => structuredClone(savedVars), writeVariables: next => { savedVars = structuredClone(next); },
+    on() { return { stop() {} }; }, events, canRun: () => true, count: async t => t.length,
+    connections: () => [], fetchUserHandle: kamiUserHandle, responseText: r => r?.content || '', toast() {}, saveNotice() {}, stopRaw() {}, raw: async () => '{}',
+    createMessages: async () => {}, writeMessages: async () => {}, legacyConfigs: () => [], profiles: () => []
+  });
+  equal(savedVars['kami-web-search'].manual.llm.sumConfigs[0].key, '', '旧预设里的手动搜索密钥启动时即从变量里洗掉');
+  equal(envSvc.manualSettings().llm.sumConfigs[0].key, 'LEGACY_SECRET_123', '内存配置保留解密后的可用密钥');
+  equal(localMap.get('kami-llm-keys-v1:local:manual:%E9%BB%98%E8%AE%A4'), 'LEGACY_SECRET_123', '密钥已迁入本机 localStorage');
+  envSvc.shutdown();
+}
 console.log('网络搜索结构、单楼生成与取消：' + count + ' 项通过');

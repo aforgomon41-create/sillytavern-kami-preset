@@ -15,11 +15,25 @@
   var HUB_ORDER = 20;
   var VAR_KEY = 'kami-display';
   var LAYER_ID = 'kami-display';
+  function looksLikeTavern(w) {
+    try {
+      var d = w.document;
+      if (!d) { return false; }
+      return !!(w.SillyTavern || d.getElementById('chat') || d.getElementById('send_textarea'));
+    } catch (e) { return false; }
+  }
   var HOST = (function () {
-    try { if (window.parent && window.parent !== window && window.parent.document) { return window.parent; } } catch (e) { }
+    var c = [window], i, w;
+    try { if (window.parent && window.parent !== window) { c.push(window.parent); } } catch (e) { }
+    try { if (window.top && window.top !== window && window.top !== window.parent) { c.push(window.top); } } catch (e) { }
+    for (i = 0; i < c.length; i++) { if (looksLikeTavern(c[i])) { return c[i]; } }
+    for (i = 0; i < c.length; i++) {
+      w = c[i];
+      try { if (w && w.document && w.document.documentElement) { return w; } } catch (e) { }
+    }
     return window;
   })();
-  var disposed = false, rt = null, mgr = null, ownDef = null, timer = null, isOpen = false, pingTimer = null;
+  var disposed = false, rt = null, mgr = null, ownDef = null, timer = null, isOpen = false, pingTimer = null, hideHandler = null, readyHandler = null;
   function log(msg) { try { console.log('[显示] ' + msg); } catch (e) { } }
 
   /* 设置存脚本变量（getVariables / replaceVariables，type: 'script'，和 70 号远程更新同一套） */
@@ -118,6 +132,9 @@
 
   function boot(r) {
     if (disposed) { return; }
+    try { if (HOST.KamiDisplay && typeof HOST.KamiDisplay.shutdown === 'function' && HOST.KamiDisplay.shutdown !== shutdown) { HOST.KamiDisplay.shutdown(); } } catch (e) { }
+    if (mgr) { try { mgr.dispose(); } catch (e) { } mgr = null; }
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     rt = r;
     var entries = (typeof SKINS_NEXT !== 'undefined' && SKINS_NEXT) || [];
     try {
@@ -149,15 +166,23 @@
     close();
     try {
       var defs = HOST.__hubDefs || [];
-      for (var j = defs.length - 1; j >= 0; j -= 1) { if (defs[j] === ownDef || (defs[j] && defs[j].name === HUB_NAME)) { defs.splice(j, 1); } }
-      if (HOST.__hub && typeof HOST.__hub.unregister === 'function') { HOST.__hub.unregister(HUB_NAME); }
+      for (var j = defs.length - 1; j >= 0; j -= 1) { if (defs[j] === ownDef) { defs.splice(j, 1); } }
+      var ev = HOST.document.createEvent('Event'); ev.initEvent('kami-hub-def', false, false); HOST.dispatchEvent(ev);
     } catch (e) { }
     ownDef = null;
     if (mgr) { try { mgr.dispose(); } catch (e) { } mgr = null; }
     try { if (HOST.KamiDisplay && HOST.KamiDisplay.shutdown === shutdown) { delete HOST.KamiDisplay; } } catch (e) { }
-    try { window.removeEventListener('pagehide', shutdown); } catch (e) { }
+    try { if (hideHandler) { window.removeEventListener('pagehide', hideHandler); hideHandler = null; } } catch (e) { }
+    try { if (readyHandler && HOST.document) { HOST.document.removeEventListener('kami-runtime-ready', readyHandler); readyHandler = null; } } catch (e) { }
     log('已注销');
   }
-  try { window.addEventListener('pagehide', shutdown); } catch (e) { }
+  hideHandler = function (ev) { if (ev && ev.persisted) { return; } shutdown(); };
+  readyHandler = function () {
+    if (disposed) { return; }
+    var nr = HOST.KamiRuntimeNext;
+    if (nr && nr.SkinManager && nr.panels && nr !== rt) { boot(nr); }
+  };
+  try { window.addEventListener('pagehide', hideHandler); } catch (e) { }
+  try { if (HOST.document) { HOST.document.addEventListener('kami-runtime-ready', readyHandler); } } catch (e) { }
   wait();
 })();

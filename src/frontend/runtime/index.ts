@@ -91,6 +91,14 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
     return h;
   };
 
+  const wrapMount = <T extends { refreshAttrs(): void; stop(): void }>(inst: T): T => {
+    const origStop = inst.stop.bind(inst);
+    inst.stop = () => {
+      mounts.delete(inst);
+      origStop();
+    };
+    return inst;
+  };
   /* 销毁后置 true：阻断"僵尸实例"重新建图层 */
   let dead = false;
   /* 空壳图层：旧实例在运行库销毁后再要图层时拿到它，open/close 全部无效，不会碰到 DOM */
@@ -151,13 +159,13 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
     remote: () => remoteStatus,
     messages(o) {
       const doc = o.doc || doc0;
-      const mm = new MessageMounts({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot, icons: skinStrings });
+      const mm = wrapMount(new MessageMounts({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot, icons: skinStrings }));
       mounts.add(mm);
       return mm;
     },
     chatFrontend(o) {
       const doc = o.doc || doc0;
-      const cf = new ChatFrontend({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot, icons: skinStrings });
+      const cf = wrapMount(new ChatFrontend({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot, icons: skinStrings }));
       mounts.add(cf);
       return cf;
     },
@@ -167,23 +175,44 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
     dispose() {
       if (dead) { return; }
       dead = true;
-      for (const mm of mounts) { mm.stop(); }
+      for (const mm of Array.from(mounts)) { mm.stop(); }
+      for (const a of Array.from(ambients)) { try { a.dispose(); } catch (e) { /* 已释放 */ } }
       for (const l of layers.values()) { l.dispose(); }
-      mounts.clear(); layers.clear(); hubs.clear();
+      mounts.clear(); ambients.clear(); layers.clear(); hubs.clear();
     }
   };
   return rt;
 }
 
-/* 作为 IIFE 加载时：注册到宿主窗口（沿 window 链找酒馆主页面，同源才能拿到） */
+/* 作为 IIFE 加载时：注册到宿主窗口（沿 window 链找酒馆主页面，同源才能拿到；避免逃出酒馆嵌进外层仪表盘） */
 declare const window: Window & typeof globalThis;
 if (typeof window !== 'undefined') {
+  const looksLikeTavern = (w: Window): boolean => {
+    try { return !!(w as unknown as { SillyTavern?: unknown }).SillyTavern || !!w.document?.getElementById('chat'); } catch (e) { return false; }
+  };
   let host: Window & typeof globalThis = window;
-  try { while (host.parent && host.parent !== host && host.parent.document) { host = host.parent as Window & typeof globalThis; } } catch (e) { /* 跨域就停在这一层 */ }
+  while (host.parent && host.parent !== host) {
+    try {
+      if (!host.parent.document) { break; }
+      if (looksLikeTavern(host) && !looksLikeTavern(host.parent)) { break; }
+      host = host.parent as Window & typeof globalThis;
+    } catch (e) { break; } /* 跨域就停在这一层 */
+  }
   const g = host as unknown as { KamiRuntimeNext?: Runtime };
   if (g.KamiRuntimeNext) { try { g.KamiRuntimeNext.dispose(); } catch (e) { /* 旧实例已坏 */ } }
-  g.KamiRuntimeNext = createRuntime(host);
+  const rt = createRuntime(host);
+  g.KamiRuntimeNext = rt;
   try { host.document.documentElement.setAttribute('data-kami-runtime-next', VERSION); } catch (e) { /* 无文档 */ }
+  try {
+    window.addEventListener('pagehide', (ev: PageTransitionEvent) => {
+      if (ev && ev.persisted) { return; }
+      if (g.KamiRuntimeNext === rt) {
+        try { rt.dispose(); } catch (e) { /* ignore */ }
+        delete g.KamiRuntimeNext;
+        try { host.document.documentElement.removeAttribute('data-kami-runtime-next'); } catch (e) { /* ignore */ }
+      }
+    });
+  } catch (e) { /* 无事件监听 */ }
   /* 注册完广播一声（以前由旧运行库 KamiRuntime 发；工具箱等脚本听它，不用一直轮询） */
   try { const ev = host.document.createEvent('Event'); ev.initEvent('kami-runtime-ready', true, true); host.document.dispatchEvent(ev); } catch (e) { /* 无文档 */ }
 }

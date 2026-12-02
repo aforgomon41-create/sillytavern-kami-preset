@@ -166,10 +166,10 @@
 
   /* ───────── 状态 ───────── */
 
+  var INSTANCE_ID = 'preset-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
   var disposed = false;
-  var panelRoot = null;  var liveData = null;              // 最近一次「读活设置 + 解析」的结果
+  var liveData = null;              // 最近一次「读活设置 + 解析」的结果
   var view = [];                    // tab 模型（渲染用）
-  var tabKey = null;              // 「关于」页的元素句柄（检查更新的结果就地写，不重画面板）
   var geom = { x: null, y: null, w: null, h: null };  // 面板位置与大小（拖动/缩放时存回脚本变量 kami-preset）
   var currentModel = null;          // 当前模型（模型 emoji）：存在脚本变量 kami-preset.currentModel 里
   /* 对话模式（2026-10-14）：进入「💬 对话讨论」之前，把**即将被关掉**的那些条目的开关存一份，
@@ -393,10 +393,11 @@
        它在正文里必然命中，然后 `at + needle.length` 只跳过前缀、没跳过原来的数字 ——
        结果是新旧值叠在一起写出 `300250` 这种脏数据（2026-10-10 自测抓到的）。
        空值直接走下面的按名锚定。 */
-    if (oldValue !== '' && oldValue !== null && oldValue !== undefined) {
+    if (oldValue !== '' && oldValue !== null && oldValue !== undefined && /^\d+$/.test(String(oldValue))) {
       var needle = 'setvar::' + name + '::' + oldValue;
       var at = content.indexOf(needle);
       if (at >= 0) {
+        if (!/^\d+$/.test(String(newValue))) { return { ok: false, why: 'not-number' }; }
         return { ok: true, after: content.slice(0, at) + 'setvar::' + name + '::' + newValue + content.slice(at + needle.length) };
       }
     }
@@ -413,6 +414,7 @@
        而他真正需要知道的是"面板不认负数"。 */
     if (cur.charAt(0) === '-') { return { ok: false, why: 'minus' }; }
     if (!/^\d+$/.test(cur)) { return { ok: false, why: 'not-number' }; }
+    if (!/^\d+$/.test(String(newValue))) { return { ok: false, why: 'not-number' }; }
     var valAt = hAt + head.length;
     return { ok: true, after: content.slice(0, valAt) + newValue + content.slice(valAt + cur.length) };
   }
@@ -529,27 +531,33 @@
 
   function watchSave(name, from, plan, onFail, onDone) {
     var target = HOST || window;
-    var orig = null, done = false, patched = null;
+    var orig = null, done = false, patched = null, settleResolve = null;
     var r = {
       at: nowText(), name: name, from: from, channel: '酒馆原生「更新当前预设」按钮',
-      status: null, ok: null, dispatcher: null, prompts: null, injection: null, bytes: null, content: null, error: null
+      status: null, ok: null, dispatcher: null, prompts: null, injection: null, bytes: null, content: null, error: null,
+      settled: new Promise(function (resolve) { settleResolve = resolve; })
     };
     try { orig = target.fetch; } catch (e) { orig = null; }
     if (typeof orig !== 'function') {
       r.error = '宿主 fetch 不可用，没法回读写盘结果（改动仍已发出）';
       lastSave = r; log('写盘自证不可用：' + r.error);
       r.ok = false;
+      if (settleResolve) { settleResolve(r); settleResolve = null; }
       if (typeof onDone === 'function') { onDone(); }
       return r;
     }
     /* 补丁与兜底定时器都登记在 savePatches 里，注销时由 cancelSavePatches() 逐项收回
        （原来只靠 finish() 自还原：写盘途中注销 → 最多 6 秒内 HOST.fetch 还是被替换过的版本）。 */
-    var slot = { target: target, orig: orig, patched: null, timer: null, done: false };
+    var slot = { target: target, orig: orig, patched: null, timer: null, waitTimer: null, done: false };
     function finish() {
-      if (done || slot.done || disposed) { return; }
+      if (done || slot.done || disposed) {
+        if (settleResolve) { settleResolve(r); settleResolve = null; }
+        return;
+      }
       done = true;
       slot.done = true;
       try { if (slot.timer) { clearTimeout(slot.timer); slot.timer = null; } } catch (e) { }
+      try { if (slot.waitTimer) { clearTimeout(slot.waitTimer); slot.waitTimer = null; } } catch (e) { }
       try { if (target.fetch === patched) { target.fetch = orig; } } catch (e) { }
       var si = savePatches.indexOf(slot);
       if (si >= 0) { savePatches.splice(si, 1); }
@@ -587,6 +595,7 @@
            它自己知道刚才覆盖了哪些字段、原值是什么。 */
         try { onFail(r); } catch (e) { log('退回活设置失败：' + ((e && e.message) || e)); }
       }
+      if (settleResolve) { settleResolve(r); settleResolve = null; }
       if (typeof onDone === 'function') { onDone(); }
     }
     r.cancel = function () { r.ok = false; finish(); };
@@ -597,6 +606,9 @@
       try {
         if (url.indexOf('/api/presets/save') >= 0 && !r.dispatched && !slot.done && !disposed) {
           r.dispatched = true;
+          slot.waitTimer = setTimeout(function () {
+            if (!slot.done) { r.ok = false; r.error = '25 秒内保存请求没有完成'; finish(); }
+          }, 25000);
           var rawBody = (init && init.body) ? init.body : null;
           try {
             var obj = rawBody ? JSON.parse(rawBody) : null;
@@ -677,6 +689,7 @@
       var p = savePatches.pop();
       p.done = true;
       try { if (p.timer) { clearTimeout(p.timer); p.timer = null; } } catch (e) { }
+      try { if (p.waitTimer) { clearTimeout(p.waitTimer); p.waitTimer = null; } } catch (e) { }
       try { if (p.target && p.target.fetch === p.patched) { p.target.fetch = p.orig; } } catch (e) { }
     }
   }
@@ -735,7 +748,7 @@
       if (request && request.ok === false) { return { ok: false, msg: request.error || '保存失败' }; }
       saveCount++;
       log('已走酒馆自己的保存通道写盘：点「更新当前预设」按钮 → savePreset(' + liveName + ')（共 ' + saveCount + ' 次，第二个参数不传）');
-      return { ok: true, msg: '', name: liveName, from: info.from, layer: info.layer, channel: 'native-button' };
+      return { ok: true, msg: '', name: liveName, from: info.from, layer: info.layer, channel: 'native-button', settled: request ? request.settled : null };
     }
 
     /* ② 兜底：没有那颗按钮时（换 ST 版本）才考虑 PresetManager —— 但先探一次，
@@ -1454,7 +1467,7 @@
   var tagFixCustom = [];                       // 用户自定义标签（面板上那个输入框）
   var tagFixAll = false;                       // 覆盖模式：登记表之外的标签也按当前档位处理
   var tagFixStat = { fixed: 0, lastFloor: -1, lastText: '' };
-  var tagFixEls = null;
+  var tagFixLastIncomplete = false;
   var godcmdEls = null;                     // 「常驻附加指令」那张卡的元素（每次渲染重建）
   var tagFixCurFloor = -1;                     // 「当前楼层」= 用户最后点过的那一楼（没有就退回最新一楼）
   var tagFixSelection = null, tagFixWatchNode = null, tagFixFloorHandler = null;
@@ -1547,11 +1560,13 @@
   /* 处理一条文本：返回 repairTags 的结果；关闭档或没变化时返回 null。
      第 4 个参数是「覆盖模式」：为真时登记表之外的标签也一起处理（HTML 自带标签除外）。 */
   function tagFixText(text, mode) {
+    tagFixLastIncomplete = false;
     var m = mode || tagFixMode;
     if (m === 'off') { return null; }
     var res = null;
     try {
       var safe = protectReasoningReferences(text);
+      tagFixLastIncomplete = !!(safe && safe.stats && safe.stats.incomplete);
       if (safe.stats.incomplete) { log('思维链结束边界缺失：保留原文，请检查当前楼层'); return null; }
       /* 边界仍缺失时不让旧补全把真正思维链起始标签变成空壳。 */
       res = repairTags(safe.text, safe.stats.incomplete ? 'off' : m, tagFixSpecs(), tagFixAll);
@@ -1574,15 +1589,21 @@
     var m = chatMsgAt(idx);
     if (!m || m.is_user) { return; }
     var res = tagFixText(m.message);
-    if (!res) { return; }
-    tagFixStat.fixed++;
-    tagFixStat.lastFloor = idx;
-    tagFixStat.lastText = describeFix(res);
-    paintTagFixStat();
-    log('第 ' + idx + ' 楼：' + tagFixStat.lastText);
-    try {
-      return setChatMessages([{ message_id: idx, message: res.text }], { refresh: 'affected' });
-    } catch (e) { log('写回第 ' + idx + ' 楼失败：' + ((e && e.message) || e)); }
+    if (!res) {
+      if (tagFixLastIncomplete) { toast('warning', '第 ' + (idx + 1) + ' 楼思维链结束边界缺失，已保留原文'); }
+      return;
+    }
+    var summary = describeFix(res);
+    return Promise.resolve(setChatMessages([{ message_id: idx, message: res.text }], { refresh: 'affected' })).then(function () {
+      if (disposed) { return; }
+      tagFixStat.fixed++;
+      tagFixStat.lastFloor = idx;
+      tagFixStat.lastText = summary;
+      log('第 ' + idx + ' 楼：' + summary);
+      toolsNotify();
+    }, function (e) {
+      log('写回第 ' + idx + ' 楼失败：' + ((e && e.message) || e));
+    });
   }
 
   function continuationOnReady(data) {
@@ -1622,60 +1643,26 @@
     syncTagReferenceResponse();
     saveVars();
     log('自动标签处理 → ' + spec.label);
-    paintTagFixStat();
-    /* 面板上的三档按钮与卡片头右端那枚标签都要跟着亮（noteMark 是行内记号，不带 data-kami-corner） */
-    if (tagFixEls && tagFixEls.seg) {
-      var btns = tagFixEls.seg.querySelectorAll('[data-kami-tagfix]');
-      for (var i = 0; i < btns.length; i++) {
-        var on = btns[i].getAttribute('data-kami-tagfix') === tagFixMode;
-        btns[i].className = 'kami-seg-item' + (on ? ' is-on' : '');
-        btns[i].setAttribute('aria-pressed', on ? 'true' : 'false');
-      }
-    }
-    if (tagFixEls && tagFixEls.chip) { tagFixEls.chip.textContent = tagFixChipText(); }
-  }
-
-  /* 卡片头那枚 chip 的文字：只显示档位；覆盖开着时补一句「全覆盖」。
-     三处共用：初次渲染、切档（setTagFixMode）、翻转覆盖开关（setTagFixAll）。 */
-  function tagFixChipText() {
-    return tagFixModeSpec(tagFixMode).label + (tagFixAll ? (' · ' + TAGFIX_COPY.allChip) : '');
   }
 
   /* 覆盖模式开关：登记表之外的标签也按当前档位处理（HTML 自带标签除外，由纯逻辑那边放行）。
-     状态跟着预设走，所以翻转后要 saveVars()；开关本体与卡片头 chip 一起刷新。 */
+     状态跟着预设走，所以翻转后要 saveVars()。 */
   function setTagFixAll(on) {
     tagFixAll = !!on;
     saveVars();
     log('自动标签处理 → 覆盖模式' + (tagFixAll ? '开启' : '关闭'));
-    if (tagFixEls && tagFixEls.all && tagFixEls.all.setChecked) { tagFixEls.all.setChecked(tagFixAll); }
-    if (tagFixEls && tagFixEls.chip) { tagFixEls.chip.textContent = tagFixChipText(); }
   }
 
-  /* 自定义标签输入框：失焦或回车时解析并存盘（不重建面板，免得正在打字时被打断） */
+  /* 自定义标签输入框：失焦或回车时解析并存盘 */
   function setTagFixCustom(text) {
     var list = parseCustomTags(text);
     var before = tagFixCustom.join(',');
     tagFixCustom = list;
-    if (tagFixEls && tagFixEls.custom && tagFixEls.custom.value !== list.join(' ')) {
-      tagFixEls.custom.value = list.join(' ');
-    }
     if (before !== list.join(',')) {
       saveVars();
       log('自定义标签：' + (list.length ? list.join(' ') : '（清空）'));
     }
     return list;
-  }
-
-  /* 状态行：面板没开时是空操作（元素是渲染时挂上来的）。
-     ⚠️ 它走 .kami-card-note（整段文字会换行），**不是 .kami-field 的值列** ——
-     状态文本会长到「已处理 3 楼（最近：第 12 楼 补全 1 处（content））」，塞进值列会把
-     「本次会话」这个标签挤成竖排单字（实测踩过两次，另一处是「管的标签」）。 */
-  function paintTagFixStat(extra) {
-    if (!tagFixEls || !tagFixEls.stat) { return; }
-    if (extra) { tagFixEls.stat.textContent = TAGFIX_COPY.statLabel + '：' + extra; return; }
-    if (!tagFixStat.fixed) { tagFixEls.stat.textContent = TAGFIX_COPY.statLabel + '：' + TAGFIX_COPY.statNone; return; }
-    tagFixEls.stat.textContent = TAGFIX_COPY.statLabel + '：已处理 ' + tagFixStat.fixed + ' 楼（最近：第 ' +
-      (tagFixStat.lastFloor + 1) + ' 楼 ' + tagFixStat.lastText + '）';
   }
 
   /* ───────── 常驻附加指令（第二张卡；第一张是「自动标签处理」） ─────────
@@ -1955,22 +1942,6 @@
     return '检查完成';
   }
 
-  /* ⑤ 就地改一张条目卡的样子（不重建 DOM：不重排、不丢焦点、滚动位置不动） */
-  function paintItem(el, on) {
-    if (!el) { return; }
-    el.setAttribute('aria-pressed', on ? 'true' : 'false');
-    if (on) { el.classList.add('is-on'); } else { el.classList.remove('is-on'); }
-  }
-
-  /* 同一条目在面板上可能有好几张卡（模型 tab 的镜像 + 原卡片；多模型共用的还出现在两张
-     模型卡里）——它们**是同一个开关**，翻一处必须把每一处一起翻。找不到就什么都不做。 */
-  function paintItemAll(identifier, value) {
-    if (!panelRoot) { return; }
-    var list;
-    try { list = panelRoot.querySelectorAll('[data-kami-item="' + identifier + '"]'); } catch (e) { return; }
-    for (var i = 0; i < list.length; i++) { paintItem(list[i], value); }
-  }
-
   /* 点模型卡片头 = 选中这个模型：开它名下全部条目 + 关掉归属集合与它毫无交集的条目。
      共用的那条（归属集合里有本模型）**不动它的开关**，只是留着（用户裁定）。
      ⚠️ 标签约定（2026-09-28 用户点名）：条目标题里带 **(非必要不开)** 的，
@@ -2196,7 +2167,6 @@
       preset: (liveData && liveData.ok) ? liveData.preset.name : null,
       characterId: (liveData && liveData.ok) ? liveData.tree.meta.characterId : null,
       panelOpen: isOpen(),
-      activeTab: tabKey,
       tabCount: c.tabs, specialTabCount: c.special, cardCount: c.cards, switchCount: c.items,
       lockedCount: (liveData && liveData.ok) ? liveData.tree.locked.length : 0,
       writes: writeCount, saves: saveCount, lastWrite: lastWrite,
@@ -2242,6 +2212,7 @@
       updateBridge: updateBridge,
       presetBridge: presetBridge,
       version: VERSION,
+      __instance: INSTANCE_ID,
       open: openPanel, close: closePanel, toggle: togglePanel,
       refresh: function () { refresh(true); },
       /* 排障/脚本化用：按 identifier 直接改一条开关（同样走 prompt_order 路径）。
@@ -2348,8 +2319,8 @@
     view = [];
     /* 按钮登记归末尾的「界面接线」管（它有自己的 pagehide 注销），这里不碰中转站 */
     /* 全局 API（只删自己这一份） */
-    try { if (HOST[API_NAME]) { delete HOST[API_NAME]; } } catch (e) { }
-    try { if (window[API_NAME]) { delete window[API_NAME]; } } catch (e) { }
+    try { if (HOST[API_NAME] && HOST[API_NAME].__instance === INSTANCE_ID) { delete HOST[API_NAME]; } } catch (e) { }
+    try { if (window[API_NAME] && window[API_NAME].__instance === INSTANCE_ID) { delete window[API_NAME]; } } catch (e) { }
     log('注销完成：面板、样式、登记、全局 API 都已收回；预设文件与酒馆设置没有被改动');
   }
 
@@ -2372,7 +2343,7 @@
       else if (changed && typeof changed.stop === 'function') { unsubs.push(changed); }
       /* 新界面（读写桥）跟着预设变化重读：切预设、在酒馆原生面板里改开关，都会发这个事件 */
       if (tavern_events.OAI_PRESET_CHANGED_AFTER) {
-        var presetChanged = eventOn(tavern_events.OAI_PRESET_CHANGED_AFTER, function () { if (!disposed) { toolsNotify(); } });
+        var presetChanged = eventOn(tavern_events.OAI_PRESET_CHANGED_AFTER, function () { if (!disposed) { refresh(false); toolsNotify(); } });
         if (typeof presetChanged === 'function') { unsubs.push({ stop: presetChanged }); }
         else if (presetChanged && typeof presetChanged.stop === 'function') { unsubs.push(presetChanged); }
       }
@@ -2403,6 +2374,7 @@
   }
 
   function boot() {
+    try { if (HOST[API_NAME] && typeof HOST[API_NAME].shutdown === 'function') { HOST[API_NAME].shutdown(); } } catch (e) { }
     log('启动 v' + VERSION + '（解析器、兜底皮肤、标签处理逻辑已内联）');
     readVars();
     syncTagReferenceResponse();
@@ -2412,7 +2384,7 @@
       : ('失败 —— ' + liveData.error)));
     expose();
     bindTagFixEvents();
-    hideHandler = function () { try { teardown(); } catch (e) { } };
+    hideHandler = function (ev) { if (ev && ev.persisted) { return; } try { teardown(); } catch (e) { } };
     try { window.addEventListener('pagehide', hideHandler); } catch (e) { }
     if (HOST !== window) { try { HOST.addEventListener('pagehide', hideHandler); } catch (e) { } }
     if (!liveData.ok) { log('提示：' + liveData.error + '（面板仍可打开，打开后会显示这句说明）'); }
@@ -2437,10 +2409,13 @@
     try { if (window.parent && window.parent !== window && window.parent.document) { return window.parent; } } catch (e) { }
     return window;
   })();
-  var disposed = false, rt = null, ownDef = null, timer = null, isOpen = false, pingTimer = null;
+  var disposed = false, rt = null, ownDef = null, timer = null, isOpen = false, pingTimer = null, uiHideHandler = null;
   function log(msg) { try { console.log('[预设设置·界面] ' + msg); } catch (e) { } }
   function toast(kind, msg) {
-    try { if (typeof toastr !== 'undefined' && toastr[kind]) { toastr[kind](msg, '预设设置'); return; } } catch (e) { }
+    try {
+      var box = (HOST && HOST.toastr) || (typeof toastr !== 'undefined' ? toastr : null);
+      if (box && typeof box[kind] === 'function') { box[kind](msg, '预设设置'); return; }
+    } catch (e) { }
     log(msg);
   }
   function bridge() {
@@ -2485,6 +2460,7 @@
 
   function boot(r) {
     if (disposed) { return; }
+    try { if (HOST.KamiPresetNext && typeof HOST.KamiPresetNext.shutdown === 'function') { HOST.KamiPresetNext.shutdown(); } } catch (e) { }
     rt = r;
     try { HOST.KamiPresetNext = { version: VERSION, alive: function () { return !disposed; }, open: open, close: close, toggle: toggle, isOpen: function () { return isOpen; }, shutdown: shutdown }; } catch (e) { }
     registerButton();
@@ -2514,9 +2490,10 @@
     } catch (e) { }
     ownDef = null;
     try { if (HOST.KamiPresetNext && HOST.KamiPresetNext.shutdown === shutdown) { delete HOST.KamiPresetNext; } } catch (e) { }
-    try { window.removeEventListener('pagehide', shutdown); } catch (e) { }
+    try { if (uiHideHandler) { window.removeEventListener('pagehide', uiHideHandler); uiHideHandler = null; } } catch (e) { }
     log('已注销');
   }
-  try { window.addEventListener('pagehide', shutdown); } catch (e) { }
+  uiHideHandler = function (ev) { if (ev && ev.persisted) { return; } shutdown(); };
+  try { window.addEventListener('pagehide', uiHideHandler); } catch (e) { }
   wait();
 })();

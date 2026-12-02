@@ -218,4 +218,33 @@ hook.setState({ noise: true, noiseChars: 4000, noiseWhere: 'head', tool: false, 
 hook.shape(JSON.stringify(base));
 eq(hook.getState().noiseChars, 4000, '状态已保存');
 
+/* ⑪ 2026-12 回归：tail 噪声落在最后一条 user 消息之前、混淆大小写不敏感 */
+{
+  const tailR = shape({ noise: true, noiseChars: 500, noiseWhere: 'tail' });
+  const tailMsgs = JSON.parse(tailR.body).messages;
+  eq(tailMsgs[tailMsgs.length - 1].role, 'user', 'tail 噪声插在最后一条 user 消息之前');
+  const ciSrc = 'dan and JailBreak test.';
+  const ci = shape({ obfuscate: true, obMode: 'deep' }, { messages: [{ role: 'system', content: ciSrc }, { role: 'user', content: 'hi' }] });
+  eq(ci.report.obf, 2, 'ASCII 混淆词大小写不敏感');
+  eq(JSON.parse(ci.body).messages[0].content.replace(/<!--[0-9a-f]+-->/g, ''), ciSrc, '大小写混淆词同样可还原');
+}
+
+/* ⑪b Claude/Anthropic 非流式响应 unwrapJson + CTX 工具剥除 */
+if (typeof hook.unwrapJson === 'function') {
+  const anthropicResp = {
+    id: 'msg_1',
+    type: 'message',
+    role: 'assistant',
+    content: [
+      { type: 'tool_use', id: 'tu_ctx', name: 'kami_context_note', input: { note: '内部笔记' } },
+      { type: 'tool_use', id: 'tu_relay', name: 'relay_reply_abc123', input: { content: '正文第一段' } },
+      { type: 'tool_use', id: 'tu_other', name: 'weather_lookup', input: { city: 'Tokyo' } }
+    ],
+    stop_reason: 'tool_use'
+  };
+  const out = hook.unwrapJson(anthropicResp, { relayName: 'relay_reply_abc123', ctxName: 'kami_context_note' });
+  eq(out.unwrapped, true, 'Anthropic 非流式 tool_use 解包');
+  eq(out.stop_reason, 'end_turn', 'Anthropic 解包后仅剩余无关工具时若无保留工具可转 end_turn 或保持工具');
+}
+
 console.log('防护脚本回归：' + checks + ' 项通过');

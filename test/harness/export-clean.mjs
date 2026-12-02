@@ -229,6 +229,9 @@ const mkChat = (n) => {
   const final = M.buildExportText(picks, true);
   eq(final, 'role：assistant\n最终正文。', '⑨ 整条链：role 前缀 + 只取 content');
   CLEAN(final, '⑨ 整链', ['最终正文。']);
+
+  eq(M.fallbackCleanText('<style>.x{color:red}</style><medium><div>卡片HTML</div></medium><script>alert(1)</script>干净正文'),
+    '干净正文', '⑩ 剥除 style / medium / script 后只剩干净正文');
 }
 
 console.log((fail ? '✗ ' : '✓ ') + '导出纯净正文：' + pass + ' 项' + (fail ? '，' + fail + ' 项失败' : '全部通过'));

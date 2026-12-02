@@ -46,18 +46,19 @@ export function webSearchEndpoint(value, provider) {
 export function webSearchRequest(provider, query, settings, apiKey) {
   var entry = webSearchProvider(provider);
   if (!entry) { throw new Error('无法识别所选搜索服务，请重新选择'); }
+  settings = settings || {};
+  var perQueryLimit = Math.max(1, Math.min(10, Math.floor(Number(settings.perQueryLimit) || 3)));
   if (entry.localKey || provider === 'firecrawl-keyless') {
     if (typeof query !== 'string' || Array.from(query).length > (provider === 'deepseek' ? 128 : 500)) { throw new Error('搜索查询过长；DeepSeek最多128个字符'); }
     if (entry.localKey && query && (typeof apiKey !== 'string' || !apiKey.trim() || apiKey.length > 4096 || /[\r\n]/.test(apiKey))) { throw new Error('请先保存有效的搜索服务密钥'); }
     var headers = { Accept: 'application/json', 'Content-Type': 'application/json' }, directBody, path, method = 'POST';
-    if (provider === 'deepseek') { path = 'https://api.deepseek.com/v1/tools/search'; headers.Authorization = 'Bearer ' + apiKey; directBody = { query: query, count: 3, need_content: false }; }
+    if (provider === 'deepseek') { path = 'https://api.deepseek.com/v1/tools/search'; headers.Authorization = 'Bearer ' + apiKey; directBody = { query: query, count: perQueryLimit, need_content: false }; }
     if (provider === 'tinyfish') { var target = new URL('https://api.search.tinyfish.ai'); target.searchParams.set('query', query); path = target.toString(); method = 'GET'; headers['X-API-Key'] = apiKey; }
-    if (provider === 'exa') { path = 'https://api.exa.ai/search'; headers['x-api-key'] = apiKey; directBody = { query: query, type: 'auto', numResults: 3, contents: { highlights: true } }; }
-    if (provider === 'firecrawl' || provider === 'firecrawl-keyless') { path = 'https://api.firecrawl.dev/v2/search'; if (entry.localKey) { headers.Authorization = 'Bearer ' + apiKey; } directBody = { query: query, limit: 3, sources: ['web'] }; }
-    if (provider === 'serping') { path = 'https://api.serpingapi.com/v1/search'; headers['X-API-Key'] = apiKey; directBody = { q: query, num: 3 }; }
+    if (provider === 'exa') { path = 'https://api.exa.ai/search'; headers['x-api-key'] = apiKey; directBody = { query: query, type: 'auto', numResults: perQueryLimit, contents: { highlights: true } }; }
+    if (provider === 'firecrawl' || provider === 'firecrawl-keyless') { path = 'https://api.firecrawl.dev/v2/search'; if (entry.localKey) { headers.Authorization = 'Bearer ' + apiKey; } directBody = { query: query, limit: perQueryLimit, sources: ['web'] }; }
+    if (provider === 'serping') { path = 'https://api.serpingapi.com/v1/search'; headers['X-API-Key'] = apiKey; directBody = { q: query, num: perQueryLimit }; }
     return { path: path, method: method, body: directBody, direct: true, response: 'json', headers: headers };
   }
-  settings = settings || {};
   var body = { query: query }, route = provider, response = 'json';
   if (provider === 'serper') { body.images = false; }
   if (provider === 'tavily') { body.include_images = false; }
@@ -75,7 +76,7 @@ export function webSearchRequest(provider, query, settings, apiKey) {
   if (provider === 'wikipedia') {
     var language = ['zh', 'en', 'ja'].indexOf(settings.wikiLanguage) >= 0 ? settings.wikiLanguage : 'zh';
     var url = new URL('https://' + language + '.wikipedia.org/w/api.php');
-    var params = { action: 'query', generator: 'search', gsrsearch: query, gsrlimit: '3', prop: 'extracts|info', exintro: '1', explaintext: '1', exchars: '1200', exlimit: '3', inprop: 'url', redirects: '1', format: 'json', formatversion: '2', maxlag: '5', origin: '*' };
+    var params = { action: 'query', generator: 'search', gsrsearch: query, gsrlimit: String(perQueryLimit), prop: 'extracts|info', exintro: '1', explaintext: '1', exchars: '1200', exlimit: String(perQueryLimit), inprop: 'url', redirects: '1', format: 'json', formatversion: '2', maxlag: '5', origin: '*' };
     for (var key in params) { url.searchParams.set(key, params[key]); }
     return { path: url.toString(), response: 'json', direct: true, headers: { 'Api-User-Agent': 'KamiPreset/0.93 (+https://github.com/aforgomon41-create/sillytavern-kami-preset)' } };
   }

@@ -24,7 +24,7 @@ export var COT_CLOSE = '</nyaruko_think>';
 var COT_BUFFER_LIMIT = 1048576;
 
 export function newCotCollector() {
-  return { text: '', partial: '', blocks: 0, closed: 0, unclosed: 0, bufferLimited: false, diverting: false, at: 0 };
+  return { text: '', partial: '', blocks: 0, closed: 0, unclosed: 0, bufferLimited: false, diverting: false, at: Date.now() };
 }
 
 /* 块内文本只做首尾空白收口；中间原样保留。 */
@@ -52,7 +52,7 @@ export function createCotStream(collector) {
 
   /* 上下文：代码块 / 行内代码 / 引号里的尖括号不算结构标签。
      与 _reasoning-references.js 的 finishRun/context 同一套口径。 */
-  var fence = '', inline = 0, run = '', runStart = false, lineStart = true, prev = '', quote = '';
+  var fence = '', inline = 0, run = '', runStart = false, lineStart = true, prev = '', quote = '', quoteClose = null;
   function finishRun() {
     if (!run) { return; }
     var ch = run.charAt(0), n = run.length;
@@ -71,15 +71,19 @@ export function createCotStream(collector) {
       run += ch; lineStart = false; prev = ch; return;
     }
     finishRun();
-    if (ch === '\n' || ch === '\r') { lineStart = true; }
-    else {
+    if (ch === '\n' || ch === '\r') {
+      lineStart = true;
+      inline = 0;
+      if (quote === "'" || quote === '"') { quote = ''; }
+    } else {
       if (!fence && !inline) {
-        if (quote) { if (ch === quote && prev !== '\\') { quote = ''; } }
+        if (quote) { if (ch === quote && prev !== '\\') { quote = ''; quoteClose = null; } }
         else if (ch === '“') { quote = '”'; }
         else if (ch === '‘') { quote = '’'; }
         else if (ch === '「') { quote = '」'; }
         else if (ch === '『') { quote = '』'; }
-        else if ((ch === '"' || ch === "'") && !/[A-Za-z0-9]/.test(prev)) { quote = ch; }
+        else if (ch === '"' && !/[A-Za-z0-9]/.test(prev)) { quote = ch; }
+        else if (ch === "'" && !/[A-Za-z0-9>*_\)\]]/.test(prev)) { quote = ch; }
       }
       if (!/[ \t]/.test(ch)) { lineStart = false; }
     }
@@ -129,6 +133,7 @@ export function createCotStream(collector) {
           mode = 'block';
           block = '';
           blockChars = 0;
+          quoteClose = null;
           target.diverting = true;
           afterTag();
           continue;
@@ -148,10 +153,14 @@ export function createCotStream(collector) {
         mode = 'text';
         block = '';
         blockChars = 0;
+        quoteClose = null;
         afterTag();
         continue;
       }
       if (free() && isPrefix(COT_CLOSE)) { break; }
+      if (!fence && !inline && quote && startsAt(COT_CLOSE)) {
+        quoteClose = { at: block.length, end: block.length + COT_CLOSE.length };
+      }
       var bc = buf.charAt(pos);
       pos += 1;
       block += bc;
@@ -166,12 +175,14 @@ export function createCotStream(collector) {
         mode = 'text';
         block = '';
         blockChars = 0;
+        quoteClose = null;
         target.partial = '';
         passthrough = true;
       }
     }
     if (pos) { buf = buf.slice(pos); pos = 0; }
     target.partial = (mode === 'block' && !passthrough) ? block : '';
+    if (target.partial) { target.at = Date.now(); }
     return out.join('');
   }
 
@@ -188,10 +199,20 @@ export function createCotStream(collector) {
       var tail = pump();
       if (passthrough) { return tail; }
       if (mode === 'block') {
+        if (quoteClose && quote) {
+          var beforeClose = block.slice(0, quoteClose.at);
+          var afterClose = block.slice(quoteClose.end) + buf;
+          cotAppend(target, beforeClose);
+          target.closed++;
+          target.blocks++;
+          target.partial = '';
+          block = ''; blockChars = 0; buf = ''; mode = 'text'; quote = ''; quoteClose = null;
+          return tail + afterClose;
+        }
         target.unclosed++;
         var restored = COT_OPEN + block + buf;
         target.partial = '';
-        block = ''; blockChars = 0; buf = ''; mode = 'text';
+        block = ''; blockChars = 0; buf = ''; mode = 'text'; quoteClose = null;
         return tail + restored;
       }
       var held = buf;

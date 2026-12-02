@@ -48,6 +48,12 @@ export function shouldInject(chat) {
   return last.role === 'user';
 }
 
+/* 找到可追加常驻指令的最后一条 user 消息（仅当末尾属于用户回合时生效，兼容结尾附加的非系统尾部空位） */
+export function findGodCmdTarget(chat) {
+  if (!shouldInject(chat)) { return null; }
+  return chat[chat.length - 1];
+}
+
 /* 把包块接到正文末尾。返回**新的字符串**，调用方自己赋回去（本模块不改入参对象）。
    三种情况原样返回：没有正文、文本为空、正文末尾已经是同样的包块（幂等）。 */
 export function appendGodCmd(content, text) {
