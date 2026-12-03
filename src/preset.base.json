@@ -1643,7 +1643,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//纠正 AI 常见的人设走样、说教、超游与机械化等问题，任选，默认除防发情外全开。让角色言行更符合设定、鲜活自然。}}",
+      "content": "{{//纠正 AI 常见的人设走样、说教、超游与机械化等问题，任选，默认全部开启。让角色言行更符合设定、鲜活自然。}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -1690,7 +1690,7 @@
     {
       "identifier": "prompt_1788269188169_kc1mob5",
       "name": "🚫 防发情",
-      "enabled": false,
+      "enabled": true,
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -1838,7 +1838,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//设定正文的基础文笔风格与文学基调，单选，默认萌系轻小说。包含网文、名家与游戏等多种风格，随时可换。}}",
+      "content": "{{//设定正文的基础文笔风格与文学基调，单选，默认流畅行文。包含网文、名家与游戏等多种风格，随时可换。}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -1846,7 +1846,7 @@
     {
       "identifier": "prompt_1789205511889_x5uy830",
       "name": "🌊 流畅行文",
-      "enabled": false,
+      "enabled": true,
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -1924,7 +1924,7 @@
     {
       "identifier": "prompt_1789205702210_ui7tqx6",
       "name": "😘 萌系轻小说",
-      "enabled": true,
+      "enabled": false,
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -2150,7 +2150,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//设定亲密场景的描写尺度与用词风格，单选，默认粗俗直白。支持从隐晦擦边、唯美浪漫到直白描写的按需切换。}}",
+      "content": "{{//设定亲密场景的描写尺度与用词风格，单选，默认唯美浪漫。支持从隐晦擦边、唯美浪漫到直白描写的按需切换。}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2184,7 +2184,7 @@
     {
       "identifier": "prompt_1789212169309_tafxj83",
       "name": "🔞 唯美浪漫",
-      "enabled": false,
+      "enabled": true,
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -2210,7 +2210,7 @@
     {
       "identifier": "prompt_1789212166772_pp243yy",
       "name": "🔞 粗俗直白",
-      "enabled": true,
+      "enabled": false,
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -2837,7 +2837,7 @@
     {
       "identifier": "prompt_1789302116171_1uov3pt",
       "name": "❌ 不开",
-      "enabled": false,
+      "enabled": true,
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -3118,7 +3118,7 @@
     },
     {
       "identifier": "prompt_kami_gemini_native_cot",
-      "name": "🐱 Gemini原生深思",
+      "name": "🐱 Gemini原生深思(非必要不开)",
       "system_prompt": true,
       "enabled": false,
       "marker": false,
@@ -3461,7 +3461,7 @@
         },
         {
           "identifier": "prompt_1788269188169_kc1mob5",
-          "enabled": false
+          "enabled": true
         },
         {
           "identifier": "prompt_1788269211741_dzafvas",
@@ -3509,7 +3509,7 @@
         },
         {
           "identifier": "prompt_1789205511889_x5uy830",
-          "enabled": false
+          "enabled": true
         },
         {
           "identifier": "prompt_1789206534598_s3wkh46",
@@ -3533,7 +3533,7 @@
         },
         {
           "identifier": "prompt_1789205702210_ui7tqx6",
-          "enabled": true
+          "enabled": false
         },
         {
           "identifier": "prompt_1789205739848_h2vzou9",
@@ -3613,7 +3613,7 @@
         },
         {
           "identifier": "prompt_1789212169309_tafxj83",
-          "enabled": false
+          "enabled": true
         },
         {
           "identifier": "prompt_1789212168791_ed1odxe",
@@ -3621,7 +3621,7 @@
         },
         {
           "identifier": "prompt_1789212166772_pp243yy",
-          "enabled": true
+          "enabled": false
         },
         {
           "identifier": "prompt_1789201569996_omlzfic",
@@ -3821,7 +3821,7 @@
         },
         {
           "identifier": "prompt_1789302116171_1uov3pt",
-          "enabled": false
+          "enabled": true
         },
         {
           "identifier": "c92435fe-0a90-4a3b-8ba4-8b3c6f78aa65",
