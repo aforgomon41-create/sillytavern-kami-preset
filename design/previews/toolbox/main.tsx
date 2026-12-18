@@ -352,6 +352,11 @@ function Other({ notify }: { notify: Notify }): React.JSX.Element {
   const [custom, setCustom] = React.useState('content options');
   const [confirm, setConfirm] = React.useState(false);
   const [stat, setStat] = React.useState('');
+  const [slopOn, setSlopOn] = React.useState(false);
+  const [slopRows, setSlopRows] = React.useState([
+    { id: 'ex-1', enabled: true, target: '受惊的小兽', reps: '受了惊 / 缩了缩肩 / 往后退了半步' },
+    { id: 'ex-2', enabled: true, target: '指节因用力而泛白', reps: '手指攥紧 / 用力握紧 / 手背绷紧' }
+  ]);
   const [god, setGod] = React.useState(false);
   const [godText, setGodText] = React.useState('');
   const [from, setFrom] = React.useState('');
@@ -380,6 +385,33 @@ function Other({ notify }: { notify: Notify }): React.JSX.Element {
           <p style={{ color: 'var(--k-on-muted)' }}>{TAG.confirmNote}</p>
         </div>
       </Dialog>
+
+      <CollapseCard title="清八股" meta={(slopOn ? '已开启' : '未开启') + ' · ' + slopRows.length + ' 条'}>
+        <CardStack>
+          <SettingRow label="自动清洗新回复" description="AI 每完成一楼自动执行清洗并写回原始正文" info={info('清八股', '用纯文本匹配自定义禁词，并从替换词列表随机挑一项直接修改原始正文；思维链、行动选项与标签不受影响。')}
+            control={<Switch checked={slopOn} aria-label="清八股自动清洗新回复" onCheckedChange={setSlopOn} />} />
+          <Field label="禁词与替换词列表" hint="可用 / 、逗号或换行分隔多个替换词；留空表示直接删除">
+            <div style={{ display: 'grid', gap: 8 }}>
+              {slopRows.map((r, i) => (
+                <div key={r.id} style={{ display: 'grid', gap: 6, padding: 8, borderRadius: 'var(--k-r-sm)', border: 'var(--k-border-w) solid var(--k-border-control)' }}>
+                  <Row>
+                    <Switch size="sm" checked={r.enabled} aria-label={'启用示例规则 ' + (i + 1)}
+                      onCheckedChange={(v) => setSlopRows((cur) => cur.map((x, j) => (j === i ? { ...x, enabled: v } : x)))} />
+                    <span style={{ flex: '1 1 130px', minWidth: 0 }}><TextField size="sm" value={r.target} onChange={(e) => setSlopRows((cur) => cur.map((x, j) => (j === i ? { ...x, target: e.target.value } : x)))} /></span>
+                    <Button size="sm" variant="ghost" onClick={() => setSlopRows((cur) => cur.filter((_, j) => j !== i))}>删</Button>
+                  </Row>
+                  <TextArea rows={2} value={r.reps} onChange={(e) => setSlopRows((cur) => cur.map((x, j) => (j === i ? { ...x, reps: e.target.value } : x)))} />
+                </div>
+              ))}
+              <div><Button size="sm" onClick={() => setSlopRows((cur) => [...cur, { id: String(Date.now()), enabled: true, target: '', reps: '' }])}>+ 添加规则</Button></div>
+            </div>
+          </Field>
+          <Row>
+            <Button size="sm" onClick={() => notify('已清洗当前楼层 2 处')}>清洗当前楼</Button>
+            <Button size="sm" variant="ghost" onClick={() => notify('已清洗全部 AI 楼层 6 处')}>清洗全部 AI 楼</Button>
+          </Row>
+        </CardStack>
+      </CollapseCard>
 
       <CollapseCard title={GOD.title} meta={god ? '已开启' : '未开启'}>
         <CardStack>

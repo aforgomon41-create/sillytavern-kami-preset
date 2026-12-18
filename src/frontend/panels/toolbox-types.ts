@@ -109,17 +109,28 @@ export interface ToolboxBridge extends Live {
   copy?: CompressCopy;
 }
 
-/** 40 号 KamiPreset.toolsBridge()：标签处理 / 常驻附加指令 / 导出纯净正文 */
+/** 40 号 KamiPreset.toolsBridge()：标签处理 / 常驻附加指令 / 导出纯净正文 / 清八股 */
+export interface SlopRule {
+  id: string;
+  enabled: boolean;
+  target: string;
+  replacements: string[];
+}
+export type SlopScan =
+  | { ok: false; message: string }
+  | { ok: true; nothing: true; message: string }
+  | { ok: true; nothing?: undefined; token: number; scope: 'current' | 'all'; floorCount: number; totalHits: number; items: Array<{ target: string; count: number }> };
 export interface OtherState {
   tag: { mode: string; all: boolean; custom: string; stat: string; api: boolean };
   god: { on: boolean; text: string };
+  slop?: { on: boolean; rules: SlopRule[]; stat: string; api: boolean };
 }
 export type TagScan =
   | { ok: false; message: string }
   | { ok: true; nothing: true; message: string }
   | { ok: true; nothing?: undefined; token: number; floor: number; groups: Array<{ lead: string; rows: Array<{ text: string; label: string }> }>; stray: number };
 export interface OtherApi extends Live {
-  copy: { tag: Record<string, string>; god: Record<string, string>; exp: Record<string, string>; inherit: Record<string, string>; modes: Array<{ id: string; label: string }> };
+  copy: { tag: Record<string, string>; god: Record<string, string>; exp: Record<string, string>; inherit: Record<string, string>; slop?: Record<string, string>; modes: Array<{ id: string; label: string }> };
   get(): OtherState;
   setTagMode(id: string): void;
   setTagAll(on: boolean): void;
@@ -128,6 +139,11 @@ export interface OtherApi extends Live {
   applyTag(token: number): Promise<boolean>;
   setGod(on: boolean): boolean;
   setGodText(text: string): void;
+  setSlopOn?(on: boolean): void;
+  setSlopRules?(rules: SlopRule[]): SlopRule[];
+  slopExamples?(): SlopRule[];
+  scanSlop?(scope: 'current' | 'all'): SlopScan;
+  applySlop?(token: number): Promise<boolean>;
   exportChat(from: string, to: string, aiOnly: boolean, onProgress?: (i: number, n: number) => void): Promise<{ ok: boolean; text: string }>;
 }
 

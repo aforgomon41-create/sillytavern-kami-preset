@@ -32,9 +32,8 @@ const prompts = preset.prompts || [];
 const textOf = (e) => String((e && e.content) || '');
 const allText = prompts.map(textOf).join('\n');
 
-/* 已迁移的 24 个角色名（迁移脚本 .audit/wrap-marker-migrate.mjs 里的同一份名单） */
-const NAMES = ['奈亚子', '林冲', '陆沉', '王陆', '诸葛雷', '阿撒托斯', '艾莉亚', '白术', '王舞', '宁缺',
-  '千反田', '折木', '李寻欢', '陆谦', '卡恩', '她', '桑桑', '朝小树', '桐乃', '阿库娅', '常陆茉子', '古河渚', '沙耶', '富安'];
+/* 预设核心/规范条目里使用 <n> 标记的 5 个角色名（写作文风与节奏示例已全量替换为出版原文，不混入 <n> 排版标记） */
+const NAMES = ['奈亚子', '阿撒托斯', '艾莉亚', '卡恩', '她'];
 
 let bad = 0, warnN = 0;
 const ok = (cond, label, extra) => {
@@ -47,7 +46,7 @@ console.log('=== 角色名包裹验证（' + path.basename(p) + '） ===');
 
 /* ① 数据：不许再有反引号包裹的角色名残留 */
 const left = NAMES.filter(n => allText.indexOf(BT + n + BT) >= 0);
-ok(left.length === 0, '① 24 个角色名都没有反引号残留（该迁移的都迁移了）', left.join('、') || '干净');
+ok(left.length === 0, '① ' + NAMES.length + ' 个角色名都没有反引号残留（该迁移的都迁移了）', left.join('、') || '干净');
 
 /* ①b 反面提示（不算失败）：还有没有「长得像角色名」的反引号片段没迁移。
    这里只提醒不拦 —— `行动` `性格` 这类枚举值本来就该是反引号，硬拦会天天误报。 */

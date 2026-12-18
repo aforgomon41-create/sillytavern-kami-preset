@@ -125,6 +125,9 @@
      换行分隔、边界校验。下载那一层是 40 号自己的薄壳，不进这个模块。 */
   /* @@KAMI_EXPORT_CLEAN@@ */
 
+  /* 「清八股」纯逻辑（src/scripts/_slop-clean.js）：纯文本禁词 → 替换词列表随机替换（直接修改原始正文，保护标签与非正文区）。 */
+  /* @@KAMI_SLOP_CLEAN@@ */
+
   /* ───────── 宿主窗口 ───────── */
 
   function looksLikeTavern(w) {
@@ -1448,6 +1451,75 @@
     emptyWarn: '内容还是空的，先填点什么再打开'
   };
 
+  var SLOP_COPY = {
+    title: '清八股',
+    note: '用纯文本精确匹配用户自定义的禁词，并在命中时从对应的替换词列表随机抽一项替换，直接修改 AI 的原始正文。只作用于正文文本，自动跳过思维链、行动选项、摘要与 HTML/XML 标签，不触碰用户消息。',
+    autoLabel: '自动清洗新回复',
+    autoHint: 'AI 每完成一楼自动执行清洗并写回原始正文（只动已启用的规则）',
+    rulesLabel: '禁词与替换词列表',
+    rulesHint: '每条填一个纯文本禁词，右侧填多个替换词（可用 / 、 逗号或换行分隔；留空表示命中后直接删除）',
+    addBtn: '添加规则',
+    exampleBtn: '填入示例',
+    targetPh: '禁词（纯文本）',
+    repsPh: '替换词列表，如：受了惊 / 缩了缩肩（留空=删除）',
+    delRule: '删',
+    manualLabel: '手动立即清洗',
+    manualHint: '扫描后先确认命中统计，再写回原始正文',
+    btnCurrent: '清洗当前楼',
+    btnAll: '清洗全部 AI 楼',
+    statLabel: '本次已清洗',
+    statNone: '还没有清洗过',
+    needRules: '请先添加并启用至少一条禁词规则',
+    needApi: '现在用不了酒馆助手的消息读写接口，没法修改原始正文',
+    noFloor: '当前聊天里还没有可清洗的 AI 楼层',
+    nothing: '选定范围内没有命中任何已启用的禁词',
+    confirmTitle: '确认清八股',
+    confirmLead: '本次将直接修改以下 AI 楼层的原始正文（每处命中从对应替换词列表随机抽选）：',
+    confirmOk: '确认替换',
+    confirmCancel: '再想想',
+    confirmDone: '清八股完成，已更新原始正文',
+    confirmFail: '写回失败：'
+  };
+  var slopOn = false;
+  var slopRules = [];
+  var slopStat = { fixed: 0, hits: 0, lastFloor: -1, lastText: '' };
+
+  function slopStatText() {
+    if (!slopStat.fixed) { return SLOP_COPY.statNone; }
+    return '已清洗 ' + slopStat.fixed + ' 楼（共替换 ' + slopStat.hits + ' 处；最近：第 ' + (slopStat.lastFloor + 1) + ' 楼）';
+  }
+  function setSlopOn(on) {
+    slopOn = !!on;
+    saveVars();
+    log('清八股自动清洗 → ' + (slopOn ? '开启' : '关闭'));
+  }
+  function setSlopRules(rules) {
+    slopRules = normalizeSlopRules(rules);
+    saveVars();
+    log('清八股规则已更新（共 ' + slopRules.length + ' 条）');
+    return slopRules.slice();
+  }
+  function slopCleanOnReceived(id) {
+    if (disposed || !slopOn || !slopRules.length || !tagFixApiReady()) { return; }
+    var idx = (typeof id === 'number' && isFinite(id)) ? id : (chatLen() - 1);
+    if (idx < 0) { return; }
+    var m = chatMsgAt(idx);
+    if (!m || m.is_user) { return; }
+    var res = cleanSlopText(m.message, slopRules);
+    if (!res || !res.changed) { return; }
+    return Promise.resolve(setChatMessages([{ message_id: idx, message: res.text }], { refresh: 'affected' })).then(function () {
+      if (disposed) { return; }
+      slopStat.fixed++;
+      slopStat.hits += res.total;
+      slopStat.lastFloor = idx;
+      slopStat.lastText = '替换 ' + res.total + ' 处';
+      log('清八股第 ' + (idx + 1) + ' 楼：替换 ' + res.total + ' 处');
+      toolsNotify();
+    }, function (e) {
+      log('清八股写回第 ' + (idx + 1) + ' 楼失败：' + ((e && e.message) || e));
+    });
+  }
+
   var tagFixMode = 'off';
   var tagReferenceRelease = null, tagReferenceLast = null;
   function syncTagReferenceResponse() {
@@ -2094,6 +2166,13 @@
         saved.dialogSaved.on && typeof saved.dialogSaved.on === 'object') {
       dialogSaved = { at: String(saved.dialogSaved.at || ''), on: saved.dialogSaved.on };
     }
+    /* 清八股：自动开关与禁词→替换词列表（跟着预设走） */
+    if (saved.slopClean && typeof saved.slopClean === 'object') {
+      slopOn = !!saved.slopClean.on;
+      if (Object.prototype.toString.call(saved.slopClean.rules) === '[object Array]') {
+        slopRules = normalizeSlopRules(saved.slopClean.rules);
+      }
+    }
   }
   function saveVars() {
     if (saveTimer) { try { clearTimeout(saveTimer); } catch (e) { } }
@@ -2114,7 +2193,8 @@
           tagFix: tagFixMode,
           tagFixCustom: tagFixCustom.slice(),
           tagFixAll: tagFixAll ? '1' : '0',
-          dialogSaved: dialogSaved
+          dialogSaved: dialogSaved,
+          slopClean: { on: !!slopOn, rules: normalizeSlopRules(slopRules) }
         };
         replaceVariables(all, { type: 'script' });
       } catch (e) { log('写脚本变量失败：' + ((e && e.message) || e)); }
@@ -2358,7 +2438,9 @@
       /* 监听器返回 Promise：酒馆的 emit 会 await 它，于是「改完消息」跑在渲染之前，
          用户不会先看到一版坏的、再跳成好的。 */
       var stop = eventOn(tavern_events.MESSAGE_RECEIVED, function (id) {
-        return continuationOnReceived(id).then(function () { return tagFixOnReceived(id); });
+        return continuationOnReceived(id)
+          .then(function () { return tagFixOnReceived(id); })
+          .then(function () { return slopCleanOnReceived(id); });
       });
       /* 统一塞进 unsubs（teardown 按 .stop() 收）：新老版本 eventOn 的返回值不一样，
          两种形状都包一层，注销时零残留。 */

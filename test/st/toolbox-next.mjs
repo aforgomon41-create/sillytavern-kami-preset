@@ -61,6 +61,7 @@ const st0 = await page.evaluate(() => ({ open: window.KamiToolbox.status().open,
 ok(st0.open === true && !st0.oldDom && !st0.oldCss, 'KamiToolbox.status() 反映新面板已打开；页面上没有旧面板的节点与样式', st0);
 
 /* ③ 压缩页：超限压缩开关、阈值 */
+await toTab('压缩');
 /* 按卡片标题找（滚动压缩卡的说明里也提到「超限压缩」，不能按全文找） */
 const clickGrand = () => inLayer((r) => { const c = [...r.querySelectorAll('[data-k="card"][data-role="choice"]')].find((x) => (x.querySelector('[data-k-part="title"]') || {}).textContent?.startsWith('超限')); if (c) { c.querySelector('[data-k-part="select"]').click(); } return !!c; });
 const g0 = await page.evaluate(() => window.KamiSummarize.status().grandOn);
@@ -120,7 +121,7 @@ await page.evaluate((v) => window.KamiToolbox.bridge().search.configure({ enable
 /* ⑤ 其他功能 */
 await toTab('其他功能');
 const folds = await inLayer((r) => [...r.querySelectorAll('[data-k="card"][data-role="collapse"]')].filter((c) => c.getClientRects().length).map((c) => c.getAttribute('data-state')));
-ok(folds.length === 3 && folds.every((x) => x === 'closed'), '其他功能：三张折叠卡片，默认收起', folds);
+ok(folds.length === 4 && folds.every((x) => x === 'closed'), '其他功能：四张折叠卡片，默认收起', folds);
 await inLayer((r) => { [...r.querySelectorAll('[data-k="card"][data-role="collapse"]:not([data-state="open"]) > [data-k-part="head"]')].filter((h) => h.getClientRects().length).forEach((h) => h.click()); });
 await page.waitForTimeout(500);
 const t0 = await page.evaluate(() => window.KamiPreset.toolsBridge().get().tag.mode);
@@ -129,6 +130,57 @@ await page.waitForTimeout(400);
 const t1 = await page.evaluate(() => window.KamiPreset.toolsBridge().get().tag.mode);
 ok(t1 !== t0 && (t1 === 'close' || t1 === 'del'), '标签处理档位写进 40 号（' + t0 + ' → ' + t1 + '）');
 await page.evaluate((m) => window.KamiPreset.toolsBridge().setTagMode(m), t0);
+
+/* ⑤b 清八股：写规则并手动清洗 AI 楼层原始正文（不碰 <think> / <options>），测完复原 */
+{
+  const slop0 = await page.evaluate(() => window.KamiPreset.toolsBridge().get().slop);
+  await inLayer((r) => { const b = [...r.querySelectorAll('button')].find((x) => x.textContent.includes('添加规则')); b && b.click(); });
+  await page.waitForTimeout(300);
+  const targetLabel = await inLayer((r) => { const ins = [...r.querySelectorAll('input[aria-label$="条禁词"]')]; return ins.length ? ins[ins.length - 1].getAttribute('aria-label') : null; });
+  const repsLabel = await inLayer((r) => { const ts = [...r.querySelectorAll('textarea[aria-label$="条替换词列表"]')]; return ts.length ? ts[ts.length - 1].getAttribute('aria-label') : null; });
+  ok(!!targetLabel && !!repsLabel, '清八股：点「添加规则」出现禁词与替换词列表框', { targetLabel, repsLabel });
+  await commit(targetLabel, '测试小兽八股');
+  await commit(repsLabel, '替换词甲 / 替换词乙');
+  await page.waitForTimeout(400);
+  const slop1 = await page.evaluate(() => window.KamiPreset.toolsBridge().get().slop);
+  ok(slop1.rules.some((r) => r.target === '测试小兽八股' && r.replacements.length === 2), '清八股规则持久写进 40 号', slop1.rules);
+
+  const chatProbe = await page.evaluate(async () => {
+    const ctx = window.SillyTavern.getContext();
+    const chat = ctx.chat || [];
+    let aiIdx = -1;
+    for (let i = chat.length - 1; i >= 0; i--) { if (chat[i] && !chat[i].is_user) { aiIdx = i; break; } }
+    if (aiIdx < 0) { return { skip: true }; }
+    const TH = window.TavernHelper;
+    const orig = (TH.getChatMessages(String(aiIdx))[0] || {}).message;
+    const probeMsg = '<nyaruko_think>测试小兽八股思考保留</nyaruko_think><content>这是测试小兽八股正文。</content><options>[{"label":"测试小兽八股选项保留","text":"x"}]</options>';
+    await TH.setChatMessages([{ message_id: aiIdx, message: probeMsg }], { refresh: 'affected' });
+    return { skip: false, aiIdx, orig };
+  });
+  if (!chatProbe.skip) {
+    await page.waitForTimeout(400);
+    await inLayer((r) => { const b = [...r.querySelectorAll('button')].find((x) => x.textContent.trim() === '清洗当前楼'); b && b.click(); });
+    await page.waitForTimeout(400);
+    const hasDialog = await inLayer((r) => [...r.querySelectorAll('[role="dialog"]')].some((d) => d.textContent.includes('确认清八股') && d.textContent.includes('测试小兽八股')));
+    ok(hasDialog, '清八股：点「清洗当前楼」弹出命中统计确认窗');
+    await inLayer((r) => { const b = [...r.querySelectorAll('[role="dialog"] button')].find((x) => x.textContent.trim() === '确认替换'); b && b.click(); });
+    await page.waitForTimeout(700);
+    const afterMsg = await page.evaluate((idx) => (window.TavernHelper.getChatMessages(String(idx))[0] || {}).message, chatProbe.aiIdx);
+    const bodyOk = typeof afterMsg === 'string'
+      && /<nyaruko_think>测试小兽八股思考保留<\/nyaruko_think>/.test(afterMsg)
+      && /<content>这是(替换词甲|替换词乙)正文。<\/content>/.test(afterMsg)
+      && /<options>\[{"label":"测试小兽八股选项保留","text":"x"}\]<\/options>/.test(afterMsg);
+    ok(bodyOk, '清八股：直接修改原始正文为候选列表之一，思维链与行动选项原样保留', afterMsg);
+    await page.evaluate(async ([idx, orig]) => { await window.TavernHelper.setChatMessages([{ message_id: idx, message: orig }], { refresh: 'affected' }); }, [chatProbe.aiIdx, chatProbe.orig]);
+    await page.waitForTimeout(400);
+  }
+  await page.evaluate((s0) => {
+    window.KamiPreset.toolsBridge().setSlopOn(!!s0.on);
+    window.KamiPreset.toolsBridge().setSlopRules(s0.rules || []);
+  }, slop0);
+  await page.waitForTimeout(300);
+}
+
 const god0 = await page.evaluate(() => window.KamiPreset.toolsBridge().get().god.text);
 await commit('指令内容', 'kami-test-god');
 await page.waitForTimeout(400);

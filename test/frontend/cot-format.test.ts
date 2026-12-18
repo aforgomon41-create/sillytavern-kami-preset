@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import * as React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { pathToFileURL } from 'node:url';
 import { Markdown } from '../../src/frontend/message/markdown';
 
 interface PromptEntry {
@@ -270,4 +271,68 @@ test('核心使命「真实渲染」与「📌 创作准则」位置、开关及
   for (const kw of ['真实渲染', '绝不可做', '必须做到', '绝不回避黑暗与极端剧情', '用户偏好', '用户雷点']) {
     assert.ok(cpContent.includes(kw), `📌 创作准则 应包含「${kw}」`);
   }
+});
+
+test('🪓 神秘咒语新增模型语感适配组且不出多余页签', async () => {
+  const { parsePreset } = await import(
+    pathToFileURL(path.resolve(process.cwd(), 'test/harness/preset-parse.mjs')).href
+  );
+  const { preset, byId, order } = loadBase();
+  const orderMap = new Map(order.map((o) => [o.identifier, Boolean(o.enabled)]));
+  const adaptHead = byId.get('prompt_kami_model_adapt_head');
+  assert.ok(adaptHead && adaptHead.name === '🎙️ [模型适配] 选一', '缺少 🎙️ [模型适配] 选一 卡片头');
+
+  const expectedAdapts = [
+    ['prompt_kami_adapt_gemini', '🐱 Gemini语感适配', true],
+    ['prompt_kami_adapt_claude', '🟠 Claude语感适配', false],
+    ['prompt_kami_adapt_deepseek', '🐋 DeepSeek语感适配', false],
+    ['prompt_kami_adapt_glm', '💤 GLM语感适配', false],
+  ] as const;
+
+  for (const [id, name, defOn] of expectedAdapts) {
+    const e = byId.get(id);
+    assert.ok(e && e.name === name, `缺少模型适配条目 ${name}`);
+    assert.equal(orderMap.get(id), defOn, `${name} 默认开关应为 ${defOn}`);
+  }
+
+  const parsed = parsePreset(preset);
+  const tabNames = parsed.tabs.map((t: { name: string }) => t.name);
+  assert.ok(!tabNames.some((n: string) => n.includes('神秘咒语')), '🪓 神秘咒语 不应出独立页签');
+  const modelTab = parsed.tabs.find((t: { kind: string }) => t.kind === 'model');
+  assert.ok(modelTab, '应存在模型页签');
+  const allModelItemIds = new Set(
+    modelTab.cards.flatMap((c: { items: Array<{ identifier: string }> }) => c.items.map((it) => it.identifier)),
+  );
+  for (const [id, name] of expectedAdapts) {
+    assert.ok(allModelItemIds.has(id), `${name} 应进入 🤖 模型 页签对应卡片`);
+  }
+});
+
+test('文风全量清洗与去自产八股守卫', () => {
+  const { byId, order } = loadBase();
+  const orderMap = new Map(order.map((o) => [o.identifier, Boolean(o.enabled)]));
+  const startIdx = order.findIndex((o) => o.identifier === 'prompt_1789202230919_g831g9s');
+  const endIdx = order.findIndex((o) => o.identifier === 'prompt_1789210991528_foithxs');
+  assert.ok(startIdx >= 0 && endIdx > startIdx, '找不到 🖊️ [写作文风] 区间');
+
+  const styleIds = order.slice(startIdx + 1, endIdx).map((o) => o.identifier);
+  assert.equal(styleIds.length, 23, '应有 23 套写作文风');
+  for (const id of styleIds) {
+    const e = byId.get(id);
+    assert.ok(e, `缺少文风 ${id}`);
+    const c = e.content || '';
+    assert.ok(!c.includes('优先调用词汇'), `${e.name} 不应保留「优先调用词汇」`);
+    assert.ok(!c.includes('严格禁用词汇'), `${e.name} 不应保留「严格禁用词汇」`);
+  }
+
+  const vulgar = byId.get('prompt_1789212166772_pp243yy')?.content || '';
+  assert.ok(!vulgar.includes('肉刃'), '🔞 粗俗直白 不应出现「肉刃」');
+
+  const rhythm = byId.get('7db02e6b-8594-48c7-bb7b-9f0df018e677')?.content || '';
+  assert.ok(!rhythm.includes('陆沉') && !rhythm.includes('喉结剧烈滚动') && !rhythm.includes('❌错误写法'), '🔄 写作节奏优化 不应保留反例或 AI 样板');
+
+  const antiDeadId = '7b65a2e1-fbc9-4f36-8e48-f43aade44048';
+  assert.equal(orderMap.get(antiDeadId), false, '💀 反死人文风 必须保持默认关闭');
+  const antiDead = byId.get(antiDeadId)?.content || '';
+  assert.ok(!antiDead.includes('不佳：') && !antiDead.includes('指节因用力而泛白'), '💀 反死人文风 不应包含反例或泛白样板');
 });

@@ -12,12 +12,12 @@
 //   - 本文件注释里的 1) 2) 3) … 是**代码步骤**编号
 //   - 报告（design/proposals/预设结构解析表.md）里的「规则 N」是**需求规则**编号
 //   - 步骤 6.5 实现的是**规则 15**（模型专属卡片降级，规则 4 的补充）
-//     规则 15 的实际适用条件是**收窄过的**：一张卡片必须是它所在层级里**唯一的卡片**
-//     （层级的卡片列表里只有它一张），且名下条目全是模型专属条目，才降级。
-//     收窄的理由：原版（不看"唯一卡片"）会把 `🧠 推理选项` 里的 `🤔 [推理格式]` 也判掉，
-//     用户实测后指出那是误伤（[推理格式] 本来就该是卡片层级）。收窄后
-//     `🪓 神秘咒语`（层级里只有 `🤖 [模型类型]` 一张卡片）照旧不出 tab，
-//     `🧠 推理选项`（5 张卡片）里的 `🤔 [推理格式]` 恢复成正常卡片。
+//     规则 15 的实际适用条件是**收窄过的**：该层级没有变量条目、且层级里
+//     **所有卡片**的名下条目全部都是模型专属条目（每张卡片每条的 models 都非空），
+//     才将这些卡片全部降级（如 `🪓 神秘咒语` 里放了多张全模型专属卡）。
+//     收窄的理由：若只看单张卡而不看整个层级，会把 `🧠 推理选项`（5 张卡，含非模型卡）
+//     里的 `🤔 [推理格式]` 也误判降级。现在 `🪓 神秘咒语` 照旧不出 tab，
+//     `🧠 推理选项` 里的 `🤔 [推理格式]` 维持正常卡片。
 
 export const ARROW_OPEN = String.fromCodePoint(0x1f53b); // 🔻
 export const ARROW_CLOSE = String.fromCodePoint(0x1f53a); // 🔺
@@ -455,14 +455,13 @@ export function parsePreset(preset) {
   }
 
   // 6.5) 规则 15（收窄版）：模型专属卡片降级
-  //      生效条件（**两个都要满足**）：
-  //        a) 这张卡片是它所在层级里**唯一的卡片**（r.cards.length === 1）
-  //        b) 它名下的条目「全部」都是模型专属条目（每条的模型归属集合 e.models 都非空）
+  //      生效条件（**整层判断**）：
+  //        a) 该层级没有变量条目，且存在卡片，并且**每一张**卡片都非空且名下条目「全部」都是模型专属条目（每条的模型归属集合 e.models 都非空）
   //      命中后：
-  //        - 卡片头降级成该层级的普通条目（cardDemoted=true，cardDemoteReason='model-exclusive-items'）
+  //        - 层级里这些全模型专属卡片全部降级成该层级的普通条目（cardDemoted=true，cardDemoteReason='model-exclusive-items'）
   //        - 名下条目变成该层级的裸放条目（card=null）→ 没有「原卡片」可用于镜像标注
   //        - 卡片从 r.cards 里移除 → 该层级必然变成「无卡片无变量」→ 按规则 8 不出 tab
-  //      收窄的后果（用户裁定）：层级里只要还有别的卡片，本规则一律不动手 —— 那些卡片
+  //      收窄的后果（用户裁定）：层级里只要还有非全模型专属卡（例如 `🧠 推理选项`），本规则一律不动手 —— 那些卡片
   //      照旧是卡片，名下模型专属条目照旧是卡片内条目（仍镜像进「🤖 模型」tab）。
   //      本规则**不删除任何条目**：模型专属条目照旧进全局「🤖 模型」tab（步骤 7 按名字里的
   //      emoji 收集），所以层级 tab 消失不会让这些条目从面板上消失。
@@ -474,12 +473,16 @@ export function parsePreset(preset) {
   for (const r of layerRegions) {
     const keptCards = [];
     const demotedCards = [];
+    const allLayerCardsModelExclusive =
+      r.vars.length === 0 &&
+      r.cards.length > 0 &&
+      r.cards.every((card) => card.items.length > 0 && card.items.every((it) => it.models.length > 0));
     for (const c of r.cards) {
       const modelItems = c.items.filter((it) => it.models.length > 0);
       const nonModelItems = c.items.filter((it) => it.models.length === 0);
       const allModelExclusive = c.items.length > 0 && nonModelItems.length === 0;
       const soleCardInLayer = r.cards.length === 1;
-      const demote = allModelExclusive && soleCardInLayer;
+      const demote = allModelExclusive && allLayerCardsModelExclusive;
       cardModelScan.push({
         layer: r.name,
         card: c.name,

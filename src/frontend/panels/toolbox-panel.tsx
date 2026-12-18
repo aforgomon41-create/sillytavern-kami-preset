@@ -13,7 +13,7 @@ import {
   Slider, Steps, Switch, Tabs, TextArea, TextField, Toast, ICONS, useMedia
 } from '../ds';
 import type {
-  CompressApi, CompressState, Live, LlmApi, ManualApi, MergePlan, OtherApi, SearchApi, SearchLimits, SearchProgress, ToolboxBridge, UpdateApi, UpdateView
+  CompressApi, CompressState, Live, LlmApi, ManualApi, MergePlan, OtherApi, SearchApi, SearchLimits, SearchProgress, SlopRule, SlopScan, ToolboxBridge, UpdateApi, UpdateView
 } from './toolbox-types';
 
 /* 60 号 COPY 里有、留档 json 里没有的几条（文字与 60 号一致；运行时以桥上带来的 COPY 为准） */
@@ -480,9 +480,140 @@ export function ManualSearchDialog({ manual, onClose }: { manual: ManualApi; onC
 }
 
 /* ───────── 其他功能 ───────── */
-/* 三个互不相干的小工具：各自一张可折叠卡片，标题旁显示当前状态；展开哪几张在本次打开期间记住（切页签不丢） */
+/* 四个互不相干的小工具：各自一张可折叠卡片，标题旁显示当前状态；展开哪几张在本次打开期间记住（切页签不丢） */
 let OTHER_OPEN: Set<string> = new Set();
 const CardStack = ({ children }: { children: React.ReactNode }): React.JSX.Element => <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-item)' }}>{children}</div>;
+
+interface SlopDraft { id: string; enabled: boolean; target: string; repsText: string }
+const parseReps = (raw: string): string[] => {
+  const out: string[] = [];
+  for (const part of raw.split(/[\r\n,，、/|｜]+/)) {
+    const s = part.trim();
+    if (s && !out.includes(s)) { out.push(s); }
+  }
+  return out;
+};
+const toDrafts = (rules: SlopRule[]): SlopDraft[] => rules.map((r) => ({
+  id: r.id, enabled: r.enabled, target: r.target, repsText: r.replacements.map((x) => x.trim()).filter(Boolean).join(' / ')
+}));
+const toRules = (drafts: SlopDraft[]): SlopRule[] => drafts.map((d) => ({
+  id: d.id, enabled: d.enabled, target: d.target.trim(), replacements: parseReps(d.repsText)
+})).filter((r) => r.target.length > 0);
+let SLOP_DRAFT_SEQ = 1;
+
+function SlopSection({ api, rules, stat, on, fold, notify }: {
+  api: OtherApi; rules: SlopRule[]; stat: string; on: boolean;
+  fold: { open: boolean; onOpenChange: (v: boolean) => void }; notify: Notify;
+}): React.JSX.Element {
+  const S = api.copy.slop || {};
+  const [drafts, setDraftsState] = React.useState<SlopDraft[]>(() => toDrafts(rules));
+  const draftsRef = React.useRef<SlopDraft[]>(drafts);
+  const editingRef = React.useRef(false);
+  const [scan, setScan] = React.useState<Extract<SlopScan, { token: number }> | null>(null);
+  const setDrafts = (updater: SlopDraft[] | ((cur: SlopDraft[]) => SlopDraft[])): void => {
+    setDraftsState((cur) => {
+      const next = typeof updater === 'function' ? updater(cur) : updater;
+      draftsRef.current = next;
+      return next;
+    });
+  };
+  const sig = JSON.stringify(rules);
+  React.useEffect(() => {
+    if (!editingRef.current) { setDrafts(toDrafts(rules)); }
+  }, [sig]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const commitDrafts = (next: SlopDraft[]): SlopRule[] => {
+    const normalized = api.setSlopRules ? api.setSlopRules(toRules(next)) : toRules(next);
+    return normalized;
+  };
+  const title = S['title'] || '清八股';
+  const addRow = (): void => {
+    setDrafts((cur) => [...cur, { id: 'slop-' + Date.now() + '-' + (SLOP_DRAFT_SEQ++), enabled: true, target: '', repsText: '' }]);
+  };
+  const addExamples = (): void => {
+    const ex = api.slopExamples ? api.slopExamples() : [];
+    const seen = new Set(draftsRef.current.map((d) => d.target.trim()).filter(Boolean));
+    const additions = toDrafts(ex.filter((r) => !seen.has(r.target.trim())));
+    if (!additions.length) { notify('示例规则已经在列表里了'); return; }
+    const next = [...draftsRef.current.filter((d) => d.target.trim() || d.repsText.trim()), ...additions];
+    setDrafts(next);
+    commitDrafts(next);
+  };
+  const runScan = (scope: 'current' | 'all'): void => {
+    commitDrafts(draftsRef.current);
+    if (!api.scanSlop) { return; }
+    const r = api.scanSlop(scope);
+    if (!r.ok || r.nothing) { notify(r.message); return; }
+    setScan(r);
+  };
+
+  return (
+    <>
+      <CollapseCard title={title} meta={(on ? '已开启' : '未开启') + ' · ' + rules.length + ' 条'} {...fold}>
+        <CardStack>
+          <SettingRow label={S['autoLabel'] || '自动清洗新回复'} description={S['autoHint']} info={info(title, S['note'] || '')}
+            control={<Switch checked={on} aria-label={title + (S['autoLabel'] || '自动清洗新回复')} onCheckedChange={(v) => api.setSlopOn?.(v)} />} />
+          <Field label={S['rulesLabel'] || '禁词与替换词列表'} hint={S['rulesHint']}>
+            <div style={{ display: 'grid', gap: 8 }}>
+              {drafts.map((d, i) => (
+                <div key={d.id} data-slop-rule={i} style={{ display: 'grid', gap: 6, padding: 8, borderRadius: 'var(--k-r-sm)', border: 'var(--k-border-w) solid var(--k-border-control)' }}>
+                  <Row>
+                    <Switch size="sm" checked={d.enabled} aria-label={'启用第 ' + (i + 1) + ' 条清八股规则'}
+                      onCheckedChange={(v) => {
+                        const next = draftsRef.current.map((x, j) => (j === i ? { ...x, enabled: v } : x));
+                        setDrafts(next);
+                        if (d.target.trim()) { commitDrafts(next); }
+                      }} />
+                    <span style={{ flex: '1 1 130px', minWidth: 0 }}>
+                      <TextField size="sm" aria-label={'第 ' + (i + 1) + ' 条禁词'} placeholder={S['targetPh'] || '禁词（纯文本）'}
+                        value={d.target}
+                        onFocus={() => { editingRef.current = true; }}
+                        onChange={(e) => setDrafts((cur) => cur.map((x, j) => (j === i ? { ...x, target: e.target.value } : x)))}
+                        onBlur={() => { editingRef.current = false; commitDrafts(draftsRef.current); }}
+                        onKeyDown={(e) => { if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); } }} />
+                    </span>
+                    <Button size="sm" variant="ghost" aria-label={'删除第 ' + (i + 1) + ' 条清八股规则'}
+                      onClick={() => {
+                        const next = draftsRef.current.filter((_, j) => j !== i);
+                        setDrafts(next);
+                        commitDrafts(next);
+                      }}>{S['delRule'] || '删'}</Button>
+                  </Row>
+                  <TextArea rows={2} aria-label={'第 ' + (i + 1) + ' 条替换词列表'} placeholder={S['repsPh'] || '替换词列表（/ 或换行分隔）'}
+                    value={d.repsText}
+                    onFocus={() => { editingRef.current = true; }}
+                    onChange={(e) => setDrafts((cur) => cur.map((x, j) => (j === i ? { ...x, repsText: e.target.value } : x)))}
+                    onBlur={() => { editingRef.current = false; commitDrafts(draftsRef.current); }} />
+                </div>
+              ))}
+              <Row>
+                <Button size="sm" onClick={addRow}>{'+ ' + (S['addBtn'] || '添加规则')}</Button>
+                <Button size="sm" variant="ghost" onClick={addExamples}>{S['exampleBtn'] || '填入示例'}</Button>
+              </Row>
+            </div>
+          </Field>
+          <SettingRow label={S['manualLabel'] || '手动立即清洗'} description={(S['manualHint'] || '') + ' · ' + (S['statLabel'] || '本次已清洗') + '：' + stat}
+            control={<Row>
+              <Button size="sm" onClick={() => runScan('current')}>{S['btnCurrent'] || '清洗当前楼'}</Button>
+              <Button size="sm" variant="ghost" onClick={() => runScan('all')}>{S['btnAll'] || '清洗全部 AI 楼'}</Button>
+            </Row>} />
+        </CardStack>
+      </CollapseCard>
+      <Dialog open={!!scan} onOpenChange={(v) => { if (!v) { setScan(null); } }}
+        title={(S['confirmTitle'] || '确认清八股') + (scan ? '（' + scan.floorCount + ' 楼 / ' + scan.totalHits + ' 处）' : '')} size="sm"
+        footer={<><Button variant="ghost" onClick={() => setScan(null)}>{S['confirmCancel'] || '再想想'}</Button>
+          <Button variant="primary" onClick={() => { const tk = scan!.token; setScan(null); if (api.applySlop) { swallow(api.applySlop(tk)); } }}>{S['confirmOk'] || '确认替换'}</Button></>}>
+        {scan ? (
+          <div style={{ display: 'grid', gap: 8 }}>
+            <p>{S['confirmLead']}</p>
+            <ul style={{ margin: '4px 0 0 18px' }}>{scan.items.map((it) => <li key={it.target}><code>{it.target}</code> × {it.count}</li>)}</ul>
+            <Note>本操作会直接改写对应 AI 楼层的原始正文；思考块、行动选项与标签不会改动。</Note>
+          </div>
+        ) : null}
+      </Dialog>
+    </>
+  );
+}
 
 function Other({ api, notify }: { api: OtherApi | undefined; notify: Notify }): React.JSX.Element {
   useLive(api);
@@ -492,9 +623,10 @@ function Other({ api, notify }: { api: OtherApi | undefined; notify: Notify }): 
   const [scope, setScope] = React.useState('all');
   const [exp, setExp] = React.useState<{ busy: boolean; text: string; ok: boolean }>({ busy: false, text: '', ok: true });
   const [folds, setFolds] = React.useState<Set<string>>(OTHER_OPEN);
-  if (!api) { return <Missing what="「🌟 预设设置」脚本（标签处理、常驻附加指令、导出都由它管）" />; }
+  if (!api) { return <Missing what="「🌟 预设设置」脚本（标签处理、清八股、常驻附加指令、导出都由它管）" />; }
   const s = api.get();
   const T = api.copy.tag, G = api.copy.god, E = api.copy.exp;
+  const slop = s.slop || { on: false, rules: [], stat: '还没有清洗过', api: false };
   const off = s.tag.mode === 'off';
   const fold = (id: string): { open: boolean; onOpenChange: (v: boolean) => void } => ({ open: folds.has(id), onOpenChange: (v) => { setFolds((cur) => { const n = new Set(cur); if (v) { n.add(id); } else { n.delete(id); } OTHER_OPEN = n; return n; }); } });
   return (
@@ -526,6 +658,8 @@ function Other({ api, notify }: { api: OtherApi | undefined; notify: Notify }): 
           </div>
         ) : null}
       </Dialog>
+
+      <SlopSection api={api} rules={slop.rules} stat={slop.stat} on={slop.on} fold={fold('slop')} notify={notify} />
 
       <CollapseCard title={G['title']!} meta={s.god.on ? '已开启' : '未开启'} {...fold('god')}>
         <CardStack>

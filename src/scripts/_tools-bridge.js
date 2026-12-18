@@ -29,17 +29,18 @@ export function toolsNotify() {
     else if (w && w.sel && w.sel.moved && w.sel.ok) { s += ' ' + INHERIT_COPY.selMoved; }
     return s;
   }
-  var tagPlanSeq = 0, tagPlan = null;
+  var tagPlanSeq = 0, tagPlan = null, slopPlanSeq = 0, slopPlan = null;
   function toolsBridge() {
     return {
       version: function () { return toolsVer; },
       subscribe: function (fn) { toolsSubs.push(fn); return function () { toolsSubs = toolsSubs.filter(function (x) { return x !== fn; }); }; },
-      copy: { tag: TAGFIX_COPY, god: GODCMD_COPY, exp: EXPORT_NOTICE, inherit: INHERIT_COPY, modes: TAGFIX_MODES.map(function (m) { return { id: m.id, label: m.label }; }) },
+      copy: { tag: TAGFIX_COPY, god: GODCMD_COPY, exp: EXPORT_NOTICE, inherit: INHERIT_COPY, slop: SLOP_COPY, modes: TAGFIX_MODES.map(function (m) { return { id: m.id, label: m.label }; }) },
       get: function () {
         var g = readGodCmd();
         return {
           tag: { mode: tagFixMode, all: !!tagFixAll, custom: tagFixCustom.join(' '), stat: tagFixStatText(), api: !!tagFixApiReady() },
-          god: { on: !!g.on, text: g.text }
+          god: { on: !!g.on, text: g.text },
+          slop: { on: !!slopOn, rules: slopRules.map(function (r) { return { id: r.id, enabled: r.enabled, target: r.target, replacements: r.replacements.slice() }; }), stat: slopStatText(), api: !!tagFixApiReady() }
         };
       },
       setTagMode: function (id) { setTagFixMode(id); toolsNotify(); },
@@ -94,6 +95,83 @@ export function toolsNotify() {
       },
       setGod: function (on) { var r = toggleGodCmd(!!on); toolsNotify(); return r; },
       setGodText: function (text) { setGodCmdText(text); if (!String(text || '').replace(/\s/g, '') && readGodCmd().on) { godVarWrite(VAR_GODCMD_ON, '0'); } toolsNotify(); },
+      setSlopOn: function (on) { setSlopOn(on); toolsNotify(); },
+      setSlopRules: function (rules) { var out = setSlopRules(rules); toolsNotify(); return out; },
+      slopExamples: function () { return SLOP_EXAMPLE_RULES.map(function (r) { return { id: r.id, enabled: r.enabled, target: r.target, replacements: r.replacements.slice() }; }); },
+      scanSlop: function (scope) {
+        if (disposed) { return { ok: false, message: '脚本已关闭' }; }
+        var active = normalizeSlopRules(slopRules).filter(function (r) { return r.enabled; });
+        if (!active.length) { return { ok: false, message: SLOP_COPY.needRules }; }
+        if (!tagFixApiReady()) { return { ok: false, message: SLOP_COPY.needApi }; }
+        var mode = scope === 'all' ? 'all' : 'current';
+        var targets = [];
+        if (mode === 'current') {
+          var idx0 = currentFloorId();
+          if (idx0 >= 0) {
+            var m0 = chatMsgAt(idx0);
+            if (m0 && !m0.is_user) { targets.push({ idx: idx0, message: m0.message }); }
+          }
+        } else {
+          var n = chatLen(), i;
+          for (i = 0; i < n; i++) {
+            var mi = chatMsgAt(i);
+            if (mi && !mi.is_user) { targets.push({ idx: i, message: mi.message }); }
+          }
+        }
+        if (!targets.length) { return { ok: false, message: SLOP_COPY.noFloor }; }
+        var floorPlans = [], hitMap = {}, totalHits = 0, ti;
+        for (ti = 0; ti < targets.length; ti++) {
+          var t = targets[ti];
+          var res = cleanSlopText(t.message, active);
+          if (!res.changed) { continue; }
+          floorPlans.push({ idx: t.idx, before: t.message, after: res.text, total: res.total });
+          totalHits += res.total;
+          for (var hi = 0; hi < res.hits.length; hi++) {
+            var h = res.hits[hi];
+            hitMap[h.target] = (hitMap[h.target] || 0) + h.count;
+          }
+        }
+        if (!floorPlans.length) {
+          slopPlan = null;
+          return { ok: true, nothing: true, message: SLOP_COPY.nothing };
+        }
+        var items = [];
+        for (var k = 0; k < active.length; k++) {
+          var tg = active[k].target;
+          if (hitMap[tg]) { items.push({ target: tg, count: hitMap[tg] }); }
+        }
+        slopPlan = { seq: ++slopPlanSeq, scope: mode, stamp: tagFixChatStamp(), floors: floorPlans, totalHits: totalHits };
+        return { ok: true, token: slopPlan.seq, scope: mode, floorCount: floorPlans.length, totalHits: totalHits, items: items };
+      },
+      applySlop: async function (token) {
+        var p = slopPlan;
+        slopPlan = null;
+        if (!p || p.seq !== token || disposed) { toast('warning', '消息已变化，请重新扫描'); return false; }
+        if (!tagFixSameChat(p.stamp, tagFixChatStamp())) { toast('warning', '聊天已切换，请重新扫描'); return false; }
+        try {
+          var payload = [], i;
+          for (i = 0; i < p.floors.length; i++) {
+            var fp = p.floors[i];
+            var latest = chatMsgAt(fp.idx);
+            if (!latest || latest.message !== fp.before) {
+              toast('warning', '第 ' + (fp.idx + 1) + ' 楼消息已变化，请重新扫描');
+              return false;
+            }
+            payload.push({ message_id: fp.idx, message: fp.after });
+          }
+          await setChatMessages(payload, { refresh: 'affected' });
+          slopStat.fixed += p.floors.length;
+          slopStat.hits += p.totalHits;
+          slopStat.lastFloor = p.floors[p.floors.length - 1].idx;
+          slopStat.lastText = '替换 ' + p.totalHits + ' 处';
+          toast('success', SLOP_COPY.confirmDone + '（' + p.floors.length + ' 楼 / ' + p.totalHits + ' 处）');
+          log('手动清八股：清洗 ' + p.floors.length + ' 楼，共替换 ' + p.totalHits + ' 处');
+          return true;
+        } catch (e) {
+          toast('error', SLOP_COPY.confirmFail + ((e && e.message) || e));
+          return false;
+        } finally { toolsNotify(); }
+      },
       /* 导出：分片清洗（每片约 60ms，片间让出主线程），onProgress(i, n) 报进度；结果是一句人话 */
       exportChat: function (from, to, aiOnly, onProgress) {
         return new Promise(function (resolve) {
