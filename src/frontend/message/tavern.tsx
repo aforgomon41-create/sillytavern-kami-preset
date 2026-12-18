@@ -23,7 +23,7 @@ import { mountSurface } from '../surfaces/messages';
 import { protectMath, typesetTex } from './math';
 import { TEXT_ATTR, bodyCss, markBody, unmarkBody } from './body-style';
 import { splitReply, takeTag, siteOf, type SearchRecord } from './parse';
-import { MsgBodyShell, MsgOptions, MsgPart, MsgSearch, MsgSign, MsgThink, searchMissed, type OptionItem, type OptionMode, type ThinkActions } from './view';
+import { MsgBodyShell, MsgOptions, MsgPart, MsgSearch, MsgSign, MsgThink, searchMissed, type OptionItem, type OptionMode, type OptionPickHandler, type ThinkActions } from './view';
 import { cleanCopyText } from '../../scripts/_copy-clean.js';
 
 export interface TavernMessage {
@@ -53,12 +53,14 @@ export interface ChatFrontendOptions {
   /** 用皮肤的字体颜色（默认是）；否则跟酒馆的字体颜色设置 */
   skinColors?: () => boolean;
   /** 点行动选项：填入 / 发送由调用方实现 */
-  onPick: (item: OptionItem, mode: OptionMode) => void;
+  onPick: OptionPickHandler;
   /** 思维链标题里的名字 */
   thinker?: string;
   /** 行动选项默认展开？（默认读 localStorage kami.options.folded，'1' = 收起） */
   optionsOpen?: () => boolean;
-  /** 「填入 / 发送」偏好的存取（默认 localStorage） */
+  /** 发送前二次确认？（默认读 localStorage kami.options.confirmSend，'1' = 开启） */
+  confirmSend?: () => boolean;
+  /** 「填入 / 发送 / 组合」偏好的存取（默认 localStorage） */
   loadMode?: () => OptionMode;
   saveMode?: (m: OptionMode) => void;
   /** 分块开关（显示面板「消息前端」下面那一组，用户 2026-11-12）：哪一块交回酒馆原样显示。缺省 = 全开。
@@ -83,7 +85,14 @@ const STYLE_ID = 'kami-msg-host-style';
 const LIVE_SCAN_MS = 120;
 const BODY_STYLE_ID = 'kami-msg-body-style';
 const OPT_FOLD_KEY = 'kami.options.folded';
+const OPT_CONFIRM_KEY = 'kami.options.confirmSend';
 const EDITING_THINK = '.reasoning_edit_textarea';
+
+function hashText(s: string): string {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return (h >>> 0).toString(36);
+}
 
 /* 宿主文档里的一条样式：只藏 / 显我们接手的东西，外加几块的间距。不改酒馆任何外观 */
 const HOST_CSS = [
@@ -126,7 +135,9 @@ export class ChatFrontend {
   private readonly boxMarked = new WeakMap<Element, string>();
   /** 已经标过的正文：内容没变就不再走一遍 */
   private readonly marked = new WeakMap<Element, string>();
-  private readonly onStorage = (e: StorageEvent): void => { if (e.key === OPT_FOLD_KEY || e.key === 'kami-option-mode') { this.refresh(); } };
+  private readonly onStorage = (e: StorageEvent): void => {
+    if (e.key === OPT_FOLD_KEY || e.key === 'kami-option-mode' || e.key === 'kami.options.mode' || e.key === OPT_CONFIRM_KEY) { this.refresh(); }
+  };
   /** 统计：累计挂载次数（测试与排障用） */
   mounts = 0;
   /** 统计：累计重画次数 */
@@ -139,13 +150,21 @@ export class ChatFrontend {
   }
 
   private reloadMode(): void {
-    try { this.mode = this.o.loadMode ? this.o.loadMode() : ((this.o.doc.defaultView!.localStorage.getItem('kami-option-mode') as OptionMode) || 'fill'); } catch (e) { /* 无痕模式 */ }
-    if (this.mode !== 'send') { this.mode = 'fill'; }
+    try {
+      const ls = this.o.doc.defaultView!.localStorage;
+      const raw = this.o.loadMode ? this.o.loadMode() : ((ls.getItem('kami-option-mode') || ls.getItem('kami.options.mode')) as OptionMode | null);
+      this.mode = raw === 'send' || raw === 'pick' ? raw : 'fill';
+    } catch (e) { this.mode = 'fill'; }
   }
 
   private optionsOpen(): boolean {
     if (this.o.optionsOpen) { return this.o.optionsOpen(); }
     try { return this.o.doc.defaultView!.localStorage.getItem(OPT_FOLD_KEY) !== '1'; } catch (e) { return true; }
+  }
+
+  private confirmSend(): boolean {
+    if (this.o.confirmSend) { return this.o.confirmSend(); }
+    try { return this.o.doc.defaultView!.localStorage.getItem(OPT_CONFIRM_KEY) === '1'; } catch (e) { return false; }
   }
 
   private on(): Record<MsgPartId, boolean> {
@@ -489,8 +508,10 @@ export class ChatFrontend {
       for (const c of Array.from(host.children)) { const m = /^o(\d+)-/.exec(c.getAttribute('slot') || ''); if (m && Number(m[1]) >= opts.items.length) { c.remove(); } }
     }
     const open = this.optionsOpen();
-    this.paint(host, 'options|' + JSON.stringify(opts.items).length + '|' + pending + '|' + this.mode + '|' + open + '|' + slotted,
-      <MsgPart kind="options"><MsgOptions items={opts.items} pending={pending} mode={this.mode} onMode={(v) => this.setMode(v)} onPick={this.o.onPick} defaultOpen={open} slotted={slotted} /></MsgPart>);
+    const confirm = this.confirmSend();
+    const rawJson = JSON.stringify(opts.items);
+    this.paint(host, 'options|' + rawJson.length + ':' + hashText(rawJson) + '|' + pending + '|' + streaming + '|' + this.mode + '|' + open + '|' + confirm + '|' + slotted,
+      <MsgPart kind="options"><MsgOptions items={opts.items} pending={pending} busy={streaming} confirmSend={confirm} mode={this.mode} onMode={(v) => this.setMode(v)} onPick={this.o.onPick} defaultOpen={open} slotted={slotted} /></MsgPart>);
   }
 
   /* ───── 看板娘行（只有最新一条，在行动选项之后）：装饰，皮肤不启用时是空的 ───── */
@@ -533,7 +554,14 @@ export class ChatFrontend {
 
   private setMode(v: OptionMode): void {
     this.mode = v;
-    try { if (this.o.saveMode) { this.o.saveMode(v); } else { this.o.doc.defaultView!.localStorage.setItem('kami-option-mode', v); } } catch (e) { /* 无痕模式 */ }
+    try {
+      if (this.o.saveMode) { this.o.saveMode(v); }
+      else {
+        const ls = this.o.doc.defaultView!.localStorage;
+        ls.setItem('kami-option-mode', v);
+        if (v === 'fill' || v === 'send') { ls.setItem('kami.options.mode', v); }
+      }
+    } catch (e) { /* 无痕模式 */ }
     this.refresh();
   }
 

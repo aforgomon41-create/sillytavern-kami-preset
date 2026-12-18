@@ -16,6 +16,7 @@ import { createPortal } from 'react-dom';
 import { composeSkin, DEFAULT_SETTINGS } from '../skin-engine/compose';
 import type { SkinManager, StoredSettings } from '../skin-engine/manager';
 import type { ParamDef, SkinManifest } from '../skin-engine/package';
+import type { OptionMode } from '../message/view';
 import {
   Badge, Button, Card, ChoiceCard, DS_CSS, LevelProvider, useMedia, ChoiceGrid, InfoPopover, Panel, Segmented, Select, SettingRow, SettingSection, Slider, Switch, Tabs, TextField, Toast
 } from '../ds';
@@ -26,8 +27,10 @@ export interface DisplayPrefs {
   nameWrap?: { modes: Array<{ id: string; label: string; demo: string }>; get: () => string; set: (id: string) => boolean };
   /** 行动选项默认收起（localStorage kami.options.folded，'1' = 收起；消息前端同一个键） */
   optionsFolded?: { get: () => boolean; set: (v: boolean) => boolean };
-  /** 点行动选项时：填入 / 发送（localStorage kami-option-mode；消息里的切换按钮改的是同一个） */
-  optionMode?: { get: () => 'fill' | 'send'; set: (v: 'fill' | 'send') => boolean };
+  /** 点行动选项时：填入 / 发送 / 组合（localStorage kami-option-mode；消息里的切换按钮改的是同一个） */
+  optionMode?: { get: () => OptionMode; set: (v: OptionMode) => boolean };
+  /** 发送模式下二次确认防误触（localStorage kami.options.confirmSend，'1' = 开启） */
+  optionsConfirmSend?: { get: () => boolean; set: (v: boolean) => boolean };
   /** 消息前端用皮肤的字体颜色（默认开，覆盖酒馆的字体颜色设置；关 = 跟酒馆的，底色让出来。localStorage kami.msg.skincolors） */
   skinColors?: { get: () => boolean; set: (v: boolean) => boolean };
   /** 消息前端总开关（「🧪 消息前端」脚本：localStorage kami.msgfe；关掉后回到酒馆原样与旧前端） */
@@ -314,7 +317,7 @@ function MessagePrefs({ prefs, notify }: { prefs: DisplayPrefs; notify: Ctx['not
   const [, force] = React.useReducer((x: number) => x + 1, 0);
   const off = <span style={{ color: 'var(--k-on-muted)', fontSize: 'var(--k-fs-sm)' }}>脚本未运行</span>;
   const write = (ok: boolean): void => { if (!ok) { notify('写不进去，设置没变。'); } force(); };
-  const nw = prefs.nameWrap, of = prefs.optionsFolded, om = prefs.optionMode, fe = prefs.chatFrontend, sc = prefs.skinColors, cp = prefs.chatParts;
+  const nw = prefs.nameWrap, of = prefs.optionsFolded, om = prefs.optionMode, oc = prefs.optionsConfirmSend, fe = prefs.chatFrontend, sc = prefs.skinColors, cp = prefs.chatParts;
   const feOn = fe ? fe.get() : false;
   const parts = cp ? cp.get() : {};
   const cur = nw ? nw.modes.find((m) => m.id === nw.get()) : undefined;
@@ -337,8 +340,10 @@ function MessagePrefs({ prefs, notify }: { prefs: DisplayPrefs; notify: Ctx['not
         control={nw ? <Segmented label="角色名样式" size="sm" options={nw.modes.map((m) => ({ value: m.id, label: m.label }))} value={nw.get()} onValueChange={(v) => write(nw.set(v))} /> : off} />
       <SettingRow label="行动选项默认" description="行动选项在消息里的默认状态。选项头部随时可以单独展开或收起。"
         control={of ? <Segmented label="行动选项默认" size="sm" options={[{ value: 'open', label: '展开' }, { value: 'folded', label: '收起' }]} value={of.get() ? 'folded' : 'open'} onValueChange={(v) => write(of.set(v === 'folded'))} /> : off} />
-      <SettingRow label="点选项时" description="填进输入框（接在已有内容后面），还是直接发送。消息里的切换按钮改的是同一个设置。"
-        control={om ? <Segmented label="点选项时" size="sm" options={[{ value: 'fill', label: '填入' }, { value: 'send', label: '发送' }]} value={om.get()} onValueChange={(v) => write(om.set(v as 'fill' | 'send'))} /> : off} />
+      <SettingRow label="点选项时" description="填入：接在输入框后面；发送：直接发出；组合：多选按序拼接并可附言一句再发。消息里的切换按钮改的是同一个设置。"
+        control={om ? <Segmented label="点选项时" size="sm" options={[{ value: 'fill', label: '填入' }, { value: 'send', label: '发送' }, { value: 'pick', label: '组合' }]} value={om.get()} onValueChange={(v) => write(om.set(v as OptionMode))} /> : off} />
+      <SettingRow label="发送前二次确认" description="发送模式下先轻点确认，再点一次才发出去，防止手机滑动误触；组合模式天然不会误发。"
+        control={oc ? <Switch checked={oc.get()} aria-label="发送前二次确认" onCheckedChange={(v) => write(oc.set(v))} /> : off} />
     </SettingSection>
   );
 }

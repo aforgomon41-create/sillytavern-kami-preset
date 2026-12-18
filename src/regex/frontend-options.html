@@ -63,6 +63,7 @@ body { font-family: inherit; color: inherit; }
   var RE_HEAD = new RegExp('^\\u0023{1,6}');
   var RE_LI = new RegExp('^' + SP + '*[-*]' + SP);
   var LS_MODE = 'kami.options.mode';
+  var LS_MODE_NEXT = 'kami-option-mode';
   /* 「是否默认展开」= 折叠开关本身。同一个键被两处读写：
        · 本前端里那颗小按钮（消息内直接折叠/展开）；
        · 皮肤管理面板「显示」页的那一行（选默认展开 / 默认折叠）。
@@ -381,7 +382,11 @@ body { font-family: inherit; color: inherit; }
     renderList(root, list || SAMPLE, mount.demo);
     setupFold(root);
 
-    var mode = store(LS_MODE) === 'send' ? 'send' : 'fill';
+    function readMode() {
+      var v = store(LS_MODE_NEXT) || store(LS_MODE);
+      return v === 'send' ? 'send' : 'fill';
+    }
+    var mode = readMode();
     function setMode(m, silent) {
       mode = m === 'send' ? 'send' : 'fill';
       root.setAttribute('data-kami-mode', mode);
@@ -390,12 +395,15 @@ body { font-family: inherit; color: inherit; }
       });
       qa('.kami-item-side', root).forEach(function (s) { s.textContent = mode === 'send' ? '→' : '↵'; });
       applyLabels(root);
-      if (!silent) { store(LS_MODE, mode); }
+      if (!silent) { store(LS_MODE, mode); store(LS_MODE_NEXT, mode); }
     }
     qa('.kami-seg-item', root).forEach(function (b) {
       b.addEventListener('click', function (ev) { ev.stopPropagation(); setMode(b.getAttribute('data-kami-mode')); });
     });
     setMode(mode, true);
+    window.addEventListener('storage', function (ev) {
+      if (ev && (ev.key === LS_MODE || ev.key === LS_MODE_NEXT)) { setMode(readMode(), true); }
+    });
 
     try {
       var mo = new MutationObserver(function () { applyLabels(root); });

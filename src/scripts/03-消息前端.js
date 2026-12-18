@@ -10,7 +10,7 @@
  */
 (function () {
   /* @@KAMI_SKINS_NEXT_DEFAULT@@ */
-  var VERSION = '0.5';
+  var VERSION = '0.6';
   var ENABLE_KEY = 'kami.msgfe';   /* localStorage：'0' = 关（显示面板「消息前端」开关） */
   var PARTS_KEY = 'kami.msgfe.parts';   /* localStorage：分块开关 {"body":false,…}，只记关掉的；显示面板「消息前端」下面那一组 */
   var PART_IDS = ['body', 'think', 'search', 'options'];
@@ -87,29 +87,47 @@
     return HOST.getComputedStyle(b).display !== 'none';
   }
 
-  /* 行动选项：填入接在输入框已有内容后面 */
+  /* 行动选项：填入（追加或替换）、发送与撤销 */
   function input() { return HDOC.getElementById('send_textarea'); }
   function setInput(el, v) {
     el.value = v;
     try { el.dispatchEvent(new HOST.Event('input', { bubbles: true })); } catch (e) { }
   }
-  function fill(text) {
+  function fill(text, meta) {
     var el = input();
-    if (!el) { return false; }
-    var cur = String(el.value || '').replace(/\s+$/, '');
-    setInput(el, cur ? cur + '\n' + text : text);
-    try { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; } catch (e) { }
-    return true;
+    if (!el) { return { ok: false, message: '未找到酒馆输入框' }; }
+    var prev = String(el.value || '');
+    var cur = prev.replace(/\s+$/, '');
+    var next = (meta && meta.replace) ? text : (cur ? cur + '\n' + text : text);
+    setInput(el, next);
+    var focusInput = function () {
+      try { el.focus(); el.selectionStart = el.selectionEnd = el.value.length; el.scrollIntoView({ block: 'nearest' }); } catch (e) { }
+    };
+    var coarse = false;
+    try { coarse = !!(HOST.matchMedia && HOST.matchMedia('(pointer: coarse)').matches); } catch (e) { }
+    if ((meta && meta.focus === true) || !coarse) {
+      try { el.focus({ preventScroll: true }); el.selectionStart = el.selectionEnd = el.value.length; } catch (e) { }
+    }
+    return {
+      ok: true,
+      undo: function () {
+        if (String(el.value || '') !== next) { return false; }
+        setInput(el, prev);
+        return true;
+      },
+      focusInput: focusInput
+    };
   }
   /* 发送：走酒馆自己的发送流程（选项内容放进输入框 → 点发送键），不用斜杠命令。
      ⚠️ 不用酒馆助手的 generate()：它只生成文本、不写进聊天（2026-10-28 测试酒馆实测；旧行动选项前端也踩了这个坑）。
      输入框里原来有用户写了一半的内容：发送后酒馆会清空输入框，再把原来的内容放回去 */
   function send(text) {
+    if (stopVisible()) { return { ok: false, message: '正在生成中，请稍候' }; }
     var el = input(), btn = HDOC.getElementById('send_but');
-    if (!el || !btn) { return; }
+    if (!el || !btn) { return { ok: false, message: '未找到酒馆输入框或发送按钮' }; }
     var keep = String(el.value || '');
     setInput(el, text);
-    try { btn.click(); } catch (e) { setInput(el, keep); return; }
+    try { btn.click(); } catch (e) { setInput(el, keep); return { ok: false, message: '发送失败，请手动发送' }; }
     var tries = 0;
     (function restore() {
       if (disposed) { return; }
@@ -117,6 +135,7 @@
       if (++tries < 40) { setTimeout(restore, 50); return; }
       if (el.value === text) { setInput(el, keep); }
     })();
+    return { ok: true };
   }
 
   function boot(rt) {
@@ -175,7 +194,7 @@
       /* 「正在生成」以停止键为准：酒馆统计提示词（dry run）时也发 GENERATION_STARTED，却没有对应的结束事件，
          拿事件记状态会一直卡在「生成中」（2026-10-28 实测）。事件只用来叫一次重画 */
       generating: stopVisible,
-      onPick: function (item, mode) { if (mode === 'send') { send(item.content); } else { fill(item.content); } }
+      onPick: function (item, mode, meta) { return mode === 'send' ? send(item.content) : fill(item.content, meta); }
     });
     /* 先让「📄 正文外壳」「💭 思维链」收起已有的装饰（它们的 dress 看 active() 让位），再开始接管 */
     oldScripts('release');

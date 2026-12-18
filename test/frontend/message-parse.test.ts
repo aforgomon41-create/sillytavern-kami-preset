@@ -19,9 +19,11 @@ test('拆回复：思维链 / 搜索资料 / 正文 / 选项', () => {
   assert.deepEqual(r.options, { items: [{ title: '走', type: '行动', content: '走过去' }], closed: true });
 });
 
-test('流式：选项写到一半不解析，标记为未闭合；末尾半截标签不显示', () => {
+test('流式：首条选项未写完时不产出，已闭合条目渐进返回；末尾半截标签不显示', () => {
   const r = splitReply('<content>　　好。</content><options>[{"title":"走"');
   assert.deepEqual(r.options, { items: [], closed: false });
+  const r2 = splitReply('<content>　　好。</content><options>[{"title":"敲门","type":"性格","content":"说：\\"你好 {门内}\\""},{"title":"推门"');
+  assert.deepEqual(r2.options, { items: [{ title: '敲门', type: '性格', content: '说："你好 {门内}"' }], closed: false });
   assert.equal(splitReply('<content>　　夜风<').body?.text, '　　夜风');
   assert.equal(splitReply('<content>　　夜风</cont').body?.text, '　　夜风');
   assert.ok(splitReply('<search_results>\n范围：x').searchPending);

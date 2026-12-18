@@ -49,7 +49,16 @@ export const COMPONENTS = {
   'msg-body': { parts: ['head', 'count', 'tools', 'text', 'para', 'narration', 'dialogue', 'quote', 'thought', 'name', 'keyword', 'term', 'scene-break', 'caret', 'raw'], variants: { view: ['rendered', 'raw'] }, states: ['streaming'] },
   'msg-think': { parts: ['head', 'toggle', 'icon', 'title', 'count', 'chevron', 'tools', 'fold', 'body', 'markdown', 'raw'], variants: { view: ['rendered', 'raw'] }, states: ['open', 'closed', 'streaming'] },
   'msg-search': { parts: ['head', 'toggle', 'icon', 'title', 'sites', 'chevron', 'fold', 'body', 'scope', 'facts', 'fact', 'ref', 'sources', 'source', 'status'], variants: {}, states: ['open', 'closed', 'streaming'] },
-  'msg-options': { parts: ['head', 'toggle', 'chevron', 'fold', 'title', 'count', 'mode', 'list', 'item', 'item-head', 'type', 'label', 'text', 'pending'], variants: { mode: ['fill', 'send'] }, states: ['open', 'closed', 'streaming'] }
+  'msg-options': {
+    parts: [
+      'head', 'toggle', 'chevron', 'fold', 'title', 'count', 'mode',
+      'list', 'item', 'item-head', 'order', 'type', 'label', 'item-actions', 'badge-state', 'text',
+      'pending', 'composer', 'composer-head', 'composer-note', 'composer-actions',
+      'status', 'status-text', 'status-actions'
+    ],
+    variants: { mode: ['fill', 'send', 'pick'] },
+    states: ['open', 'closed', 'streaming', 'selected', 'armed', 'done', 'busy']
+  }
 } as const satisfies Record<string, ComponentSpec>;
 
 export type ComponentName = keyof typeof COMPONENTS;

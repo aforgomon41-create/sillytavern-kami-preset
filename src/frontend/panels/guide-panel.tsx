@@ -84,8 +84,17 @@ function SampleMessage(): React.JSX.Element {
   const [picked, setPicked] = React.useState('');
   return (
     <div data-guide-sample="">
-      <MessageView raw={SAMPLE} streaming={false} latest mode={mode} onMode={setMode} onPick={(it, m) => setPicked((m === 'send' ? '（发送）' : '（填入）') + it.title)} thinker="奈亚子" />
-      {picked ? <Intro>{'样例里点了：' + picked + '——真实聊天里会' + (mode === 'send' ? '直接发出去' : '放进输入框') + '。'}</Intro> : null}
+      <MessageView raw={SAMPLE} streaming={false} latest mode={mode} onMode={setMode}
+        onPick={(it, how, meta) => {
+          const label = meta?.items ? '组合 ' + meta.items.length + ' 项：' + it.title : it.title;
+          setPicked((how === 'send' ? '（发送）' : '（填入）') + label);
+          return {
+            ok: true,
+            ...(how === 'fill' ? { undo: () => { setPicked(''); return true; } } : {})
+          };
+        }}
+        thinker="奈亚子" />
+      {picked ? <Intro>{'样例里点了：' + picked + '——真实聊天里会' + (picked.startsWith('（发送）') ? '直接发出去' : '放进输入框') + '。'}</Intro> : null}
     </div>
   );
 }

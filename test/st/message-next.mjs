@@ -270,13 +270,24 @@ ok(auditTav.failures.length === 0, '「皮肤字体颜色」关时的实际渲�
 await page.evaluate(() => { localStorage.removeItem('kami.msg.skincolors'); window.KamiChatFrontend.instance.refresh(); });
 await page.waitForTimeout(300);
 
-/* ⑥ 填入：接在输入框已有内容后面 */
+/* ⑥ 填入：接在输入框已有内容后面，可一键撤销；点单条复制不触发填入 */
 await page.fill('#send_textarea', '我想想');
 await inPart('options', (r, sel) => { r.querySelectorAll(sel)[1].click(); }, ITEM);
 await page.waitForTimeout(300);
 const filled = await page.inputValue('#send_textarea');
 ok(filled.startsWith('我想想') && filled.includes('贴着门板'), '填入：接在酒馆输入框已有内容的后面', filled);
+await inPart('options', (r) => { const btn = [...r.querySelectorAll('[data-k-part="status-actions"] button')].find((x) => x.textContent.includes('撤销')); btn && btn.click(); });
+await page.waitForTimeout(200);
+ok((await page.inputValue('#send_textarea')) === '我想想', '填入后点「撤销」恢复原草稿');
 await page.fill('#send_textarea', '');
+const copyRes = await inPart('options', async (r, sel) => {
+  const it = r.querySelector(sel);
+  const cp = it.querySelector('[data-k-part="item-actions"] [aria-label="复制内容"]');
+  cp && cp.click();
+  await new Promise((res) => setTimeout(res, 150));
+  return { status: (r.querySelector('[data-k-part="status-text"]') || {}).textContent || '' };
+}, ITEM);
+ok((await page.inputValue('#send_textarea')) === '' && /已复制/.test(copyRes.status), '单条「复制」不触发填入并给出反馈', copyRes);
 
 /* ⑦ 编辑消息：酒馆的编辑框照常；保存后重新接管 */
 const lastId = await page.evaluate(() => window.SillyTavern.getContext().chat.length - 1);
@@ -305,6 +316,78 @@ ok((await page.inputValue('#send_textarea')) === '写了一半的草稿', '发�
 await page.fill('#send_textarea', '');
 const optsPer = await page.evaluate(() => [...document.querySelectorAll('#chat .mes[is_user="false"]')].map((m) => m.querySelectorAll('[data-kami-msg-host="options"]').length));
 ok(optsPer[optsPer.length - 1] === 1 && optsPer.slice(0, -1).every((n) => n === 0), '只有最新一条回复显示行动选项', optsPer.join(','));
+
+/* ⑧b 组合模式：多选排序 + 附言 + 对比度 + 填入撤销 + 组合发送 */
+await inPart('options', (r) => [...r.querySelectorAll('[data-k="msg-options"] [data-k="segmented"] [data-k-part="item"]')].find((x) => x.textContent === '组合').click());
+await page.waitForTimeout(200);
+await inPart('options', (r, sel) => { const xs = r.querySelectorAll(sel); xs[0].click(); xs[1].click(); }, ITEM);
+await page.waitForTimeout(200);
+const pickState = await inPart('options', (r, sel) => {
+  const xs = [...r.querySelectorAll(sel)];
+  return {
+    states: xs.map((x) => x.getAttribute('data-state')),
+    orders: xs.map((x) => (x.querySelector('[data-k-part="order"]') || {}).textContent || ''),
+    composer: !!r.querySelector('[data-k-part="composer"]')
+  };
+}, ITEM);
+ok(pickState.states[0] === 'selected' && pickState.states[1] === 'selected' && pickState.orders.join(',') === '1,2' && pickState.composer, '组合模式：多选按序标号并展开底部组合栏', pickState);
+await inPart('options', (r) => {
+  const inp = r.querySelector('[data-k-part="composer-note"] input');
+  if (!inp) { return; }
+  const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+  set.call(inp, '顺便看看窗边');
+  inp.dispatchEvent(new Event('input', { bubbles: true }));
+});
+await page.waitForTimeout(150);
+const auditPick = await page.evaluate(([src]) => {
+  const hs = [...document.querySelectorAll('#chat [data-kami-msg-host], #chat .mes_text[data-kami-msg-body]')];
+  hs.forEach((h) => h.setAttribute('data-kami-mount', 'audit'));
+  const r = (0, eval)('(' + src + ')')('@mounts');
+  hs.forEach((h) => h.removeAttribute('data-kami-mount'));
+  return r;
+}, [auditInPage.toString()]);
+ok(auditPick.failures.length === 0 && auditPick.checked > 10, '组合模式选中卡片与组合栏渲染对比度：' + auditPick.checked + ' 处', auditPick.failures.slice(0, 3));
+await page.fill('#send_textarea', '前提：');
+await inPart('options', (r) => { const b = [...r.querySelectorAll('[data-k-part="composer-actions"] button')].find((x) => x.textContent.trim() === '填入'); b && b.click(); });
+await page.waitForTimeout(250);
+const pickFilled = await page.inputValue('#send_textarea');
+ok(pickFilled.startsWith('前提：') && pickFilled.includes('跟着走进屋子') && pickFilled.includes('明早再来') && pickFilled.includes('顺便看看窗边'), '组合填入：按选中顺序与附言拼进输入框', pickFilled);
+await inPart('options', (r) => { const b = [...r.querySelectorAll('[data-k-part="status-actions"] button')].find((x) => x.textContent.includes('撤销')); b && b.click(); });
+await page.waitForTimeout(200);
+ok((await page.inputValue('#send_textarea')) === '前提：', '组合填入可撤销');
+await page.fill('#send_textarea', '');
+await queue({ content: REPLY2, chunk: 8, delayMs: 30 });
+await inPart('options', (r, sel) => { r.querySelectorAll(sel)[1].click(); }, ITEM);
+await page.waitForTimeout(150);
+const nPick = await page.evaluate(() => window.SillyTavern.getContext().chat.length);
+await inPart('options', (r) => { const b = [...r.querySelectorAll('[data-k-part="composer-actions"] button')].find((x) => x.textContent.trim() === '发送'); b && b.click(); });
+await page.waitForFunction((n) => window.SillyTavern.getContext().chat.length >= n + 2, nPick, { timeout: 30000 });
+await notGenerating();
+await page.waitForTimeout(1500);
+const pickSent = await page.evaluate(() => { const c = window.SillyTavern.getContext().chat; return { user: c[c.length - 2].mes, isUser: c[c.length - 2].is_user }; });
+ok(pickSent.isUser && pickSent.user.includes('明早再来'), '组合发送：发出用户楼层并生成新回复', pickSent);
+
+/* ⑧c 发送前二次确认：首次点击进入确认态，再次点击才发出 */
+await page.evaluate(() => { localStorage.setItem('kami.options.confirmSend', '1'); window.KamiChatFrontend.instance.refresh(); });
+await page.waitForTimeout(250);
+await inPart('options', (r) => [...r.querySelectorAll('[data-k="msg-options"] [data-k="segmented"] [data-k-part="item"]')].find((x) => x.textContent === '发送').click());
+await page.waitForTimeout(250);
+const nArm = await page.evaluate(() => window.SillyTavern.getContext().chat.length);
+await inPart('options', (r, sel) => { r.querySelector(sel).click(); }, ITEM);
+await page.waitForTimeout(250);
+const armed = await inPart('options', (r, sel) => {
+  const it = r.querySelector(sel);
+  return { state: it.getAttribute('data-state'), badge: (it.querySelector('[data-k-part="badge-state"]') || {}).textContent || '' };
+}, ITEM);
+const nAfterArm = await page.evaluate(() => window.SillyTavern.getContext().chat.length);
+ok(armed.state === 'armed' && /再点发送/.test(armed.badge) && nAfterArm === nArm, '发送二次确认：首次点击进入确认态而不发出', { armed, nArm, nAfterArm });
+await queue({ content: REPLY2, chunk: 8, delayMs: 30 });
+await inPart('options', (r, sel) => { r.querySelector(sel).click(); }, ITEM);
+await page.waitForFunction((n) => window.SillyTavern.getContext().chat.length >= n + 2, nArm, { timeout: 30000 });
+await notGenerating();
+await page.waitForTimeout(1500);
+await page.evaluate(() => { localStorage.removeItem('kami.options.confirmSend'); localStorage.removeItem('kami-option-mode'); localStorage.removeItem('kami.options.mode'); window.KamiChatFrontend.instance.refresh(); });
+await page.waitForTimeout(200);
 
 /* ⑨ 显示面板的「消息前端」开关：关 → 酒馆原样（「💭 思维链」的原生块装饰接回）；开 → 重新接管 */
 await page.evaluate(() => { const el = [...document.querySelectorAll('.qr--button, .menu_button, [data-hub-btn]')].find((x) => x.textContent.trim() === '🎨 显示'); el && el.click(); });

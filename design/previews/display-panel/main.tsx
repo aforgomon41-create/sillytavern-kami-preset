@@ -47,9 +47,10 @@ const prefs: DisplayPrefs = {
     get: () => ls.get('kami-preview-name-wrap') || 'bt', set: (id) => ls.set('kami-preview-name-wrap', id)
   },
   optionsFolded: { get: () => ls.get('kami.options.folded') === '1', set: (v) => ls.set('kami.options.folded', v ? '1' : '0') },
-  optionMode: { get: () => (ls.get('kami-option-mode') === 'send' ? 'send' : 'fill'), set: (v) => ls.set('kami-option-mode', v) }
+  optionMode: { get: () => { const v = ls.get('kami-option-mode'); return v === 'send' || v === 'pick' ? v : 'fill'; }, set: (v) => ls.set('kami-option-mode', v) },
+  optionsConfirmSend: { get: () => ls.get('kami.options.confirmSend') === '1', set: (v) => ls.set('kami.options.confirmSend', v ? '1' : '0') }
 };
-try { if (q.get('reset')) { ['kami-preview-name-wrap', 'kami.options.folded', 'kami-option-mode'].forEach((k) => localStorage.removeItem(k)); } } catch (e) { /* 无痕 */ }
+try { if (q.get('reset')) { ['kami-preview-name-wrap', 'kami.options.folded', 'kami-option-mode', 'kami.options.confirmSend'].forEach((k) => localStorage.removeItem(k)); } } catch (e) { /* 无痕 */ }
 
 function App(): React.JSX.Element {
   const [open, setOpen] = React.useState(true);

@@ -63,7 +63,7 @@ export function splitReply(raw: string): Reply {
     think: think ? { text: dropPartialTag(think.text).trim(), closed: think.closed } : null,
     search, searchPending: searchOpen > searchClosed,
     body: main ? { text: dropPartialTag(main.text), closed: main.closed } : null,
-    options: opt ? { items: opt.closed ? (parseOptions(opt.text) || []) : [], closed: opt.closed } : null
+    options: opt ? { items: opt.closed ? (parseOptions(opt.text) || []) : parsePartialOptions(opt.text), closed: opt.closed } : null
   };
 }
 
@@ -74,6 +74,17 @@ const pick = (o: Record<string, unknown>, keys: string[]): string => {
   return '';
 };
 const clip = (s: string, n: number): string => (s.length > n ? s.slice(0, n - 1) + '…' : s);
+
+function normalizeOptionItem(it: unknown): OptionItem | null {
+  if (typeof it === 'string' && it.trim()) { return { title: clip(it.trim(), 12), type: '其他', content: it.trim() }; }
+  if (!it || typeof it !== 'object') { return null; }
+  const o = it as Record<string, unknown>;
+  const title = pick(o, ['title', '标题', 'name', '名称']);
+  const type = pick(o, ['type', '类型', 'kind', 'category']);
+  const content = pick(o, ['content', '内容', 'text', '文本', 'desc', '描述', 'description']);
+  if (!title && !content) { return null; }
+  return { title: title || clip(content, 12), type: type || '其他', content: content || title };
+}
 
 /** 选项 JSON（与旧前端 frontend-options.html 的容错一致：外面夹了别的字也能取出数组；中英文字段名都认） */
 export function parseOptions(raw: string): OptionItem[] | null {
@@ -86,16 +97,59 @@ export function parseOptions(raw: string): OptionItem[] | null {
   if (!Array.isArray(data)) { return null; }
   const out: OptionItem[] = [];
   for (const it of data) {
-    if (typeof it === 'string' && it.trim()) { out.push({ title: clip(it.trim(), 12), type: '其他', content: it.trim() }); continue; }
-    if (!it || typeof it !== 'object') { continue; }
-    const o = it as Record<string, unknown>;
-    const title = pick(o, ['title', '标题', 'name', '名称']);
-    const type = pick(o, ['type', '类型', 'kind', 'category']);
-    const content = pick(o, ['content', '内容', 'text', '文本', 'desc', '描述', 'description']);
-    if (!title && !content) { continue; }
-    out.push({ title: title || clip(content, 12), type: type || '其他', content: content || title });
+    const item = normalizeOptionItem(it);
+    if (item) { out.push(item); }
   }
   return out.length ? out : null;
+}
+
+/** 流式时提取已经写完的完整选项对象/字符串，避免等 </options> 闭合才出现 */
+export function parsePartialOptions(raw: string): OptionItem[] {
+  const start = raw.indexOf('[');
+  if (start < 0) { return []; }
+  const out: OptionItem[] = [];
+  let inStr = false;
+  let escaped = false;
+  let depth = 0;
+  let objStart = -1;
+  let strStart = -1;
+  for (let i = start + 1; i < raw.length; i++) {
+    const c = raw[i]!;
+    if (inStr) {
+      if (escaped) { escaped = false; continue; }
+      if (c === '\\') { escaped = true; continue; }
+      if (c === '"') {
+        inStr = false;
+        if (depth === 0 && strStart >= 0) {
+          try {
+            const item = normalizeOptionItem(JSON.parse(raw.slice(strStart, i + 1)));
+            if (item) { out.push(item); }
+          } catch (e) { /* 忽略不完整片段 */ }
+          strStart = -1;
+        }
+      }
+      continue;
+    }
+    if (c === '"') {
+      inStr = true;
+      if (depth === 0) { strStart = i; }
+    } else if (c === '{') {
+      if (depth === 0) { objStart = i; }
+      depth++;
+    } else if (c === '}') {
+      if (depth > 0) { depth--; }
+      if (depth === 0 && objStart >= 0) {
+        try {
+          const item = normalizeOptionItem(JSON.parse(raw.slice(objStart, i + 1)));
+          if (item) { out.push(item); }
+        } catch (e) { /* 忽略非法对象 */ }
+        objStart = -1;
+      }
+    } else if (c === ']' && depth === 0) {
+      break;
+    }
+  }
+  return out;
 }
 
 /* ───────── 正文 ───────── */

@@ -11,7 +11,7 @@ import manifestJson from '../../../src/skins-next/suiguang/skin.json';
 import skinCss from '../../../src/skins-next/suiguang/skin.css';
 import paperUrl from '../../../src/skins-next/suiguang/assets/paper.png';
 import { Button, Segmented, Surface } from '../../../src/frontend/ds';
-import { MessageView, type OptionItem, type OptionMode } from '../../../src/frontend/message/view';
+import { MessageView, type OptionItem, type OptionMode, type OptionPickMeta, type OptionPickResult } from '../../../src/frontend/message/view';
 
 const manifest = manifestJson as unknown as SkinManifest;
 const rt = createRuntime(window);
@@ -94,15 +94,20 @@ document.getElementById('form')!.addEventListener('submit', () => { const t = in
 /* ───────── 挂载 ───────── */
 
 let mode: OptionMode = 'fill';
-try { mode = (localStorage.getItem('kami-preview-option-mode') as OptionMode) || 'fill'; } catch (e) { /* 无痕模式 */ }
+try {
+  const saved = localStorage.getItem('kami-preview-option-mode');
+  if (saved === 'send' || saved === 'pick') { mode = saved; }
+} catch (e) { /* 无痕模式 */ }
 const setMode = (m: OptionMode): void => { mode = m; try { localStorage.setItem('kami-preview-option-mode', m); } catch (e) { /* 无痕模式 */ } notify(); };
 
-function pick(item: OptionItem, how: OptionMode): void {
-  if (how === 'send') { send(item.content); return; }
-  /* 填入：接在输入框已有内容的后面，不覆盖 */
-  input.value = input.value.trim() ? input.value.replace(/\s+$/, '') + '\n' + item.content : item.content;
+function pick(item: OptionItem, how: 'fill' | 'send', meta?: OptionPickMeta): OptionPickResult {
+  if (how === 'send') { send(item.content); return { ok: true }; }
+  const prev = input.value;
+  const next = meta?.replace ? item.content : (prev.trim() ? prev.replace(/\s+$/, '') + '\n' + item.content : item.content);
+  input.value = next;
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
+  return { ok: true, undo: () => { if (input.value !== next) { return false; } input.value = prev; return true; } };
 }
 
 function Reply({ mesId }: { mesId: number }): React.JSX.Element | null {

@@ -13,3 +13,6 @@ export const IconCopy = (p: P): React.JSX.Element => <svg {...base} {...p}><rect
 export const IconCode = (p: P): React.JSX.Element => <svg {...base} {...p}><path d="M8 7l-5 5 5 5M16 7l5 5-5 5" /></svg>;
 export const IconPencil = (p: P): React.JSX.Element => <svg {...base} {...p}><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z" /><path d="M13.5 6.5l4 4" /></svg>;
 export const IconTrash = (p: P): React.JSX.Element => <svg {...base} {...p}><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" /></svg>;
+export const IconSend = (p: P): React.JSX.Element => <svg {...base} {...p}><path d="M21 3L10 14" /><path d="M21 3l-6.5 18-4.5-7-7-4.5L21 3z" /></svg>;
+export const IconFill = (p: P): React.JSX.Element => <svg {...base} {...p}><path d="M12 4v10M8 10l4 4 4-4" /><path d="M5 17v2a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-2" /></svg>;
+export const IconUndo = (p: P): React.JSX.Element => <svg {...base} {...p}><path d="M9 14L4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>;

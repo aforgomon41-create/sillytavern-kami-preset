@@ -7,9 +7,9 @@
  */
 import * as React from 'react';
 import { k, part } from '../ds/hooks';
-import { IconChevronDown, IconCode, IconCopy, IconPencil, IconTrash } from '../ds/icons';
+import { IconCheck, IconChevronDown, IconCode, IconCopy, IconFill, IconPencil, IconSend, IconTrash, IconUndo } from '../ds/icons';
 import { ICONS } from '../ds/icons/registry';
-import { Badge, IconButton, Segmented, Spinner, ornament, useFlavor } from '../ds';
+import { Badge, Button, IconButton, LevelProvider, Segmented, Spinner, TextField, ornament, useFlavor } from '../ds';
 import { InlineMarkdown, Markdown } from './markdown';
 import { countChars, parseBody, siteOf, splitReply, type Inline, type OptionItem, type SearchRecord } from './parse';
 
@@ -189,7 +189,16 @@ export function MsgSearch({ records, pending, slotted }: { records: SearchRecord
 
 /* ───────── 行动选项 ───────── */
 
-export type OptionMode = 'fill' | 'send';
+export type OptionMode = 'fill' | 'send' | 'pick';
+export interface OptionPickMeta { replace?: boolean; focus?: boolean; items?: OptionItem[] }
+export interface OptionPickResult {
+  ok: boolean;
+  message?: string;
+  undo?: () => boolean;
+  focusInput?: () => void;
+}
+export type OptionPickHandler = (item: OptionItem, mode: 'fill' | 'send', meta?: OptionPickMeta) => OptionPickResult | boolean | void;
+
 const TONE: Record<string, 'accent' | 'info' | 'success' | 'warning' | 'danger' | 'neutral'> = {
   行动: 'accent', 性格: 'info', 推进: 'success', 信息: 'info', 搞笑: 'warning', nsfw: 'danger', NSFW: 'danger'
 };
@@ -197,48 +206,322 @@ const TONE: Record<string, 'accent' | 'info' | 'success' | 'warning' | 'danger' 
 /** 选项类型的稳定 id（皮肤按类型配色用 [data-k-type="…"]） */
 const TYPE_ID: Record<string, string> = { 行动: 'action', 性格: 'persona', 推进: 'plot', 信息: 'info', 搞笑: 'fun', nsfw: 'nsfw', NSFW: 'nsfw', 其他: 'other' };
 
-export function MsgOptions({ items, pending, mode, onMode, onPick, defaultOpen = true, slotted }: {
-  items: OptionItem[]; pending: boolean; mode: OptionMode; onMode: (m: OptionMode) => void; onPick: (item: OptionItem, mode: OptionMode) => void;
+function normalizePickResult(res: OptionPickResult | boolean | void, fallbackOk: string, fallbackFail: string): OptionPickResult {
+  if (res && typeof res === 'object') { return res; }
+  if (res === false) { return { ok: false, message: fallbackFail }; }
+  return { ok: true, message: fallbackOk };
+}
+
+export function MsgOptions({ items, pending, mode, onMode, onPick, defaultOpen = true, slotted, confirmSend = false, busy = false }: {
+  items: OptionItem[]; pending: boolean; mode: OptionMode; onMode: (m: OptionMode) => void; onPick: OptionPickHandler;
   /** 标题与内容由宿主的页面 DOM 经 slot 提供（o{序号}-label / o{序号}-text） */
   slotted?: boolean;
   /** 默认展开还是收起（显示面板「行动选项默认」；用户 2026-10-29 要求放进显示面板）。改了设置，已渲染的选项跟着变 */
   defaultOpen?: boolean;
+  /** 发送前二次确认（防手机误触） */
+  confirmSend?: boolean;
+  /** 外部正在生成：阻止发送操作 */
+  busy?: boolean;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(defaultOpen);
   React.useEffect(() => { setOpen(defaultOpen); }, [defaultOpen]);
+  const [selected, setSelected] = React.useState<number[]>([]);
+  const [note, setNote] = React.useState('');
+  const [armed, setArmed] = React.useState<number | null>(null);
+  const [doneIdx, setDoneIdx] = React.useState<{ idx: number; kind: 'fill' | 'send' } | null>(null);
+  const [copiedIdx, setCopiedIdx] = React.useState<number | null>(null);
+  const [sending, setSending] = React.useState(false);
+  const [status, setStatus] = React.useState<{ text: string; undo?: () => boolean; focusInput?: () => void } | null>(null);
+  const timers = React.useRef<{ armed: number; done: number; copy: number; send: number; status: number }>({ armed: 0, done: 0, copy: 0, send: 0, status: 0 });
+
+  React.useEffect(() => () => {
+    const t = timers.current;
+    window.clearTimeout(t.armed); window.clearTimeout(t.done); window.clearTimeout(t.copy); window.clearTimeout(t.send); window.clearTimeout(t.status);
+  }, []);
+
+  /* 选项列表变化时：如果是流式追加保留已有前缀选中，否则清空选中与确认态 */
+  const prevItemsRef = React.useRef<string[]>([]);
+  const itemKeys = React.useMemo(() => items.map((x) => x.type + '\0' + x.title + '\0' + x.content), [items]);
+  const itemsSig = itemKeys.join('\n');
+  React.useEffect(() => {
+    const prev = prevItemsRef.current;
+    const isPrefix = prev.length > 0 && itemKeys.length >= prev.length && prev.every((k0, i) => itemKeys[i] === k0);
+    prevItemsRef.current = itemKeys;
+    setArmed((cur) => (cur !== null && isPrefix && cur < itemKeys.length ? cur : null));
+    if (!isPrefix) {
+      setSelected([]);
+      setDoneIdx(null);
+      setCopiedIdx(null);
+    } else {
+      setSelected((xs) => xs.filter((idx) => idx < itemKeys.length));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [itemsSig]);
+
+  React.useEffect(() => {
+    if (mode !== 'send') { setArmed(null); }
+    if (mode !== 'pick') { setSelected([]); }
+  }, [mode]);
+
   const id = React.useId();
   const optTitle = useFlavor('options.title', '行动选项');
+
+  const showStatus = React.useCallback((next: { text: string; undo?: () => boolean; focusInput?: () => void }, ms = 3200): void => {
+    window.clearTimeout(timers.current.status);
+    setStatus(next);
+    timers.current.status = window.setTimeout(() => setStatus(null), ms);
+  }, []);
+
+  const flashDone = (idx: number, kind: 'fill' | 'send'): void => {
+    window.clearTimeout(timers.current.done);
+    setDoneIdx({ idx, kind });
+    timers.current.done = window.setTimeout(() => setDoneIdx(null), 1200);
+  };
+
+  const armIndex = (idx: number): void => {
+    window.clearTimeout(timers.current.armed);
+    setArmed(idx);
+    timers.current.armed = window.setTimeout(() => setArmed(null), 3000);
+  };
+
+  const runAction = (it: OptionItem, how: 'fill' | 'send', meta?: OptionPickMeta, idx?: number): void => {
+    if (how === 'send') {
+      if (busy || sending) { showStatus({ text: '正在生成中，请稍候' }); return; }
+      const okMsg = meta?.items ? '已发送组合（' + meta.items.length + ' 项）' : '已发送「' + it.title + '」';
+      const res = normalizePickResult(onPick(it, 'send', meta), okMsg, '发送失败，请稍后重试');
+      if (res.ok) {
+        window.clearTimeout(timers.current.send);
+        setSending(true);
+        timers.current.send = window.setTimeout(() => setSending(false), 1200);
+        setArmed(null);
+        if (idx !== undefined) { flashDone(idx, 'send'); }
+        showStatus({ text: res.message || okMsg });
+      } else {
+        showStatus({ text: res.message || '发送失败' });
+      }
+      return;
+    }
+    const okMsg = meta?.items
+      ? (meta.replace ? '已替换填入组合（' + meta.items.length + ' 项）' : '已填入组合（' + meta.items.length + ' 项）')
+      : '已填入「' + it.title + '」';
+    const res = normalizePickResult(onPick(it, 'fill', meta), okMsg, '未找到酒馆输入框');
+    if (res.ok) {
+      if (idx !== undefined) { flashDone(idx, 'fill'); }
+      showStatus({
+        text: res.message || okMsg,
+        ...(res.undo ? { undo: res.undo } : {}),
+        ...(res.focusInput ? { focusInput: res.focusInput } : {})
+      }, res.undo ? 6000 : 3200);
+    } else {
+      showStatus({ text: res.message || '填入失败' });
+    }
+  };
+
+  const activateItem = (it: OptionItem, idx: number, shiftKey = false): void => {
+    if (shiftKey) {
+      runAction(it, mode === 'send' ? 'fill' : 'send', undefined, idx);
+      return;
+    }
+    if (mode === 'pick') {
+      setSelected((xs) => (xs.includes(idx) ? xs.filter((x) => x !== idx) : [...xs, idx]));
+      return;
+    }
+    if (mode === 'fill') {
+      runAction(it, 'fill', undefined, idx);
+      return;
+    }
+    if (busy || sending) { showStatus({ text: '正在生成中，请稍候' }); return; }
+    if (confirmSend && armed !== idx) {
+      armIndex(idx);
+      return;
+    }
+    runAction(it, 'send', undefined, idx);
+  };
+
+  const selectedItems = selected.map((idx) => items[idx]).filter((x): x is OptionItem => !!x);
+  const submitComposed = (how: 'fill' | 'send', replace = false): void => {
+    if (!selectedItems.length) { return; }
+    if (how === 'send' && (busy || sending)) { showStatus({ text: '正在生成中，请稍候' }); return; }
+    const trimmedNote = note.trim();
+    const parts = selectedItems.map((x) => x.content);
+    if (trimmedNote) { parts.push(trimmedNote); }
+    const combined: OptionItem = {
+      title: selectedItems.map((x) => x.title).join(' + '),
+      type: selectedItems[0]!.type,
+      content: parts.join('\n')
+    };
+    const meta: OptionPickMeta = { items: selectedItems, ...(replace ? { replace: true } : {}) };
+    const res = normalizePickResult(
+      onPick(combined, how, meta),
+      how === 'send'
+        ? '已发送组合（' + selectedItems.length + ' 项）'
+        : (replace ? '已替换填入组合（' + selectedItems.length + ' 项）' : '已填入组合（' + selectedItems.length + ' 项）'),
+      how === 'send' ? '发送失败，请稍后重试' : '未找到酒馆输入框'
+    );
+    if (res.ok) {
+      setSelected([]);
+      setNote('');
+      if (how === 'send') {
+        window.clearTimeout(timers.current.send);
+        setSending(true);
+        timers.current.send = window.setTimeout(() => setSending(false), 1200);
+        showStatus({ text: res.message || '已发送组合' });
+      } else {
+        showStatus({
+          text: res.message || '已填入组合',
+          ...(res.undo ? { undo: res.undo } : {}),
+          ...(res.focusInput ? { focusInput: res.focusInput } : {})
+        }, res.undo ? 6000 : 3200);
+      }
+    } else {
+      showStatus({ text: res.message || '操作失败' });
+    }
+  };
+
+  const onSectionKeyDown = (e: React.KeyboardEvent<HTMLElement>): void => {
+    const target = e.target as HTMLElement | null;
+    if (target && /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName)) { return; }
+    if (e.key === 'Escape') {
+      if (armed !== null) { e.stopPropagation(); setArmed(null); }
+      else if (selected.length) { e.stopPropagation(); setSelected([]); }
+      return;
+    }
+    if (!open || !items.length || e.ctrlKey || e.metaKey || e.altKey) { return; }
+    if (/^[1-9]$/.test(e.key)) {
+      const idx = Number(e.key) - 1;
+      const it = items[idx];
+      if (!it) { return; }
+      e.preventDefault();
+      activateItem(it, idx, e.shiftKey);
+    }
+  };
+
   return (
-    <section {...k('msg-options', { mode })} data-state={open ? 'open' : 'closed'} data-streaming={pending ? '' : undefined} aria-label="行动选项">
+    <section {...k('msg-options', { mode })} data-state={open ? 'open' : 'closed'} data-streaming={pending ? '' : undefined}
+      data-single={items.length <= 1 ? '' : undefined} data-busy={busy ? '' : undefined} aria-label="行动选项" onKeyDown={onSectionKeyDown}>
       <div {...part('head')}>
         <button type="button" {...part('toggle')} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
           <span {...ornament('state-face')} data-k-face="options" />
           <span {...part('title')}>{optTitle}</span>
-          {pending ? null : <span {...part('count')}>{items.length} 个</span>}
+          {pending && !items.length ? null : <span {...part('count')}>{items.length} 个</span>}
           <span {...part('chevron')} aria-hidden="true"><IconChevronDown width={16} height={16} /></span>
         </button>
         <span {...part('mode')}>
-          <Segmented size="sm" label="点选项时" value={mode} onValueChange={(v) => onMode(v as OptionMode)} options={[{ value: 'fill', label: '填入' }, { value: 'send', label: '发送' }]} />
+          <Segmented size="sm" label="点选项时" value={mode} onValueChange={(v) => onMode(v as OptionMode)}
+            options={[{ value: 'fill', label: '填入' }, { value: 'send', label: '发送' }, { value: 'pick', label: '组合' }]} />
         </span>
       </div>
-      {pending ? <p {...part('pending')}><Spinner size="sm" label="生成选项中" /> 正在生成选项……</p> : (
-        <div {...part('fold')} id={id} data-state={open ? 'open' : 'closed'} {...(open ? {} : { inert: '' as unknown as boolean, 'aria-hidden': true })}>
-        <ul {...part('list')}>
-          {items.map((it, i) => (
-            <li key={i}>
-              <button type="button" {...part('item')} data-k-type={TYPE_ID[it.type] || 'other'} title={it.content} onClick={() => onPick(it, mode)}
-                aria-label={(mode === 'send' ? '发送：' : '填入：') + it.title + '。' + it.content}>
-                {/* 类型标签 + 标题一起作为头部，内容在下面占满整个宽度（用户 2026-10-28） */}
-                <span {...part('item-head')}>
-                  <span {...part('type')}><Badge tone={TONE[it.type] || 'neutral'}>{it.type === 'nsfw' ? 'NSFW' : it.type}</Badge></span>
-                  <span {...part('label')}>{slotted ? <slot name={'o' + i + '-label'} /> : <span data-k-content="option"><InlineMarkdown text={it.title} /></span>}</span>
-                </span>
-                <span {...part('text')}>{slotted ? <slot name={'o' + i + '-text'} /> : <span data-k-content="option"><InlineMarkdown text={it.content} /></span>}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-        </div>
+      {pending && !items.length ? <p {...part('pending')}><Spinner size="sm" label="生成选项中" /> 正在生成选项……</p> : (
+        <>
+          <div {...part('fold')} id={id} data-state={open ? 'open' : 'closed'} {...(open ? {} : { inert: '' as unknown as boolean, 'aria-hidden': true })}>
+            <ul {...part('list')}>
+              {items.map((it, i) => {
+                const orderPos = selected.indexOf(i);
+                const isSelected = orderPos >= 0;
+                const isArmed = armed === i;
+                const isDone = doneIdx?.idx === i;
+                const itemState = isArmed ? 'armed' : isSelected ? 'selected' : isDone ? 'done' : undefined;
+                const stateLabel = isArmed ? '再点发送' : isDone ? (doneIdx!.kind === 'send' ? '已发送' : '已填入') : '';
+                const actionPrefix = mode === 'pick' ? '选择：' : mode === 'send' ? (confirmSend && !isArmed ? '确认发送：' : '发送：') : '填入：';
+                return (
+                  <li key={i}>
+                    <div role="button" tabIndex={0} {...part('item')} data-k-type={TYPE_ID[it.type] || 'other'} data-state={itemState}
+                      aria-pressed={mode === 'pick' ? isSelected : undefined} title={it.content}
+                      onClick={(e) => activateItem(it, i, e.shiftKey)}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) { return; }
+                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateItem(it, i, e.shiftKey); }
+                      }}
+                      aria-label={actionPrefix + it.title + '。' + it.content}>
+                      {/* 类型标签 + 标题 + 快捷动作一起作为头部，内容在下面占满整个宽度 */}
+                      <span {...part('item-head')}>
+                        {mode === 'pick' || isSelected ? <span {...part('order')} aria-hidden="true">{isSelected ? orderPos + 1 : ''}</span> : null}
+                        <span {...part('type')}><Badge tone={TONE[it.type] || 'neutral'}>{it.type === 'nsfw' ? 'NSFW' : it.type}</Badge></span>
+                        <span {...part('label')}>{slotted ? <slot name={'o' + i + '-label'} /> : <span data-k-content="option"><InlineMarkdown text={it.title} /></span>}</span>
+                        <span {...part('item-actions')} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+                          {stateLabel ? <span {...part('badge-state')} data-tone={isArmed ? 'warning' : 'success'}>{stateLabel}</span> : null}
+                          {mode !== 'fill' ? (
+                            <IconButton size="sm" variant="ghost" label={'填入：' + it.title} onClick={() => runAction(it, 'fill', undefined, i)}>
+                              <IconFill width={14} height={14} />
+                            </IconButton>
+                          ) : null}
+                          {mode !== 'send' ? (
+                            <IconButton size="sm" variant="ghost" label={'发送：' + it.title} disabled={busy || sending} onClick={() => runAction(it, 'send', undefined, i)}>
+                              <IconSend width={14} height={14} />
+                            </IconButton>
+                          ) : null}
+                          <IconButton size="sm" variant="ghost" label={copiedIdx === i ? '已复制' : '复制内容'}
+                            onClick={(e) => {
+                              void copyText(e.currentTarget.ownerDocument, it.content).then((ok) => {
+                                if (!ok) { return; }
+                                window.clearTimeout(timers.current.copy);
+                                setCopiedIdx(i);
+                                timers.current.copy = window.setTimeout(() => setCopiedIdx(null), 1500);
+                                showStatus({ text: '已复制「' + it.title + '」' }, 2000);
+                              });
+                            }}>
+                            {copiedIdx === i ? <IconCheck width={14} height={14} /> : <IconCopy width={14} height={14} />}
+                          </IconButton>
+                        </span>
+                      </span>
+                      <span {...part('text')}>{slotted ? <slot name={'o' + i + '-text'} /> : <span data-k-content="option"><InlineMarkdown text={it.content} /></span>}</span>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          {open && pending ? <p {...part('pending')}><Spinner size="sm" label="继续生成选项中" /> 正在生成更多选项……</p> : null}
+          {open && mode === 'pick' && selectedItems.length > 0 ? (
+            <div {...part('composer')} data-k-level="surface-1">
+              <LevelProvider level="surface-1">
+                <div {...part('composer-head')}>
+                  <span>已选 {selectedItems.length} 项（按序拼接）</span>
+                  <Button variant="ghost" size="sm" onClick={() => { setSelected([]); setNote(''); }}>清空</Button>
+                </div>
+                <div {...part('composer-note')}>
+                  <TextField size="sm" aria-label="附言一句" placeholder="附言一句（可选，回车发送）" value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    onKeyDown={(e) => {
+                      e.stopPropagation();
+                      if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                        e.preventDefault();
+                        submitComposed('send');
+                      }
+                    }} />
+                </div>
+                <div {...part('composer-actions')}>
+                  <Button variant="primary" size="sm" disabled={busy || sending} onClick={() => submitComposed('send')}>发送</Button>
+                  <Button size="sm" onClick={() => submitComposed('fill', false)}>填入</Button>
+                  <Button variant="ghost" size="sm" onClick={() => submitComposed('fill', true)}>替换填入</Button>
+                </div>
+              </LevelProvider>
+            </div>
+          ) : null}
+          {open && status ? (
+            <div {...part('status')} data-k-level="surface-1" role="status" aria-live="polite">
+              <LevelProvider level="surface-1">
+                <span {...part('status-text')}>{status.text}</span>
+                {status.undo || status.focusInput ? (
+                  <span {...part('status-actions')}>
+                    {status.undo ? (
+                      <Button variant="ghost" size="sm" icon={<IconUndo width={14} height={14} />}
+                        onClick={() => {
+                          const ok = status.undo!();
+                          showStatus({ text: ok ? '已撤销填入' : '输入框已改动，无法撤销' }, 2200);
+                        }}>
+                        撤销
+                      </Button>
+                    ) : null}
+                    {status.focusInput ? (
+                      <Button variant="ghost" size="sm" onClick={() => status.focusInput!()}>去编辑</Button>
+                    ) : null}
+                  </span>
+                ) : null}
+              </LevelProvider>
+            </div>
+          ) : null}
+        </>
       )}
     </section>
   );
@@ -307,16 +590,18 @@ export function MsgSign({ face }: { face: SignFace }): React.JSX.Element {
 
 /* ───────── 一整条回复 ───────── */
 
-export function MessageView({ raw, streaming, latest, mode, onMode, onPick, thinker, optionsOpen = true }: {
+export function MessageView({ raw, streaming, latest, mode, onMode, onPick, thinker, optionsOpen = true, confirmSend = false }: {
   /** 聊天原始数据里的这条回复（流式时是写到一半的文本） */
   raw: string; streaming: boolean;
   /** 是不是最新一条回复：只有它渲染行动选项（拍板 D） */
   latest: boolean;
-  mode: OptionMode; onMode: (m: OptionMode) => void; onPick: (item: OptionItem, mode: OptionMode) => void;
+  mode: OptionMode; onMode: (m: OptionMode) => void; onPick: OptionPickHandler;
   /** 思维链标题里的名字（默认奈亚子） */
   thinker?: string;
   /** 行动选项默认展开（显示面板设置） */
   optionsOpen?: boolean;
+  /** 发送前二次确认 */
+  confirmSend?: boolean;
 }): React.JSX.Element {
   const r = React.useMemo(() => splitReply(raw), [raw]);
   const thinking = streaming && !!r.think && !r.think.closed;
@@ -331,7 +616,7 @@ export function MessageView({ raw, streaming, latest, mode, onMode, onPick, thin
         /* 刚开始生成、还没写到任何内容：先放一个只有光标的正文，免得是一张空纸 */
         : streaming && !r.think && !r.search.length ? <MsgBody text="" streaming /> : null}
       {latest && r.options && (r.options.items.length || (streaming && !r.options.closed))
-        ? <MsgOptions items={r.options.items} pending={!r.options.closed} mode={mode} onMode={onMode} onPick={onPick} defaultOpen={optionsOpen} /> : null}
+        ? <MsgOptions items={r.options.items} pending={!r.options.closed} mode={mode} onMode={onMode} onPick={onPick} defaultOpen={optionsOpen} confirmSend={confirmSend} busy={streaming} /> : null}
       {latest ? <MsgSign face={streaming ? 'think' : searchMissed(r.search) ? 'oops' : 'done'} /> : null}
     </div>
   );
