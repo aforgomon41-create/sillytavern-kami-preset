@@ -52,7 +52,7 @@ export const COMPONENTS = {
   'msg-options': {
     parts: [
       'head', 'toggle', 'chevron', 'fold', 'title', 'count', 'mode',
-      'list', 'item', 'item-head', 'order', 'type', 'label', 'item-actions', 'badge-state', 'text',
+      'list', 'item', 'item-head', 'order', 'type', 'label', 'badge-state', 'text',
       'pending', 'composer', 'composer-head', 'composer-note', 'composer-actions',
       'status', 'status-text', 'status-actions'
     ],

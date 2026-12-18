@@ -7,7 +7,7 @@
  */
 import * as React from 'react';
 import { k, part } from '../ds/hooks';
-import { IconCheck, IconChevronDown, IconCode, IconCopy, IconFill, IconPencil, IconSend, IconTrash, IconUndo } from '../ds/icons';
+import { IconChevronDown, IconCode, IconCopy, IconPencil, IconTrash, IconUndo } from '../ds/icons';
 import { ICONS } from '../ds/icons/registry';
 import { Badge, Button, IconButton, LevelProvider, Segmented, Spinner, TextField, ornament, useFlavor } from '../ds';
 import { InlineMarkdown, Markdown } from './markdown';
@@ -229,14 +229,13 @@ export function MsgOptions({ items, pending, mode, onMode, onPick, defaultOpen =
   const [note, setNote] = React.useState('');
   const [armed, setArmed] = React.useState<number | null>(null);
   const [doneIdx, setDoneIdx] = React.useState<{ idx: number; kind: 'fill' | 'send' } | null>(null);
-  const [copiedIdx, setCopiedIdx] = React.useState<number | null>(null);
   const [sending, setSending] = React.useState(false);
   const [status, setStatus] = React.useState<{ text: string; undo?: () => boolean; focusInput?: () => void } | null>(null);
-  const timers = React.useRef<{ armed: number; done: number; copy: number; send: number; status: number }>({ armed: 0, done: 0, copy: 0, send: 0, status: 0 });
+  const timers = React.useRef<{ armed: number; done: number; send: number; status: number }>({ armed: 0, done: 0, send: 0, status: 0 });
 
   React.useEffect(() => () => {
     const t = timers.current;
-    window.clearTimeout(t.armed); window.clearTimeout(t.done); window.clearTimeout(t.copy); window.clearTimeout(t.send); window.clearTimeout(t.status);
+    window.clearTimeout(t.armed); window.clearTimeout(t.done); window.clearTimeout(t.send); window.clearTimeout(t.status);
   }, []);
 
   /* 选项列表变化时：如果是流式追加保留已有前缀选中，否则清空选中与确认态 */
@@ -251,7 +250,6 @@ export function MsgOptions({ items, pending, mode, onMode, onPick, defaultOpen =
     if (!isPrefix) {
       setSelected([]);
       setDoneIdx(null);
-      setCopiedIdx(null);
     } else {
       setSelected((xs) => xs.filter((idx) => idx < itemKeys.length));
     }
@@ -425,47 +423,19 @@ export function MsgOptions({ items, pending, mode, onMode, onPick, defaultOpen =
                 const actionPrefix = mode === 'pick' ? '选择：' : mode === 'send' ? (confirmSend && !isArmed ? '确认发送：' : '发送：') : '填入：';
                 return (
                   <li key={i}>
-                    <div role="button" tabIndex={0} {...part('item')} data-k-type={TYPE_ID[it.type] || 'other'} data-state={itemState}
+                    <button type="button" {...part('item')} data-k-type={TYPE_ID[it.type] || 'other'} data-state={itemState}
                       aria-pressed={mode === 'pick' ? isSelected : undefined} title={it.content}
                       onClick={(e) => activateItem(it, i, e.shiftKey)}
-                      onKeyDown={(e) => {
-                        if (e.target !== e.currentTarget) { return; }
-                        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); activateItem(it, i, e.shiftKey); }
-                      }}
                       aria-label={actionPrefix + it.title + '。' + it.content}>
-                      {/* 类型标签 + 标题 + 快捷动作一起作为头部，内容在下面占满整个宽度 */}
+                      {/* 类型标签 + 标题一起作为头部，内容在下面占满整个宽度 */}
                       <span {...part('item-head')}>
                         {mode === 'pick' || isSelected ? <span {...part('order')} aria-hidden="true">{isSelected ? orderPos + 1 : ''}</span> : null}
                         <span {...part('type')}><Badge tone={TONE[it.type] || 'neutral'}>{it.type === 'nsfw' ? 'NSFW' : it.type}</Badge></span>
                         <span {...part('label')}>{slotted ? <slot name={'o' + i + '-label'} /> : <span data-k-content="option"><InlineMarkdown text={it.title} /></span>}</span>
-                        <span {...part('item-actions')} onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
-                          {stateLabel ? <span {...part('badge-state')} data-tone={isArmed ? 'warning' : 'success'}>{stateLabel}</span> : null}
-                          {mode !== 'fill' ? (
-                            <IconButton size="sm" variant="ghost" label={'填入：' + it.title} onClick={() => runAction(it, 'fill', undefined, i)}>
-                              <IconFill width={14} height={14} />
-                            </IconButton>
-                          ) : null}
-                          {mode !== 'send' ? (
-                            <IconButton size="sm" variant="ghost" label={'发送：' + it.title} disabled={busy || sending} onClick={() => runAction(it, 'send', undefined, i)}>
-                              <IconSend width={14} height={14} />
-                            </IconButton>
-                          ) : null}
-                          <IconButton size="sm" variant="ghost" label={copiedIdx === i ? '已复制' : '复制内容'}
-                            onClick={(e) => {
-                              void copyText(e.currentTarget.ownerDocument, it.content).then((ok) => {
-                                if (!ok) { return; }
-                                window.clearTimeout(timers.current.copy);
-                                setCopiedIdx(i);
-                                timers.current.copy = window.setTimeout(() => setCopiedIdx(null), 1500);
-                                showStatus({ text: '已复制「' + it.title + '」' }, 2000);
-                              });
-                            }}>
-                            {copiedIdx === i ? <IconCheck width={14} height={14} /> : <IconCopy width={14} height={14} />}
-                          </IconButton>
-                        </span>
+                        {stateLabel ? <span {...part('badge-state')} data-tone={isArmed ? 'warning' : 'success'}>{stateLabel}</span> : null}
                       </span>
                       <span {...part('text')}>{slotted ? <slot name={'o' + i + '-text'} /> : <span data-k-content="option"><InlineMarkdown text={it.content} /></span>}</span>
-                    </div>
+                    </button>
                   </li>
                 );
               })}

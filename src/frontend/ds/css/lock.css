@@ -135,6 +135,8 @@
 [data-k="setting-section"] > [data-k-part="body"] > [data-k="segmented"] { justify-self: start; }
 [data-k="msg-options"] { container-type: inline-size; }
 [data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] { min-height: 0; overflow: hidden; }
+[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"] > *,
+[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"] ::slotted(*) { pointer-events: none; }
 [data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"]:is([data-state="selected"], [data-state="armed"]) > [data-k-part="item-head"] > [data-k-part="type"] > [data-k="badge"] {
   background: var(--k-surface-1); color: var(--k-on-surface-1); box-shadow: inset 0 0 0 1px var(--k-border-surface-1);
 }

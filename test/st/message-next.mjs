@@ -270,7 +270,7 @@ ok(auditTav.failures.length === 0, '「皮肤字体颜色」关时的实际渲�
 await page.evaluate(() => { localStorage.removeItem('kami.msg.skincolors'); window.KamiChatFrontend.instance.refresh(); });
 await page.waitForTimeout(300);
 
-/* ⑥ 填入：接在输入框已有内容后面，可一键撤销；点单条复制不触发填入 */
+/* ⑥ 填入：接在输入框已有内容后面，可一键撤销；卡片内无按钮且真实坐标点击标题/正文/公式全区域生效 */
 await page.fill('#send_textarea', '我想想');
 await inPart('options', (r, sel) => { r.querySelectorAll(sel)[1].click(); }, ITEM);
 await page.waitForTimeout(300);
@@ -279,15 +279,36 @@ ok(filled.startsWith('我想想') && filled.includes('贴着门板'), '填入：
 await inPart('options', (r) => { const btn = [...r.querySelectorAll('[data-k-part="status-actions"] button')].find((x) => x.textContent.includes('撤销')); btn && btn.click(); });
 await page.waitForTimeout(200);
 ok((await page.inputValue('#send_textarea')) === '我想想', '填入后点「撤销」恢复原草稿');
+const noInnerBtn = await inPart('options', (r) => r.querySelectorAll('[data-k="msg-options"] [data-k-part="item"] button').length === 0);
+ok(noInnerBtn, '行动选项卡片上没有内嵌按钮（防误触）');
+const tapSlot = async (sel) => {
+  await page.fill('#send_textarea', '');
+  const pt = await page.evaluate((s) => {
+    const h = [...document.querySelectorAll('#chat [data-kami-msg-host="options"]')].pop();
+    const el = h && h.querySelector(s);
+    if (!el) { return null; }
+    const chat = document.getElementById('chat');
+    const form = document.getElementById('form_sheld');
+    const cr = chat.getBoundingClientRect();
+    const safeBottom = form ? Math.min(cr.bottom, form.getBoundingClientRect().top) : cr.bottom;
+    const targetY = cr.top + (safeBottom - cr.top) * 0.45;
+    chat.scrollTop += el.getBoundingClientRect().top - targetY;
+    document.scrollingElement.scrollTop = 0;
+    const r = el.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height };
+  }, sel);
+  if (!pt || pt.w < 1 || pt.h < 1) { return { ok: false, pt }; }
+  if (MOBILE) { await page.touchscreen.tap(pt.x, pt.y); } else { await page.mouse.click(pt.x, pt.y); }
+  await page.waitForTimeout(250);
+  return { ok: true, val: await page.inputValue('#send_textarea'), pt };
+};
+const hitLabel = await tapSlot('[slot="o1-label"]');
+ok(hitLabel.ok && hitLabel.val.includes('贴着门板'), '真实坐标点击选项标题文字生效', hitLabel);
+const hitText = await tapSlot('[slot="o1-text"]');
+ok(hitText.ok && hitText.val.includes('贴着门板'), '真实坐标点击选项正文文字生效', hitText);
+const hitMath = await tapSlot('[slot="o5-text"] [data-kami-math]');
+ok(hitMath.ok && hitMath.val.includes('回镇上打听清楚'), '真实坐标点击选项内嵌公式生效', hitMath);
 await page.fill('#send_textarea', '');
-const copyRes = await inPart('options', async (r, sel) => {
-  const it = r.querySelector(sel);
-  const cp = it.querySelector('[data-k-part="item-actions"] [aria-label="复制内容"]');
-  cp && cp.click();
-  await new Promise((res) => setTimeout(res, 150));
-  return { status: (r.querySelector('[data-k-part="status-text"]') || {}).textContent || '' };
-}, ITEM);
-ok((await page.inputValue('#send_textarea')) === '' && /已复制/.test(copyRes.status), '单条「复制」不触发填入并给出反馈', copyRes);
 
 /* ⑦ 编辑消息：酒馆的编辑框照常；保存后重新接管 */
 const lastId = await page.evaluate(() => window.SillyTavern.getContext().chat.length - 1);

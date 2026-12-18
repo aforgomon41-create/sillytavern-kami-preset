@@ -102,6 +102,8 @@ const HOST_CSS = [
   '#chat .mes[' + THINK_EDIT + '] [' + HOST_ATTR + '="think"] { display: none !important; }',
   '#chat [' + HOST_ATTR + '] { display: block; margin: 4px var(--mes-right-spacing, 0) 4px 0; text-indent: 0; }',
   '#chat [' + HOST_ATTR + '="options"] { margin-top: 6px; }',
+  /* 投射进选项按钮的 Light DOM 文字节点不拦指针：点到标题/正文/公式时命中外层原生 button（React 18 在 ShadowRoot 里才找得到 Fiber） */
+  '#chat [' + HOST_ATTR + '="options"] > [slot^="o"], #chat [' + HOST_ATTR + '="options"] > [slot^="o"] * { pointer-events: none !important; user-select: none; -webkit-user-select: none; }',
   /* 看板娘行：皮肤没启用时里面是空的，不占间距 */
   '#chat [' + HOST_ATTR + '="sign"] { margin-top: 0; margin-bottom: 0; }'
 ].join('\n');
