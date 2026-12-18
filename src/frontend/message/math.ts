@@ -28,14 +28,34 @@ export function texToMathML(tex: string, display: boolean): string | null {
 
 export type MathPiece = { t: 'text'; v: string } | { t: 'math'; v: string; display: boolean };
 
+const CJK_RE = /[\u3000-\u9fff\uf900-\ufaff\uff00-\uffef]/;
+const STRONG_MATH_RE = /\\[a-zA-Z]|[=<>+^_{}|~±×÷≠≤≥≈∈∉⊂⊃∪∩∀∃∂∇∞√∑∏∫]/;
+const WEAK_MATH_RE = /[*/]|\s-\s|(?<![A-Za-z0-9])[A-Za-z0-9]-[A-Za-z0-9](?![A-Za-z0-9])/;
+const BARE_VAR_RE = /^\s*[A-Za-z](?:\([A-Za-z0-9,\s]+\))?\s*$/;
+
+/** 判别 \(...\) / \[...\] 内容是否像数学公式（避免误伤第三方转义或普通括号文案） */
+export function looksLikeBracketTex(tex: string, display: boolean, followedByColon = false): boolean {
+  const t = tex.trim();
+  if (!t) { return false; }
+  if (STRONG_MATH_RE.test(t)) { return true; }
+  if (CJK_RE.test(t)) { return false; }
+  if (WEAK_MATH_RE.test(t)) { return true; }
+  if (!display && !followedByColon && BARE_VAR_RE.test(t)) { return true; }
+  return false;
+}
+
+const escHtml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const escAttr = (s: string): string => escHtml(s).replace(/"/g, '&quot;');
+
 /*
  * 定界符：$$…$$ 与 \[…\] 是独立公式；\(…\) 与 $…$ 是行内公式。
+ * \(…\) / \[…\] / $$…$$ 禁止前面紧跟反斜杠（(?<!\\)），防止把第三方转义 \\(旁白\\): 误认成公式。
  * 行内 $…$ 防误伤（价格「$5 和 $10」、命令行变量 $HOME）：开头的 $ 后面不能是空白、结尾的 $ 前面不能是空白，
  * 两边不能紧贴字母数字，内容不跨行。
  */
-const MATH_RE = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(((?:(?!\n\n)[\s\S])+?)\\\)|(?<![\\$\w])\$(?![\s$])([^\n$]+?)(?<![\s\\])\$(?![\w$])/g;
+const MATH_RE = /(?<!\\)\$\$([\s\S]+?)(?<!\\)\$\$|(?<!\\)\\\[((?:(?!(?<!\\)\\[\[\]])[\s\S])+?)(?<!\\)\\\]|(?<!\\)\\\(((?:(?!(?<!\\)\\[()]|\n\n)[\s\S])+?)(?<!\\)\\\)|(?<![\\$\w])\$(?![\s$])([^\n$]+?)(?<![\s\\])\$(?![\w$])/g;
 
-/** 把文字拆成文字段与公式段（公式渲染不了的段落按原文当文字） */
+/** 把文字拆成文字段与公式段（公式渲染不了或非公式括号文案的段落按原文当文字） */
 export function splitMath(text: string): MathPiece[] {
   const out: MathPiece[] = [];
   let at = 0;
@@ -43,8 +63,10 @@ export function splitMath(text: string): MathPiece[] {
   let m: RegExpExecArray | null;
   while ((m = MATH_RE.exec(text))) {
     const display = m[1] !== undefined || m[2] !== undefined;
+    const isBracket = m[2] !== undefined || m[3] !== undefined;
     const tex = (m[1] ?? m[2] ?? m[3] ?? m[4] ?? '').trim();
-    if (!tex || texToMathML(tex, display) === null) { continue; }
+    const followedByColon = text[m.index + m[0].length] === ':';
+    if (!tex || (isBracket && !looksLikeBracketTex(tex, display, followedByColon)) || texToMathML(tex, display) === null) { continue; }
     if (m.index > at) { out.push({ t: 'text', v: text.slice(at, m.index) }); }
     out.push({ t: 'math', v: tex, display });
     at = m.index + m[0].length;
@@ -57,12 +79,15 @@ export function splitMath(text: string): MathPiece[] {
 export function protectMath(md: string): string {
   if (!maybeMath(md)) { return md; }
   MATH_RE.lastIndex = 0;
-  return md.replace(MATH_RE, (all, b1?: string, b2?: string, i1?: string, i2?: string) => {
+  return md.replace(MATH_RE, (all: string, b1: string | undefined, b2: string | undefined, i1: string | undefined, i2: string | undefined, offset: number, str: string) => {
     const display = b1 !== undefined || b2 !== undefined;
+    const isBracket = b2 !== undefined || i1 !== undefined;
     const tex = (b1 ?? b2 ?? i1 ?? i2 ?? '').trim();
-    if (!tex) { return all; }
-    const esc = tex.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    return '<code data-kami-tex="' + (display ? 'b' : 'i') + '">' + esc + '</code>';
+    const followedByColon = str[offset + all.length] === ':';
+    if (!tex || (isBracket && !looksLikeBracketTex(tex, display, followedByColon)) || texToMathML(tex, display) === null) {
+      return all;
+    }
+    return '<code data-kami-tex="' + (display ? 'b' : 'i') + '" data-kami-raw="' + escAttr(all) + '">' + escHtml(tex) + '</code>';
   });
 }
 
@@ -79,7 +104,11 @@ export function typesetTex(root: ParentNode): number {
     const display = code.getAttribute('data-kami-tex') === 'b';
     const tex = (code.textContent || '').trim();
     const html = tex ? texToMathML(tex, display) : null;
-    if (!html) { code.setAttribute('data-kami-tex-error', ''); continue; }
+    if (!html) {
+      const raw = code.getAttribute('data-kami-raw');
+      code.replaceWith(code.ownerDocument.createTextNode(raw !== null ? raw : (code.textContent || '')));
+      continue;
+    }
     const doc = code.ownerDocument;
     const box = doc.createElement(display ? 'div' : 'span');
     box.setAttribute('data-kami-math', display ? 'block' : 'inline');

@@ -5,7 +5,7 @@
  * 够用即可：表格只认标准的竖线表（第二行是 |---| 分隔行）；表格外面包一层可横向滚动的容器，窄屏不撑破。
  */
 import * as React from 'react';
-import { mathHtml, maybeMath, splitMath } from './math';
+import { looksLikeBracketTex, mathHtml, maybeMath, splitMath } from './math';
 
 function emphasis(s: string, key: string): React.ReactNode[] {
   const out: React.ReactNode[] = [];
@@ -52,22 +52,30 @@ export function Markdown({ text }: { text: string }): React.JSX.Element {
     const line = src[i]!;
     const key = 'b' + n++;
     if (!line.trim()) { i++; continue; }
-    /* 独立公式：$$ … $$ 或 \[ … \]（可以跨行） */
+    /* 独立公式：$$ … $$ 或 \[ … \]（可以跨行；整块占满最后一行且像公式才当独立公式，\[旁白\]: 后文 等回落为段落） */
     const dm = /^\s*(\$\$|\\\[)/.exec(line);
     if (dm) {
-      const close = dm[1] === '$$' ? '$$' : '\\]';
+      const isBracket = dm[1] === '\\[';
+      const closeRe = isBracket ? /(?<!\\)\\\]/ : /(?<!\\)\$\$/;
       const body: string[] = [];
       let rest = line.slice(dm.index + dm[0].length);
+      let trailing = '';
       let j = i, done = false;
       for (;;) {
-        const c = rest.indexOf(close);
-        if (c >= 0) { body.push(rest.slice(0, c)); done = true; break; }
+        const cm = closeRe.exec(rest);
+        if (cm) {
+          body.push(rest.slice(0, cm.index));
+          trailing = rest.slice(cm.index + cm[0].length).trim();
+          done = true;
+          break;
+        }
+        if (isBracket && /(?<!\\)\\\[/.test(rest)) { break; }
         body.push(rest);
         if (++j >= src.length) { break; }
         rest = src[j]!;
       }
       const tex = body.join('\n').trim();
-      if (done && tex && mathHtml(tex, true).__html) {
+      if (done && !trailing && tex && (!isBracket || looksLikeBracketTex(tex, true)) && mathHtml(tex, true).__html) {
         out.push(<div key={key} data-kami-math="block" title={tex} dangerouslySetInnerHTML={mathHtml(tex, true)} />);
         i = j + 1;
         continue;
