@@ -86,14 +86,14 @@
         {
                 "target": "entry",
                 "match": "🚫 防绝望",
-                "action": "add",
-                "text": "开启后角色性格更坚韧阳光，防止陷入极端偏执或过度绝望；不开则角色负面情绪可能较剧烈。"
+                "action": "replace",
+                "text": "开启后避免无端绝望宿命论与廉价疯癫崩坏，保留人物逆境求生感；不会把冷酷反派硬改好。"
         },
         {
                 "target": "entry",
                 "match": "🚫 防OOC",
-                "action": "add",
-                "text": "开启后仅根据已有设定描写角色言行，严禁随意脑补；不开则角色性格可能逐渐偏离设定。"
+                "action": "replace",
+                "text": "开启后角色言行须与既有人设逻辑自洽，不凭空变脸；不开则容易前后人格割裂。"
         },
         {
                 "target": "entry",
@@ -104,8 +104,8 @@
         {
                 "target": "entry",
                 "match": "🚫 防冰冷",
-                "action": "add",
-                "text": "开启后禁止机械化、报数据或报告式的僵硬对话，保持情感充沛；不开则可能输出冷冰冰的分析腔调。"
+                "action": "replace",
+                "text": "开启后禁止AI分析腔、报数据或机械口吻；冷淡孤僻人设依然可以保持疏离。"
         },
         {
                 "target": "entry",
@@ -116,8 +116,8 @@
         {
                 "target": "entry",
                 "match": "🚫 防讨好",
-                "action": "add",
-                "text": "开启后角色会坚持自身利益与立场，拒绝无底线顺从讨好；不开则角色容易被轻易说服。"
+                "action": "replace",
+                "text": "开启后角色保持独立主体性与合理因果天平，拒绝无底线顺从讨好，同时禁止为了防讨好而刻意刁难或曲解输入诚意。"
         },
         {
                 "target": "entry",
@@ -134,20 +134,20 @@
         {
                 "target": "card",
                 "match": "🖊️ [写作文风]",
-                "action": "add",
-                "text": "设定正文的基础文笔风格与文学基调，单选，默认萌系轻小说。包含网文、名家与游戏等多种风格，随时可换。"
+                "action": "replace",
+                "text": "设定正文的基础文笔风格与文学基调，单选，默认流畅行文。包含网文、名家与游戏等多种风格，随时可换。"
         },
         {
                 "target": "card",
                 "match": "🔞 [NSFW文风]",
-                "action": "add",
-                "text": "设定亲密场景的描写尺度与用词风格，单选，默认粗俗直白。支持从隐晦擦边、唯美浪漫到直白描写的按需切换。"
+                "action": "replace",
+                "text": "设定亲密场景的描写尺度与用词风格，单选，默认唯美浪漫。支持从隐晦擦边、唯美浪漫到直白描写的按需切换。"
         },
         {
                 "target": "card",
                 "match": "🔝 [头部任务]",
-                "action": "add",
-                "text": "在生成正文前执行的前置任务，任选。当前主要作为占位预留，无需特殊处理保持默认即可。"
+                "action": "replace",
+                "text": "在生成正文前执行的前置任务，任选。网络搜索的开关和内容与工具箱双向同步。"
         },
         {
                 "target": "card",
@@ -194,8 +194,8 @@
         {
                 "target": "card",
                 "match": "🔧 [推理工具]",
-                "action": "add",
-                "text": "赋予 AI 在思考阶段调用的构思与自查工具，任选，默认开启角色生成、逻辑校验与腹稿优化。显著减少剧情穿帮并打磨文笔。"
+                "action": "replace",
+                "text": "赋予 AI 在思考阶段调用的构思与自查工具，任选，默认开启角色生成与逻辑校验。显著减少剧情穿帮并提升推演深度。"
         },
         {
                 "target": "entry",
@@ -254,26 +254,26 @@
         {
                 "target": "card",
                 "match": "🤔 [推理格式]",
-                "action": "add",
-                "text": "规范 AI 思考阶段的角色定位与推演模板，单选。使用 DeepSeek 或 GLM 时选强强，使用 Gemini 时选糖糖。"
+                "action": "replace",
+                "text": "规范 AI 思考阶段的推演流程与角色定位，单选。按所用模型选择对应模式：DeepSeek 选强强、GLM 选偷偷、Gemini 选糖糖或原生深思、Claude 选结构推演。"
         },
         {
                 "target": "entry",
                 "match": "🐋 DeepSeek强强",
-                "action": "add",
-                "text": "开启后为 DeepSeek 与 GLM 模型应用专属思考模板，使思考条理分明；非对应模型请关闭。"
+                "action": "replace",
+                "text": "开启后为 DeepSeek 模型应用原生思考引导（引用公共推演内核）；非 DeepSeek 模型请关闭。"
         },
         {
                 "target": "entry",
                 "match": "🐱 Gemini糖糖",
-                "action": "add",
-                "text": "开启后为 Gemini 模型应用主持人思维模板，丰富推演细节；非 Gemini 模型请关闭。"
+                "action": "replace",
+                "text": "开启后让 Gemini 在原生思考快速收束后，于 <introduction> 中输出显式 <nyaruko_think> 推演（供思维链脚本搬运美学）；若改用「🐱 Gemini原生深思」请关闭本项。"
         },
         {
                 "target": "card",
                 "match": "♿ [卡思维链]",
-                "action": "add",
-                "text": "通过注入伪标记截断无法关闭的原生思维链，单选。使用 Gemini 系列模型时默认开启，可大幅加快响应。"
+                "action": "replace",
+                "text": "通过注入超限伪标记截断无法调低预算的原生思维链，单选。若使用显式思考模式（Gemini糖糖）且无法在API侧关闭原生思考时开启；选择「原生深思」模式时请务必关闭本项。"
         },
         {
                 "target": "entry",
