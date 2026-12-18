@@ -16,8 +16,7 @@ const saved=saves;task.write({enabled:false,content:'用户在工具箱修改的
 raw.settings.prompts[1].content='用户直接编辑条目';raw.order.order[1].enabled=true;eq(task.read(),{enabled:true,content:'用户直接编辑条目'});
 fail=true;assert.throws(()=>task.write({enabled:false,content:'无法保存的修改'}),/保存失败/);count++;
 eq(task.read(),{enabled:true,content:'用户直接编辑条目'},'保存失败恢复当前条目');
-const order=preset.prompt_order.find(x=>x.character_id===100001).order;/* 2026-12-18：用户手改预设把「🌐 网络搜索」打开了，合并以用户文件为准，发布默认随之改为开启 */
-eq(order.find(x=>x.identifier===definition.identifier).enabled,true,'随用户手改：默认开启');
+const order=preset.prompt_order.find(x=>x.character_id===100001).order;eq(order.find(x=>x.identifier===definition.identifier).enabled,false,'发布默认关闭');
 eq(order.findIndex(x=>x.identifier===definition.identifier),order.findIndex(x=>x.identifier===header)+1,'正式条目放在头部任务首项');
 assert.ok(definition.content.includes('<search_results>')&&definition.content.includes('[1]'));count++;
 assert.match(definition.content,/^\{\{\/\/[\s\S]+?\}\}\s*<web_search_task>/);count++;

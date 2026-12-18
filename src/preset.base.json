@@ -2427,7 +2427,7 @@
     {
       "identifier": "kami_web_search_task",
       "name": "🌐 网络搜索",
-      "enabled": true,
+      "enabled": false,
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -3806,7 +3806,7 @@
         },
         {
           "identifier": "kami_web_search_task",
-          "enabled": true
+          "enabled": false
         },
         {
           "identifier": "92d8d108-bff1-4f46-88d3-97875f765f76",
