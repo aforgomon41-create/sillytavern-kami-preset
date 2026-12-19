@@ -149,6 +149,7 @@ try {
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/search-results.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/toolbox-ui.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/slop-clean.mjs')], { stdio: 'inherit' });
+  execFileSync(process.execPath, [path.join(ROOT, 'test/harness/hub-fit.mjs')], { stdio: 'inherit' });
   /* 正则前端自带建元素小工具、不依赖任何运行库（2026-11-04 旧运行库删掉后；原 2026-10-27「沿父窗口链取运行库」） */
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/frontend-runtime-reach.mjs')], { stdio: 'inherit' });
   /* 新前端（frontend-rewrite）：TypeScript 类型检查 + 单测（令牌引擎等） */

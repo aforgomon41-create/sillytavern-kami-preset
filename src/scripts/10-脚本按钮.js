@@ -57,10 +57,14 @@
   /* @@KAMI_SCRIPT_UPGRADE@@ */
   /* @@KAMI_SCRIPT_UPGRADE_CATALOG@@ */
   /* @@KAMI_PRESET_SNAPSHOT@@ */
+  /* @@KAMI_HUB_FIT@@ */
 
   var HUB_VER = 3;         // 登记协议版本（登记格式不变就不要改动）
   var HUB_VERSION = '1.4'; // 本脚本版本
   var TAG = 'data-hub-btn';// 属性名（选择器请用 '[' + TAG + ']'，不要再拼 data-）
+  var ROW_ATTR = 'data-kami-hub-row';
+  var MEASURING_ATTR = 'data-kami-hub-measuring';
+  var FIT_VARS = ['--kami-hub-fs', '--kami-hub-pad-x', '--kami-hub-label-pad', '--kami-hub-gap', '--kami-hub-ref-fs'];
   var CSS_ID = 'kami-hub-css';
   var EVT_DEF = 'kami-hub-def';
   var POLL_MS = 800;
@@ -369,18 +373,286 @@
     log('DOM 兜底通道已装（窗口捕获阶段）');
   }
 
-  /* 让中转站管的按钮保持紧凑、并排、不换行（只影响带 data-hub-btn 的按钮） */
+  /* 让中转站管的按钮保持单排、自适应宽度与字号（只影响带 data-hub-btn 的按钮及其独占行容器） */
   function injectButtonCss() {
     try {
       if (HDOC.getElementById(CSS_ID)) { return; }
       var st = HDOC.createElement('style');
       st.id = CSS_ID;
-      st.textContent = '.qr--button[' + TAG + ']{flex:0 0 auto !important;width:auto !important;min-width:0 !important;' +
-        'max-width:none !important;white-space:nowrap;}' +
-        '.qr--button[' + TAG + '] .qr--button-label{padding:0 2px;}';
+      st.textContent =
+        '#qr--bar > .qr--buttons[' + ROW_ATTR + '],' +
+        '#qr--bar > .qr--buttons > .qr--buttons[' + ROW_ATTR + '],' +
+        '[' + ROW_ATTR + ']{' +
+          'display:flex !important;flex-wrap:nowrap !important;align-items:center !important;' +
+          'justify-content:center !important;gap:var(--kami-hub-gap,5px) !important;' +
+          'width:100% !important;max-width:100% !important;min-width:0 !important;' +
+          'box-sizing:border-box !important;overflow:hidden !important;}' +
+        '#qr--bar > .qr--buttons > [' + ROW_ATTR + ']{flex:1 0 100% !important;}' +
+        '.qr--button[' + TAG + '],[' + ROW_ATTR + '] > [' + TAG + ']{' +
+          'flex:0 1 auto !important;width:auto !important;min-width:0 !important;max-width:none !important;' +
+          'white-space:nowrap !important;overflow:hidden !important;text-overflow:ellipsis !important;' +
+          'box-sizing:border-box !important;font-size:var(--kami-hub-fs,inherit) !important;' +
+          'line-height:1.25 !important;min-height:28px !important;' +
+          'padding-left:var(--kami-hub-pad-x,5px) !important;padding-right:var(--kami-hub-pad-x,5px) !important;}' +
+        '.qr--button[' + TAG + '] .qr--button-label{' +
+          'padding-left:var(--kami-hub-label-pad,2px) !important;padding-right:var(--kami-hub-label-pad,2px) !important;' +
+          'overflow:hidden;text-overflow:ellipsis;}' +
+        '[' + MEASURING_ATTR + '] > [' + TAG + '],.qr--button[' + TAG + '][' + MEASURING_ATTR + ']{' +
+          'flex:0 0 auto !important;overflow:visible !important;' +
+          'font-size:var(--kami-hub-ref-fs,inherit) !important;' +
+          'padding-left:5px !important;padding-right:5px !important;}' +
+        '[' + MEASURING_ATTR + '] > [' + TAG + '] .qr--button-label,.qr--button[' + TAG + '][' + MEASURING_ATTR + '] .qr--button-label{' +
+          'padding-left:2px !important;padding-right:2px !important;}';
       (HDOC.head || HDOC.documentElement).appendChild(st);
-      log('已注入按钮紧凑样式（只作用于中转站管理的按钮）');
+      log('已注入按钮单排自适应样式（只作用于中转站管理的按钮）');
     } catch (e) { }
+  }
+
+  function clearFitVars(el) {
+    if (!el || !el.style) { return; }
+    for (var i = 0; i < FIT_VARS.length; i++) {
+      try { el.style.removeProperty(FIT_VARS[i]); } catch (e) { }
+    }
+    try { el.removeAttribute(MEASURING_ATTR); } catch (e) { }
+  }
+
+  function clearRowMark(el) {
+    if (!el) { return; }
+    try { el.removeAttribute(ROW_ATTR); } catch (e) { }
+    clearFitVars(el);
+    try { delete el.__kamiFitKey; } catch (e) { }
+  }
+
+  function innerWidthOf(el) {
+    if (!el) { return 0; }
+    var cw = 0, pl = 0, pr = 0;
+    try {
+      cw = el.clientWidth || 0;
+      var cs = HOST.getComputedStyle(el);
+      pl = parseFloat(cs.paddingLeft) || 0;
+      pr = parseFloat(cs.paddingRight) || 0;
+    } catch (e) { }
+    return Math.max(0, cw - pl - pr);
+  }
+
+  function isVisibleElement(el) {
+    try {
+      if (!el || el.nodeType !== 1) { return false; }
+      if (el.hidden) { return false; }
+      if (el.style && el.style.display === 'none') { return false; }
+      var cs = HOST.getComputedStyle(el);
+      return cs.display !== 'none' && cs.visibility !== 'hidden';
+    } catch (e) { return true; }
+  }
+
+  function attachRowObserver(targets) {
+    var RO = (HOST && HOST.ResizeObserver) || window.ResizeObserver;
+    if (!RO) { return; }
+    var keyMatch = targets.length === roTargets.length;
+    if (keyMatch) {
+      for (var i = 0; i < targets.length; i++) {
+        if (targets[i] !== roTargets[i]) { keyMatch = false; break; }
+      }
+    }
+    if (roRow && keyMatch) { return; }
+    try { if (roRow) { roRow.disconnect(); } } catch (e) { }
+    roTargets = targets.slice();
+    try {
+      roRow = new RO(function () { scheduleFit(); });
+      for (var j = 0; j < targets.length; j++) {
+        if (targets[j]) { roRow.observe(targets[j]); }
+      }
+    } catch (e) { roRow = null; roTargets = []; }
+  }
+
+  function scheduleFit() {
+    if (api.disposed || fitQueued) { return; }
+    fitQueued = true;
+    var raf = (HOST && HOST.requestAnimationFrame) || window.requestAnimationFrame;
+    if (typeof raf === 'function') {
+      fitRaf = raf.call(HOST || window, function () {
+        fitRaf = null;
+        fitQueued = false;
+        if (api.disposed) { return; }
+        syncHubRowLayout(collectHubHosts());
+      });
+    } else {
+      hsetTimeout(function () {
+        fitQueued = false;
+        if (api.disposed) { return; }
+        syncHubRowLayout(collectHubHosts());
+      }, 32);
+    }
+  }
+
+  function collectHubHosts() {
+    var out = [], i;
+    for (i = 0; i < BUTTONS.length; i++) {
+      var found = findNode(BUTTONS[i].name);
+      if (found && found.host && found.host.isConnected && out.indexOf(found.host) < 0) {
+        out.push(found.host);
+      }
+    }
+    return out;
+  }
+
+  function measureHosts(hosts, refFs, markTarget) {
+    var i, borderSum = 0, labelCount = 0, textSum = 0;
+    if (markTarget) {
+      try {
+        markTarget.style.setProperty('--kami-hub-ref-fs', refFs + 'px');
+        markTarget.setAttribute(MEASURING_ATTR, '');
+      } catch (e) { }
+    } else {
+      for (i = 0; i < hosts.length; i++) {
+        try {
+          hosts[i].style.setProperty('--kami-hub-ref-fs', refFs + 'px');
+          hosts[i].setAttribute(MEASURING_ATTR, '');
+        } catch (e) { }
+      }
+    }
+    try {
+      for (i = 0; i < hosts.length; i++) {
+        var h = hosts[i];
+        var rect = h.getBoundingClientRect();
+        var cs = HOST.getComputedStyle(h);
+        var bw = (parseFloat(cs.borderLeftWidth) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+        var hasLabel = !!(h.querySelector && h.querySelector('.qr--button-label'));
+        borderSum += bw;
+        if (hasLabel) { labelCount += 1; }
+        textSum += Math.max(0, rect.width - 10 - bw - (hasLabel ? 4 : 0));
+      }
+    } catch (e) { }
+    if (markTarget) {
+      try {
+        markTarget.removeAttribute(MEASURING_ATTR);
+        markTarget.style.removeProperty('--kami-hub-ref-fs');
+      } catch (e) { }
+    } else {
+      for (i = 0; i < hosts.length; i++) {
+        try {
+          hosts[i].removeAttribute(MEASURING_ATTR);
+          hosts[i].style.removeProperty('--kami-hub-ref-fs');
+        } catch (e) { }
+      }
+    }
+    return { borderSum: borderSum, labelCount: labelCount, textSum: textSum };
+  }
+
+  function syncHubRowLayout(hosts) {
+    if (api.disposed) { return; }
+    var staleRows = null, i;
+    if (!hosts || !hosts.length) {
+      try {
+        staleRows = HDOC.querySelectorAll('[' + ROW_ATTR + ']');
+        for (i = 0; i < staleRows.length; i++) { clearRowMark(staleRows[i]); }
+      } catch (e) { }
+      try { if (roRow) { roRow.disconnect(); roRow = null; roTargets = []; } } catch (e) { }
+      return;
+    }
+
+    var row = hosts[0].parentElement;
+    var allSameParent = !!row;
+    for (i = 1; i < hosts.length; i++) {
+      if (hosts[i].parentElement !== row) { allSameParent = false; break; }
+    }
+    var exclusiveRow = allSameParent;
+    if (exclusiveRow && row && row.children) {
+      for (i = 0; i < row.children.length; i++) {
+        var child = row.children[i];
+        if (!isVisibleElement(child)) { continue; }
+        if (!child.getAttribute || child.getAttribute(TAG) === null) {
+          exclusiveRow = false;
+          break;
+        }
+      }
+    }
+
+    try {
+      staleRows = HDOC.querySelectorAll('[' + ROW_ATTR + ']');
+      for (i = 0; i < staleRows.length; i++) {
+        if (!exclusiveRow || staleRows[i] !== row) { clearRowMark(staleRows[i]); }
+      }
+    } catch (e) { }
+
+    if (typeof computeHubRowFit !== 'function' || typeof correctHubFontSize !== 'function') { return; }
+
+    var bar = null;
+    try { bar = row && row.closest ? row.closest('#qr--bar') : null; } catch (e) { }
+    var obsTargets = [];
+    if (row) { obsTargets.push(row); }
+    if (bar && bar !== row) { obsTargets.push(bar); }
+    if (row && row.parentElement && row.parentElement !== bar && row.parentElement !== row) {
+      obsTargets.push(row.parentElement);
+    }
+    attachRowObserver(obsTargets);
+
+    var availW = innerWidthOf(row);
+    var barInner = bar ? innerWidthOf(bar) : 0;
+    if (barInner > 0 && (!availW || availW > barInner)) { availW = barInner; }
+    if (availW < 80) { return; }
+
+    var fsSource = (row && row.parentElement) || HDOC.body || HDOC.documentElement;
+    var baseFs = 14;
+    try {
+      var parsedFs = parseFloat(HOST.getComputedStyle(fsSource).fontSize);
+      if (isFinite(parsedFs) && parsedFs > 0) { baseFs = parsedFs; }
+    } catch (e) { }
+
+    var textSig = [];
+    for (i = 0; i < hosts.length; i++) { textSig.push(norm(hosts[i].textContent)); }
+    var fitKey = (exclusiveRow ? 'E' : 'S') + '|' + Math.round(availW) + '|' + baseFs.toFixed(2) + '|' + textSig.join('\u0000');
+
+    if (exclusiveRow && row) {
+      if (!row.hasAttribute(ROW_ATTR)) {
+        try { row.setAttribute(ROW_ATTR, ''); } catch (e) { }
+      }
+      if (row.__kamiFitKey === fitKey) { return; }
+      for (i = 0; i < hosts.length; i++) { clearFitVars(hosts[i]); }
+      var m = measureHosts(hosts, baseFs, row);
+      var fit = computeHubRowFit({
+        availW: availW, baseFs: baseFs, count: hosts.length,
+        textSum: m.textSum, borderSum: m.borderSum, labelCount: m.labelCount
+      });
+      try {
+        row.style.setProperty('--kami-hub-fs', fit.fs + 'px');
+        row.style.setProperty('--kami-hub-pad-x', fit.padX + 'px');
+        row.style.setProperty('--kami-hub-label-pad', fit.labelPad + 'px');
+        row.style.setProperty('--kami-hub-gap', fit.gap + 'px');
+      } catch (e) { }
+      var actualSum = 0;
+      for (i = 0; i < hosts.length; i++) {
+        try { actualSum += hosts[i].getBoundingClientRect().width; } catch (e) { }
+      }
+      var nextFs = correctHubFontSize({
+        availW: availW, curFs: fit.fs, actualSum: actualSum, count: hosts.length,
+        gap: fit.gap, borderSum: m.borderSum, padX: fit.padX, labelPad: fit.labelPad, labelCount: m.labelCount
+      });
+      if (nextFs < fit.fs) {
+        try { row.style.setProperty('--kami-hub-fs', nextFs + 'px'); } catch (e) { }
+        fit.fs = nextFs;
+        fit.scaled = nextFs < baseFs - 0.05;
+      }
+      row.__kamiFitKey = fitKey;
+      api._lastFit = { mode: 'exclusive', availW: Math.round(availW), baseFs: baseFs, fs: fit.fs, gap: fit.gap, padX: fit.padX, labelPad: fit.labelPad, scaled: fit.scaled, tight: fit.tight };
+    } else {
+      /* 混排兜底：不动共享容器本身，只把收敛后的字号与内边距写到自家按钮上 */
+      if (row && row.__kamiFitKey === fitKey) { return; }
+      var m2 = measureHosts(hosts, baseFs, null);
+      var fit2 = computeHubRowFit({
+        availW: availW, baseFs: baseFs, count: hosts.length,
+        textSum: m2.textSum, borderSum: m2.borderSum, labelCount: m2.labelCount
+      });
+      for (i = 0; i < hosts.length; i++) {
+        try {
+          hosts[i].style.setProperty('--kami-hub-fs', fit2.fs + 'px');
+          hosts[i].style.setProperty('--kami-hub-pad-x', fit2.padX + 'px');
+          hosts[i].style.setProperty('--kami-hub-label-pad', fit2.labelPad + 'px');
+        } catch (e) { }
+      }
+      if (row) { row.__kamiFitKey = fitKey; }
+      api._lastFit = { mode: 'shared', availW: Math.round(availW), baseFs: baseFs, fs: fit2.fs, gap: fit2.gap, padX: fit2.padX, labelPad: fit2.labelPad, scaled: fit2.scaled, tight: fit2.tight };
+    }
   }
 
   function norm(s) { return String(s === undefined || s === null ? '' : s).trim(); }
@@ -516,6 +788,7 @@
 
   function paint() {
     if (api.disposed) { return; }
+    var hosts = [];
     for (var i = 0; i < BUTTONS.length; i++) {
       var b = BUTTONS[i];
       var found = findNode(b.name);
@@ -528,7 +801,9 @@
         if (found.host.title !== b.tip) { found.host.title = b.tip; }
         injectButtonCss();
       } catch (e) { }
+      if (found.host && hosts.indexOf(found.host) < 0) { hosts.push(found.host); }
     }
+    syncHubRowLayout(hosts);
   }
 
   /* 扫描 + 注册 + 绑定 + 绘制（每轮都会核对按钮是否还在、事件是否已绑） */
@@ -694,6 +969,17 @@
     try { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } } catch (e) { }
     try { if (hbTimer) { clearInterval(hbTimer); hbTimer = null; } } catch (e) { }
     try { if (moBtn) { moBtn.disconnect(); moBtn = null; } } catch (e) { }
+    try { if (roRow) { roRow.disconnect(); roRow = null; roTargets = []; } } catch (e) { }
+    try {
+      if (fitRaf !== null) {
+        var caf = (HOST && HOST.cancelAnimationFrame) || window.cancelAnimationFrame;
+        if (typeof caf === 'function') { caf.call(HOST || window, fitRaf); }
+        fitRaf = null;
+      }
+      fitQueued = false;
+    } catch (e) { }
+    try { if (resizeHandler) { HOST.removeEventListener('resize', resizeHandler); } } catch (e) { }
+    resizeHandler = null;
     /* 事件通道（酒馆助手 eventOn）：逐个 stop()，不留回调 */
     try { for (var k in boundNames) { if (Object.prototype.hasOwnProperty.call(boundNames, k)) { dropEventChannel(k); } } } catch (e) { }
     /* DOM 兜底点击通道 */
@@ -716,10 +1002,17 @@
         log('已清空酒馆助手里的按钮表');
       }
     } catch (e) { }
-    /* 自己写在按钮上的属性 + 注入的样式表 */
+    /* 自己写在按钮和行容器上的属性、变量 + 注入的样式表 */
+    try {
+      var rows = HDOC.querySelectorAll('[' + ROW_ATTR + ']');
+      for (var r = 0; r < rows.length; r++) { clearRowMark(rows[r]); }
+    } catch (e) { }
     try {
       var nodes = HDOC.querySelectorAll('[' + TAG + ']');
-      for (var i = 0; i < nodes.length; i++) { try { nodes[i].removeAttribute(TAG); } catch (e) { } }
+      for (var i = 0; i < nodes.length; i++) {
+        clearFitVars(nodes[i]);
+        try { nodes[i].removeAttribute(TAG); } catch (e) { }
+      }
     } catch (e) { }
     try { var cs = HDOC.getElementById(CSS_ID); if (cs) { cs.remove(); } } catch (e) { }
     /* 只删“自己这一份”：万一旧实例的 pagehide 迟到，也不会把新实例的 __hub 删掉 */
@@ -733,6 +1026,7 @@
   /* ───────── 启动 ───────── */
 
   var pollTimer = null, moBtn = null, hbTimer = null, defEvtHandler = null, hideWinHandler = null, hideHostHandler = null;
+  var roRow = null, roTargets = [], fitRaf = null, fitQueued = false, resizeHandler = null;
 
   /* 手机上也能一眼看到“它到底跑没跑” */
   function announce() {
@@ -788,6 +1082,8 @@
     if (HOST !== window) { try { window.addEventListener(EVT_DEF, defEvtHandler); } catch (e) { } }
 
     try { pollTimer = setInterval(refresh, POLL_MS); } catch (e) { }
+    resizeHandler = function () { scheduleFit(); };
+    try { HOST.addEventListener('resize', resizeHandler); } catch (e) { }
 
     try {
       var MO = (HOST && HOST.MutationObserver) || window.MutationObserver;
