@@ -13,6 +13,7 @@ export interface PromptSet { head: PromptEntry[]; taskRole: Role; task: string; 
 
 /** 模型配置 + 提示词模板（压缩、手动搜索各一份；60 号 _llm-settings.js 的 createKamiLlmBridge） */
 export interface LlmState {
+  shared?: boolean;
   mode: 'tavern' | 'custom';
   /** 跟随酒馆时选的连接配置名；'' = 当前连接 */
   pick: string;
@@ -101,11 +102,130 @@ export interface ManualApi {
   status(): { enabled: boolean; mode: string; running: boolean; manualRunning: boolean };
 }
 /** 60 号 KamiToolbox.bridge() */
+export interface SolveStatusView {
+  phase: string; sessionPhase?: string; mode: string; version: string; error: string; chatId?: string; ready: boolean; characterCount: number;
+}
+export interface PostProcState {
+  enabled: boolean;
+  autoRun: boolean;
+  minChars: number;
+  illustration: { enabled: boolean; minCount: number; maxCount: number; allowModelSize: boolean; writeMode: 'solve' | 'rewrite' };
+  character: { enabled: boolean; injectNarrativeToMain: boolean };
+  runtime: { running: boolean; status: string; lastAt: number; lastMs: number; lastError: string; lastSummary: string; floor: number };
+  solve: SolveStatusView;
+}
+export interface PostProcBridge {
+  get(): PostProcState;
+  llm: LlmApi;
+  configure(patch: Record<string, unknown>): void;
+  setIllustrationLink(on: boolean): void;
+  runLatest(): Promise<unknown>;
+  runFloor(idx: number): Promise<unknown>;
+  cancel(): void;
+}
+export interface NaiConnection { id: string; name: string; baseUrl: string; apiKey: string; model: string; useStProxy: boolean }
+export interface NaiVibeItem { id: string; name?: string; tensor: string | null; tensorModel?: string | null; b64?: string; thumbnail?: string; info: number; strength: number; enabled?: boolean }
+export interface NaiSampling {
+  steps: number; scale: number; cfgRescale: number; sampler: string; noiseSchedule: string;
+  varietyBoost: boolean; decrisper: boolean; smea: boolean; smeaDyn: boolean;
+  ucPreset: number; qualityToggle: boolean; transparent: boolean; seed: number;
+}
+export interface ArtistPreset {
+  id: string; name: string; positive: string; positiveSuffix: string; negative: string;
+  vibes: NaiVibeItem[]; params: Partial<NaiSampling>;
+}
+export interface CharTemplate {
+  id: string; name: string; aliases: string[]; nameTag: string; base: string; wardrobe: string;
+  outfits: Record<string, string>; defaultUc: string; role?: string; appearanceText?: string; personality?: string;
+}
+export interface SolveCharEntry {
+  id: string;
+  narrative: Record<string, unknown> | null;
+  visual: { name?: string; aliases?: string[]; nameTag?: string; base?: string; wardrobe?: string; outfits?: Record<string, string>; defaultUc?: string } | null;
+}
+export interface GalleryItem { id: string; name: string; description: string; coverImageId: string; imageIds: string[]; createdAt: number; updatedAt: number }
+export interface ImageMetaItem {
+  id: string; mime: string; width: number; height: number; bytes: number; thumbBytes: number;
+  chatId: string; mesIndex: number; swipeId: number; source: string; inGallery?: boolean;
+  promptSnapshot: Record<string, unknown> | null; createdAt: number;
+}
+export interface ImageDbStats {
+  totalCount: number; totalBytes: number; cacheCount: number; cacheBytes: number;
+  protectedCount: number; protectedBytes: number; galleryCount: number;
+}
+export interface ImageGenState {
+  enabled: boolean; wrapperEnabled: boolean; openDelim: string; closeDelim: string;
+  autoGenerateLatest: boolean; webpStorage: boolean;
+  vibesEnabled: boolean; followPresetVibes: boolean; useWardrobe: boolean;
+  solveCustomSource: string;
+  concurrencyEnabled: boolean; maxConcurrency: number; minIntervalMs: number;
+  presetWidth: number; presetHeight: number; allowModelSize: boolean; lockOpus1Mp: boolean;
+  globalSampling: NaiSampling;
+  globalPrompts: { prefix: string; suffix: string; negative: string };
+  activeConnectionId: string; connections: NaiConnection[];
+  activeArtistPresetId: string; artistPresets: ArtistPreset[];
+  charTemplates: CharTemplate[];
+  queue: { active: number; pending: number; limit: number };
+  linkedPostProc: boolean;
+  solve: SolveStatusView;
+  solveCharacters: SolveCharEntry[];
+  summary: { connName: string; model: string; family: string; artistName: string };
+}
+export interface ImageDbBridge {
+  stats(): Promise<ImageDbStats>;
+  requestPersist(): Promise<boolean>;
+  listImages(opts?: { chatId?: string; ungroupedOnly?: boolean; limit?: number; offset?: number }): Promise<{ total: number; items: ImageMetaItem[] }>;
+  getImage(id: string): Promise<Record<string, unknown> | null>;
+  ensureImageUrl(id: string): Promise<string>;
+  deleteImages(ids: string[], opts?: { forceProtected?: boolean }): Promise<{ deletedCount: number; skippedProtectedCount: number }>;
+  clearCache(opts?: { chatId?: string }): Promise<{ deletedCount: number; freedBytes: number; skippedProtectedCount: number }>;
+  listGalleries(): Promise<GalleryItem[]>;
+  createGallery(opts: { name: string; description?: string; imageIds?: string[] }): Promise<GalleryItem>;
+  updateGallery(id: string, patch: { name?: string; description?: string; coverImageId?: string }): Promise<GalleryItem | null>;
+  addImagesToGallery(gid: string, ids: string[]): Promise<{ gallery: GalleryItem; added: number } | null>;
+  removeImagesFromGallery(gid: string, ids: string[]): Promise<GalleryItem | null>;
+  deleteGallery(gid: string, opts?: { deleteUnusedImages?: boolean }): Promise<{ deletedGallery: boolean; deletedUnusedImages: number }>;
+  download(id: string): Promise<boolean>;
+}
+export interface ImageGenBridge {
+  get(): ImageGenState;
+  configure(patch: Record<string, unknown>): void;
+  setLinkedPostProc(on: boolean): void;
+  upsertConnection(conn: Partial<NaiConnection>): NaiConnection;
+  deleteConnection(id: string): boolean;
+  testConnection(id: string): Promise<{ ok: boolean; status?: number; encodeVibe?: boolean; message: string }>;
+  upsertArtistPreset(p: Partial<ArtistPreset>): ArtistPreset | null;
+  deleteArtistPreset(id: string): void;
+  parseArtistPresetsImport(txt: string): ArtistPreset[];
+  importArtistPresets(items: ArtistPreset[]): number;
+  exportArtistPresets(presets: ArtistPreset[]): unknown[];
+  parseNaiv4VibeFile(txt: string): NaiVibeItem | null;
+  exportNaiv4VibeFile(vibe: NaiVibeItem): unknown;
+  encodeVibeImage(presetId: string, file: Blob, info?: number): Promise<NaiVibeItem>;
+  upsertCharTemplate(tpl: Partial<CharTemplate>): CharTemplate | null;
+  deleteCharTemplate(id: string): void;
+  importTspCharacters(txt: string): number;
+  solveConnect(): Promise<boolean>;
+  solveUpsertChar(id: string, narrative: Record<string, unknown> | null, visual: Record<string, unknown> | null): Promise<string>;
+  solveRemoveChar(id: string): Promise<void>;
+  cancelAll(): void;
+  db: ImageDbBridge | null;
+  models: Array<{ id: string; label: string; family: string; medium?: boolean }>;
+  samplers: Array<{ value: string; label: string }>;
+  schedules: Array<{ value: string; label: string }>;
+  sizePresets: Array<{ id: string; label: string; width: number; height: number }>;
+  inferFamily(modelId: string): string;
+  countOverrides(raw: unknown): number;
+  currentChatId(): string;
+}
 export interface ToolboxBridge extends Live {
   compress: CompressApi;
   llm: LlmApi;
+  llmPool?: { list(): Array<{ name: string; source: string; apiurl: string; hasKey: boolean; model: string }>; get(name: string): unknown };
   search: SearchApi | null;
   manual: ManualApi | null;
+  postproc?: PostProcBridge | null;
+  imageGen?: ImageGenBridge | null;
   copy?: CompressCopy;
 }
 

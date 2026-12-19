@@ -1,0 +1,140 @@
+import assert from 'node:assert/strict';
+import { deflateRawSync } from 'node:zlib';
+import {
+  inferNaiModelFamily, sanitizeNaiWeightSyntax, resolveNaiDimensions, mergeSamplingParams,
+  parseArtistPresetsImport, exportArtistPresets, parseNaiv4VibeFile, exportNaiv4VibeFile,
+  resolveNaiEndpoints, parseImageWrapperBlocks, stripImageWrapperBlocks, parsePromptContent,
+  composeNaiPrompt, buildNaiGeneratePayload, extractImageBytesFromResponse, countSamplingOverrides
+} from '../../src/scripts/_nai-pure.js';
+
+let count = 0;
+const eq = (a, b, label) => { assert.deepEqual(a, b, label); count++; };
+const ok = (v, label) => { assert.ok(v, label); count++; };
+
+/* 代际识别 */
+eq(inferNaiModelFamily('nai-diffusion-3'), 'v3');
+eq(inferNaiModelFamily('nai-diffusion-4-full'), 'v4');
+eq(inferNaiModelFamily('nai-diffusion-4-5-full'), 'v4.5');
+eq(inferNaiModelFamily('nai-diffusion-5-full-medium'), 'v5');
+eq(inferNaiModelFamily('my-relay-v5-anime'), 'v5');
+
+/* 权重词法修正 */
+eq(sanitizeNaiWeightSyntax('0.6::artist:dishwasher1910::, 1girl'), '0.6::artist:dishwasher1910 ::, 1girl');
+eq(sanitizeNaiWeightSyntax('0.8::artist:wlop::'), '0.8::artist:wlop::');
+
+/* 尺寸吸附 + 1MP 免费上限 */
+const d1 = resolveNaiDimensions({ presetWidth: 832, presetHeight: 1216, modelSize: 'landscape', allowModelSize: true, lockOpus1Mp: true });
+eq([d1.width, d1.height, d1.fromModel], [1216, 832, true]);
+const d2 = resolveNaiDimensions({ presetWidth: 832, presetHeight: 1216, modelSize: '1500x2000', allowModelSize: true, lockOpus1Mp: true });
+ok(d2.width * d2.height <= 1024 * 1024, '锁定 1MP 上限');
+eq([d2.width % 64, d2.height % 64], [0, 0], '宽高吸附为 64 倍数');
+const d3 = resolveNaiDimensions({ presetWidth: 832, presetHeight: 1216, modelSize: '1216x832', allowModelSize: false, lockOpus1Mp: true });
+eq([d3.width, d3.height, d3.fromModel], [832, 1216, false], '关闭自选大小时忽略模型 size');
+
+/* 采样参数：全局 + 画师串覆盖（留空继承） */
+const merged = mergeSamplingParams({ steps: 28, scale: 5.5, sampler: 'k_euler_ancestral' }, { steps: 20, scale: undefined, sampler: '' }, 'v4.5');
+eq(merged.steps, 20, '预设非空覆盖全局');
+eq(merged.scale, 5.5, '预设留空继承全局');
+eq(merged.sampler, 'k_euler_ancestral', '空字符串继承全局');
+eq(countSamplingOverrides({ steps: 20, scale: '', sampler: undefined }), 1);
+
+/* RBQ / TSP 画师串导入导出互通 */
+const rbqJson = JSON.stringify([
+  { id: 'p1', name: '厚涂', positivePrompt: 'artist:a', positiveSuffix: 'lighting', negativePrompt: 'blur', sequence: 0, referenceImage: null, thumbnail: null, vibes: [{ id: 'v1', tensor: 'AAAA', info: 0.9, strength: 0.7 }] }
+]);
+const parsedPresets = parseArtistPresetsImport(rbqJson);
+eq(parsedPresets.length, 1);
+eq(parsedPresets[0].positive, 'artist:a');
+eq(parsedPresets[0].vibes[0].tensor, 'AAAA');
+const exportedNoParams = exportArtistPresets(parsedPresets);
+eq('params' in exportedNoParams[0], false, '无覆盖时不写 params 保持与 RBQ 字节兼容');
+parsedPresets[0].params = { steps: 22 };
+const exportedWithParams = exportArtistPresets(parsedPresets);
+eq(exportedWithParams[0].params, { steps: 22 }, '有覆盖时附带 params');
+eq(parseArtistPresetsImport({ presets: [{ name: '单包', positive: 'p', negative: 'n' }] }).length, 1, '支持 { presets } 包装');
+eq(parseArtistPresetsImport({ name: '单个', positivePrompt: 'p' }).length, 1, '支持单对象');
+
+/* .naiv4vibe 解析与导出 */
+const vibeFile = exportNaiv4VibeFile({ name: '暖光', tensor: 'TENSOR_XYZ', tensorModel: 'v4-5full', info: 0.85, strength: 0.55 });
+const reParsed = parseNaiv4VibeFile(JSON.stringify(vibeFile), 'nai-diffusion-4-5-full');
+eq([reParsed.name, reParsed.tensor, reParsed.info, reParsed.strength], ['暖光', 'TENSOR_XYZ', 0.85, 0.55]);
+
+/* 端点与 /proxy/ 包装 */
+const epsDirect = resolveNaiEndpoints('https://image.novelai.net', false);
+eq(epsDirect.generate, 'https://image.novelai.net/ai/generate-image');
+eq(epsDirect.encodeVibe, 'https://image.novelai.net/ai/encode-vibe');
+const epsProxy = resolveNaiEndpoints('https://image.novelai.net', true);
+ok(epsProxy.generate.startsWith('/proxy/'), 'proxy 模式走 ST 内置透传');
+
+/* 包裹符号 image###...### 解析（不误伤 Markdown ### 标题与 <image_task> 示例） */
+const md = [
+  '### 这是 Markdown 标题',
+  '<image_task>示例 image###ignored### 结束</image_task>',
+  '```',
+  'image###code_example###',
+  '```',
+  '正文第一段。',
+  'image###size:landscape; Scene Composition: tavern, night; Character 1 Prompt: alice, smiling |centers:b3; Character 1 UC: hat; Negative prompt: lowres;###',
+  '正文第二段。',
+  'image###1girl, solo, rain'
+].join('\n');
+const wb = parseImageWrapperBlocks(md, 'image###', '###');
+eq(wb.blocks.length, 1, '只提取真实闭合块，忽略标题/image_task/代码块');
+ok(wb.pending !== null, '识别末尾流式未闭合块');
+eq(wb.blocks[0].parsed.sizeHint, 'landscape');
+eq(wb.blocks[0].parsed.isMultiChar, true);
+eq(wb.blocks[0].parsed.characters[0].center, { x: 0.3, y: 0.5 }, 'b3 映射到 normalized coords');
+const stripped = stripImageWrapperBlocks(md, 'image###', '###');
+ok(stripped.includes('### 这是 Markdown 标题'), '剥离时保留 Markdown 标题');
+ok(!stripped.includes('tavern, night'), '剥离时移除真实包裹块');
+ok(stripped.includes('ignored'), '剥离时保留 <image_task> 示例');
+
+/* 衣柜自动注入 + V3/V4.5/V5 请求体 */
+const comp = composeNaiPrompt({
+  parsed: wb.blocks[0].parsed,
+  globalPrompts: { prefix: 'best quality', suffix: '', negative: 'bad' },
+  artistPreset: { positive: '0.6::artist:test123::', positiveSuffix: '', negative: 'ugly' },
+  visualChars: { alice: { name: 'alice', aliases: ['爱丽丝'], nameTag: 'alice_oc', base: 'silver hair', wardrobe: 'blue dress', defaultUc: 'red eyes' } },
+  useWardrobe: true
+});
+ok(comp.baseCaption.includes('0.6::artist:test123 ::'), '画师串经过权重修正');
+ok(comp.charCaptions[0].prompt.includes('silver hair, blue dress'), '角色自动补全固定外貌与衣柜');
+const pV5 = buildNaiGeneratePayload({ model: 'nai-diffusion-5-full', composed: comp, globalSampling: { steps: 24, transparent: true }, width: 1216, height: 832, vibes: [{ tensor: 'V1', info: 1, strength: 0.6 }] });
+eq(pV5.parameters.params_version, 4);
+eq(pV5.parameters.transparent, true);
+eq(pV5.parameters.reference_image_multiple, ['V1']);
+const pV5m = buildNaiGeneratePayload({ model: 'nai-diffusion-5-full-medium', composed: comp, width: 832, height: 1216 });
+eq(pV5m.parameters.characterPrompts[0].uc, '', 'V5 medium 清空角色独立 UC');
+const pV3 = buildNaiGeneratePayload({ model: 'nai-diffusion-3', composed: comp, width: 832, height: 1216 });
+ok(!('v4_prompt' in pV3.parameters) && pV3.input.includes('blue dress'), 'V3 合并提示词');
+
+/* 零依赖响应解包：裸 PNG / JSON b64_json / Deflate ZIP */
+const pngMagic = new Uint8Array([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0, 1, 2]);
+const exPng = await extractImageBytesFromResponse(pngMagic, 'image/png');
+eq(exPng.mime, 'image/png');
+const exJson = await extractImageBytesFromResponse(new TextEncoder().encode(JSON.stringify({ b64_json: Buffer.from(pngMagic).toString('base64') })), 'application/json');
+eq(exJson.mime, 'image/png');
+/* 构造最小 Deflate ZIP（含 Central Directory） */
+function makeZip(name, content) {
+  const nb = Buffer.from(name, 'utf8');
+  const compData = deflateRawSync(content);
+  const local = Buffer.alloc(30);
+  local.writeUInt32LE(0x04034b50, 0); local.writeUInt16LE(20, 4); local.writeUInt16LE(8, 8);
+  local.writeUInt32LE(compData.length, 18); local.writeUInt32LE(content.length, 22);
+  local.writeUInt16LE(nb.length, 26);
+  const cdOff = local.length + nb.length + compData.length;
+  const cd = Buffer.alloc(46);
+  cd.writeUInt32LE(0x02014b50, 0); cd.writeUInt16LE(20, 4); cd.writeUInt16LE(20, 6); cd.writeUInt16LE(8, 10);
+  cd.writeUInt32LE(compData.length, 20); cd.writeUInt32LE(content.length, 24);
+  cd.writeUInt16LE(nb.length, 28); cd.writeUInt32LE(0, 42);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0); eocd.writeUInt16LE(1, 8); eocd.writeUInt16LE(1, 10);
+  eocd.writeUInt32LE(cd.length + nb.length, 12); eocd.writeUInt32LE(cdOff, 16);
+  return Buffer.concat([local, nb, compData, cd, nb, eocd]);
+}
+const zipBuf = makeZip('image.png', Buffer.from(pngMagic));
+const exZip = await extractImageBytesFromResponse(new Uint8Array(zipBuf), 'application/zip');
+eq(exZip.mime, 'image/png');
+eq(Array.from(exZip.bytes), Array.from(pngMagic), '零依赖 ZIP 解包字节完全一致');
+
+console.log('✓ NAI 纯引擎与解析器：' + count + ' 项通过');

@@ -169,6 +169,8 @@
         }
       }
       injectGodCmd(data);
+      stripImageWrappers(data);
+      injectNarrativeCharacters(data);
       if (counter.n > 0 || skippedTokens > 0) {
         log('本次替换 ' + counter.n + ' 处角色名标记 → ' + mode.label +
           (skippedBlocks ? ('；文生图块 ' + skippedBlocks + ' 个原样保留' +
@@ -222,6 +224,64 @@
       console.log('[常驻指令] 已把附加指令接到最后一条 user 消息末尾（' + text.length + ' 字）');
     } catch (e) {
       warn('追加常驻附加指令失败：' + ((e && e.message) || e));
+    }
+  }
+
+  /* ───────── 生图包裹符号剥离（避免历史 image###...### 污染主模型上下文） ───────── */
+  function stripImageWrappers(data) {
+    try {
+      var imgApi = HOST && HOST.KamiImageGen && typeof HOST.KamiImageGen.slotApi === 'function' ? HOST.KamiImageGen.slotApi() : null;
+      if (!imgApi || !imgApi.wrapperConfig || !imgApi.stripText) { return; }
+      var wc = imgApi.wrapperConfig();
+      if (!wc || !wc.enabled || !wc.openDelim) { return; }
+      var chat = data && data.chat;
+      if (!Array.isArray(chat)) { return; }
+      for (var i = 0; i < chat.length; i++) {
+        var m = chat[i];
+        if (!m || m.role === 'system') { continue; }
+        if (typeof m.content === 'string' && m.content.indexOf(wc.openDelim) >= 0) {
+          m.content = imgApi.stripText(m.content);
+        } else if (Array.isArray(m.content)) {
+          for (var j = 0; j < m.content.length; j++) {
+            var part = m.content[j];
+            if (part && part.type === 'text' && typeof part.text === 'string' && part.text.indexOf(wc.openDelim) >= 0) {
+              part.text = imgApi.stripText(part.text);
+            }
+          }
+        }
+      }
+    } catch (e) {
+      warn('剥离生图包裹符号失败：' + ((e && e.message) || e));
+    }
+  }
+
+  /* ───────── 注入 SOLVE 角色档案的叙事域（仅 narrative，零生图标签） ───────── */
+  function injectNarrativeCharacters(data) {
+    try {
+      var pp = HOST && HOST.KamiPostProc;
+      if (!pp || typeof pp.getNarrativeInjection !== 'function') { return; }
+      var block = pp.getNarrativeInjection();
+      if (!block) { return; }
+      var chat = data && data.chat;
+      if (!Array.isArray(chat) || !chat.length) { return; }
+      for (var i = 0; i < chat.length; i++) {
+        var c = chat[i] && chat[i].content;
+        if (typeof c === 'string' && c.indexOf('<kami_characters>') >= 0) { return; }
+        if (Array.isArray(c) && c.some(function (p) { return p && typeof p.text === 'string' && p.text.indexOf('<kami_characters>') >= 0; })) { return; }
+      }
+      var target = null;
+      for (var k = 0; k < chat.length; k++) {
+        if (chat[k] && chat[k].role === 'system') { target = chat[k]; break; }
+      }
+      if (!target) {
+        chat.unshift({ role: 'system', content: block });
+      } else if (typeof target.content === 'string') {
+        target.content = target.content + '\n\n' + block;
+      } else if (Array.isArray(target.content)) {
+        target.content.push({ type: 'text', text: '\n\n' + block });
+      }
+    } catch (e) {
+      warn('注入角色叙事档案失败：' + ((e && e.message) || e));
     }
   }
 

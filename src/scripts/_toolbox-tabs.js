@@ -1,8 +1,9 @@
 /* 工具箱入口与服务装配：界面由运行库的工具箱面板画（本脚本第二段「界面接线」），这里只留全局 API 与搜索服务。 */
   var toolboxTab = 'compress';
-  var SEARCH = null, MANUAL_SEARCH_UI = null;
+  var SEARCH = null, MANUAL_SEARCH_UI = null, SOLVE_BRIDGE = null, IMAGE_DB = null, IMAGE_GEN = null, POSTPROC = null;
+  var VALID_TABS = ['compress', 'search', 'postproc', 'image', 'other', 'update'];
 export function openToolbox(key) {
-    if (key && ['compress', 'search', 'other', 'update'].indexOf(key) >= 0 && toolboxTab !== key) { toolboxTab = key; saveVars(); }
+    if (key && VALID_TABS.indexOf(key) >= 0 && toolboxTab !== key) { toolboxTab = key; saveVars(); }
     var n = nextUi(); if (n) { n.open(toolboxTab); }
   }
   function toggleToolbox() { togglePanel(); }
@@ -12,8 +13,8 @@ export function openToolbox(key) {
       __instance: INSTANCE_ID,
       open: openToolbox, close: closePanel, toggle: toggleToolbox,
       selectTab: function (key) { openToolbox(key); },
-      setTab: function (key) { if (key && ['compress', 'search', 'other', 'update'].indexOf(key) >= 0 && toolboxTab !== key) { toolboxTab = key; saveVars(); } },
-      status: function () { return { open: isOpen(), tab: toolboxTab, compression: status(), search: SEARCH ? SEARCH.status() : null }; },
+      setTab: function (key) { if (key && VALID_TABS.indexOf(key) >= 0 && toolboxTab !== key) { toolboxTab = key; saveVars(); } },
+      status: function () { return { open: isOpen(), tab: toolboxTab, compression: status(), search: SEARCH ? SEARCH.status() : null, postproc: POSTPROC ? POSTPROC.bridge().get().runtime : null, image: IMAGE_GEN ? IMAGE_GEN.bridge().get().queue : null }; },
       manualSearch: function () { if (MANUAL_SEARCH_UI) { MANUAL_SEARCH_UI.open(); } },
       bridge: function () { return toolboxBridge(); },
       shutdown: teardown
@@ -44,7 +45,7 @@ export function openToolbox(key) {
         save: function (raw) { if (typeof raw.ctx.saveSettingsDebounced !== 'function') { throw new Error('当前酒馆无法保存任务条目'); } raw.ctx.saveSettingsDebounced(); notifyPresetChanged(raw.ctx); }
       }, WEB_SEARCH_TASK_DEF);
       var searchEnv = {
-        task: taskBinding, taskDefinition: WEB_SEARCH_TASK_DEF,
+        task: taskBinding, taskDefinition: WEB_SEARCH_TASK_DEF, llmPool: LLM_POOL,
         providers: { list: webSearchProviders, get: webSearchProvider, endpoint: webSearchEndpoint, request: webSearchRequest, rows: webSearchRows },
         pure: { webSearchTaskGuide: webSearchTaskGuide, webSearchLimitFields: webSearchLimitFields, normalizeWebSearchLimits: normalizeWebSearchLimits, normalizeWebSearchManualSettings: normalizeWebSearchManualSettings, parseWebSearchJSON: parseWebSearchJSON, webSearchSource: webSearchSource, webSearchTag: webSearchTag,
           readWebSearchRecords: readWebSearchRecords, normalizeWebSearchRecord: normalizeWebSearchRecord, attachWebSearchRecord: attachWebSearchRecord },
@@ -96,9 +97,74 @@ export function openToolbox(key) {
       SEARCH = createKamiSearchService(searchEnv);
       if (searchEnv.nativeProbe) { try { var offProbe = searchEnv.nativeProbe.subscribe(function () { bridgeNotify(); }); unsubs.push({ stop: offProbe }); } catch (e) { } }
     }
-    MANUAL_SEARCH_UI = createKamiManualSearchUi({search:SEARCH,host:HOST,changed:function(){bridgeNotify();},copy:COPY,profiles:tavernCCProfiles,
+    MANUAL_SEARCH_UI = createKamiManualSearchUi({search:SEARCH,llmPool:LLM_POOL,host:HOST,changed:function(){bridgeNotify();},copy:COPY,profiles:tavernCCProfiles,
       defaultTask:normalizeWebSearchManualSettings().llm.prompts.task,fetchModels:fetchLlmModelCatalog,toast:function(kind,text){toast(kind,text,'手动搜索');}});
     MANUAL_SEARCH_UI.ping();
+    /* SOLVE Kernel v1（'kami' 命名空间）+ IndexedDB 图片库 + 生图服务 + 二次处理中心 */
+    try {
+      IMAGE_DB = createKamiImageDb({ indexedDB: HOST.indexedDB || (typeof indexedDB !== 'undefined' ? indexedDB : null), navigator: HOST.navigator || (typeof navigator !== 'undefined' ? navigator : null) });
+    } catch (e) { log('图片数据库初始化失败：' + msgOf(e)); IMAGE_DB = null; }
+    try {
+      SOLVE_BRIDGE = createKamiSolveBridge({
+        host: HOST,
+        getCustomSource: function () { return IMAGE_GEN ? IMAGE_GEN.getState().solveCustomSource : ''; },
+        onChanged: function () { bridgeNotify(); }
+      });
+      HOST.KamiSolve = SOLVE_BRIDGE;
+    } catch (e) { log('SOLVE 桥初始化失败：' + msgOf(e)); SOLVE_BRIDGE = null; }
+    var readToolVars = function () { return typeof getVariables === 'function' ? getVariables({ type: 'script' }) || {} : {}; };
+    var writeToolVars = function (data) { if (typeof replaceVariables === 'function') { replaceVariables(data, { type: 'script' }); } };
+    try {
+      IMAGE_GEN = createKamiImageService({
+        host: HOST, db: IMAGE_DB, solve: SOLVE_BRIDGE,
+        getPostProc: function () { return POSTPROC; },
+        readVariables: readToolVars, writeVariables: writeToolVars,
+        context: stCtx, localStorage: hostLocalStorage,
+        fetcher: function (u, o) { return (HOST && HOST.fetch ? HOST.fetch(u, o) : fetch(u, o)); },
+        toast: function (kind, msg) { toast(kind, msg, '生图'); },
+        onChanged: function () { bridgeNotify(); }
+      });
+      HOST.KamiImageGen = IMAGE_GEN;
+    } catch (e) { log('生图服务初始化失败：' + msgOf(e)); IMAGE_GEN = null; }
+    try {
+      POSTPROC = createKamiPostProcService({
+        host: HOST, llmPool: LLM_POOL, solve: SOLVE_BRIDGE,
+        getImageDelims: function () {
+          var stImg = IMAGE_GEN ? IMAGE_GEN.getState() : null;
+          return { openDelim: (stImg && stImg.openDelim) || 'image###', closeDelim: (stImg && stImg.closeDelim) || '###' };
+        },
+        readVariables: readToolVars, writeVariables: writeToolVars,
+        context: stCtx,
+        raw: searchEnv ? searchEnv.raw : async function () { throw new Error('模型调用接口未就绪'); },
+        stopRaw: function (id) { if (typeof stopGenerationById === 'function') { stopGenerationById(id); } },
+        fetchModels: fetchLlmModelCatalog, profiles: tavernCCProfiles, copy: COPY,
+        writeMessages: function (messages) { if (typeof setChatMessages === 'function') { return setChatMessages(messages); } },
+        toast: function (kind, msg) { toast(kind, msg, '二次处理'); },
+        onFloorImagetags: function (mesIdx) {
+          if (IMAGE_GEN) {
+            IMAGE_GEN.notifyGlobal();
+            var ctxNow = stCtx();
+            var msgNow = ctxNow && ctxNow.chat && ctxNow.chat[mesIdx];
+            if (msgNow) {
+              var slots = IMAGE_GEN.slotApi().getFloorSlots(mesIdx, String(msgNow.mes || ''));
+              IMAGE_GEN.slotApi().maybeAutoTriggerFloor(mesIdx, slots);
+            }
+          }
+        },
+        onChanged: function () { bridgeNotify(); }
+      });
+      HOST.KamiPostProc = POSTPROC;
+    } catch (e) { log('二次处理服务初始化失败：' + msgOf(e)); POSTPROC = null; }
+    if (SOLVE_BRIDGE) {
+      Promise.resolve().then(function () { if (!disposed && SOLVE_BRIDGE) { SOLVE_BRIDGE.connect(); } });
+    }
+    if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined' && tavern_events.GENERATION_ENDED) {
+      try {
+        unsubs.push(eventOn(tavern_events.GENERATION_ENDED, function () {
+          if (!disposed && POSTPROC) { POSTPROC.onGenerationEnded(); }
+        }));
+      } catch (e) { }
+    }
     var promptChanged = function (event) {
       var target = event.target;
       if (target && target.closest && target.closest('.prompt-manager-toggle-action, [id$="prompt_manager_popup_entry_form_save"]')) { HOST.setTimeout(function () { if (SEARCH && !disposed) { SEARCH.syncTask(); } }, 0); }
@@ -107,6 +173,13 @@ export function openToolbox(key) {
   }
 
   function disposeToolboxServices() {
+    if (POSTPROC) { try { POSTPROC.shutdown(); } catch (e) { } POSTPROC = null; }
+    if (IMAGE_GEN) { try { IMAGE_GEN.shutdown(); } catch (e) { } IMAGE_GEN = null; }
+    if (SOLVE_BRIDGE) { try { SOLVE_BRIDGE.dispose(); } catch (e) { } SOLVE_BRIDGE = null; }
+    IMAGE_DB = null;
+    try { if (HOST.KamiPostProc) { delete HOST.KamiPostProc; } } catch (e5) { }
+    try { if (HOST.KamiImageGen) { delete HOST.KamiImageGen; } } catch (e6) { }
+    try { if (HOST.KamiSolve) { delete HOST.KamiSolve; } } catch (e7) { }
     if (MANUAL_SEARCH_UI) { try { MANUAL_SEARCH_UI.dispose(); } catch (e) { } MANUAL_SEARCH_UI = null; }
     if (SEARCH) { try { SEARCH.shutdown(); } catch (e) { } SEARCH = null; }
     try { if (HOST.KamiToolbox && HOST.KamiToolbox.__instance === INSTANCE_ID) { delete HOST.KamiToolbox; } } catch (e3) { }

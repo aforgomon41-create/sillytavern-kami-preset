@@ -58,6 +58,11 @@ export const COMPONENTS = {
     ],
     variants: { mode: ['fill', 'send', 'pick'] },
     states: ['open', 'closed', 'streaming', 'selected', 'armed', 'done', 'busy']
+  },
+  'msg-image': {
+    parts: ['bar', 'btn', 'status', 'tools', 'pager', 'stage', 'img', 'badge', 'error', 'hint'],
+    variants: { source: ['wrapper', 'postproc'], layout: ['empty', 'filled'] },
+    states: ['idle', 'queued', 'encoding', 'generating', 'done', 'error']
   }
 } as const satisfies Record<string, ComponentSpec>;
 

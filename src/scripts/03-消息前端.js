@@ -166,6 +166,15 @@
       on('MESSAGE_DELETED', again);
       ['MESSAGE_UPDATED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED', 'CHARACTER_MESSAGE_RENDERED', 'MESSAGE_REASONING_EDITED', 'MESSAGE_REASONING_DELETED'].forEach(function (n) { on(n, one); });
       ['STREAM_TOKEN_RECEIVED', 'STREAM_REASONING_DONE'].forEach(function (n) { on(n, function () { one(); }); });
+      try {
+        var onImgEv = function () { again(); };
+        HDOC.addEventListener('kami:image-slots-changed', onImgEv);
+        HDOC.addEventListener('kami:solve-changed', onImgEv);
+        unsubs.push(function () {
+          try { HDOC.removeEventListener('kami:image-slots-changed', onImgEv); } catch (e) { }
+          try { HDOC.removeEventListener('kami:solve-changed', onImgEv); } catch (e) { }
+        });
+      } catch (e) { }
     }
     if (enabledPref()) { startFrontend(); } else { log('启动 v' + VERSION + '：消息前端已在显示面板里关闭'); }
   }
@@ -194,6 +203,7 @@
       /* 「正在生成」以停止键为准：酒馆统计提示词（dry run）时也发 GENERATION_STARTED，却没有对应的结束事件，
          拿事件记状态会一直卡在「生成中」（2026-10-28 实测）。事件只用来叫一次重画 */
       generating: stopVisible,
+      imageSlots: function () { try { return HOST.KamiImageGen && typeof HOST.KamiImageGen.slotApi === 'function' ? HOST.KamiImageGen.slotApi() : null; } catch (e) { return null; } },
       onPick: function (item, mode, meta) { return mode === 'send' ? send(item.content) : fill(item.content, meta); }
     });
     /* 先让「📄 正文外壳」「💭 思维链」收起已有的装饰（它们的 dress 看 active() 让位），再开始接管 */

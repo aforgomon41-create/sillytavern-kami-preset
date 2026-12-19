@@ -24,6 +24,7 @@ import { protectMath, typesetTex } from './math';
 import { TEXT_ATTR, bodyCss, markBody, unmarkBody } from './body-style';
 import { splitReply, takeTag, siteOf, type SearchRecord } from './parse';
 import { MsgBodyShell, MsgOptions, MsgPart, MsgSearch, MsgSign, MsgThink, searchMissed, type OptionItem, type OptionMode, type OptionPickHandler, type ThinkActions } from './view';
+import { MsgImageCard, type ImageSlotApi, type ImageSlotContext } from './msg-image';
 import { cleanCopyText } from '../../scripts/_copy-clean.js';
 
 export interface TavernMessage {
@@ -67,6 +68,8 @@ export interface ChatFrontendOptions {
    *  正文关：.mes_text 不当宿主、不加标记（看板娘行跟着正文）；思维链关：显示酒馆原生思维链块；
    *  搜索资料 / 行动选项关：不藏酒馆助手渲染的那一块 iframe（正则前端照旧显示） */
   parts?: () => Partial<Record<MsgPartId, boolean>>;
+  /** 生图脚本槽位接口（可选：HOST.KamiImageGen.slotApi()） */
+  imageSlots?: () => ImageSlotApi | null;
 }
 
 export type MsgPartId = 'body' | 'think' | 'search' | 'options';
@@ -97,6 +100,8 @@ function hashText(s: string): string {
 /* 宿主文档里的一条样式：只藏 / 显我们接手的东西，外加几块的间距。不改酒馆任何外观 */
 const HOST_CSS = [
   '#chat [' + HIDE_ATTR + '] { display: none !important; }',
+  '#chat [data-kami-img-src-hidden] { display: none !important; }',
+  '#chat [data-kami-img-host] { display: block; margin: 6px 0; text-indent: 0; }',
   /* 不用 :has(…)：聊天区每次改动浏览器都要在整楼里重查一遍，长回复流式时很重（用户 2026-11-15 报卡顿）；编辑状态由扫描时标在 .mes 上 */
   '#chat .mes[' + NATIVE_THINK + ']:not([' + THINK_EDIT + ']) .mes_reasoning_details { display: none !important; }',
   '#chat .mes[' + THINK_EDIT + '] [' + HOST_ATTR + '="think"] { display: none !important; }',
@@ -334,6 +339,7 @@ export class ChatFrontend {
       if (on.search) { this.search(text, id, reply.search, streaming && reply.searchPending); } else { this.dropKind(text, 'search'); }
       if (on.body) { this.body(text, id, msg, reply.body ? reply.body.text : '', streaming, editing); } else { this.unbody(text); }
       if (on.options) { this.options(text, id, id === latest ? reply.options : null, streaming); } else { this.dropKind(text, 'options'); }
+      this.images(text, id, msg, streaming, editing);
       this.sign(text, on.body && id === latest, streaming ? 'think' : searchMissed(reply.search) ? 'oops' : 'done');
     }
   }
@@ -516,6 +522,213 @@ export class ChatFrontend {
       <MsgPart kind="options"><MsgOptions items={opts.items} pending={pending} busy={streaming} confirmSend={confirm} mode={this.mode} onMode={(v) => this.setMode(v)} onPick={this.o.onPick} defaultOpen={open} slotted={slotted} /></MsgPart>);
   }
 
+  /* ───── 消息内联生图组件（双来源共存：包裹符号 image###...### 与 SOLVE imagetags） ───── */
+  private restoreHidden(el: Element): void {
+    if (el.hasAttribute('data-kami-img-inline-wrap')) {
+      const parent = el.parentNode;
+      el.replaceWith(this.o.doc.createTextNode(el.textContent || ''));
+      if (parent) { parent.normalize(); }
+    } else {
+      el.removeAttribute('data-kami-img-src-hidden');
+      el.removeAttribute('data-kami-nocopy');
+    }
+  }
+  private stripWrapperText(s: string, openDelim: string, closeDelim: string): string {
+    if (!openDelim) { return s; }
+    let out = s, from = 0;
+    while (from < out.length) {
+      const st = out.indexOf(openDelim, from);
+      if (st < 0) { break; }
+      const en = closeDelim ? out.indexOf(closeDelim, st + openDelim.length) : -1;
+      if (en < 0) { break; }
+      out = out.slice(0, st) + out.slice(en + closeDelim.length);
+      from = st;
+    }
+    return out;
+  }
+  private wrapInlineWrappers(pEl: Element, openDelim: string, closeDelim: string, keepHidden: Set<Element>): void {
+    if (!openDelim || !closeDelim) { return; }
+    for (const existing of Array.from(pEl.querySelectorAll('[data-kami-img-inline-wrap]'))) {
+      const t = existing.textContent || '';
+      if (t.startsWith(openDelim) && t.endsWith(closeDelim)) { keepHidden.add(existing); }
+    }
+    const segs: Array<{ node: Text; start: number; end: number }> = [];
+    let joined = '';
+    const walker = this.o.doc.createTreeWalker(pEl, 4 /* NodeFilter.SHOW_TEXT */);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const t = n as Text;
+      const hiddenAnc = t.parentElement?.closest('[data-kami-img-src-hidden]');
+      if (hiddenAnc && hiddenAnc !== pEl && pEl.contains(hiddenAnc)) { continue; }
+      const len = (t.nodeValue || '').length;
+      if (!len) { continue; }
+      segs.push({ node: t, start: joined.length, end: joined.length + len });
+      joined += t.nodeValue || '';
+    }
+    if (!joined.includes(openDelim)) { return; }
+    const ranges: Array<{ start: number; end: number }> = [];
+    let cursor = 0;
+    while (cursor < joined.length) {
+      const st = joined.indexOf(openDelim, cursor);
+      if (st < 0) { break; }
+      const en = joined.indexOf(closeDelim, st + openDelim.length);
+      if (en < 0) { break; }
+      const end = en + closeDelim.length;
+      ranges.push({ start: st, end });
+      cursor = end;
+    }
+    if (!ranges.length) { return; }
+    const slices: Array<{ segIdx: number; localStart: number; localEnd: number }> = [];
+    for (const r of ranges) {
+      for (let i = 0; i < segs.length; i++) {
+        const seg = segs[i]!;
+        if (seg.end <= r.start || seg.start >= r.end) { continue; }
+        const localStart = Math.max(0, r.start - seg.start);
+        const localEnd = Math.min(seg.end - seg.start, r.end - seg.start);
+        if (localEnd > localStart) { slices.push({ segIdx: i, localStart, localEnd }); }
+      }
+    }
+    slices.sort((a, b) => b.segIdx - a.segIdx || b.localStart - a.localStart);
+    for (const sl of slices) {
+      const node = segs[sl.segIdx]!.node;
+      const len = (node.nodeValue || '').length;
+      if (sl.localEnd < len) { node.splitText(sl.localEnd); }
+      const target = sl.localStart > 0 ? node.splitText(sl.localStart) : node;
+      const span = this.o.doc.createElement('span');
+      span.setAttribute('data-kami-img-src-hidden', '');
+      span.setAttribute('data-kami-nocopy', '');
+      span.setAttribute('data-kami-img-inline-wrap', '');
+      target.replaceWith(span);
+      span.appendChild(target);
+      keepHidden.add(span);
+    }
+  }
+  private dropImages(text: HTMLElement): void {
+    for (const h of Array.from(text.querySelectorAll('[data-kami-img-host]'))) {
+      this.drop(h as HTMLElement);
+    }
+    for (const el of Array.from(text.querySelectorAll('[data-kami-img-inline-wrap]'))) {
+      this.restoreHidden(el);
+    }
+    for (const el of Array.from(text.querySelectorAll('[data-kami-img-src-hidden]'))) {
+      this.restoreHidden(el);
+    }
+    const parent = text.parentElement;
+    if (parent) {
+      for (const h of Array.from(parent.querySelectorAll(':scope > [data-kami-img-host]'))) {
+        this.drop(h as HTMLElement);
+      }
+    }
+  }
+  private images(text: HTMLElement, id: number, msg: TavernMessage, streaming: boolean, editing: boolean): void {
+    if (editing) { this.dropImages(text); return; }
+    const api = this.o.imageSlots ? this.o.imageSlots() : null;
+    if (!api || !api.enabled()) { this.dropImages(text); return; }
+    const slots = api.getFloorSlots(id, msg.mes);
+    const keepKeys = new Set<string>();
+    const keepHidden = new Set<Element>();
+    const wc = api.wrapperConfig();
+    const closeDelim = wc.closeDelim || '###';
+    const paras = Array.from(text.querySelectorAll(':scope > p, :scope > div:not([data-kami-img-host])'));
+
+    /* 1) 包裹符号块：纯包裹段落整段隐藏；混有正文时仅隐藏包裹文本区间，不误藏正文 */
+    if (wc.enabled && wc.openDelim && slots.wrapperBlocks.length) {
+      let wrapCursor = 0;
+      for (const pEl of paras) {
+        const txt = pEl.textContent || '';
+        if (!txt.includes(wc.openDelim)) { continue; }
+        /* 只匹配本段落中出现的 wrapper 槽位 */
+        const matched: ImageSlotContext[] = [];
+        while (wrapCursor < slots.wrapperBlocks.length) {
+          const b = slots.wrapperBlocks[wrapCursor]!;
+          const rawShort = b.parsed.scene.slice(0, 12);
+          if (txt.includes(wc.openDelim) && (!rawShort || txt.includes(rawShort) || wrapCursor === 0 || paras.length === 1)) {
+            matched.push(b); wrapCursor++;
+            if (txt.split(wc.openDelim).length - 1 <= matched.length) { break; }
+          } else {
+            break;
+          }
+        }
+        if (matched.length) {
+          const hasProse = this.stripWrapperText(txt, wc.openDelim, closeDelim).trim().length > 0;
+          if (!hasProse) {
+            if (!pEl.hasAttribute('data-kami-img-src-hidden')) { pEl.setAttribute('data-kami-img-src-hidden', ''); }
+            if (!pEl.hasAttribute('data-kami-nocopy')) { pEl.setAttribute('data-kami-nocopy', ''); }
+            keepHidden.add(pEl);
+          } else {
+            this.wrapInlineWrappers(pEl, wc.openDelim, closeDelim, keepHidden);
+          }
+          let anchor: Element = pEl;
+          for (const sl of matched) {
+            keepKeys.add(sl.slotKey);
+            let h = text.querySelector('[data-kami-img-host="' + sl.slotKey.replace(/"/g, '\\"') + '"]') as HTMLElement | null;
+            if (!h) {
+              h = this.o.doc.createElement('div');
+              h.setAttribute('data-kami-img-host', sl.slotKey);
+              h.setAttribute('data-kami-nocopy', '');
+              anchor.after(h);
+            }
+            anchor = h;
+            this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} />);
+          }
+        }
+      }
+      /* 兜底：若酒馆 HTML 合并导致未在单段落内定位到，挂在 .mes_text 末尾 */
+      while (wrapCursor < slots.wrapperBlocks.length) {
+        const sl = slots.wrapperBlocks[wrapCursor++]!;
+        keepKeys.add(sl.slotKey);
+        const parent = text.parentElement!;
+        let h = parent.querySelector(':scope > [data-kami-img-host="' + sl.slotKey.replace(/"/g, '\\"') + '"]') as HTMLElement | null;
+        if (!h) {
+          h = this.o.doc.createElement('div');
+          h.setAttribute('data-kami-img-host', sl.slotKey);
+          h.setAttribute('data-kami-nocopy', '');
+          text.after(h);
+        }
+        this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} />);
+      }
+    }
+
+    /* 2) 二次处理 SOLVE imagetags：按 anchor.quote -> anchor.p -> 文末挂接（不改原文） */
+    const cleanParas = paras.filter((el) => !el.hasAttribute('data-kami-img-src-hidden'));
+    for (const sl of slots.postprocItems) {
+      keepKeys.add(sl.slotKey);
+      let target: Element | null = null;
+      if (sl.anchor?.quote) {
+        target = cleanParas.find((el) => (el.textContent || '').includes(sl.anchor!.quote!)) || null;
+      }
+      if (!target && sl.anchor?.p && sl.anchor.p >= 1 && cleanParas.length) {
+        target = cleanParas[Math.min(cleanParas.length - 1, sl.anchor.p - 1)] || null;
+      }
+      const hostParent = target ? target.parentElement! : text.parentElement!;
+      let h = hostParent.querySelector('[data-kami-img-host="' + sl.slotKey.replace(/"/g, '\\"') + '"]') as HTMLElement | null;
+      if (!h) {
+        h = this.o.doc.createElement('div');
+        h.setAttribute('data-kami-img-host', sl.slotKey);
+        h.setAttribute('data-kami-nocopy', '');
+        if (target) { target.after(h); } else { text.after(h); }
+      }
+      this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} />);
+    }
+
+    /* 还原已失效的隐藏包裹元素/段落 */
+    for (const el of Array.from(text.querySelectorAll('[data-kami-img-src-hidden]'))) {
+      if (!keepHidden.has(el)) { this.restoreHidden(el); }
+    }
+    /* 清理失效的旧插图宿主 */
+    for (const h of Array.from(text.querySelectorAll('[data-kami-img-host]'))) {
+      const k = h.getAttribute('data-kami-img-host') || '';
+      if (!keepKeys.has(k)) { this.drop(h as HTMLElement); }
+    }
+    const parent = text.parentElement;
+    if (parent) {
+      for (const h of Array.from(parent.querySelectorAll(':scope > [data-kami-img-host]'))) {
+        const k = h.getAttribute('data-kami-img-host') || '';
+        if (!keepKeys.has(k)) { this.drop(h as HTMLElement); }
+      }
+    }
+    if (!streaming) { api.maybeAutoTriggerFloor(id, slots); }
+  }
+
   /* ───── 看板娘行（只有最新一条，在行动选项之后）：装饰，皮肤不启用时是空的 ───── */
   private sign(text: HTMLElement, latest: boolean, face: 'think' | 'done' | 'oops'): void {
     if (!latest) { this.dropKind(text, 'sign'); return; }
@@ -595,6 +808,8 @@ export class ChatFrontend {
     if (chat) {
       for (const el of Array.from(chat.querySelectorAll('.mes_text[' + TEXT_ATTR + ']'))) { unmarkBody(el); }
       for (const host of Array.from(chat.querySelectorAll('[' + HOST_ATTR + ']'))) { host.remove(); }
+      for (const host of Array.from(chat.querySelectorAll('[data-kami-img-host]'))) { host.remove(); }
+      for (const el of Array.from(chat.querySelectorAll('[data-kami-img-src-hidden]'))) { el.removeAttribute('data-kami-img-src-hidden'); el.removeAttribute('data-kami-nocopy'); }
       for (const el of Array.from(chat.querySelectorAll('[' + HIDE_ATTR + ']'))) { el.removeAttribute(HIDE_ATTR); }
       for (const el of Array.from(chat.querySelectorAll('[' + NATIVE_THINK + '], [' + MES_ATTR + '], [' + BODY_ATTR + '], [' + THINK_EDIT + ']'))) {
         el.removeAttribute(NATIVE_THINK); el.removeAttribute(MES_ATTR); el.removeAttribute(BODY_ATTR); el.removeAttribute(THINK_EDIT);

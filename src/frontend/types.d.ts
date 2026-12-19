@@ -52,3 +52,26 @@ declare module '*/_custom-style-ui.js' {
 declare module '*/_copy-clean.js' {
   export function cleanCopyText(node: Node): string;
 }
+
+/** 生图包裹符号解析与剥离（src/scripts/_nai-pure.js） */
+declare module '*/_nai-pure.js' {
+  export interface ImageWrapperBlock {
+    index: number;
+    start: number;
+    end: number;
+    raw: string;
+    inner: string;
+    parsed: {
+      scene: string;
+      negative: string;
+      characters: Array<{ prompt: string; uc: string; center?: { x: number; y: number } }>;
+      sizeHint: string;
+      useCoords: boolean;
+    };
+  }
+  export function parseImageWrapperBlocks(text: string, openDelim?: string, closeDelim?: string): {
+    blocks: ImageWrapperBlock[];
+    pending: { start: number; raw: string; inner: string } | null;
+  };
+  export function stripImageWrapperBlocks(text: string, openDelim?: string, closeDelim?: string): string;
+}

@@ -398,8 +398,15 @@
   /* @@KAMI_SEARCH_NATIVE_PROBE@@ */
   /* @@KAMI_USER_SCOPE@@ */
   /* @@KAMI_SEARCH_SERVICE@@ */
+  /* @@KAMI_LLM_POOL@@ */
   /* @@KAMI_LLM_SETTINGS@@ */
   /* @@KAMI_SEARCH_MANUAL_UI@@ */
+  /* @@KAMI_NAI_PURE@@ */
+  /* @@KAMI_IMAGE_DB@@ */
+  /* @@KAMI_SOLVE_KAMI@@ */
+  /* @@KAMI_POSTPROC_PURE@@ */
+  /* @@KAMI_POSTPROC_SERVICE@@ */
+  /* @@KAMI_IMAGE_SERVICE@@ */
 
   /* 压缩纯逻辑（摘要响应解析器 + 世界书对账器；构建期内联，离线单测直接读那份源码） */
   /* @@KAMI_SUMMARIZE_PURE@@ */
@@ -582,6 +589,8 @@
         var h = await kamiUserHandle(fetcher, headers);
         if (h && typeof h === 'string') {
           llmKeyScope = h;
+          LLM_POOL.setScope(h);
+          if (IMAGE_GEN) { IMAGE_GEN.setKeyScope(h); }
           syncCompressKeys(true);
           if (!disposed) { renderContent(); }
         }
@@ -590,7 +599,8 @@
     })();
     return llmKeyScopePromise;
   }
-  var compressLlmEditor = createKamiLlmSettingsController({state:cfg,copy:COPY,defaultTask:DEFAULT_TASK,save:saveVars,render:renderContent,toast:toast,invalidate:invalidateModelList,onDeleteKey:deleteLocalCompressKey});
+  var LLM_POOL = createKamiLlmPool({ localStorage: hostLocalStorage, onSave: saveVars });
+  var compressLlmEditor = createKamiLlmSettingsController({state:cfg,pool:LLM_POOL,copy:COPY,defaultTask:DEFAULT_TASK,save:saveVars,render:renderContent,toast:toast,invalidate:invalidateModelList,onDeleteKey:deleteLocalCompressKey});
   function snapPrompts(){ return compressLlmEditor.snapshot(); }
   function currentTpl(){ return compressLlmEditor.currentTemplate(); }
   function currentSumConfig(){ return compressLlmEditor.currentConfig(); }
@@ -754,8 +764,19 @@
       }
       if (!currentTpl()) { cfg.promptTplCurrent = cfg.promptTpls[0].name; }
     }
-    if (saved && ['compress', 'search', 'other', 'update'].indexOf(saved.toolboxTab) >= 0) { toolboxTab = saved.toolboxTab; }
-    if (syncCompressKeys(false) && hostLocalStorage()) { flushVarsNow(true); }
+    if (Array.isArray(saved.llmPool)) {
+      LLM_POOL.load(saved.llmPool);
+    }
+    if (saved && VALID_TABS.indexOf(saved.toolboxTab) >= 0) { toolboxTab = saved.toolboxTab; }
+    if (cfg.sumConfigs.length) {
+      var hadLegacyComp = syncCompressKeys(false);
+      var migComp = LLM_POOL.migrateLegacy(cfg.sumConfigs, 'compress');
+      if (cfg.sumModel.current && migComp.mapped && migComp.mapped[cfg.sumModel.current]) { cfg.sumModel.current = migComp.mapped[cfg.sumModel.current]; }
+      cfg.sumConfigs = [];
+      if ((hadLegacyComp || migComp.changed) && hostLocalStorage()) { flushVarsNow(true); }
+    } else if (syncCompressKeys(false) && hostLocalStorage()) {
+      flushVarsNow(true);
+    }
   }
   function serializeSumConfigsForVars() {
     var out = [];
@@ -774,11 +795,12 @@
       var all = (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {};
       all[VARS_KEY] = {
         toolboxTab: toolboxTab,
+        llmPool: LLM_POOL.serializeForVars(),
         panel: { x: geom.x, y: geom.y, w: geom.w, h: geom.h },
         cfg: {
           grandOn: cfg.grandOn, threshold: cfg.threshold, keep: cfg.keep, chunk: cfg.chunk,
           sumModel: { mode: cfg.sumModel.mode, current: cfg.sumModel.current, tavernPick: cfg.sumModel.tavernPick },
-          sumConfigs: serializeSumConfigsForVars(),
+          sumConfigs: [],
           prompts: { head: cfg.prompts.head, taskRole: cfg.prompts.taskRole, task: cfg.prompts.task, tail: cfg.prompts.tail },
           promptTpls: cfg.promptTpls,
           promptTplCurrent: cfg.promptTplCurrent
@@ -2399,7 +2421,7 @@
   }
   function h() { return rt.React.createElement; }
 
-  function open(which) {
+  function open(which, sub) {
     if (disposed || !rt) { return; }
     if (which) { tab = which; }
     else {
@@ -2413,6 +2435,7 @@
     if (b.toolbox) { offBridge = b.toolbox.subscribe(paintButton); }
     rt.layer().open(LAYER_ID, h()(rt.panels.ToolboxPanel, {
       toolbox: b.toolbox, other: b.other, update: b.update, tab: tab,
+      ...(sub ? { imageSubTab: sub } : {}),
       onTabChange: function (t) {
         tab = t;
         try { if (HOST.KamiToolbox && typeof HOST.KamiToolbox.setTab === 'function') { HOST.KamiToolbox.setTab(t); } } catch (e) { }
@@ -2499,7 +2522,7 @@
         name: HUB_NAME,
         __kamiNext: HUB_NAME,
         order: HUB_ORDER,
-        tip: '工具箱：压缩、网络搜索、其他功能、更新（点击展开面板）',
+        tip: '工具箱：压缩、网络搜索、二次处理、生图、其他功能、更新（点击展开面板）',
         ping: Date.now(),
         alive: function () { return !disposed; },
         label: buttonLabel,

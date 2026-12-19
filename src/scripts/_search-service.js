@@ -18,6 +18,13 @@ export function createKamiSearchService(env) {
     system: typeof stored.system === 'string' && stored.system !== legacySystem ? stored.system : defaultSystem,
     limits: env.pure.normalizeWebSearchLimits(stored.limits || stored, false), timeoutMs: 120000 };
   var manualSettings = env.pure.normalizeWebSearchManualSettings(stored.manual, cfg.connection, typeof env.legacyConfigs === 'function' ? env.legacyConfigs() : []);
+  var pool = env.llmPool || null;
+  if (pool && manualSettings && manualSettings.llm && Array.isArray(manualSettings.llm.sumConfigs) && manualSettings.llm.sumConfigs.length) {
+    var migManual = pool.migrateLegacy(manualSettings.llm.sumConfigs, 'manual');
+    var curManName = manualSettings.llm.sumModel && manualSettings.llm.sumModel.current;
+    if (curManName && migManual.mapped && migManual.mapped[curManName]) { manualSettings.llm.sumModel.current = migManual.mapped[curManName]; }
+    manualSettings.llm.sumConfigs = [];
+  }
   var scopeHandle = 'local';
   var progress = { phase: 'idle', message: message, current: 0, total: 0, running: false }, progressListeners = [];
   if (cfg.enabled) { message = cfg.mode === 'native' ? '原生搜索已开启，模型按需使用' : '搜索服务已开启'; }
@@ -43,6 +50,7 @@ export function createKamiSearchService(env) {
     } catch (e) { }
   }
   function syncManualLlmKeys(migrateLocal) {
+    if (pool) { return false; }
     var list = manualSettings && manualSettings.llm && manualSettings.llm.sumConfigs;
     if (!Array.isArray(list)) { return false; }
     var hadLegacy = false;
@@ -65,6 +73,7 @@ export function createKamiSearchService(env) {
     var copy;
     try { copy = JSON.parse(JSON.stringify(manualSettings)); } catch (e) { return manualSettings; }
     var list = copy && copy.llm && copy.llm.sumConfigs;
+    if (pool) { if (copy && copy.llm) { copy.llm.sumConfigs = []; } return copy; }
     if (Array.isArray(list)) {
       for (var i = 0; i < list.length; i++) {
         if (list[i] && manualSettings.llm.sumConfigs[i]) {

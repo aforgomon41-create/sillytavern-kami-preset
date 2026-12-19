@@ -13,7 +13,7 @@
 export const TEXT_ATTR = 'data-k-content';
 
 /** 不当正文排的东西：酒馆助手的 iframe、我们的其他宿主、代码、公式、插件常用的按钮 */
-const SKIP = '.TH-render, [data-kami-msg-host], pre, code, script, style, textarea, iframe, math, [data-kami-math], button';
+const SKIP = '.TH-render, [data-kami-msg-host], [data-kami-img-host], [data-kami-img-src-hidden], pre, code, script, style, textarea, iframe, math, [data-kami-math], button';
 
 /** 按最外层逗号切选择器（:is(a, b) 里的逗号不切） */
 function splitSelectors(sel: string): string[] {

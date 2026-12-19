@@ -1,7 +1,8 @@
 /* 模型配置与提示词模板的共用写回逻辑。每个调用方传入独立状态，编辑不互相覆盖。 */
 export function createKamiLlmSettingsController(env){
-var cfg=env.state,COPY=env.copy,DEFAULT_TASK=env.defaultTask,MAX_PROMPT_ENTRIES=6;
+var cfg=env.state,COPY=env.copy,DEFAULT_TASK=env.defaultTask,MAX_PROMPT_ENTRIES=6,pool=env.pool||null;
 var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelList=env.invalidate||function(){};
+  function poolConfigs() { return pool ? pool.list() : cfg.sumConfigs; }
   function clonePromptList(list) {
     var out = [];
     for (var i = 0; i < (list || []).length; i++) { out.push({ role: list[i].role, content: list[i].content }); }
@@ -32,10 +33,11 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
     t.head = snap.head; t.taskRole = snap.taskRole; t.task = snap.task; t.tail = snap.tail;
   }
   function currentSumConfig() {
-    for (var i = 0; i < cfg.sumConfigs.length; i++) {
-      if (cfg.sumConfigs[i].name === cfg.sumModel.current) { return cfg.sumConfigs[i]; }
+    var list = poolConfigs();
+    for (var i = 0; i < list.length; i++) {
+      if (list[i].name === cfg.sumModel.current) { return list[i]; }
     }
-    return null;
+    return pool && list.length ? list[0] : null;
   }
   function toggleModelMode(mode) {
     if (cfg.sumModel.mode === mode) { return; }
@@ -62,13 +64,15 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
     var cur = currentSumConfig();
     if (!cur) { return; }
     if (field === 'source') {
-      cur.source = ['custom', 'openai', 'claude', 'makersuite', 'deepseek', 'xai', 'openrouter', 'azure_openai'].indexOf(value) >= 0 ? value : 'custom';
+      var nextSrc = ['custom', 'openai', 'claude', 'makersuite', 'deepseek', 'xai', 'openrouter', 'azure_openai'].indexOf(value) >= 0 ? value : 'custom';
+      if (pool) { pool.updateField(cur.name, 'source', nextSrc); } else { cur.source = nextSrc; }
       invalidateModelList(cur.name);
       saveVars();
       renderContent();
       return;
     } else if (field === 'apiurl' || field === 'key' || field === 'model') {
-      cur[field] = String(value === undefined || value === null ? '' : value).trim();
+      var nextVal = String(value === undefined || value === null ? '' : value).trim();
+      if (pool) { pool.updateField(cur.name, field, nextVal); } else { cur[field] = nextVal; }
     }
     if (field === 'apiurl' || field === 'key') { invalidateModelList(cur.name); }
     saveVars();   // 不重画：保住输入焦点
@@ -78,12 +82,16 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
     if (!name) { toast('warning', COPY.model.nameMissing); return; }
     var cur = currentSumConfig();
     var src = cur || { source: 'custom', apiurl: '', key: '', model: '' };
-    var exist = null;
-    for (var i = 0; i < cfg.sumConfigs.length; i++) { if (cfg.sumConfigs[i].name === name) { exist = cfg.sumConfigs[i]; break; } }
-    if (exist) {
-      exist.source = src.source; exist.apiurl = src.apiurl; exist.key = src.key; exist.model = src.model;
+    if (pool) {
+      pool.saveAs(name, src);
     } else {
-      cfg.sumConfigs.push({ name: name, source: src.source, apiurl: src.apiurl, key: src.key, model: src.model });
+      var exist = null;
+      for (var i = 0; i < cfg.sumConfigs.length; i++) { if (cfg.sumConfigs[i].name === name) { exist = cfg.sumConfigs[i]; break; } }
+      if (exist) {
+        exist.source = src.source; exist.apiurl = src.apiurl; exist.key = src.key; exist.model = src.model;
+      } else {
+        cfg.sumConfigs.push({ name: name, source: src.source, apiurl: src.apiurl, key: src.key, model: src.model });
+      }
     }
     cfg.sumModel.current = name;
     saveVars();
@@ -91,11 +99,18 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
     renderContent();
   }
   function deleteCurrentConfig() {
-    if (cfg.sumConfigs.length <= 1) { toast('warning', COPY.model.delLast); return; }
+    var list = poolConfigs();
+    if (list.length <= 1) { toast('warning', COPY.model.delLast); return; }
     var cur = currentSumConfig();
     if (!cur) { return; }
-    cfg.sumConfigs = cfg.sumConfigs.filter(function (c) { return c.name !== cur.name; });
-    if (cfg.sumModel.current === cur.name) { cfg.sumModel.current = cfg.sumConfigs[0].name; }
+    if (pool) {
+      if (!pool.remove(cur.name)) { toast('warning', COPY.model.delLast); return; }
+      var remain = pool.list();
+      if (cfg.sumModel.current === cur.name) { cfg.sumModel.current = remain[0] ? remain[0].name : ''; }
+    } else {
+      cfg.sumConfigs = cfg.sumConfigs.filter(function (c) { return c.name !== cur.name; });
+      if (cfg.sumModel.current === cur.name) { cfg.sumModel.current = cfg.sumConfigs[0].name; }
+    }
     invalidateModelList(cur.name);
     if (typeof env.onDeleteKey === 'function') { try { env.onDeleteKey(cur.name); } catch (e) { } }
     saveVars();
@@ -195,11 +210,14 @@ return {mode:toggleModelMode,modelInput:applyModelInput,saveConfig:saveConfigAs,
    动作全部转给上面的写回控制器（状态、存盘、提示都不变）。压缩与手动搜索各建一份，互不覆盖。
    o = { state, editor, models(cur) -> string[]|null, fetch() -> Promise, busy() -> bool, profiles() -> [{name, model}] } */
 export function createKamiLlmBridge(o){
+  function listConfigs(){ return o.pool ? o.pool.list() : o.state.sumConfigs; }
   function seed(){
     var s=o.state;
     if(s.sumModel.mode==='custom'){
-      if(!s.sumConfigs.length){s.sumConfigs.push({name:'默认',source:'custom',apiurl:'',key:'',model:''});s.sumModel.current='默认';}
-      if(!o.editor.currentConfig()){s.sumModel.current=s.sumConfigs[0].name;}
+      if(o.pool){ o.pool.ensureNonEmpty(); }
+      else if(!s.sumConfigs.length){s.sumConfigs.push({name:'默认',source:'custom',apiurl:'',key:'',model:''});s.sumModel.current='默认';}
+      var list=listConfigs();
+      if(!o.editor.currentConfig()&&list.length){s.sumModel.current=list[0].name;}
     }
     if(!s.promptTpls.length){var snap=o.editor.snapshot();snap.name='默认';s.promptTpls.push(snap);}
     if(!o.editor.currentTemplate()){s.promptTplCurrent=s.promptTpls[0].name;}
@@ -207,15 +225,16 @@ export function createKamiLlmBridge(o){
   return {
     get:function(){
       seed();
-      var s=o.state,cur=o.editor.currentConfig(),list=null;
+      var s=o.state,cur=o.editor.currentConfig(),list=null,cfgs=listConfigs();
       try{list=cur?o.models(cur):null;}catch(e){list=null;}
       var profiles=[];
       try{profiles=(o.profiles()||[]).map(function(p){return {name:String(p.name),model:String(p.model||'')};});}catch(e){profiles=[];}
       return {
+        shared:!!o.pool,
         mode:s.sumModel.mode==='custom'?'custom':'tavern',
         pick:String(s.sumModel.tavernPick||''),
         profiles:profiles,
-        configs:s.sumConfigs.map(function(c){return c.name;}),
+        configs:cfgs.map(function(c){return c.name;}),
         current:cur?{name:cur.name,source:cur.source||'custom',apiurl:cur.apiurl||'',key:cur.key||'',model:cur.model||''}:null,
         models:list&&list.length?list.slice():null,
         fetching:!!o.busy(),

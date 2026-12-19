@@ -12,6 +12,8 @@ import {
   Badge, Button, ChoiceCard, ChoiceGrid, CollapseCard, Dialog, Field, InfoPopover, Panel, Progress, Segmented, Select, SettingRow, SettingSection,
   Slider, Steps, Switch, Tabs, TextArea, TextField, Toast, ICONS, useMedia
 } from '../ds';
+import { ImagePanel } from './image-panel';
+import { PostProcPanel } from './postproc-panel';
 import type {
   CompressApi, CompressState, Live, LlmApi, ManualApi, MergePlan, OtherApi, SearchApi, SearchLimits, SearchProgress, SlopRule, SlopScan, ToolboxBridge, UpdateApi, UpdateView
 } from './toolbox-types';
@@ -99,7 +101,7 @@ function ModelConfig({ api, title, note, hint }: { api: LlmApi; title?: string; 
   const c = s.current;
   const t = title || C.model.section;
   return (
-    <SettingSection title={t} aside={info(t, note || C.model.note)}>
+    <SettingSection title={t} aside={info(t, note || C.model.note)} {...(s.shared ? { badge: <Badge tone="info">共享副模型池</Badge> } : {})}>
       <Segmented label={t} options={[{ value: 'tavern', label: C.model.tavern }, { value: 'custom', label: C.model.custom }]} value={s.mode} onValueChange={(v) => api.mode(v as 'tavern' | 'custom')} />
       {s.mode === 'tavern' ? (
         <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
@@ -834,7 +836,7 @@ function tabLabel(icon: string, text: string): React.ReactNode {
 }
 
 export interface ToolboxPanelProps {
-  /** 60 号 KamiToolbox.bridge()（压缩 / 搜索 / 手动搜索）；没有 = 那几页显示「脚本未运行」 */
+  /** 60 号 KamiToolbox.bridge()（压缩 / 搜索 / 手动搜索 / 二次处理 / 生图）；没有 = 那几页显示「脚本未运行」 */
   toolbox?: ToolboxBridge | null;
   /** 40 号 KamiPreset.toolsBridge() */
   other?: OtherApi | null;
@@ -844,17 +846,24 @@ export interface ToolboxPanelProps {
   /** 打开手动搜索窗口（由脚本开在同一层上，关面板不影响它） */
   onManualSearch?: () => void;
   tab?: string;
+  imageSubTab?: string;
   onTabChange?: (tab: string) => void;
   compactQuery?: string;
   defaultSize?: { w: number; h: number };
 }
 
-export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, tab: tab0, onTabChange, compactQuery = '(max-width: 1000px)', defaultSize = { w: 860, h: 780 } }: ToolboxPanelProps): React.JSX.Element {
+export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, tab: tab0, imageSubTab: imgSub0, onTabChange, compactQuery = '(max-width: 1000px)', defaultSize = { w: 860, h: 780 } }: ToolboxPanelProps): React.JSX.Element {
   useLive(toolbox);
   const compact = useMedia(compactQuery);
   const [tab, setTabState] = React.useState(tab0 || 'compress');
+  const [imgSub, setImgSub] = React.useState(imgSub0 || 'overview');
   React.useEffect(() => { if (tab0) { setTabState(tab0); } }, [tab0]);
+  React.useEffect(() => { if (imgSub0) { setImgSub(imgSub0); } }, [imgSub0]);
   const setTab = (t: string): void => { setTabState(t); if (onTabChange) { onTabChange(t); } };
+  const jumpTab = (t: string, sub?: string): void => {
+    if (sub && t === 'image') { setImgSub(sub); }
+    setTab(t);
+  };
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
   const timer = React.useRef(0);
   React.useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -871,6 +880,15 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
         <Tabs label="工具箱" swipe={compact} sticky mode={compact ? 'scroll' : 'fit'} value={tab} onValueChange={setTab} items={[
           { value: 'compress', label: tabLabel('archive', '压缩'), content: toolbox ? <Compress bridge={toolbox} /> : missing },
           { value: 'search', label: tabLabel('search', '网络搜索'), content: toolbox ? <Search bridge={toolbox} openManual={() => { if (onManualSearch) { onManualSearch(); } }} /> : missing },
+          { value: 'postproc', label: tabLabel('wand', '二次处理'), content: toolbox?.postproc ? (
+            <PostProcPanel api={toolbox.postproc} notify={notify} onJump={jumpTab}
+              renderModel={(api, title, note) => <ModelConfig api={api} title={title} note={note} />}
+              renderPrompts={(api, title, hint) => <PromptEditor api={api} title={title} hint={hint} />} />
+          ) : missing },
+          { value: 'image', label: tabLabel('image', '生图'), content: toolbox?.imageGen ? (
+            <ImagePanel api={toolbox.imageGen} notify={notify} subTab={imgSub} onSubTabChange={setImgSub}
+              onJumpPostProc={() => jumpTab('postproc')} />
+          ) : missing },
           { value: 'other', label: tabLabel('wrench', '其他功能'), content: <Other api={other || undefined} notify={notify} /> },
           { value: 'update', label: tabLabel('refresh', '更新'), content: <Update api={update || undefined} /> }
         ]} />

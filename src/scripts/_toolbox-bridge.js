@@ -61,7 +61,7 @@ export function bridgeNotify() {
   var compressLlmBridge = null;
   function toolboxBridge() {
     if (!compressLlmBridge) {
-      compressLlmBridge = createKamiLlmBridge({ state: cfg, editor: compressLlmEditor, models: cachedModelList, fetch: fetchModelList,
+      compressLlmBridge = createKamiLlmBridge({ state: cfg, pool: LLM_POOL, editor: compressLlmEditor, models: cachedModelList, fetch: fetchModelList,
         busy: function () { return fetchState === 'busy'; }, profiles: tavernCCProfiles });
     }
     var manual = null;
@@ -81,8 +81,14 @@ export function bridgeNotify() {
       subscribe: bridgeSubscribe,
       compress: compressBridge(),
       llm: compressLlmBridge,
+      llmPool: {
+        list: function () { return LLM_POOL.snapshot(); },
+        get: function (n) { return LLM_POOL.get(n); }
+      },
       search: SEARCH && SEARCH.bridge ? SEARCH.bridge() : null,
       manual: manual,
+      postproc: POSTPROC ? POSTPROC.bridge() : null,
+      imageGen: IMAGE_GEN ? IMAGE_GEN.bridge() : null,
       copy: COPY
     };
   }

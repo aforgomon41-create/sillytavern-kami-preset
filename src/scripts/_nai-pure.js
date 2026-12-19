@@ -1,0 +1,863 @@
+/* NovelAI 纯引擎：模型代际识别、尺寸吸附与 1MP 护栏、全局+画师串采样参数合并、
+ * RBQ/TSP 互通画师串预设导入导出、.naiv4vibe 氛围转移解析/导出、
+ * image###...### 包裹符号与 TSP 多角色语法解析、全代际 V3/V4/V4.5/V5 请求体构造、
+ * 零依赖 ZIP/PNG/WebP/JPEG/JSON 响应解包。
+ * 本模块零外部依赖，行首 export，供构建期内联与 Node 离线单测共用。 */
+
+export var NAI_OFFICIAL_BASE = 'https://image.novelai.net';
+
+export var NAI_MODELS = [
+  { id: 'nai-diffusion-5-full', label: 'NAI V5 Full（最新旗舰）', family: 'v5' },
+  { id: 'nai-diffusion-5-full-medium', label: 'NAI V5 Medium（消耗减半）', family: 'v5', medium: true },
+  { id: 'nai-diffusion-5-curated', label: 'NAI V5 Curated（纯净）', family: 'v5' },
+  { id: 'nai-diffusion-4-5-full', label: 'NAI V4.5 Full', family: 'v4.5' },
+  { id: 'nai-diffusion-4-5-curated', label: 'NAI V4.5 Curated', family: 'v4.5' },
+  { id: 'nai-diffusion-4-full', label: 'NAI V4 Full', family: 'v4' },
+  { id: 'nai-diffusion-4-curated-preview', label: 'NAI V4 Curated', family: 'v4' },
+  { id: 'nai-diffusion-3', label: 'NAI V3 Anime', family: 'v3' },
+  { id: 'nai-diffusion-furry-3', label: 'NAI V3 Furry', family: 'v3' }
+];
+
+export var NAI_SAMPLERS = [
+  { value: 'k_euler_ancestral', label: 'Euler Ancestral' },
+  { value: 'k_euler', label: 'Euler' },
+  { value: 'k_dpmpp_2s_ancestral', label: 'DPM++ 2S Ancestral' },
+  { value: 'k_dpmpp_2m', label: 'DPM++ 2M' },
+  { value: 'k_dpmpp_2m_sde', label: 'DPM++ 2M SDE' },
+  { value: 'k_dpmpp_sde', label: 'DPM++ SDE' },
+  { value: 'ddim_v3', label: 'DDIM v3' }
+];
+
+export var NAI_NOISE_SCHEDULES = [
+  { value: 'karras', label: 'Karras' },
+  { value: 'native', label: 'Native' },
+  { value: 'exponential', label: 'Exponential' },
+  { value: 'polyexponential', label: 'Polyexponential' }
+];
+
+export var NAI_SIZE_PRESETS = [
+  { id: 'portrait', label: '竖图 832×1216', width: 832, height: 1216 },
+  { id: 'landscape', label: '横图 1216×832', width: 1216, height: 832 },
+  { id: 'square', label: '方图 1024×1024', width: 1024, height: 1024 },
+  { id: 'tall', label: '长竖 768×1344', width: 768, height: 1344 },
+  { id: 'wide', label: '宽屏 1344×768', width: 1344, height: 768 }
+];
+
+export var DEFAULT_GLOBAL_SAMPLING = {
+  steps: 28,
+  scale: 5.5,
+  cfgRescale: 0,
+  sampler: 'k_euler_ancestral',
+  noiseSchedule: 'karras',
+  varietyBoost: false,
+  decrisper: false,
+  smea: false,
+  smeaDyn: false,
+  ucPreset: 0,
+  qualityToggle: false,
+  transparent: false,
+  seed: -1
+};
+
+var NAI_COLUMN_MAP = { a: 0.1, b: 0.3, c: 0.5, d: 0.7, e: 0.9 };
+var NAI_ROW_MAP = { '1': 0.1, '2': 0.3, '3': 0.5, '4': 0.7, '5': 0.9 };
+var OPUS_MAX_PIXELS = 1024 * 1024;
+
+function naiUid(prefix) {
+  return (prefix || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+}
+function naiTrim(v) { return String(v === undefined || v === null ? '' : v).trim(); }
+function naiIsBlank(v) { return v === undefined || v === null || (typeof v === 'string' && !v.trim()); }
+function naiNum(v) {
+  if (naiIsBlank(v)) { return undefined; }
+  var n = Number(v);
+  return Number.isFinite(n) ? n : undefined;
+}
+function naiBool(v) {
+  if (v === true || v === false) { return v; }
+  return undefined;
+}
+function naiCombine() {
+  var parts = [];
+  for (var i = 0; i < arguments.length; i++) {
+    var s = naiTrim(arguments[i]).replace(/^,+|,+$/g, '').trim();
+    if (s) { parts.push(s); }
+  }
+  return parts.join(', ');
+}
+
+export function inferNaiModelFamily(modelId) {
+  var m = naiTrim(modelId).toLowerCase();
+  if (/4[-_.]?5|v4\.5/.test(m)) { return 'v4.5'; }
+  if (/(?:^|[-_])v?5(?:$|[-_])|diffusion-5/.test(m)) { return 'v5'; }
+  if (/(?:^|[-_])v?4(?:$|[-_])|diffusion-4/.test(m)) { return 'v4'; }
+  return 'v3';
+}
+
+export function isV5MediumModel(modelId) {
+  return /diffusion-5.*medium/i.test(naiTrim(modelId));
+}
+
+/* 自动纠正 NovelAI 权重块以数字结尾紧贴 :: 导致的解析错误，如 0.6::artist:dishwasher1910:: -> 0.6::artist:dishwasher1910 :: */
+export function sanitizeNaiWeightSyntax(prompt) {
+  if (!prompt || typeof prompt !== 'string') { return ''; }
+  return prompt.replace(/(^|[\s,;|(\[{<"'])([-+]?\d+(?:\.\d+)?::|::)((?:(?!::)[\s\S])+?)::/g, function (match, prefix, open, content) {
+    if (/\d$/.test(content)) { return prefix + open + content + ' ::'; }
+    return match;
+  });
+}
+
+function snap64(n) {
+  return Math.max(64, Math.min(4096, Math.round(n / 64) * 64));
+}
+
+function clampToOpus1Mp(w, h) {
+  w = snap64(w);
+  h = snap64(h);
+  if (w * h <= OPUS_MAX_PIXELS) { return { width: w, height: h }; }
+  var scale = Math.sqrt(OPUS_MAX_PIXELS / (w * h));
+  var nw = Math.max(64, Math.floor((w * scale) / 64) * 64);
+  var nh = Math.max(64, Math.floor((h * scale) / 64) * 64);
+  while (nw * nh > OPUS_MAX_PIXELS && (nw > 64 || nh > 64)) {
+    if (nw >= nh && nw > 64) { nw -= 64; }
+    else if (nh > 64) { nh -= 64; }
+    else { break; }
+  }
+  return { width: nw, height: nh };
+}
+
+export function parseSizeHint(hint) {
+  if (!hint) { return null; }
+  if (typeof hint === 'object') {
+    var ow = naiNum(hint.width), oh = naiNum(hint.height);
+    if (ow && oh && ow >= 64 && oh >= 64) { return { width: ow, height: oh }; }
+    return null;
+  }
+  var s = naiTrim(hint).toLowerCase();
+  for (var i = 0; i < NAI_SIZE_PRESETS.length; i++) {
+    if (NAI_SIZE_PRESETS[i].id === s) { return { width: NAI_SIZE_PRESETS[i].width, height: NAI_SIZE_PRESETS[i].height }; }
+  }
+  var m = /(\d{2,4})\s*[xX×*]\s*(\d{2,4})/.exec(s);
+  if (m) {
+    var w = Number(m[1]), h = Number(m[2]);
+    if (w >= 64 && h >= 64 && w <= 8192 && h <= 8192) { return { width: w, height: h }; }
+  }
+  return null;
+}
+
+export function resolveNaiDimensions(opts) {
+  opts = opts || {};
+  var baseW = naiNum(opts.presetWidth) || 832;
+  var baseH = naiNum(opts.presetHeight) || 1216;
+  var chosen = { width: baseW, height: baseH };
+  var fromModel = false;
+  if (opts.allowModelSize && opts.modelSize) {
+    var parsed = parseSizeHint(opts.modelSize);
+    if (parsed) { chosen = parsed; fromModel = true; }
+  }
+  var result = opts.lockOpus1Mp !== false ? clampToOpus1Mp(chosen.width, chosen.height) : { width: snap64(chosen.width), height: snap64(chosen.height) };
+  return {
+    width: result.width,
+    height: result.height,
+    fromModel: fromModel,
+    clamped: result.width !== chosen.width || result.height !== chosen.height
+  };
+}
+
+export function cleanSamplingOverride(raw) {
+  if (!raw || typeof raw !== 'object') { return {}; }
+  var out = {};
+  var numKeys = ['steps', 'scale', 'cfgRescale', 'ucPreset', 'seed'];
+  var strKeys = ['sampler', 'noiseSchedule'];
+  var boolKeys = ['varietyBoost', 'decrisper', 'smea', 'smeaDyn', 'qualityToggle', 'transparent'];
+  for (var i = 0; i < numKeys.length; i++) {
+    var k = numKeys[i], v = naiNum(raw[k]);
+    if (v !== undefined) { out[k] = v; }
+  }
+  for (var j = 0; j < strKeys.length; j++) {
+    var sk = strKeys[j], sv = naiTrim(raw[sk]);
+    if (sv) { out[sk] = sv; }
+  }
+  for (var b = 0; b < boolKeys.length; b++) {
+    var bk = boolKeys[b], bv = naiBool(raw[bk]);
+    if (bv !== undefined) { out[bk] = bv; }
+  }
+  return out;
+}
+
+export function mergeSamplingParams(globalParams, presetOverride, family) {
+  var g = Object.assign({}, DEFAULT_GLOBAL_SAMPLING, cleanSamplingOverride(globalParams));
+  var o = cleanSamplingOverride(presetOverride);
+  var m = Object.assign({}, g, o);
+  m.steps = Math.max(1, Math.min(50, Math.round(m.steps)));
+  m.scale = Math.max(0, Math.min(20, Number(m.scale)));
+  m.cfgRescale = Math.max(0, Math.min(1, Number(m.cfgRescale || 0)));
+  if (family === 'v3') {
+    m.varietyBoost = false;
+    m.transparent = false;
+  } else {
+    m.smea = false;
+    m.smeaDyn = false;
+    if (family !== 'v5') { m.transparent = false; }
+  }
+  return m;
+}
+
+export function countSamplingOverrides(raw) {
+  return Object.keys(cleanSamplingOverride(raw)).length;
+}
+
+export function compactVibeEntry(item) {
+  if (!item || typeof item !== 'object') { return null; }
+  var tensor = naiTrim(item.tensor);
+  var b64 = naiTrim(item.b64);
+  if (!tensor && !b64) { return null; }
+  var info = naiNum(item.info);
+  var strength = naiNum(item.strength);
+  return {
+    id: naiTrim(item.id) || naiUid('vb'),
+    name: naiTrim(item.name) || '',
+    tensor: tensor || null,
+    tensorModel: naiTrim(item.tensorModel) || null,
+    b64: b64,
+    thumbnail: naiTrim(item.thumbnail) || '',
+    info: info === undefined ? 1 : Math.max(0, Math.min(1, info)),
+    strength: strength === undefined ? 0.6 : Math.max(0, Math.min(1, strength)),
+    enabled: item.enabled !== false
+  };
+}
+
+export function normalizeArtistPreset(raw, idx) {
+  if (!raw || typeof raw !== 'object') { return null; }
+  var positive = naiTrim(raw.positive !== undefined ? raw.positive : raw.positivePrompt);
+  var positiveSuffix = naiTrim(raw.positiveSuffix !== undefined ? raw.positiveSuffix : raw.positiveSuffixPrompt);
+  var negative = naiTrim(raw.negative !== undefined ? raw.negative : raw.negativePrompt);
+  var name = naiTrim(raw.name) || ('未命名预设 ' + ((idx || 0) + 1));
+  var vibes = Array.isArray(raw.vibes) ? raw.vibes.map(compactVibeEntry).filter(Boolean).slice(0, 6) : [];
+  var params = cleanSamplingOverride(raw.params);
+  return {
+    id: naiTrim(raw.id) || naiUid('pp'),
+    name: name,
+    positive: positive,
+    positiveSuffix: positiveSuffix,
+    negative: negative,
+    vibes: vibes,
+    params: params
+  };
+}
+
+/* 导入兼容三种格式：纯数组 / { presets: [...] } / 单个预设对象；同时支持 RBQ 与 TSP 别名 */
+export function parseArtistPresetsImport(jsonText) {
+  var parsed = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
+  var rawList;
+  if (Array.isArray(parsed)) {
+    rawList = parsed;
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.presets)) {
+    rawList = parsed.presets;
+  } else if (parsed && typeof parsed === 'object' && ['name', 'positive', 'positiveSuffix', 'negative', 'positivePrompt', 'positiveSuffixPrompt', 'negativePrompt', 'vibes'].some(function (k) { return Object.prototype.hasOwnProperty.call(parsed, k); })) {
+    rawList = [parsed];
+  } else {
+    throw new Error('格式不支持：应为预设数组、{ "presets": [...] } 或单个预设对象');
+  }
+  var items = [];
+  for (var i = 0; i < rawList.length; i++) {
+    var row = rawList[i];
+    if (!row || typeof row !== 'object') { continue; }
+    var hasData = row.name || row.positive || row.positiveSuffix || row.negative || row.positivePrompt || row.positiveSuffixPrompt || (Array.isArray(row.vibes) && row.vibes.length);
+    if (!hasData) { continue; }
+    var norm = normalizeArtistPreset(row, i);
+    if (norm) { items.push(norm); }
+  }
+  if (!items.length) { throw new Error('文件中没有有效的画师串预设'); }
+  return items;
+}
+
+/* 导出为 RBQ/TSP 兼容数组格式；仅当存在非空采样覆盖项时才附带可选 params */
+export function exportArtistPresets(presets) {
+  var out = [];
+  for (var i = 0; i < (presets || []).length; i++) {
+    var p = presets[i];
+    if (!p) { continue; }
+    var params = cleanSamplingOverride(p.params);
+    var vibes = Array.isArray(p.vibes) ? p.vibes.map(function (v) {
+      var c = compactVibeEntry(v);
+      if (!c) { return null; }
+      return { id: c.id, tensor: c.tensor, b64: c.b64 || '', info: c.info, strength: c.strength };
+    }).filter(Boolean).slice(0, 6) : [];
+    var row = {
+      id: naiTrim(p.id) || naiUid('pp'),
+      name: naiTrim(p.name) || '未命名预设',
+      positivePrompt: naiTrim(p.positive),
+      positiveSuffix: naiTrim(p.positiveSuffix),
+      negativePrompt: naiTrim(p.negative),
+      sequence: i,
+      referenceImage: null,
+      thumbnail: null,
+      vibes: vibes
+    };
+    if (Object.keys(params).length) { row.params = params; }
+    out.push(row);
+  }
+  return out;
+}
+
+export function parseNaiv4VibeFile(jsonText, targetModel) {
+  var obj = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
+  if (!obj || typeof obj !== 'object') { throw new Error('无效的氛围文件'); }
+  if (typeof obj.tensor === 'string' && obj.tensor.trim()) {
+    return compactVibeEntry(obj);
+  }
+  var name = naiTrim(obj.name) || '导入氛围';
+  var b64 = naiTrim(obj.image || obj.b64);
+  var enc = obj.encodings;
+  if (enc && typeof enc === 'object') {
+    var keys = Object.keys(enc);
+    var targetKey = naiTrim(targetModel).toLowerCase();
+    var fam = inferNaiModelFamily(targetModel);
+    var pickedKey = null;
+    for (var i = 0; i < keys.length; i++) {
+      var lk = keys[i].toLowerCase();
+      if (targetKey && lk.indexOf(targetKey) >= 0) { pickedKey = keys[i]; break; }
+    }
+    if (!pickedKey) {
+      for (var j = 0; j < keys.length; j++) {
+        var lk2 = keys[j].toLowerCase();
+        if (fam === 'v5' && lk2.indexOf('v5') >= 0) { pickedKey = keys[j]; break; }
+        if (fam === 'v4.5' && (lk2.indexOf('4-5') >= 0 || lk2.indexOf('4_5') >= 0 || lk2.indexOf('4.5') >= 0)) { pickedKey = keys[j]; break; }
+        if (fam === 'v4' && lk2.indexOf('v4') >= 0) { pickedKey = keys[j]; break; }
+      }
+    }
+    if (!pickedKey && keys.length) { pickedKey = keys[0]; }
+    if (pickedKey) {
+      var inner = enc[pickedKey];
+      var subKeys = inner && typeof inner === 'object' ? Object.keys(inner) : [];
+      var entry = subKeys.length ? inner[subKeys[0]] : inner;
+      if (entry && typeof entry.encoding === 'string' && entry.encoding.trim()) {
+        var infoVal = naiNum(entry.params && entry.params.information_extracted);
+        if (infoVal === undefined) { infoVal = naiNum(obj.importInfo && obj.importInfo.information_extracted); }
+        var strVal = naiNum(obj.importInfo && obj.importInfo.strength);
+        return compactVibeEntry({
+          name: name,
+          tensor: entry.encoding.trim(),
+          tensorModel: pickedKey,
+          b64: b64,
+          info: infoVal === undefined ? 1 : infoVal,
+          strength: strVal === undefined ? 0.6 : strVal
+        });
+      }
+    }
+  }
+  if (b64) {
+    return compactVibeEntry({ name: name, tensor: '', b64: b64, info: 1, strength: 0.6 });
+  }
+  throw new Error('氛围文件中未找到可用的 encoding / tensor 字段');
+}
+
+export function exportNaiv4VibeFile(vibe) {
+  var c = compactVibeEntry(vibe);
+  if (!c || !c.tensor) { throw new Error('该氛围尚未编码，无法导出 .naiv4vibe'); }
+  var modelKey = c.tensorModel || 'v4-5full';
+  var enc = {};
+  enc[modelKey] = {
+    default: {
+      encoding: c.tensor,
+      params: { information_extracted: c.info }
+    }
+  };
+  return {
+    identifier: 'novelai-vibe-transfer',
+    version: 1,
+    type: 'encoding',
+    name: c.name || '氛围预设',
+    image: c.b64 || '',
+    importInfo: {
+      information_extracted: c.info,
+      strength: c.strength
+    },
+    encodings: enc
+  };
+}
+
+export function resolveNaiEndpoints(baseUrl, useStProxy) {
+  var raw = naiTrim(baseUrl).replace(/\/+$/, '') || NAI_OFFICIAL_BASE;
+  var gen = '', alt = '', enc = '';
+  try {
+    var u = new URL(raw);
+    var p = u.pathname.replace(/\/+$/, '');
+    if (p.endsWith('/ai/generate-image')) {
+      gen = raw;
+      enc = raw.replace(/\/ai\/generate-image$/, '/ai/encode-vibe');
+      alt = raw.replace(/\/ai\/generate-image$/, '');
+    } else if (p) {
+      gen = raw + '/ai/generate-image';
+      enc = raw + '/ai/encode-vibe';
+      alt = raw;
+    } else {
+      gen = raw + '/ai/generate-image';
+      enc = raw + '/ai/encode-vibe';
+      alt = raw;
+    }
+  } catch (e) {
+    gen = raw + '/ai/generate-image';
+    enc = raw + '/ai/encode-vibe';
+    alt = raw;
+  }
+  var wrap = function (url) {
+    if (!useStProxy) { return url; }
+    return '/proxy/' + encodeURIComponent(url);
+  };
+  return {
+    generate: wrap(gen),
+    alternateGenerate: wrap(alt),
+    encodeVibe: wrap(enc),
+    rawGenerate: gen,
+    rawEncodeVibe: enc
+  };
+}
+
+export function buildEncodeVibePayload(opts) {
+  return {
+    image: naiTrim(opts.imageBase64),
+    information_extracted: Math.max(0.01, Math.min(1, naiNum(opts.informationExtracted) === undefined ? 1 : Number(opts.informationExtracted))),
+    model: naiTrim(opts.model) || 'nai-diffusion-4-5-full'
+  };
+}
+
+/* 跳过区间：<image_task>...</image_task> 与围栏代码块 ```...``` 内的示例不算真实图片块 */
+function collectSkippedRanges(text) {
+  var ranges = [];
+  var reTask = /<image_task>[\s\S]*?(?:<\/image_task>|$)/g, m;
+  while ((m = reTask.exec(text))) { ranges.push([m.index, m.index + m[0].length]); }
+  var reFence = /```[\s\S]*?(?:```|$)/g;
+  while ((m = reFence.exec(text))) { ranges.push([m.index, m.index + m[0].length]); }
+  ranges.sort(function (a, b) { return a[0] - b[0]; });
+  return ranges;
+}
+function inRanges(pos, ranges) {
+  for (var i = 0; i < ranges.length; i++) {
+    if (pos >= ranges[i][0] && pos < ranges[i][1]) { return ranges[i][1]; }
+  }
+  return -1;
+}
+
+export function parseGridCoord(coord) {
+  var s = naiTrim(coord).toLowerCase();
+  if (!s || s === 'auto') { return { x: 0.5, y: 0.5 }; }
+  var m = /^([a-e])([1-5])$/.exec(s);
+  if (!m) { return { x: 0.5, y: 0.5 }; }
+  return { x: NAI_COLUMN_MAP[m[1]] || 0.5, y: NAI_ROW_MAP[m[2]] || 0.5 };
+}
+
+export function parsePromptContent(inner) {
+  var text = naiTrim(inner);
+  var out = {
+    scene: '',
+    negative: '',
+    sizeHint: '',
+    presetHint: '',
+    characters: [],
+    isMultiChar: false
+  };
+  if (!text) { return out; }
+
+  var sizeM = /(?:^|[\s;,])size\s*:\s*(\d{2,4}\s*[xX×*]\s*\d{2,4}|portrait|landscape|square|tall|wide)/i.exec(text);
+  if (sizeM) {
+    out.sizeHint = naiTrim(sizeM[1]);
+    text = text.replace(sizeM[0], sizeM[0].charAt(0) === ';' ? ';' : ' ');
+  }
+  var presetM = /(?:^|[\s;,])preset\s*:\s*([^;\n]+)/i.exec(text);
+  if (presetM) {
+    out.presetHint = naiTrim(presetM[1]);
+    text = text.replace(presetM[0], presetM[0].charAt(0) === ';' ? ';' : ' ');
+  }
+
+  var hasMulti = /(?:Scene Composition|Character\s+\d+\s+(?:Prompt|UC))\s*:/i.test(text);
+  if (!hasMulti) {
+    var negSplit = /(?:^|\n|;)\s*Negative\s*prompt\s*:\s*([\s\S]*)$/i.exec(text);
+    if (negSplit) {
+      out.negative = naiTrim(negSplit[1]).replace(/;+$/, '').trim();
+      out.scene = naiTrim(text.slice(0, negSplit.index)).replace(/;+$/, '').trim();
+    } else {
+      out.scene = naiTrim(text);
+    }
+    return out;
+  }
+
+  out.isMultiChar = true;
+  var sceneM = /Scene Composition\s*:\s*([^;]+)/i.exec(text);
+  if (sceneM) { out.scene = naiTrim(sceneM[1]); }
+  var negM = /Negative\s*prompt\s*:\s*([^;]+)/i.exec(text);
+  if (negM) { out.negative = naiTrim(negM[1]); }
+
+  var charMap = {};
+  var rePrompt = /Character\s+(\d+)\s+Prompt\s*:\s*([^;]+)/gi, pm;
+  while ((pm = rePrompt.exec(text))) {
+    var idx = Number(pm[1]);
+    var body = naiTrim(pm[2]);
+    var coordM = /\|\s*centers\s*:\s*([a-e][1-5]|auto)/i.exec(body);
+    var center = coordM ? parseGridCoord(coordM[1]) : { x: 0.5, y: 0.5 };
+    if (coordM) { body = naiTrim(body.replace(coordM[0], '')); }
+    var item = charMap[idx] || (charMap[idx] = { id: 'char' + idx, prompt: '', uc: '', center: { x: 0.5, y: 0.5 } });
+    item.prompt = body;
+    item.center = center;
+  }
+  var reUc = /Character\s+(\d+)\s+UC\s*:\s*([^;]+)/gi, um;
+  while ((um = reUc.exec(text))) {
+    var uidx = Number(um[1]);
+    var uitem = charMap[uidx] || (charMap[uidx] = { id: 'char' + uidx, prompt: '', uc: '', center: { x: 0.5, y: 0.5 } });
+    uitem.uc = naiTrim(um[2]);
+  }
+  var nums = Object.keys(charMap).map(Number).sort(function (a, b) { return a - b; });
+  for (var i = 0; i < nums.length; i++) { out.characters.push(charMap[nums[i]]); }
+  return out;
+}
+
+/* 线性扫描包裹符号块（默认 image###...###），不误匹配 Markdown 标题 ### */
+export function parseImageWrapperBlocks(text, openDelim, closeDelim) {
+  var src = String(text === undefined || text === null ? '' : text);
+  var open = openDelim !== undefined && openDelim !== '' ? String(openDelim) : 'image###';
+  var close = closeDelim !== undefined && closeDelim !== '' ? String(closeDelim) : '###';
+  var blocks = [];
+  var pending = null;
+  var ranges = collectSkippedRanges(src);
+  var cursor = 0, idx = 0;
+  while (cursor < src.length) {
+    var pos = src.indexOf(open, cursor);
+    if (pos < 0) { break; }
+    var skipEnd = inRanges(pos, ranges);
+    if (skipEnd >= 0) { cursor = skipEnd; continue; }
+    var bodyStart = pos + open.length;
+    var end = src.indexOf(close, bodyStart);
+    if (end < 0) {
+      pending = { index: idx, start: pos, raw: src.slice(pos), inner: src.slice(bodyStart) };
+      break;
+    }
+    var inner = src.slice(bodyStart, end);
+    blocks.push({
+      index: idx++,
+      start: pos,
+      end: end + close.length,
+      raw: src.slice(pos, end + close.length),
+      inner: inner,
+      parsed: parsePromptContent(inner)
+    });
+    cursor = end + close.length;
+  }
+  return { blocks: blocks, pending: pending };
+}
+
+export function stripImageWrapperBlocks(text, openDelim, closeDelim) {
+  var src = String(text === undefined || text === null ? '' : text);
+  var res = parseImageWrapperBlocks(src, openDelim, closeDelim);
+  if (!res.blocks.length && !res.pending) { return src; }
+  var out = '', cursor = 0;
+  for (var i = 0; i < res.blocks.length; i++) {
+    out += src.slice(cursor, res.blocks[i].start);
+    cursor = res.blocks[i].end;
+  }
+  out += res.pending ? src.slice(cursor, res.pending.start) : src.slice(cursor);
+  return out.replace(/\n{3,}/g, '\n\n');
+}
+
+function matchVisualChar(charEntry, visualChars) {
+  if (!charEntry || !visualChars) { return null; }
+  if (charEntry.ref && visualChars[charEntry.ref]) { return visualChars[charEntry.ref]; }
+  var keys = Object.keys(visualChars);
+  var hay = naiTrim(charEntry.name || charEntry.prompt || '').toLowerCase();
+  if (!hay) { return null; }
+  for (var i = 0; i < keys.length; i++) {
+    var v = visualChars[keys[i]];
+    if (!v) { continue; }
+    var cands = [keys[i], v.name, v.nameTag].concat(Array.isArray(v.aliases) ? v.aliases : []);
+    for (var j = 0; j < cands.length; j++) {
+      var token = naiTrim(cands[j]).toLowerCase();
+      if (token && token.length >= 2 && hay.indexOf(token) >= 0) { return v; }
+    }
+  }
+  return null;
+}
+
+function buildCharPromptWithWardrobe(entry, visualChars, useWardrobe) {
+  var dynPrompt = naiTrim(entry.prompt || entry.pose || '');
+  var dynUc = naiTrim(entry.uc || entry.negative || '');
+  var matched = useWardrobe ? matchVisualChar(entry, visualChars) : null;
+  if (!matched) {
+    return {
+      prompt: sanitizeNaiWeightSyntax(dynPrompt),
+      uc: sanitizeNaiWeightSyntax(dynUc),
+      center: entry.center && typeof entry.center.x === 'number' ? entry.center : { x: 0.5, y: 0.5 }
+    };
+  }
+  var outfit = '';
+  var mode = entry.clothingMode || 'wardrobe';
+  if (mode === 'wardrobe') {
+    var wName = naiTrim(entry.outfit);
+    if (wName && matched.outfits && matched.outfits[wName]) { outfit = matched.outfits[wName]; }
+    else { outfit = matched.wardrobe || ''; }
+  } else if (mode === 'modified') {
+    outfit = naiCombine(matched.wardrobe || '', entry.clothing || '');
+  } else {
+    outfit = naiTrim(entry.clothing || '');
+  }
+  return {
+    prompt: sanitizeNaiWeightSyntax(naiCombine(matched.nameTag || '', matched.base || '', outfit, dynPrompt)),
+    uc: sanitizeNaiWeightSyntax(naiCombine(matched.defaultUc || '', dynUc)),
+    center: entry.center && typeof entry.center.x === 'number' ? entry.center : { x: 0.5, y: 0.5 }
+  };
+}
+
+export function composeNaiPrompt(opts) {
+  opts = opts || {};
+  var parsed = opts.parsed || { scene: '', negative: '', characters: [] };
+  var gp = opts.globalPrompts || {};
+  var ap = opts.artistPreset || {};
+  var useWardrobe = opts.useWardrobe !== false;
+  var visualChars = opts.visualChars || null;
+
+  var charCaptions = [];
+  var rawChars = Array.isArray(parsed.characters) ? parsed.characters : [];
+  for (var i = 0; i < rawChars.length; i++) {
+    var built = buildCharPromptWithWardrobe(rawChars[i], visualChars, useWardrobe);
+    if (built.prompt) { charCaptions.push(built); }
+  }
+
+  var baseCaption = sanitizeNaiWeightSyntax(naiCombine(
+    gp.prefix || '',
+    ap.positive || '',
+    parsed.scene || '',
+    ap.positiveSuffix || '',
+    gp.suffix || ''
+  ));
+  var negativeCaption = sanitizeNaiWeightSyntax(naiCombine(
+    gp.negative || '',
+    ap.negative || '',
+    parsed.negative || ''
+  ));
+  var useCoords = charCaptions.some(function (c) { return c.center.x !== 0.5 || c.center.y !== 0.5; });
+  return {
+    baseCaption: baseCaption,
+    negativeCaption: negativeCaption,
+    charCaptions: charCaptions,
+    useCoords: useCoords,
+    sizeHint: parsed.sizeHint || '',
+    presetHint: parsed.presetHint || ''
+  };
+}
+
+function calculateSkipCfgAboveSigma(w, h, modelId) {
+  var fam = inferNaiModelFamily(modelId);
+  var base = fam === 'v4.5' ? 58 : 19;
+  var ratio = Math.sqrt((w * h) / (832 * 1216));
+  return Number((base * ratio).toFixed(4));
+}
+
+export function buildNaiGeneratePayload(opts) {
+  var model = naiTrim(opts.model) || 'nai-diffusion-4-5-full';
+  var family = inferNaiModelFamily(model);
+  var medium = isV5MediumModel(model);
+  var composed = opts.composed || { baseCaption: '', negativeCaption: '', charCaptions: [], useCoords: false };
+  var sp = mergeSamplingParams(opts.globalSampling, opts.presetSampling, family);
+  var w = opts.width || 832;
+  var h = opts.height || 1216;
+  var seed = (typeof sp.seed === 'number' && sp.seed >= 0) ? Math.floor(sp.seed) : Math.floor(Math.random() * 4294967295);
+
+  var vibes = [];
+  if (opts.vibesEnabled !== false && Array.isArray(opts.vibes)) {
+    for (var i = 0; i < opts.vibes.length; i++) {
+      var vb = opts.vibes[i];
+      if (vb && vb.enabled !== false && naiTrim(vb.tensor)) { vibes.push(vb); }
+      if (vibes.length >= 6) { break; }
+    }
+  }
+
+  if (family === 'v3') {
+    var mergedPos = naiCombine(composed.baseCaption, (composed.charCaptions || []).map(function (c) { return c.prompt; }).join(', '));
+    var mergedNeg = naiCombine(composed.negativeCaption, (composed.charCaptions || []).map(function (c) { return c.uc; }).join(', '));
+    var v3Params = {
+      params_version: 3,
+      width: w,
+      height: h,
+      scale: sp.scale,
+      sampler: sp.sampler,
+      steps: sp.steps,
+      n_samples: 1,
+      ucPreset: sp.ucPreset || 0,
+      qualityToggle: !!sp.qualityToggle,
+      sm: !!sp.smea,
+      sm_dyn: !!sp.smeaDyn,
+      dynamic_thresholding: !!sp.decrisper,
+      cfg_rescale: sp.cfgRescale,
+      noise_schedule: sp.noiseSchedule,
+      seed: seed,
+      negative_prompt: mergedNeg
+    };
+    if (vibes.length) {
+      v3Params.reference_image_multiple = vibes.map(function (v) { return v.tensor; });
+      v3Params.reference_information_extracted_multiple = vibes.map(function (v) { return v.info; });
+      v3Params.reference_strength_multiple = vibes.map(function (v) { return v.strength; });
+    }
+    return { input: mergedPos, model: model, action: 'generate', parameters: v3Params };
+  }
+
+  var charPrompts = (composed.charCaptions || []).map(function (c) {
+    return {
+      prompt: c.prompt,
+      uc: (family === 'v5' && medium) ? '' : (c.uc || ''),
+      center: c.center || { x: 0.5, y: 0.5 },
+      enabled: true
+    };
+  });
+  var v4CharPos = charPrompts.map(function (c) { return { char_caption: c.prompt, centers: [c.center] }; });
+  var v4CharNeg = charPrompts.map(function (c) { return { char_caption: c.uc, centers: [c.center] }; });
+  var params = {
+    params_version: family === 'v5' ? 4 : 3,
+    width: w,
+    height: h,
+    scale: sp.scale,
+    sampler: sp.sampler,
+    steps: sp.steps,
+    n_samples: 1,
+    ucPreset: sp.ucPreset || 0,
+    qualityToggle: !!sp.qualityToggle,
+    prefer_brownian: true,
+    cfg_rescale: sp.cfgRescale,
+    noise_schedule: sp.noiseSchedule,
+    dynamic_thresholding: !!sp.decrisper,
+    skip_cfg_above_sigma: sp.varietyBoost ? calculateSkipCfgAboveSigma(w, h, model) : null,
+    seed: seed,
+    negative_prompt: composed.negativeCaption,
+    use_coords: !!composed.useCoords,
+    characterPrompts: charPrompts,
+    v4_prompt: {
+      caption: { base_caption: composed.baseCaption, char_captions: v4CharPos },
+      use_coords: !!composed.useCoords,
+      use_order: true
+    },
+    v4_negative_prompt: {
+      caption: { base_caption: composed.negativeCaption, char_captions: v4CharNeg },
+      legacy_uc: false
+    }
+  };
+  if (family === 'v5' && sp.transparent) {
+    params.alpha_background = true;
+    params.transparent = true;
+  }
+  if (vibes.length) {
+    params.reference_image_multiple = vibes.map(function (v) { return v.tensor; });
+    params.reference_information_extracted_multiple = vibes.map(function (v) { return v.info; });
+    params.reference_strength_multiple = vibes.map(function (v) { return v.strength; });
+  }
+  return { input: composed.baseCaption, model: model, action: 'generate', parameters: params };
+}
+
+function sniffImageMime(bytes) {
+  if (!bytes || bytes.length < 12) { return ''; }
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47) { return 'image/png'; }
+  if (bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF) { return 'image/jpeg'; }
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46 &&
+      bytes[8] === 0x57 && bytes[9] === 0x45 && bytes[10] === 0x42 && bytes[11] === 0x50) { return 'image/webp'; }
+  return '';
+}
+
+function base64ToUint8(b64) {
+  var clean = naiTrim(b64).replace(/^data:[^;]+;base64,/, '');
+  var bin = atob(clean);
+  var out = new Uint8Array(bin.length);
+  for (var i = 0; i < bin.length; i++) { out[i] = bin.charCodeAt(i); }
+  return out;
+}
+
+function readU16(view, off) { return view.getUint16(off, true); }
+function readU32(view, off) { return view.getUint32(off, true); }
+
+async function inflateRawBytes(comp) {
+  if (typeof DecompressionStream !== 'function') {
+    throw new Error('当前浏览器不支持 DecompressionStream，请更新浏览器');
+  }
+  var ds = new DecompressionStream('deflate-raw');
+  var writer = ds.writable.getWriter();
+  writer.write(comp);
+  writer.close();
+  var res = await new Response(ds.readable).arrayBuffer();
+  return new Uint8Array(res);
+}
+
+/* 零依赖 ZIP 解包：优先读 Central Directory（兼容流式 Data Descriptor 写法），回退 Local Header */
+async function extractFirstImageFromZip(bytes) {
+  var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  var decoder = new TextDecoder();
+  var entries = [];
+
+  var eocd = -1;
+  var minEocd = Math.max(0, bytes.length - 65557);
+  for (var p = bytes.length - 22; p >= minEocd; p--) {
+    if (readU32(view, p) === 0x06054b50) { eocd = p; break; }
+  }
+  if (eocd >= 0) {
+    var cdOffset = readU32(view, eocd + 16);
+    var count = readU16(view, eocd + 10);
+    var cur = cdOffset;
+    for (var i = 0; i < count && cur + 46 <= bytes.length; i++) {
+      if (readU32(view, cur) !== 0x02014b50) { break; }
+      var method = readU16(view, cur + 10);
+      var compSize = readU32(view, cur + 20);
+      var nameLen = readU16(view, cur + 28);
+      var extraLen = readU16(view, cur + 30);
+      var commentLen = readU16(view, cur + 32);
+      var localOff = readU32(view, cur + 42);
+      var name = decoder.decode(bytes.subarray(cur + 46, cur + 46 + nameLen));
+      entries.push({ name: name, method: method, compSize: compSize, localOff: localOff });
+      cur += 46 + nameLen + extraLen + commentLen;
+    }
+  }
+  if (!entries.length && bytes.length >= 30 && readU32(view, 0) === 0x04034b50) {
+    entries.push({
+      name: decoder.decode(bytes.subarray(30, 30 + readU16(view, 26))),
+      method: readU16(view, 8),
+      compSize: readU32(view, 18),
+      localOff: 0
+    });
+  }
+  if (!entries.length) { throw new Error('ZIP 中未找到文件记录'); }
+  entries.sort(function (a, b) {
+    var ai = /\.(png|webp|jpe?g)$/i.test(a.name) ? 0 : 1;
+    var bi = /\.(png|webp|jpe?g)$/i.test(b.name) ? 0 : 1;
+    return ai - bi;
+  });
+  var target = entries[0];
+  var off = target.localOff;
+  if (off + 30 > bytes.length || readU32(view, off) !== 0x04034b50) {
+    throw new Error('ZIP 局部文件头无效');
+  }
+  var dataStart = off + 30 + readU16(view, off + 26) + readU16(view, off + 28);
+  var comp = bytes.subarray(dataStart, dataStart + target.compSize);
+  var plain;
+  if (target.method === 0) { plain = comp.slice(); }
+  else if (target.method === 8) { plain = await inflateRawBytes(comp); }
+  else { throw new Error('不支持的 ZIP 压缩方式：' + target.method); }
+  return { bytes: plain, mime: sniffImageMime(plain) || 'image/png', name: target.name };
+}
+
+export async function extractImageBytesFromResponse(arrayBuffer, contentType) {
+  var bytes = arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
+  if (!bytes.length) { throw new Error('生图接口返回了空响应'); }
+  var sniff = sniffImageMime(bytes);
+  if (sniff) { return { bytes: bytes, mime: sniff }; }
+  if (bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04) {
+    return extractFirstImageFromZip(bytes);
+  }
+  var ct = String(contentType || '').toLowerCase();
+  if (ct.indexOf('json') >= 0 || bytes[0] === 0x7B || bytes[0] === 0x5B) {
+    var text = new TextDecoder().decode(bytes);
+    var json = JSON.parse(text);
+    var b64 = '';
+    if (json && typeof json.b64_json === 'string') { b64 = json.b64_json; }
+    else if (json && typeof json.image === 'string') { b64 = json.image; }
+    else if (json && Array.isArray(json.data) && json.data[0] && typeof json.data[0].b64_json === 'string') { b64 = json.data[0].b64_json; }
+    else if (json && Array.isArray(json.images) && typeof json.images[0] === 'string') { b64 = json.images[0]; }
+    if (!b64) { throw new Error('JSON 响应中未找到图片数据'); }
+    var raw = base64ToUint8(b64);
+    return { bytes: raw, mime: sniffImageMime(raw) || 'image/png' };
+  }
+  throw new Error('无法识别生图接口返回的数据格式');
+}
