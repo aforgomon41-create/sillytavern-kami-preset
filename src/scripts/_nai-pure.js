@@ -59,6 +59,47 @@ export var DEFAULT_GLOBAL_SAMPLING = {
   seed: -1
 };
 
+export var BUILTIN_ARTIST_PRESETS = [
+  {
+    id: 'builtin-artist-default',
+    name: '默认画师串',
+    builtin: true,
+    positive: '<artist> 1.2::artist:shion(mirudakemann)::, 1.1::artist:matsuura kento::, 1.1::artist:huang gua::, 1.1::artist:ask (askzy)::, 1.0::artist:rella::, 1.0::artist:yoneyama_mai::, 0.9::artist:sincos::, 0.8::artist:arisu_syndrome::, 0.8::artist:konya_karasue::, 0.7::artist:kushima yu::, artist:na tarapisu153, 0.8::artist:yajuu::, 0.5::artist:ciloranko::, 0.5::min_(120716)::, artist:ningen mame, artist:mikozin </artist>, <style> year 2026, top aesthetic, best quality, aesthetic, absurdres, movie tonal, cinematic shot, natural lighting, volumetric lighting, dramatic natural light and shadow, sunbeams, light filtering through leaves, 1.2::oil painting (medium), watercolor (medium)::, rich painterly texture, expressive brushwork, intricate details, stunning composition, rim lighting, warm sunlight glow, cinematic atmosphere, lens flare, dust motes, -2::artist collaboration::, -3:: zoom layer:: </style>,',
+    positiveSuffix: '',
+    negative: 'lowres, bad hands, bad anatomy, artistic error, sepia, white haze, worst quality, very displeasing, jpeg artifacts, 0::ai-generated::, bar censor, nude, censored, error, fewer, extra, missing, worst quality, jpeg artifacts, bad quality, watermark, unfinished, displeasing, chromatic aberration, signature, extra digits, artistic error, username, scan, panties, [abstract], bad anatomy, bad hands, @_@, mismatched pupils, {cubism}, {worst quality}, {normal quality}, {bad quality}, {{{{unskillful}}}}, {unfinished}, {incomplete}, {{failure}}, {inferior}, {terrifying}, {haunting}, {bad joint}, {monster}, {ugly}, {retro artstyle}, {key}, low quality, disfigured, poorly drawn, deformed, mutation, fused fingers, fused limb, extra limb, missing fingers, missing limb, missing digit, missing legs, disappearing arms, extra limbs, aged up, old, long neck, long body, rib, out of focus, blurry, text, title, signature, watermark, jpeg artifacts, lineart, dithering, dark areolae, simple illustration, 3::anatomical nonsense::, upscaled, fewer details, unfinished, incomplete, scan artifacts, jpeg artifacts, film grain, chromatic aberration, dithering, halftone, screentone, logo, artist:dairi, artist:kanon (kurogane_knights), artist:kou_hiyoyo, artist:tsuda_nanafushi, artist:tukiwani, artist:mizuki_hitoshi, shiny_skin, shiny_clothes, flat_color, ai-generated,',
+    vibes: [],
+    params: {}
+  }
+];
+
+export var PREVIEW_ARTIST_TEMPLATES = [
+  {
+    id: 'portrait_light',
+    label: '日系半身光影',
+    size: 'portrait',
+    prompt: '1girl, solo, upper body, long silver hair, amber eyes, white sundress, standing under dappled tree shade, soft smile, looking at viewer, breeze, floating petals, shallow depth of field'
+  },
+  {
+    id: 'dynamic_full',
+    label: '全身动态构图',
+    size: 'portrait',
+    prompt: '1girl, solo, full body, dynamic angle, dark ponytail, red eyes, black school blazer, pleated skirt, jumping across rooftop at sunset, glowing clouds, wind-blown coat, sparkling dust'
+  },
+  {
+    id: 'night_mood',
+    label: '暗调夜景氛围',
+    size: 'landscape',
+    prompt: '1girl, solo, cowboy shot, wet narrow alley at night, neon reflections, holding transparent umbrella, beige trench coat, rain drops, cinematic rim lighting, moody atmosphere'
+  }
+];
+
+export var DEFAULT_PREVIEW_CONFIG = {
+  artistPrompt: PREVIEW_ARTIST_TEMPLATES[0].prompt,
+  artistNegative: '',
+  artistSeed: 20261220,
+  artistSize: 'portrait'
+};
+
 var NAI_COLUMN_MAP = { a: 0.1, b: 0.3, c: 0.5, d: 0.7, e: 0.9 };
 var NAI_ROW_MAP = { '1': 0.1, '2': 0.3, '3': 0.5, '4': 0.7, '5': 0.9 };
 var OPUS_MAX_PIXELS = 1024 * 1024;
@@ -238,6 +279,8 @@ export function normalizeArtistPreset(raw, idx) {
   return {
     id: naiTrim(raw.id) || naiUid('pp'),
     name: name,
+    builtin: !!raw.builtin,
+    userEdited: !!raw.userEdited,
     positive: positive,
     positiveSuffix: positiveSuffix,
     negative: negative,
@@ -532,6 +575,15 @@ export function parsePromptContent(inner) {
   return out;
 }
 
+function extractTitleBeforeBlock(src, blockStart, floorPos) {
+  var winStart = Math.max(floorPos, blockStart - 160);
+  var before = src.slice(winStart, blockStart);
+  if (!before) { return ''; }
+  var m = /<font\b[^>]*>([\s\S]*?)<\/font>(?:\s|<image\b[^>]*>)*$/i.exec(before);
+  if (!m) { return ''; }
+  return naiTrim(String(m[1] || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' '));
+}
+
 /* 线性扫描包裹符号块（默认 image###...###），不误匹配 Markdown 标题 ### */
 export function parseImageWrapperBlocks(text, openDelim, closeDelim) {
   var src = String(text === undefined || text === null ? '' : text);
@@ -540,7 +592,7 @@ export function parseImageWrapperBlocks(text, openDelim, closeDelim) {
   var blocks = [];
   var pending = null;
   var ranges = collectSkippedRanges(src);
-  var cursor = 0, idx = 0;
+  var cursor = 0, idx = 0, prevEnd = 0;
   while (cursor < src.length) {
     var pos = src.indexOf(open, cursor);
     if (pos < 0) { break; }
@@ -559,9 +611,11 @@ export function parseImageWrapperBlocks(text, openDelim, closeDelim) {
       end: end + close.length,
       raw: src.slice(pos, end + close.length),
       inner: inner,
+      title: extractTitleBeforeBlock(src, pos, prevEnd),
       parsed: parsePromptContent(inner)
     });
-    cursor = end + close.length;
+    prevEnd = end + close.length;
+    cursor = prevEnd;
   }
   return { blocks: blocks, pending: pending };
 }
@@ -600,22 +654,63 @@ function matchVisualChar(charEntry, visualChars) {
 var NAI_TRAIT_ORDER = ['gender', 'age', 'body', 'hairColor', 'hairStyle', 'eyes', 'face', 'species', 'accessories', 'extra'];
 var NAI_OUTFIT_ORDER = ['dress', 'top', 'bottom', 'outer', 'legwear', 'footwear', 'accessories', 'extra'];
 
+function naiStripWeight(tag) {
+  var s = naiTrim(tag);
+  if (!s) { return ''; }
+  var m = /^[-+]?\d+(?:\.\d+)?::([\s\S]*?)\s*::\s*$/.exec(s);
+  if (m) { s = naiTrim(m[1]); }
+  s = s.replace(/^[{[(]+/, '').replace(/[}\])]+$/, '');
+  s = s.replace(/:\s*-?\d+(?:\.\d+)?\s*$/, '');
+  return naiTrim(s);
+}
+function naiSplitTags(raw) {
+  var s = String(raw === undefined || raw === null ? '' : raw);
+  var out = [], cur = '', inNum = false, depth = 0;
+  for (var i = 0; i < s.length; i++) {
+    var ch = s.charAt(i);
+    if (ch === ':' && i + 1 < s.length && s.charAt(i + 1) === ':') {
+      cur += '::'; i++;
+      if (!inNum) { if (/[-+]?\d+(?:\.\d+)?::$/.test(cur)) { inNum = true; } }
+      else { inNum = false; }
+      continue;
+    }
+    if (!inNum && (ch === '{' || ch === '[')) { depth++; cur += ch; continue; }
+    if (!inNum && (ch === '}' || ch === ']') && depth > 0) { depth--; cur += ch; continue; }
+    if (!inNum && depth === 0 && (ch === ',' || ch === '，' || ch === '\n')) {
+      var trimmed = cur.trim().replace(/^,+|,+$/g, '').trim();
+      if (trimmed) { out.push(trimmed); }
+      cur = ''; continue;
+    }
+    cur += ch;
+  }
+  var tail = cur.trim().replace(/^,+|,+$/g, '').trim();
+  if (tail) { out.push(tail); }
+  return out;
+}
 function naiTagsToArray(v) {
-  if (Array.isArray(v)) { return v.map(naiTrim).filter(Boolean); }
-  if (typeof v === 'string') { return v.split(/[,，\n]+/).map(naiTrim).filter(Boolean); }
+  if (Array.isArray(v)) {
+    var res = [];
+    for (var i = 0; i < v.length; i++) {
+      var parts = naiSplitTags(v[i]);
+      for (var j = 0; j < parts.length; j++) { res.push(parts[j]); }
+    }
+    return res;
+  }
+  if (typeof v === 'string') { return naiSplitTags(v); }
   return [];
 }
 function naiNormTagKey(t) {
-  return naiTrim(t).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  return naiStripWeight(t).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 }
 function naiDedupeJoin() {
-  var out = [], seen = Object.create(null);
+  var out = [], seenIdx = Object.create(null);
   for (var i = 0; i < arguments.length; i++) {
     var arr = naiTagsToArray(arguments[i]);
     for (var j = 0; j < arr.length; j++) {
       var k = naiNormTagKey(arr[j]);
-      if (!k || seen[k]) { continue; }
-      seen[k] = 1;
+      if (!k) { continue; }
+      if (seenIdx[k] !== undefined) { out[seenIdx[k]] = arr[j]; continue; }
+      seenIdx[k] = out.length;
       out.push(arr[j]);
     }
   }
@@ -667,22 +762,29 @@ function resolveSharedOutfit(outfitIdOrName, visualOutfits, matched) {
   }
   return null;
 }
-function applyOutfitOverride(outfitPos, override) {
+function applyOutfitOverride(outfitPos, override, extraRemove, extraAdd) {
   var base = naiTagsToArray(outfitPos);
-  if (!override || typeof override !== 'object') { return naiDedupeJoin(base); }
+  var remArr = [];
+  if (override && typeof override === 'object') { remArr = remArr.concat(naiTagsToArray(override.remove)); }
+  if (extraRemove) { remArr = remArr.concat(naiTagsToArray(extraRemove)); }
   var removeSet = Object.create(null);
-  var remArr = naiTagsToArray(override.remove);
-  for (var i = 0; i < remArr.length; i++) { removeSet[naiNormTagKey(remArr[i])] = 1; }
+  for (var i = 0; i < remArr.length; i++) {
+    var rk = naiNormTagKey(remArr[i]);
+    if (rk) { removeSet[rk] = 1; }
+  }
   var filtered = [];
   for (var j = 0; j < base.length; j++) {
     if (!removeSet[naiNormTagKey(base[j])]) { filtered.push(base[j]); }
   }
-  return naiDedupeJoin(filtered, override.add || []);
+  var addOv = override && typeof override === 'object' ? override.add : [];
+  return naiDedupeJoin(filtered, addOv || [], extraAdd || []);
 }
 
 function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardrobe) {
   var dynPrompt = naiTrim(entry.prompt || entry.pose || '');
   var dynUc = naiTrim(entry.uc || entry.negative || '');
+  var tempAdd = entry.tempAdd || entry.temp_states || [];
+  var tempRemove = entry.tempRemove || entry.temp_removed || [];
   var matched = useWardrobe ? matchVisualChar(entry, visualChars) : null;
   if (!matched) {
     return {
@@ -699,25 +801,27 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
   if (mode === 'wardrobe') {
     if (explicitOutfit) {
       var exp = resolveSharedOutfit(explicitOutfit, visualOutfits, matched);
-      if (exp) { outfitPos = exp.pos; outfitUc = exp.uc; }
+      if (exp) { outfitPos = applyOutfitOverride(exp.pos, null, tempRemove, tempAdd); outfitUc = exp.uc; }
     } else if (!(isFandom && matched.useDefaultOutfit)) {
       var active = matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched) : null;
       if (active) {
-        outfitPos = applyOutfitOverride(active.pos, matched.outfitOverride);
+        outfitPos = applyOutfitOverride(active.pos, matched.outfitOverride, tempRemove, tempAdd);
         outfitUc = active.uc;
       } else {
-        outfitPos = applyOutfitOverride(matched.wardrobe || '', matched.outfitOverride);
+        outfitPos = applyOutfitOverride(matched.wardrobe || '', matched.outfitOverride, tempRemove, tempAdd);
       }
+    } else if (naiTagsToArray(tempAdd).length) {
+      outfitPos = applyOutfitOverride('', null, tempRemove, tempAdd);
     }
   } else if (mode === 'modified') {
     var baseO = explicitOutfit
       ? resolveSharedOutfit(explicitOutfit, visualOutfits, matched)
       : (matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched) : null);
-    var basePos = baseO ? applyOutfitOverride(baseO.pos, matched.outfitOverride) : (matched.wardrobe || '');
-    outfitPos = naiCombine(basePos, entry.clothing || '');
+    var basePos = baseO ? applyOutfitOverride(baseO.pos, matched.outfitOverride, tempRemove, null) : applyOutfitOverride(matched.wardrobe || '', matched.outfitOverride, tempRemove, null);
+    outfitPos = naiDedupeJoin(basePos, entry.clothing || '', tempAdd);
     outfitUc = baseO ? baseO.uc : '';
   } else {
-    outfitPos = naiTrim(entry.clothing || '');
+    outfitPos = applyOutfitOverride(entry.clothing || '', null, tempRemove, tempAdd);
   }
   var traitStr = flattenVisualTraits(matched);
   var headTag = isFandom ? naiDedupeJoin(matched.nameTag || '', matched.copyright || '') : naiTrim(matched.nameTag || '');

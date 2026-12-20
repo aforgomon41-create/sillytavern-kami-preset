@@ -1,7 +1,7 @@
 [
   {
     "disabled": false,
-    "findRegex": "/(<(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting)>)(?:[ \\t]*\\r?\\n)+(?!```)/g",
+    "findRegex": "/(<(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting|world_threads)>)(?:[ \\t]*\\r?\\n)+(?!```)/g",
     "id": "74697a14-5e3e-4725-a6f8-1038f8033348",
     "markdownOnly": true,
     "maxDepth": null,
@@ -19,7 +19,7 @@
   },
   {
     "disabled": false,
-    "findRegex": "/(?<!```)(?:[ \\t]*\\r?\\n)+(<\\/(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting)>)/g",
+    "findRegex": "/(?<!```)(?:[ \\t]*\\r?\\n)+(<\\/(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting|world_threads)>)/g",
     "id": "afa707b3-b2bf-401a-8276-ac93c526df63",
     "markdownOnly": true,
     "maxDepth": null,
@@ -225,7 +225,7 @@
   },
   {
     "disabled": false,
-    "findRegex": "/(<(summary|char_setting|search_results)>[\\s\\S]*?<\\/\\2>)|(?:(?!<(?:summary|char_setting|search_results)>)[\\s\\S])+|[\\s\\S]/g",
+    "findRegex": "/(<(summary|char_setting|world_threads|search_results)>[\\s\\S]*?<\\/\\2>)|(?:(?!<(?:summary|char_setting|world_threads|search_results)>)[\\s\\S])+|[\\s\\S]/g",
     "id": "0c74198f-1acc-43e3-8d88-d776d7242b89",
     "markdownOnly": false,
     "maxDepth": null,
@@ -242,7 +242,7 @@
   },
   {
     "disabled": false,
-    "findRegex": "/<summary>[\\s\\S]*?<\\/summary>|<char_setting>[\\s\\S]*?<\\/char_setting>/gs",
+    "findRegex": "/<summary>[\\s\\S]*?<\\/summary>|<char_setting>[\\s\\S]*?<\\/char_setting>|<world_threads>[\\s\\S]*?<\\/world_threads>/gs",
     "id": "f5147dee-4011-411a-86ae-dbf05b7269ba",
     "markdownOnly": true,
     "maxDepth": null,

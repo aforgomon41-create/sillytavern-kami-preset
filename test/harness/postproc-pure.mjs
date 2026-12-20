@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import {
-  parsePostProcJson, buildSolveOpsFromPostProc, formatImagetagBlock, insertImagetagsIntoText
+  parsePostProcJson, buildSolveOpsFromPostProc, formatImagetagBlock, insertImagetagsIntoText,
+  detectPostProcModelAdapter, sanitizeIllustrationSolveOps, cleanChatMessageForPostProc,
+  numberParagraphsForPostProc, buildIllustrationPromptMessages,
+  DEFAULT_POSTPROC_WARDROBE_PROMPT, POSTPROC_DEFAULT_PROMPT_REV,
+  extractCharSettingBlock, sanitizeMainNarrativeSolveOps
 } from '../../src/scripts/_postproc-pure.js';
 
 let count = 0;
@@ -44,5 +48,126 @@ const rewritten = insertImagetagsIntoText('第一段。\n\n她在雨夜推开木
 const parts = rewritten.split('\n\n');
 eq(parts[1], '她在雨夜推开木门。');
 ok(parts[2].startsWith('image###'), '紧跟 anchor.quote 所在段落插入');
+
+/* 剥离 <think> + shouldDraw: false + 拒答识别 */
+const thinkParsed = parsePostProcJson('<think>先选一帧</think>\n{"shouldDraw":false,"imagetags":[{"scene":"should_skip"}],"solve_ops":[]}');
+eq([thinkParsed.shouldDraw, thinkParsed.imagetags.length], [false, 0], 'shouldDraw:false 清空分镜且正确剥离 <think>');
+let refusalErr = null;
+try { parsePostProcJson('抱歉，我无法生成包含成人或裸露内容的绘画标签。'); } catch (e) { refusalErr = e; }
+ok(refusalErr && refusalErr.code === 'MODEL_REFUSAL', '识别安全拒答并返回 MODEL_REFUSAL 错误码');
+
+let upstreamErr = null;
+try { parsePostProcJson('[API 错误] Google Gemini endpoint failed with status 405: Method Not Allowed'); } catch (e) { upstreamErr = e; }
+ok(upstreamErr && upstreamErr.code === 'UPSTREAM_API_ERROR' && upstreamErr.message.includes('405') && upstreamErr.message.includes('/v1beta'), '识别上游 [API 错误] 405 并附带排查建议');
+
+/* SOLVE 原生算子安全白名单与容错展开 */
+const san = sanitizeIllustrationSolveOps([
+  { $group: [
+    { $set: { 'visual.characters.lin': { name: '林月', traits: { hairColor: '1.4::silver hair::, long hair' }, narrativeHint: '冷静侦探' } } },
+    { $push: { 'visual.characters.lin.traits.accessories': ['silver ring', 'mole under eye'] } },
+    { $set: { 'imagetags.f1_s0': { items: [] } } },
+    { $unset: ['visual.characters'] },
+    { $inc: { 'visual.characters.lin.age': 1 } }
+  ] }
+], { existingNarrative: {} });
+ok(san.ops.length === 3, '拍平 $group 并展开双元素 $push（1 条 $set + 2 条 $push）');
+eq(san.ops[0].$set['visual.characters.lin'].traits.hairColor, ['1.4::silver hair::', 'long hair'], '权重感知拆词保留 1.4::silver hair::');
+eq(san.ops[0].$set['narrative.characters.lin'].appearanceText, '冷静侦探', 'narrativeHint 自动写入最小叙事提示');
+ok(!Object.prototype.hasOwnProperty.call(san.ops[0].$set['visual.characters.lin'], 'narrativeHint'), 'visual 域不含 narrativeHint');
+eq(san.ops[1], { $push: { 'visual.characters.lin.traits.accessories': 'silver ring' } }, '数组 $push 拆为单元素操作 1');
+eq(san.ops[2], { $push: { 'visual.characters.lin.traits.accessories': 'mole under eye' } }, '数组 $push 拆为单元素操作 2');
+ok(san.warnings.length >= 3, '硬拦 imagetags.*、容器根节点覆写与 $inc 算子');
+
+/* 正文清洗与段落编号 */
+const cleaned = cleanChatMessageForPostProc('<out_body><introduction>前言</introduction><content><think>思考</think><!-- 步骤1/Token100 -->第一段。\n\nimage###old tag###\n\n第二段。</content><appendix>选项</appendix></out_body>', 'image###', '###');
+eq(cleaned, '第一段。\n\n第二段。', '清洗剥离 think/introduction/appendix/image###/步骤注释');
+eq(numberParagraphsForPostProc(cleaned), '[P1] 第一段。\n\n[P2] 第二段。', '段落自动加 [P1][P2] 编号');
+
+/* 自动模型适配识别 */
+eq(detectPostProcModelAdapter('gemini-2.5-pro'), 'gemini');
+eq(detectPostProcModelAdapter('claude-sonnet-4'), 'claude');
+eq(detectPostProcModelAdapter('deepseek-chat'), 'ds_glm');
+eq(detectPostProcModelAdapter('gpt-4o'), 'none');
+
+/* 6 段式拼装：条件注入严格隔离（关闭 size 与 solve_ops 时零出现） */
+const offBuilt = buildIllustrationPromptMessages({
+  activeModelName: 'gemini-2.5-flash',
+  allowModelSize: false,
+  maintainWardrobe: false,
+  minCount: 2,
+  maxCount: 4,
+  targetFloor: 6,
+  targetText: '第一段。\n\n第二段。',
+  historyMessages: Array.from({ length: 8 }, (_, i) => ({ floor: i, isUser: i % 2 === 0, text: '历史楼' + (i + 1) })),
+  globalCharacters: [
+    { id: 'c_keep', name: '保留角色', folder: '常用路人', kind: 'oc' },
+    { id: 'c_drop', name: '过滤角色', folder: '冷门作品', kind: 'fandom' }
+  ],
+  promptConfig: { modelAdapter: 'auto', historyEnabled: true, historyCount: 6, globalCharFolders: ['常用路人'] }
+});
+eq(offBuilt.adapterId, 'gemini', '自动识别 Gemini 适配器');
+eq(offBuilt.stats.historyCount, 6, '默认截取最近 6 楼历史');
+eq(offBuilt.stats.globalCharCount, 1, '按全局文件夹筛选只注入选中文件夹');
+const offTask = offBuilt.messages.find(m => m.section === 'task_protocol').content;
+ok(!offTask.includes('画幅自选规则') && !offTask.includes('"size"'), '关闭自选画幅时不注入 size 规则与字段');
+ok(!offTask.includes('solve_ops'), '关闭维护角色衣柜时不注入 solve_ops');
+ok(offBuilt.messages.some(m => m.section === 'adapter_cot'), 'Gemini 默认附带卡原生思维链');
+
+const onBuilt = buildIllustrationPromptMessages({
+  activeModelName: 'claude-3-7-sonnet',
+  allowModelSize: true,
+  maintainWardrobe: true,
+  promptConfig: { modelAdapter: 'auto', claudePrefill: true },
+  targetText: '她在雨夜回头看他。'
+});
+const onTask = onBuilt.messages.find(m => m.section === 'task_protocol').content;
+ok(onTask.includes('画幅自选规则') && onTask.includes('"size"'), '开启自选画幅时注入 size 规则与字段');
+ok(onTask.includes('solve_ops'), '开启维护角色衣柜时注入 SOLVE 算子说明');
+ok(onBuilt.messages.some(m => m.section === 'adapter_prefill' && m.content === '{'), 'Claude 开启预填时末尾加 assistant {');
+
+/* 角色/衣柜管理提示词独立导出 + 自定义覆写 + 裸露部位规则 + 关闭时严格排除 */
+ok(POSTPROC_DEFAULT_PROMPT_REV >= 2, 'POSTPROC_DEFAULT_PROMPT_REV 已递增');
+ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('topless') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('bare breasts') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('nipples') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('uc'), '默认衣柜管理提示词包含裸露部位标签与 uc 排除规则');
+const customWpBuilt = buildIllustrationPromptMessages({
+  allowModelSize: false,
+  maintainWardrobe: true,
+  promptConfig: { modelAdapter: 'none', wardrobePrompt: '### 自定义衣柜管理\n- 自定义 solve_ops 规则' },
+  targetText: '测试段。'
+});
+const customWpTask = customWpBuilt.messages.find(m => m.section === 'task_protocol').content;
+ok(customWpTask.includes('自定义 solve_ops 规则') && !customWpTask.includes('【硬规则】衣服串'), '自定义 wardrobePrompt 覆盖默认衣柜管理提示词');
+const offCustomWpBuilt = buildIllustrationPromptMessages({
+  allowModelSize: false,
+  maintainWardrobe: false,
+  promptConfig: { modelAdapter: 'none', wardrobePrompt: '### 自定义衣柜管理\n- 自定义 solve_ops 规则' },
+  chatCharacters: [{ id: 'lin_yue', visual: { name: '林月', traits: { hairColor: ['silver hair'] } } }],
+  targetText: '测试段。'
+});
+const offCustomWpTask = offCustomWpBuilt.messages.find(m => m.section === 'task_protocol').content;
+const offCustomWpPayload = offCustomWpBuilt.messages.find(m => m.section === 'payload');
+ok(!offCustomWpTask.includes('solve_ops') && !offCustomWpTask.includes('自定义衣柜管理'), '关闭 maintainWardrobe 时即使自定义 wardrobePrompt 也严格排除');
+ok(!!offCustomWpPayload && offCustomWpPayload.content.includes('林月'), '过去楼层关闭 maintainWardrobe 仍保留只读角色库参考');
+
+/* sanitizeIllustrationSolveOps 自动为新建/更新的衣服补齐 id */
+const outfitSan = sanitizeIllustrationSolveOps([
+  { $set: { 'visual.outfits.o_bunny': { name: '逆兔女郎', parts: { top: 'black velvet shrug' }, uc: [] } } }
+]);
+eq(outfitSan.ops[0].$set['visual.outfits.o_bunny'].id, 'o_bunny', 'visual.outfits.<id> 自动补齐对象内 id');
+
+/* 主模型 <char_setting> 提取 + SOLVE 叙事域白名单 + 同名对齐视觉域 ID + 旧 Markdown 兼容 */
+const mainReply = '<out_body><content>正文</content><appendix><char_setting>\n[{"$set":{"narrative.characters.lin_new":{"name":"林月","role":"侦探","tier":"核心","appearanceText":"银发"},"visual.characters.lin_new":{"nameTag":"bad"}}},{"$unset":["narrative.characters.ghost","visual.characters.alice"]}]\n</char_setting></appendix></out_body>';
+const extractedCs = extractCharSettingBlock(mainReply);
+ok(extractedCs.startsWith('[') && extractedCs.includes('lin_new'), 'extractCharSettingBlock 提取最后一个有效块');
+const mainSan = sanitizeMainNarrativeSolveOps(extractedCs, {
+  existingNarrative: {},
+  existingVisual: { lin_yue: { name: '林月', aliases: ['月姐'] } }
+});
+eq(mainSan.ok, true);
+eq(mainSan.touchedIds, ['lin_yue'], '按姓名与 existingVisual 对齐为同一个 id');
+eq(mainSan.ops.length, 1, '仅保留合法叙事域 $set，拦截 visual.* 与不存在角色的 $unset');
+eq(mainSan.ops[0].$set['narrative.characters.lin_yue'].role, '侦探');
+ok(mainSan.warnings.length >= 2, '越界路径产生警告');
+const legacyCs = sanitizeMainNarrativeSolveOps('- **旧角色**：定位：路人', {});
+eq([legacyCs.ok, legacyCs.legacy], [false, true], '旧版 Markdown <char_setting> 安全识别为 legacy');
 
 console.log('✓ 二次处理纯逻辑：' + count + ' 项通过');

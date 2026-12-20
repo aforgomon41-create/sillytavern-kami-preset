@@ -38,7 +38,8 @@ const COT_RELATED_IDS = [
   '6266b09d-6d60-42af-9b73-f250087ce282', // 翻阅世界书
   'be196908-b8cd-4fc7-ae3a-7ffce64125bb', // 塔罗牌
   '51fef4ae-d44c-4064-b8cf-9532074b086f', // 易经八卦
-  'b4d90a34-14e3-41ed-b13a-69e573fcb60e', // 角色生成
+  'b4d90a34-14e3-41ed-b13a-69e573fcb60e', // 角色数据维护
+  'prompt_kami_world_threads_think', // 暗线推演
   'prompt_1789213990774_30y407j', // 全新剧情
   '3e198da8-e877-40f8-a47c-556568907534', // NPC战斗决策
   'e8c21a7c-108d-4ef1-acde-9c23bef96957', // 战斗推演
@@ -51,7 +52,8 @@ const COT_RELATED_IDS = [
 const PLUGIN_IDS = [
   'prompt_1789310982400_v7fihu3', // 文生图
   'prompt_1789213990774_30y407j', // 全新剧情
-  'b4d90a34-14e3-41ed-b13a-69e573fcb60e', // 角色生成
+  'b4d90a34-14e3-41ed-b13a-69e573fcb60e', // 角色数据维护
+  'prompt_kami_world_threads_think', // 暗线推演
   'prompt_1789215251350_l1dts86', // 逻辑校验
   '3e198da8-e877-40f8-a47c-556568907534', // NPC战斗决策
   'e8c21a7c-108d-4ef1-acde-9c23bef96957', // 战斗推演
@@ -179,9 +181,9 @@ test('端到端宏展开与 Markdown 渲染：主阶段为 h5，已开启插件�
     expectedPlugins: string[];
   }> = [
     {
-      label: '默认开关（含塔罗牌/角色生成/逻辑校验）',
+      label: '默认开关（含塔罗牌/角色数据维护/暗线推演/逻辑校验）',
       overrides: new Map(),
-      expectedPlugins: ['命运解读', '角色生成', '逻辑校验', '终检与收敛'],
+      expectedPlugins: ['命运解读', '角色数据维护', '暗线推演', '逻辑校验', '终检与收敛'],
     },
     {
       label: '全部推理工具开启（含易经八卦）',
@@ -193,7 +195,8 @@ test('端到端宏展开与 Markdown 渲染：主阶段为 h5，已开启插件�
       expectedPlugins: [
         '设定集检索',
         '命运解读',
-        '角色生成',
+        '角色数据维护',
+        '暗线推演',
         '全新发展',
         'NPC战斗决策',
         '战斗推演',
@@ -335,4 +338,57 @@ test('文风全量清洗与去自产八股守卫', () => {
   assert.equal(orderMap.get(antiDeadId), false, '💀 反死人文风 必须保持默认关闭');
   const antiDead = byId.get(antiDeadId)?.content || '';
   assert.ok(!antiDead.includes('不佳：') && !antiDead.includes('指节因用力而泛白'), '💀 反死人文风 不应包含反例或泛白样板');
+});
+
+test('活世界推进、暗线时钟、陈述式收尾与占卜升级结构完整', async () => {
+  const { parsePreset } = await import(
+    pathToFileURL(path.resolve(process.cwd(), 'test/harness/preset-parse.mjs')).href
+  );
+  const { preset, byId, order } = loadBase();
+  const orderMap = new Map(order.map((o) => [o.identifier, Boolean(o.enabled)]));
+
+  /* 清空变量包含 world_threads_think */
+  const clear = byId.get('prompt_1788364022825_s7ebevr')?.content || '';
+  assert.ok(clear.includes('{{setvar::world_threads_think::}}'), '清空变量应包含 world_threads_think');
+
+  /* 剧情主动性单选组 */
+  assert.equal(orderMap.get('prompt_kami_proactivity_head'), true, '🎬 [剧情主动性] 选一 卡片头应开启');
+  assert.equal(orderMap.get('prompt_kami_proactivity_living'), true, '🎯 活世界推进 应默认开启');
+  assert.equal(orderMap.get('prompt_kami_proactivity_reactive'), false, '🌊 顺势回应 应默认关闭');
+  assert.equal(orderMap.get('prompt_kami_proactivity_director'), false, '⚡ 强导演驱动 应默认关闭');
+  const parsed = parsePreset(preset);
+  const reqTab = parsed.tabs.find((t: { name: string }) => t.name.includes('创作要求'));
+  assert.ok(reqTab, '应存在 📖 创作要求 页签');
+  assert.ok(reqTab.cards.some((c: { name: string }) => c.name.includes('剧情主动性')), '剧情主动性卡片应解析进创作要求');
+
+  /* 暗线时钟与推演默认开启 */
+  assert.equal(orderMap.get('prompt_kami_world_threads_task'), true, '⏳ 暗线时钟 应默认开启');
+  assert.equal(orderMap.get('prompt_kami_world_threads_think'), true, '⏳ 暗线推演 应默认开启');
+
+  /* 尾部防出戏改为陈述式动态节点 */
+  const tail = byId.get('5d4fcd99-d6bc-4a8d-9959-981186207535')?.content || '';
+  assert.ok(tail.includes('陈述式进行时节点') && tail.includes('动作先行') && tail.includes('陈述表态'), '尾部防出戏应明确陈述式动态落点');
+  assert.ok(tail.includes('杜绝问句收尾'), '尾部防出戏应杜绝问句收尾');
+
+  /* 塔罗牌与易经八卦去掉抽象评分，八卦全题材通用 */
+  const tarot = byId.get('be196908-b8cd-4fc7-ae3a-7ffce64125bb')?.content || '';
+  assert.ok(!tarot.includes('-10 到 10') && tarot.includes('变数落点'), '塔罗牌应改为变数落点');
+  const bagua = byId.get('51fef4ae-d44c-4064-b8cf-9532074b086f')?.content || '';
+  assert.ok(!bagua.includes('-10 到 10') && bagua.includes('势态与动爻落地'), '易经八卦应改为势态与动爻落地');
+  assert.ok(!bagua.includes('招式碰撞') && !bagua.includes('大招正面压制'), '易经八卦不应局限于纯战斗术语');
+
+  /* 🎭 角色数据维护与 👥 角色存档：全生命周期管理且无前向引用失效 */
+  const charMaint = byId.get('b4d90a34-14e3-41ed-b13a-69e573fcb60e');
+  assert.equal(charMaint?.name, '🎭 角色数据维护', '原「🎭 角色生成」应改名为「🎭 角色数据维护」');
+  const cmContent = charMaint?.content || '';
+  assert.ok(cmContent.includes('### 角色数据维护'), '角色数据维护思考标题应同步更新');
+  for (const kw of ['初次收编', '增量演进', '升格', '暂离', '退场清理']) {
+    assert.ok(cmContent.includes(kw), `角色数据维护应覆盖生命周期阶段「${kw}」`);
+  }
+  assert.ok(!cmContent.includes('genesis_char_task'), '角色数据维护不应再定义 genesis_char_task');
+
+  const charArchive = byId.get('3ef16a01-56ce-4c5a-ba6c-4310361bbdda')?.content || '';
+  assert.ok(!charArchive.includes('{{getvar::genesis_char_task}}'), '角色存档不应保留失效的前向宏引用');
+  assert.ok(charArchive.includes('<char_maintenance_task>') && charArchive.includes('status'), '角色存档应自包含 <char_maintenance_task> 与 status 字段');
+  assert.ok(!clear.includes('genesis_char_task'), '清空变量不应残留废弃的 genesis_char_task');
 });

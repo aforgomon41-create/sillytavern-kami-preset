@@ -214,6 +214,7 @@
          拿事件记状态会一直卡在「生成中」（2026-10-28 实测）。事件只用来叫一次重画 */
       generating: stopVisible,
       imageSlots: function () { try { return HOST.KamiImageGen && typeof HOST.KamiImageGen.slotApi === 'function' ? HOST.KamiImageGen.slotApi() : null; } catch (e) { return null; } },
+      worldThreads: function () { try { return HOST.KamiPostProc && typeof HOST.KamiPostProc.threadsApi === 'function' ? HOST.KamiPostProc.threadsApi() : null; } catch (e) { return null; } },
       onPick: function (item, mode, meta) { return mode === 'send' ? send(item.content) : fill(item.content, meta); }
     });
     /* 先让「📄 正文外壳」「💭 思维链」收起已有的装饰（它们的 dress 看 active() 让位），再开始接管 */

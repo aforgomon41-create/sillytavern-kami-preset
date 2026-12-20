@@ -124,63 +124,91 @@ async function svExecModule(scope, code) {
 }
 
 export function buildKamiSolveDefinition(z) {
+  /* SOLVE schema 演化契约：
+   * 1) z.record(...) 内部对象字段必须使用 .optional().default(...)：SOLVE storedProjection 会剥离外层 .default(...)
+   *    但保留 .optional()，这样旧聊天平滑迁移时缺少新字段仍能通过 validateStored，新写入时仍自动补全默认值。
+   * 2) 后续若仅为既有角色/衣服/暗线对象新增可选属性，依赖 .passthrough() 即可持久化，无需修改 schema 指纹；
+   *    若确需变更顶层结构，递增 meta.schemaVersion 以确保 SOLVE controller.adopt() 判定 schemaChanged === true 进入平滑迁移。 */
   var narrativeChar = z.object({
-    name: z.string().default(''),
-    role: z.string().default(''),
-    tier: z.string().default('配角'),
-    ageGender: z.string().default(''),
-    appearanceText: z.string().default(''),
-    personality: z.string().default(''),
-    background: z.string().default(''),
-    relationships: z.string().default(''),
-    speech: z.string().default(''),
-    motivation: z.string().default(''),
-    nsfwModel: z.string().default(''),
-    nsfwTraits: z.string().default('')
+    name: z.string().optional().default(''),
+    role: z.string().optional().default(''),
+    tier: z.string().optional().default('配角'),
+    status: z.string().optional().default(''),
+    ageGender: z.string().optional().default(''),
+    appearanceText: z.string().optional().default(''),
+    personality: z.string().optional().default(''),
+    background: z.string().optional().default(''),
+    relationships: z.string().optional().default(''),
+    speech: z.string().optional().default(''),
+    motivation: z.string().optional().default(''),
+    nsfwModel: z.string().optional().default(''),
+    nsfwTraits: z.string().optional().default('')
+  }).passthrough();
+  var narrativeThread = z.object({
+    title: z.string().optional().default(''),
+    actor: z.string().optional().default(''),
+    status: z.enum(['active', 'dormant', 'resolved']).optional().default('active'),
+    progress: z.number().optional().default(0),
+    maxSteps: z.number().optional().default(4),
+    stage: z.string().optional().default(''),
+    trigger: z.string().optional().default(''),
+    visibility: z.enum(['known', 'hidden']).optional().default('hidden')
   }).passthrough();
   var visualChar = z.object({
-    name: z.string().default(''),
-    aliases: z.array(z.string()).default([]),
-    kind: z.enum(['oc', 'fandom']).default('oc'),
-    nameTag: z.string().default(''),
-    copyright: z.string().default(''),
-    useDefaultOutfit: z.boolean().default(false),
-    traits: z.record(z.string(), z.array(z.string())).default({}),
-    activeOutfitId: z.string().default(''),
+    name: z.string().optional().default(''),
+    folder: z.string().optional().default(''),
+    aliases: z.array(z.string()).optional().default([]),
+    kind: z.enum(['oc', 'fandom']).optional().default('oc'),
+    nameTag: z.string().optional().default(''),
+    copyright: z.string().optional().default(''),
+    useDefaultOutfit: z.boolean().optional().default(false),
+    traits: z.record(z.string(), z.array(z.string())).optional().default({}),
+    activeOutfitId: z.string().optional().default(''),
     outfitOverride: z.object({
-      add: z.array(z.string()).default([]),
-      remove: z.array(z.string()).default([])
-    }).passthrough().default({ add: [], remove: [] }),
-    base: z.string().default(''),
-    wardrobe: z.string().default(''),
-    outfits: z.record(z.string(), z.string()).default({}),
-    defaultUc: z.union([z.string(), z.array(z.string())]).default([])
+      add: z.array(z.string()).optional().default([]),
+      remove: z.array(z.string()).optional().default([])
+    }).passthrough().optional().default({ add: [], remove: [] }),
+    base: z.string().optional().default(''),
+    wardrobe: z.string().optional().default(''),
+    outfits: z.record(z.string(), z.string()).optional().default({}),
+    defaultUc: z.union([z.string(), z.array(z.string())]).optional().default([])
   }).passthrough();
   var visualOutfit = z.object({
-    id: z.string().default(''),
-    name: z.string().default(''),
-    parts: z.record(z.string(), z.array(z.string())).default({}),
-    uc: z.array(z.string()).default([])
+    id: z.string().optional().default(''),
+    name: z.string().optional().default(''),
+    folder: z.string().optional().default(''),
+    parts: z.record(z.string(), z.array(z.string())).optional().default({}),
+    uc: z.array(z.string()).optional().default([])
   }).passthrough();
+  var visualFolders = z.object({
+    characters: z.array(z.string()).optional().default([]),
+    outfits: z.array(z.string()).optional().default([])
+  }).passthrough().default({ characters: [], outfits: [] });
   return {
     id: 'kami-state-v1',
     version: '1.0.0',
     schema: z.object({
+      meta: z.object({
+        schemaVersion: z.number().default(2)
+      }).passthrough().default({ schemaVersion: 2 }),
       narrative: z.object({
-        characters: z.record(z.string(), narrativeChar).default({})
-      }).default({ characters: {} }),
+        characters: z.record(z.string(), narrativeChar).default({}),
+        threads: z.record(z.string(), narrativeThread).default({})
+      }).passthrough().default({ characters: {}, threads: {} }),
       visual: z.object({
         characters: z.record(z.string(), visualChar).default({}),
-        outfits: z.record(z.string(), visualOutfit).default({})
-      }).default({ characters: {}, outfits: {} }),
+        outfits: z.record(z.string(), visualOutfit).default({}),
+        folders: visualFolders
+      }).passthrough().default({ characters: {}, outfits: {}, folders: { characters: [], outfits: [] } }),
       imagetags: z.record(z.string(), z.object({
-        items: z.array(z.any()).default([])
+        items: z.array(z.any()).optional().default([])
       }).passthrough()).default({})
     }),
-    internal: ['visual', 'imagetags'],
+    internal: ['meta', 'visual', 'imagetags'],
     initialData: {
-      narrative: { characters: {} },
-      visual: { characters: {}, outfits: {} },
+      meta: { schemaVersion: 2 },
+      narrative: { characters: {}, threads: {} },
+      visual: { characters: {}, outfits: {}, folders: { characters: [], outfits: [] } },
       imagetags: {}
     }
   };
@@ -198,6 +226,7 @@ export function formatKamiNarrativeContext(narrativeChars) {
     var parts = [];
     if (ch.role) { parts.push('定位：' + ch.role); }
     if (ch.tier) { parts.push('评级：' + ch.tier); }
+    if (ch.status) { parts.push('状态：' + ch.status); }
     if (ch.ageGender) { parts.push('特征：' + ch.ageGender); }
     if (ch.appearanceText) { parts.push('外貌：' + ch.appearanceText); }
     if (ch.personality) { parts.push('性格：' + ch.personality); }
@@ -208,10 +237,73 @@ export function formatKamiNarrativeContext(narrativeChars) {
     if (ch.nsfwModel) { parts.push('NSFW建模：' + ch.nsfwModel); }
     if (ch.nsfwTraits) { parts.push('NSFW设定：' + ch.nsfwTraits); }
     if (parts.length) {
-      lines.push('- [' + name + '] ' + parts.join('；'));
+      lines.push('- [id: ' + keys[i] + '] ' + name + '｜' + parts.join('；'));
+    } else {
+      lines.push('- [id: ' + keys[i] + '] ' + name);
     }
   }
   lines.push('</kami_characters>');
+  return lines.length > 2 ? lines.join('\n') : '';
+}
+
+function svNormThreadObj(raw, prev) {
+  var base = (prev && typeof prev === 'object') ? prev : {};
+  var src = (raw && typeof raw === 'object') ? raw : {};
+  var maxRaw = src.maxSteps !== undefined ? Number(src.maxSteps) : (base.maxSteps !== undefined ? Number(base.maxSteps) : 4);
+  var maxSteps = Number.isFinite(maxRaw) ? Math.max(2, Math.min(8, Math.round(maxRaw))) : 4;
+  var progRaw = src.progress !== undefined ? Number(src.progress) : (base.progress !== undefined ? Number(base.progress) : 0);
+  var progress = Number.isFinite(progRaw) ? Math.max(0, Math.min(maxSteps, Math.round(progRaw))) : 0;
+  var stRaw = src.status !== undefined ? svTrim(src.status) : svTrim(base.status || 'active');
+  var status = (stRaw === 'dormant' || stRaw === 'resolved') ? stRaw : 'active';
+  var visRaw = src.visibility !== undefined ? svTrim(src.visibility) : svTrim(base.visibility || 'hidden');
+  var visibility = visRaw === 'known' ? 'known' : 'hidden';
+  return {
+    title: svTrim(src.title !== undefined ? src.title : (base.title || '')),
+    actor: svTrim(src.actor !== undefined ? src.actor : (base.actor || '')),
+    status: status,
+    progress: progress,
+    maxSteps: maxSteps,
+    stage: svTrim(src.stage !== undefined ? src.stage : (base.stage || '')),
+    trigger: svTrim(src.trigger !== undefined ? src.trigger : (base.trigger || '')),
+    visibility: visibility
+  };
+}
+
+export function formatKamiThreadsContext(narrativeThreads) {
+  if (!narrativeThreads || typeof narrativeThreads !== 'object') { return ''; }
+  var keys = Object.keys(narrativeThreads);
+  var list = [];
+  for (var i = 0; i < keys.length; i++) {
+    var id = keys[i];
+    var t = narrativeThreads[id];
+    if (!t || typeof t !== 'object') { continue; }
+    var norm = svNormThreadObj(t, null);
+    if (norm.status === 'resolved') { continue; }
+    list.push({ id: id, data: norm, ratio: norm.maxSteps > 0 ? norm.progress / norm.maxSteps : 0 });
+  }
+  if (!list.length) { return ''; }
+  list.sort(function (a, b) {
+    if (a.data.status !== b.data.status) { return a.data.status === 'active' ? -1 : 1; }
+    return b.ratio - a.ratio;
+  });
+  var lines = ['<kami_world_threads>'];
+  for (var j = 0; j < list.length; j++) {
+    var item = list[j];
+    var d = item.data;
+    var parts = [
+      '主导：' + (d.actor || '未知'),
+      '进度：' + d.progress + '/' + d.maxSteps,
+      '状态：' + (d.status === 'active' ? '进行中' : '休眠'),
+      '明暗：' + (d.visibility === 'known' ? '明线' : '暗线（场外酝酿，遵循防全知原则，未暴露前主角不可凭空察觉）')
+    ];
+    if (d.stage) { parts.push('现状：' + d.stage); }
+    if (d.trigger) { parts.push('满格触发：' + d.trigger); }
+    if (d.status === 'active' && d.progress >= d.maxSteps) {
+      parts.push('【已满格：本轮或近期自然落地/爆发，落地后结案或移除】');
+    }
+    lines.push('- [id: ' + item.id + '] ' + (d.title || item.id) + '｜' + parts.join('｜'));
+  }
+  lines.push('</kami_world_threads>');
   return lines.length > 2 ? lines.join('\n') : '';
 }
 
@@ -239,16 +331,24 @@ export function createKamiSolveBridge(env) {
       }
     } catch (e) { }
   }
-  function bindControllerWatch() {
+  function sessionStatus() {
+    try {
+      return (lease && lease.sessions && typeof lease.sessions.getStatus === 'function') ? lease.sessions.getStatus() : null;
+    } catch (e) { return null; }
+  }
+  function bindControllerWatch(forceNotify) {
     if (!lease || !lease.sessions) { return; }
     var ctrl = lease.controller || null;
-    if (ctrl === boundCtrl) { return; }
-    if (unwatchCtrl) { try { unwatchCtrl(); } catch (e) { } unwatchCtrl = null; }
-    boundCtrl = ctrl;
-    if (ctrl && typeof ctrl.subscribe === 'function') {
-      unwatchCtrl = ctrl.subscribe(function () { notify(); });
+    if (ctrl !== boundCtrl) {
+      if (unwatchCtrl) { try { unwatchCtrl(); } catch (e) { } unwatchCtrl = null; }
+      boundCtrl = ctrl;
+      if (ctrl && typeof ctrl.subscribe === 'function') {
+        unwatchCtrl = ctrl.subscribe(function () { notify(); });
+      }
+      notify();
+      return;
     }
-    notify();
+    if (forceNotify) { notify(); }
   }
   function getSources() {
     var custom = svTrim(getCustomSource());
@@ -334,10 +434,12 @@ export function createKamiSolveBridge(env) {
         });
         var def = buildKamiSolveDefinition(kernel.engine.z);
         await lease.sessions.register(def, { attach: {} });
+        if (disposed || !lease) { return false; }
         if (typeof lease.sessions.settled === 'function') { await lease.sessions.settled(); }
+        if (disposed || !lease) { return false; }
         if (unwatchSess) { try { unwatchSess(); } catch (e) { } }
-        unwatchSess = lease.sessions.subscribe(function () { bindControllerWatch(); });
-        bindControllerWatch();
+        unwatchSess = lease.sessions.subscribe(function () { bindControllerWatch(true); });
+        bindControllerWatch(false);
         state.phase = 'ready';
         state.version = String(kernel.version || '');
         state.error = '';
@@ -355,8 +457,25 @@ export function createKamiSolveBridge(env) {
     return connectTask;
   }
 
+  function controllerStatus() {
+    if (!lease || !lease.controller) {
+      var st = sessionStatus();
+      var sessReason = (st && st.reason) ? String(st.reason) : '';
+      return { ready: false, reason: sessReason || state.error || state.phase };
+    }
+    if (typeof lease.controller.getStatus !== 'function') { return { ready: true, reason: '' }; }
+    try {
+      var cs = lease.controller.getStatus();
+      return {
+        ready: !!(cs && cs.ready !== false),
+        reason: (cs && cs.reason) ? String(cs.reason) : ''
+      };
+    } catch (e) {
+      return { ready: false, reason: e && e.message ? e.message : String(e) };
+    }
+  }
   function ready() {
-    return !disposed && state.phase === 'ready' && !!lease && !!lease.controller;
+    return !disposed && state.phase === 'ready' && !!lease && !!lease.controller && controllerStatus().ready;
   }
   function getData() {
     if (!ready()) { return null; }
@@ -369,26 +488,133 @@ export function createKamiSolveBridge(env) {
     var d = getData();
     return (d && d.narrative && d.narrative.characters) ? d.narrative.characters : {};
   }
+  function getNarrativeThreads() {
+    var d = getData();
+    return (d && d.narrative && d.narrative.threads && typeof d.narrative.threads === 'object') ? d.narrative.threads : {};
+  }
   function getVisualCharacters() {
     var d = getData();
     return (d && d.visual && d.visual.characters) ? d.visual.characters : {};
   }
   function getVisualOutfits() {
     var d = getData();
-    return (d && d.visual && d.visual.outfits) ? d.visual.outfits : {};
+    var raw = (d && d.visual && d.visual.outfits && typeof d.visual.outfits === 'object') ? d.visual.outfits : {};
+    var out = {};
+    var keys = Object.keys(raw);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var item = raw[k];
+      if (!item || typeof item !== 'object') { continue; }
+      out[k] = Object.assign({}, item, { id: k });
+    }
+    return out;
   }
-  async function upsertOutfit(outfitId, outfit, targetIndex) {
+  function svNormFolders(arr) {
+    var out = [], seen = Object.create(null);
+    if (!Array.isArray(arr)) { return out; }
+    for (var i = 0; i < arr.length; i++) {
+      var nm = svTrim(arr[i]);
+      if (!nm || seen[nm]) { continue; }
+      seen[nm] = 1;
+      out.push(nm);
+    }
+    return out;
+  }
+  function getVisualFolders() {
+    var d = getData();
+    var f = (d && d.visual && d.visual.folders && typeof d.visual.folders === 'object') ? d.visual.folders : {};
+    return {
+      characters: svNormFolders(f.characters),
+      outfits: svNormFolders(f.outfits)
+    };
+  }
+  async function createVisualFolder(kind, name) {
+    var k = kind === 'outfits' ? 'outfits' : 'characters';
+    var nm = svTrim(name);
+    if (!nm) { return getVisualFolders()[k]; }
+    var cur = getVisualFolders()[k];
+    if (cur.indexOf(nm) >= 0) { return cur; }
+    var next = cur.concat([nm]);
+    var setMap = {};
+    setMap['visual.folders.' + k] = next;
+    await submitOps({ $set: setMap });
+    return next;
+  }
+  async function renameVisualFolder(kind, oldName, newName) {
+    var k = kind === 'outfits' ? 'outfits' : 'characters';
+    var from = svTrim(oldName);
+    var to = svTrim(newName);
+    if (!from || !to || from === to) { return getVisualFolders()[k]; }
+    var cur = getVisualFolders()[k];
+    var next = svNormFolders(cur.map(function (x) { return x === from ? to : x; }).concat([to]));
+    var setMap = {};
+    setMap['visual.folders.' + k] = next;
+    var items = k === 'outfits' ? getVisualOutfits() : getVisualCharacters();
+    var ids = Object.keys(items);
+    for (var i = 0; i < ids.length; i++) {
+      var it = items[ids[i]];
+      if (it && svTrim(it.folder) === from) {
+        setMap['visual.' + k + '.' + ids[i]] = Object.assign({}, it, { folder: to });
+      }
+    }
+    await submitOps({ $set: setMap });
+    return next;
+  }
+  async function deleteVisualFolder(kind, name) {
+    var k = kind === 'outfits' ? 'outfits' : 'characters';
+    var target = svTrim(name);
+    if (!target) { return getVisualFolders()[k]; }
+    var next = getVisualFolders()[k].filter(function (x) { return x !== target; });
+    var setMap = {};
+    setMap['visual.folders.' + k] = next;
+    var items = k === 'outfits' ? getVisualOutfits() : getVisualCharacters();
+    var ids = Object.keys(items);
+    for (var i = 0; i < ids.length; i++) {
+      var it = items[ids[i]];
+      if (it && svTrim(it.folder) === target) {
+        setMap['visual.' + k + '.' + ids[i]] = Object.assign({}, it, { folder: '' });
+      }
+    }
+    await submitOps({ $set: setMap });
+    return next;
+  }
+  async function upsertOutfit(outfitId, outfit) {
     var id = svTrim(outfitId).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
     if (!id) { throw new Error('衣服 ID 不能为空'); }
     if (!outfit || typeof outfit !== 'object') { return id; }
     var payload = {};
     payload['visual.outfits.' + id] = Object.assign({}, outfit, { id: id });
-    await submitOps({ $set: payload }, targetIndex);
+    await submitOps({ $set: payload });
     return id;
   }
   async function removeOutfit(outfitId) {
-    if (!outfitId) { return; }
-    await submitOps({ $unset: ['visual.outfits.' + outfitId] });
+    var target = svTrim(outfitId);
+    if (!target) { return; }
+    var d = getData();
+    var raw = (d && d.visual && d.visual.outfits && typeof d.visual.outfits === 'object') ? d.visual.outfits : {};
+    var realKey = Object.prototype.hasOwnProperty.call(raw, target) ? target : '';
+    if (!realKey) {
+      var keys = Object.keys(raw);
+      for (var i = 0; i < keys.length; i++) {
+        var it = raw[keys[i]];
+        if (it && typeof it === 'object' && svTrim(it.id) === target) { realKey = keys[i]; break; }
+      }
+    }
+    if (!realKey) { return; }
+    var chars = getVisualCharacters();
+    var cids = Object.keys(chars);
+    var clearMap = {};
+    for (var j = 0; j < cids.length; j++) {
+      var cid = cids[j];
+      var ch = chars[cid];
+      var aid = ch && typeof ch === 'object' ? svTrim(ch.activeOutfitId) : '';
+      if (aid && (aid === realKey || aid === target)) {
+        clearMap['visual.characters.' + cid + '.activeOutfitId'] = '';
+      }
+    }
+    var op = { $unset: ['visual.outfits.' + realKey] };
+    if (Object.keys(clearMap).length) { op.$set = clearMap; }
+    await submitOps(op);
   }
   function getFloorImagetags(floorKey) {
     var d = getData();
@@ -406,49 +632,110 @@ export function createKamiSolveBridge(env) {
       };
     });
   }
-  async function submitOps(ops, targetIndex) {
-    if (!ready()) { throw new Error('SOLVE 内核未就绪：' + (state.error || state.phase)); }
+  async function submitOps(ops, opts) {
+    if (!ready()) { throw new Error('SOLVE 内核未就绪：' + (status().error || state.phase)); }
     var ctx = host.SillyTavern && host.SillyTavern.getContext ? host.SillyTavern.getContext() : null;
-    var idx = typeof targetIndex === 'number' && targetIndex >= 0 ? targetIndex : (ctx && ctx.chat ? Math.max(0, ctx.chat.length - 1) : 0);
-    var batch = Array.isArray(ops) ? (ops.length === 1 ? ops[0] : { $group: ops }) : ops;
-    await lease.controller.submit(batch, { index: idx });
+    var hasAssistant = false;
+    if (ctx && Array.isArray(ctx.chat)) {
+      for (var ci = ctx.chat.length - 1; ci >= 0; ci--) {
+        var cm = ctx.chat[ci];
+        if (cm && !cm.is_user && !cm.is_system) { hasAssistant = true; break; }
+      }
+    }
+    if (!hasAssistant) { throw new Error('当前聊天尚无 AI 回复，无法写入聊天变量'); }
+    var atomic = !!(opts && typeof opts === 'object' && opts.atomic === true);
+    var batch = Array.isArray(ops) ? (ops.length === 1 ? ops[0] : (atomic ? { $group: ops } : ops)) : ops;
+    await lease.controller.submit(batch);
+    var postSt = controllerStatus();
+    if (!postSt.ready) {
+      notify();
+      throw new Error('SOLVE 写入后状态未对齐：' + (postSt.reason || '历史存在分叉'));
+    }
     notify();
   }
-  async function setFloorImagetags(floorKey, items, targetIndex) {
+  async function setFloorImagetags(floorKey, items) {
     var obj = {};
     obj['imagetags.' + floorKey] = { items: Array.isArray(items) ? items : [] };
-    await submitOps({ $set: obj }, targetIndex);
+    await submitOps({ $set: obj });
   }
-  async function upsertCharacter(charId, narrative, visual, targetIndex) {
+  async function upsertCharacter(charId, narrative, visual) {
     var id = svTrim(charId).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
     if (!id) { throw new Error('角色 ID 不能为空'); }
     var payload = {};
     if (narrative && typeof narrative === 'object') { payload['narrative.characters.' + id] = narrative; }
     if (visual && typeof visual === 'object') { payload['visual.characters.' + id] = visual; }
     if (!Object.keys(payload).length) { return id; }
-    await submitOps({ $set: payload }, targetIndex);
+    await submitOps({ $set: payload });
     return id;
   }
   async function removeCharacter(charId) {
-    if (!charId) { return; }
-    await submitOps({ $unset: ['narrative.characters.' + charId, 'visual.characters.' + charId] });
+    var id = svTrim(charId);
+    if (!id) { return; }
+    var narr = getNarrativeCharacters();
+    var vis = getVisualCharacters();
+    var unsets = [];
+    if (Object.prototype.hasOwnProperty.call(narr, id)) { unsets.push('narrative.characters.' + id); }
+    if (Object.prototype.hasOwnProperty.call(vis, id)) { unsets.push('visual.characters.' + id); }
+    if (!unsets.length) { return; }
+    await submitOps({ $unset: unsets });
   }
   function formatNarrativeContext() {
     if (!ready()) { return ''; }
     return formatKamiNarrativeContext(getNarrativeCharacters());
   }
+  async function upsertThread(threadId, patch) {
+    var id = svTrim(threadId).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
+    if (!id) { throw new Error('暗线 ID 不能为空'); }
+    var existing = getNarrativeThreads()[id] || null;
+    var next = svNormThreadObj(patch, existing);
+    if (!next.title) { throw new Error('暗线标题不能为空'); }
+    var payload = {};
+    payload['narrative.threads.' + id] = next;
+    await submitOps({ $set: payload });
+    return id;
+  }
+  async function stepThread(threadId, delta) {
+    var id = svTrim(threadId);
+    if (!id) { return; }
+    var existing = getNarrativeThreads()[id];
+    if (!existing || typeof existing !== 'object') { return; }
+    var norm = svNormThreadObj(existing, null);
+    var d = Number(delta);
+    if (!Number.isFinite(d) || d === 0) { return; }
+    var nextProg = Math.max(0, Math.min(norm.maxSteps, norm.progress + Math.round(d)));
+    if (nextProg === norm.progress) { return; }
+    var payload = {};
+    payload['narrative.threads.' + id + '.progress'] = nextProg;
+    await submitOps({ $set: payload });
+  }
+  async function removeThread(threadId) {
+    var id = svTrim(threadId);
+    if (!id) { return; }
+    var threads = getNarrativeThreads();
+    if (!Object.prototype.hasOwnProperty.call(threads, id)) { return; }
+    await submitOps({ $unset: ['narrative.threads.' + id] });
+  }
+  function formatThreadsContext() {
+    if (!ready()) { return ''; }
+    return formatKamiThreadsContext(getNarrativeThreads());
+  }
   function status() {
-    var chatId = '', phase = state.phase;
-    try {
-      var st = lease && lease.sessions ? lease.sessions.getStatus() : null;
-      if (st) { chatId = st.chatId || ''; if (state.phase === 'ready' && st.phase) { phase = st.phase === 'ready' ? 'ready' : state.phase; } }
-    } catch (e) { }
+    var chatId = '', sessionPhase = state.phase, sessionErr = '';
+    var st = sessionStatus();
+    if (st) {
+      chatId = st.chatId || '';
+      if (st.phase) { sessionPhase = String(st.phase); }
+      if (st.phase && st.phase !== 'ready' && st.reason) { sessionErr = String(st.reason); }
+    }
+    var cs = (state.phase === 'ready' && lease && lease.controller) ? controllerStatus() : null;
+    var dirty = !!(cs && !cs.ready);
     return {
       phase: state.phase,
-      sessionPhase: phase,
+      sessionPhase: sessionPhase,
       mode: state.mode,
       version: state.version,
-      error: state.error,
+      error: state.error || (dirty ? (cs.reason || 'SOLVE 历史状态未对齐') : '') || sessionErr,
+      dirty: dirty,
       chatId: chatId,
       ready: ready(),
       characterCount: getAllCharacters().length
@@ -479,6 +766,10 @@ export function createKamiSolveBridge(env) {
     getNarrativeCharacters: getNarrativeCharacters,
     getVisualCharacters: getVisualCharacters,
     getVisualOutfits: getVisualOutfits,
+    getVisualFolders: getVisualFolders,
+    createVisualFolder: createVisualFolder,
+    renameVisualFolder: renameVisualFolder,
+    deleteVisualFolder: deleteVisualFolder,
     getAllCharacters: getAllCharacters,
     getFloorImagetags: getFloorImagetags,
     setFloorImagetags: setFloorImagetags,
@@ -487,7 +778,12 @@ export function createKamiSolveBridge(env) {
     upsertOutfit: upsertOutfit,
     removeOutfit: removeOutfit,
     submitOps: submitOps,
+    getNarrativeThreads: getNarrativeThreads,
+    upsertThread: upsertThread,
+    stepThread: stepThread,
+    removeThread: removeThread,
     formatNarrativeContext: formatNarrativeContext,
+    formatThreadsContext: formatThreadsContext,
     subscribe: subscribe,
     dispose: dispose
   };

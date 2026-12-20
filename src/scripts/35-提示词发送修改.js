@@ -146,7 +146,7 @@
   /* ───────── 提示词已就绪：在这里把标记换成当前档位 ─────────
      dryRun（酒馆自己数 token 的那一趟）也照改，改的是当趟的临时数组，无副作用。 */
   function onPromptReady(data) {
-    if (disposed) { return; }
+    if (disposed || (HOST && HOST.__kamiBgRawActive)) { return; }
     try {
       var chat = data && data.chat;
       if (!chat || !chat.length) { return; }
@@ -255,33 +255,86 @@
     }
   }
 
-  /* ───────── 注入 SOLVE 角色档案的叙事域（仅 narrative，零生图标签） ───────── */
+  /* ───────── 注入 SOLVE 角色档案（narrative.characters）与世界暗线时钟（narrative.threads） ─────────
+     精准锚定在 </CHAT_HISTORY> 之后、🧠 推理选项之前：前置预设/世界书/历史 100% 命中 KV-Cache，
+     且紧贴最新对话与规则；自动剥离历史消息中的旧 <char_setting> / <world_threads> 去重。 */
+  var KAMI_CHAR_BLOCK_RE = /(?:^|\n)[ \t]*<kami_characters>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_characters>(?=\n|$)/;
+  var KAMI_THREAD_BLOCK_RE = /(?:^|\n)[ \t]*<kami_world_threads>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_world_threads>(?=\n|$)/;
+  var CHAT_HISTORY_END_RE = /(^|\n)([ \t]*<\/CHAT_HISTORY>[ \t]*)(?=\n|$)/;
+  function stripTagBlockText(txt, tag) {
+    var re = new RegExp('<' + tag + '>[\\s\\S]*?<\\/' + tag + '>', 'gi');
+    return String(txt || '').replace(re, '').replace(/\n{3,}/g, '\n\n');
+  }
+  function stripAssistantTag(chat, tag) {
+    var needle = '<' + tag + '>';
+    for (var si = 0; si < chat.length; si++) {
+      var sm = chat[si];
+      if (!sm || sm.role !== 'assistant') { continue; }
+      if (typeof sm.content === 'string' && sm.content.indexOf(needle) >= 0) {
+        sm.content = stripTagBlockText(sm.content, tag);
+      } else if (Array.isArray(sm.content)) {
+        for (var sj = 0; sj < sm.content.length; sj++) {
+          var sp = sm.content[sj];
+          if (sp && sp.type === 'text' && typeof sp.text === 'string' && sp.text.indexOf(needle) >= 0) {
+            sp.text = stripTagBlockText(sp.text, tag);
+          }
+        }
+      }
+    }
+  }
+  function chatHasBlock(chat, re) {
+    for (var i = 0; i < chat.length; i++) {
+      var c = chat[i] && chat[i].content;
+      if (typeof c === 'string' && re.test(c)) { return true; }
+      if (Array.isArray(c) && c.some(function (p) { return p && typeof p.text === 'string' && re.test(p.text); })) { return true; }
+    }
+    return false;
+  }
   function injectNarrativeCharacters(data) {
     try {
       var pp = HOST && HOST.KamiPostProc;
-      if (!pp || typeof pp.getNarrativeInjection !== 'function') { return; }
-      var block = pp.getNarrativeInjection();
-      if (!block) { return; }
+      if (!pp) { return; }
       var chat = data && data.chat;
       if (!Array.isArray(chat) || !chat.length) { return; }
-      for (var i = 0; i < chat.length; i++) {
-        var c = chat[i] && chat[i].content;
-        if (typeof c === 'string' && c.indexOf('<kami_characters>') >= 0) { return; }
-        if (Array.isArray(c) && c.some(function (p) { return p && typeof p.text === 'string' && p.text.indexOf('<kami_characters>') >= 0; })) { return; }
+      var charBlock = typeof pp.getNarrativeInjection === 'function' ? pp.getNarrativeInjection() : '';
+      var threadBlock = typeof pp.getThreadsInjection === 'function' ? pp.getThreadsInjection() : '';
+      if (charBlock) { stripAssistantTag(chat, 'char_setting'); }
+      if (threadBlock) { stripAssistantTag(chat, 'world_threads'); }
+      var toInject = [];
+      if (charBlock && !chatHasBlock(chat, KAMI_CHAR_BLOCK_RE)) { toInject.push(charBlock); }
+      if (threadBlock && !chatHasBlock(chat, KAMI_THREAD_BLOCK_RE)) { toInject.push(threadBlock); }
+      if (!toInject.length) { return; }
+      var block = toInject.join('\n\n');
+      /* 优先紧贴独立的 </CHAT_HISTORY> 行之后原地插入（跳过 assistant 引用与正文内行内提及） */
+      for (var k = chat.length - 1; k >= 0; k--) {
+        var msg = chat[k];
+        if (!msg || msg.role === 'assistant') { continue; }
+        if (typeof msg.content === 'string' && CHAT_HISTORY_END_RE.test(msg.content)) {
+          msg.content = msg.content.replace(CHAT_HISTORY_END_RE, function (_m, pre, tag) { return pre + tag + '\n\n' + block; });
+          return;
+        }
+        if (Array.isArray(msg.content)) {
+          for (var p = msg.content.length - 1; p >= 0; p--) {
+            var part = msg.content[p];
+            if (part && part.type === 'text' && typeof part.text === 'string' && CHAT_HISTORY_END_RE.test(part.text)) {
+              part.text = part.text.replace(CHAT_HISTORY_END_RE, function (_m, pre, tag) { return pre + tag + '\n\n' + block; });
+              return;
+            }
+          }
+        }
       }
-      var target = null;
-      for (var k = 0; k < chat.length; k++) {
-        if (chat[k] && chat[k].role === 'system') { target = chat[k]; break; }
+      /* 回退：最后一条 user/assistant 消息之后（尾部 system 之前） */
+      var lastConv = -1;
+      for (var u = chat.length - 1; u >= 0; u--) {
+        if (chat[u] && (chat[u].role === 'user' || chat[u].role === 'assistant')) { lastConv = u; break; }
       }
-      if (!target) {
-        chat.unshift({ role: 'system', content: block });
-      } else if (typeof target.content === 'string') {
-        target.content = target.content + '\n\n' + block;
-      } else if (Array.isArray(target.content)) {
-        target.content.push({ type: 'text', text: '\n\n' + block });
+      if (lastConv >= 0) {
+        chat.splice(lastConv + 1, 0, { role: 'system', content: block });
+      } else {
+        chat.push({ role: 'system', content: block });
       }
     } catch (e) {
-      warn('注入角色叙事档案失败：' + ((e && e.message) || e));
+      warn('注入叙事档案/暗线时钟失败：' + ((e && e.message) || e));
     }
   }
 

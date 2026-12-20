@@ -553,6 +553,7 @@ export function createKamiSearchService(env) {
       data.max_tokens = Math.min(Number(data.max_tokens) > 0 ? Number(data.max_tokens) : outputLimit, outputLimit);
       data.reasoning_effort = 'low'; return;
     }
+    if (data._kami_background_task) { return; }
     if (['normal', 'regenerate', 'swipe', 'continue'].indexOf(data.type) < 0) { return; }
     if (env.nativeProbe) { env.nativeProbe.cancel('开始剧情生成，测试已中断'); }
     if (active) { cancel('开始新的剧情生成，已取消先前搜索'); }

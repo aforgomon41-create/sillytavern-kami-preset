@@ -44,7 +44,11 @@
 @media (max-width: 1000px) {
   [data-k="button"], [data-k="select"][data-k-part="trigger"], [data-k="text-field"] [data-k-part="input"] { min-height: 40px; }
   [data-k="icon-button"] { min-width: 40px; min-height: 40px; }
-  [data-k="msg-image"] > [data-k-part="bar"] [data-k="icon-button"] { width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
+  [data-k="msg-image"] [data-k-part="bar"] [data-k="icon-button"] { width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
+  [data-k-compact-row] [data-k="button"] { min-height: 32px; height: 32px; }
+  [data-k-compact-row] [data-k="icon-button"] { width: 32px; height: 32px; min-width: 32px; min-height: 32px; }
+  [data-k-compact-row="xs"] [data-k="button"] { min-height: 30px; height: 30px; }
+  [data-k-compact-row="xs"] [data-k="icon-button"] { width: 30px; height: 30px; min-width: 30px; min-height: 30px; }
 }
 
 /* 动效关闭与系统减少动态效果：停掉循环与过渡 */
@@ -87,7 +91,7 @@
 [data-k="setting-row"] > [data-k-part="control"], [data-k="setting-row"] > [data-k-part="info"] { flex: none; max-width: 100%; }
 [data-k="setting-row"] > [data-k-part="control"] { margin-inline-start: auto; }
 [data-k="choice-grid"] { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--k-grid-min, 160px), 100%), 1fr)); min-width: 0; }
-[data-k="segmented"] { min-width: 0; }
+[data-k="segmented"] { min-width: 0; flex-wrap: nowrap; }
 
 /* 选择卡右上角的说明按钮；说明按钮的点按区域向外扩到 40px（手机上好点） */
 [data-k="card"][data-role="choice"] > [data-k-part="info"] { position: absolute; top: 8px; right: 8px; z-index: 1; }

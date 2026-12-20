@@ -14,8 +14,11 @@ export function createKamiPostProcService(env) {
   var solve = env.solve;
   var presetSync = env.presetSync || null;
   var getImageDelims = env.getImageDelims || function () { return { openDelim: 'image###', closeDelim: '###' }; };
+  var getImageContext = env.getImageContext || null;
+  var clearFloorSlots = typeof env.clearFloorSlots === 'function' ? env.clearFloorSlots : null;
   var onChanged = env.onChanged || function () { };
   var onFloorImagetags = env.onFloorImagetags || function () { };
+  var onNarrativeUpdated = env.onNarrativeUpdated || function () { };
   var toast = env.toast || function () { };
   var runRaw = env.raw;
   var stopRaw = env.stopRaw || function () { };
@@ -62,6 +65,41 @@ export function createKamiPostProcService(env) {
     };
   }
 
+  var PROMPT_REV = typeof POSTPROC_DEFAULT_PROMPT_REV === 'number' ? POSTPROC_DEFAULT_PROMPT_REV : 2;
+  var DEFAULT_WARDROBE_PROMPT = typeof DEFAULT_POSTPROC_WARDROBE_PROMPT === 'string' ? DEFAULT_POSTPROC_WARDROBE_PROMPT : '';
+  function looksLikeBuiltinPostProcTask(text) {
+    var s = String(text === undefined || text === null ? '' : text).trim();
+    if (!s) { return true; }
+    if (s === String(DEFAULT_POSTPROC_TASK || '').trim()) { return true; }
+    return s.indexOf('你是「NovelAI V5') === 0 || s.indexOf('你是专业的轻小说') === 0 || s.indexOf('你是负责给小说') === 0;
+  }
+
+  function normPromptConfig(raw) {
+    var base = Object.assign({}, typeof DEFAULT_POSTPROC_PROMPT_CONFIG === 'object' ? DEFAULT_POSTPROC_PROMPT_CONFIG : {
+      modelAdapter: 'auto', geminiBlockCot: true, claudePrefill: false, customAdapterHead: '', customAdapterTail: '',
+      wardrobePrompt: '',
+      historyEnabled: true, historyCount: 6, historyIncludeAi: true, historyIncludeUser: true, historyTrimMode: 'smart',
+      historyPerFloorChars: 1200, historyTotalChars: 6000, includeCardRef: true, includePrevFloor: true,
+      includeGlobalChars: true, includeGlobalOutfits: true, globalCharFolders: [], globalOutfitFolders: []
+    });
+    if (!raw || typeof raw !== 'object') { return base; }
+    if (['auto', 'gemini', 'ds_glm', 'claude', 'none'].indexOf(raw.modelAdapter) >= 0) { base.modelAdapter = raw.modelAdapter; }
+    var boolKeys = ['geminiBlockCot', 'claudePrefill', 'historyEnabled', 'historyIncludeAi', 'historyIncludeUser', 'includeCardRef', 'includePrevFloor', 'includeGlobalChars', 'includeGlobalOutfits'];
+    for (var i = 0; i < boolKeys.length; i++) {
+      if (typeof raw[boolKeys[i]] === 'boolean') { base[boolKeys[i]] = raw[boolKeys[i]]; }
+    }
+    if (typeof raw.customAdapterHead === 'string') { base.customAdapterHead = raw.customAdapterHead; }
+    if (typeof raw.customAdapterTail === 'string') { base.customAdapterTail = raw.customAdapterTail; }
+    if (typeof raw.wardrobePrompt === 'string') { base.wardrobePrompt = raw.wardrobePrompt; }
+    if (typeof raw.historyCount === 'number' && Number.isFinite(raw.historyCount)) { base.historyCount = Math.max(0, Math.min(20, Math.floor(raw.historyCount))); }
+    if (raw.historyTrimMode === 'smart' || raw.historyTrimMode === 'full') { base.historyTrimMode = raw.historyTrimMode; }
+    if (typeof raw.historyPerFloorChars === 'number' && Number.isFinite(raw.historyPerFloorChars)) { base.historyPerFloorChars = Math.max(150, Math.min(8000, Math.floor(raw.historyPerFloorChars))); }
+    if (typeof raw.historyTotalChars === 'number' && Number.isFinite(raw.historyTotalChars)) { base.historyTotalChars = Math.max(300, Math.min(24000, Math.floor(raw.historyTotalChars))); }
+    if (Array.isArray(raw.globalCharFolders)) { base.globalCharFolders = raw.globalCharFolders.map(String).filter(Boolean); }
+    if (Array.isArray(raw.globalOutfitFolders)) { base.globalOutfitFolders = raw.globalOutfitFolders.map(String).filter(Boolean); }
+    return base;
+  }
+
   function defaultState() {
     var dp = defaultPromptState();
     return {
@@ -72,11 +110,15 @@ export function createKamiPostProcService(env) {
         minChars: 80,
         minCount: 4,
         maxCount: 8,
-        allowModelSize: true,
+        allowModelSize: getImageContext ? !!getImageContext().allowModelSize : true,
         writeMode: 'solve', // 'solve' | 'rewrite'
         maintainWardrobe: true,
         injectNarrativeToMain: false,
+        defaultPromptRev: PROMPT_REV,
+        taskCustom: false,
+        wardrobeCustom: false,
         sumModel: { mode: 'tavern', current: '', tavernPick: '' },
+        promptConfig: normPromptConfig(null),
         prompts: dp.prompts,
         promptTpls: dp.promptTpls,
         promptTplCurrent: dp.promptTplCurrent
@@ -147,10 +189,14 @@ export function createKamiPostProcService(env) {
       } else {
         d.illustration.sumModel = Object.assign({}, d.llm.sumModel);
       }
+      if (il.promptConfig && typeof il.promptConfig === 'object') {
+        d.illustration.promptConfig = normPromptConfig(il.promptConfig);
+      }
       loadPromptSlice(il, d.illustration);
     } else {
       d.illustration.sumModel = Object.assign({}, d.llm.sumModel);
     }
+    var savedIl = (saved.illustration && typeof saved.illustration === 'object') ? saved.illustration : null;
     if (!isV2) {
       /* 迁移旧版总控：旧版总开关关着时，迁移后用途默认保持关闭，避免升级后突然自动触发 */
       if (saved.enabled === false) {
@@ -159,6 +205,41 @@ export function createKamiPostProcService(env) {
       }
       if (saved.llm) { loadPromptSlice(saved.llm, d.illustration); }
     }
+    /* 导入新版预设时自动用最新内置默认提示词覆盖未自定义过的旧默认提示词；
+       用户开关、模型选择、自定义提示词与自定义命名模板继续持久化。 */
+    var rawTask = d.illustration.prompts.task;
+    var isTaskCustom = (savedIl && typeof savedIl.taskCustom === 'boolean')
+      ? (savedIl.taskCustom && String(rawTask || '').trim() !== String(DEFAULT_POSTPROC_TASK || '').trim())
+      : !looksLikeBuiltinPostProcTask(rawTask);
+    var rawWardrobe = String(d.illustration.promptConfig.wardrobePrompt || '').trim();
+    var isWardrobeCustom = (savedIl && typeof savedIl.wardrobeCustom === 'boolean')
+      ? (savedIl.wardrobeCustom && !!rawWardrobe && rawWardrobe !== DEFAULT_WARDROBE_PROMPT.trim())
+      : (!!rawWardrobe && rawWardrobe !== DEFAULT_WARDROBE_PROMPT.trim());
+    var promptUpgraded = false;
+    if (!savedIl || savedIl.defaultPromptRev !== PROMPT_REV) {
+      for (var ti = 0; ti < d.illustration.promptTpls.length; ti++) {
+        var tpl = d.illustration.promptTpls[ti];
+        if (tpl && tpl.name === '默认' && (looksLikeBuiltinPostProcTask(tpl.task) || !isTaskCustom)) {
+          if (tpl.task !== DEFAULT_POSTPROC_TASK) {
+            d.illustration.promptTpls[ti] = Object.assign({}, tpl, { task: DEFAULT_POSTPROC_TASK });
+            promptUpgraded = true;
+          }
+        }
+      }
+      if (!isTaskCustom && d.illustration.prompts.task !== DEFAULT_POSTPROC_TASK) {
+        d.illustration.prompts.task = DEFAULT_POSTPROC_TASK;
+        promptUpgraded = true;
+      }
+      if (!isWardrobeCustom && d.illustration.promptConfig.wardrobePrompt !== '') {
+        d.illustration.promptConfig.wardrobePrompt = '';
+        promptUpgraded = true;
+      }
+      if (!savedIl || savedIl.defaultPromptRev !== PROMPT_REV) { promptUpgraded = true; }
+    }
+    d.illustration.defaultPromptRev = PROMPT_REV;
+    d.illustration.taskCustom = isTaskCustom;
+    d.illustration.wardrobeCustom = isWardrobeCustom;
+    d.illustration._upgraded = promptUpgraded;
     /* 让 llm 镜像插图用途的模型与提示词，兼容旧桥调用 */
     d.llm.sumModel = d.illustration.sumModel;
     d.llm.prompts = d.illustration.prompts;
@@ -168,6 +249,8 @@ export function createKamiPostProcService(env) {
   }
 
   var state = loadState();
+  var didPromptUpgrade = !!state.illustration._upgraded;
+  delete state.illustration._upgraded;
   var runtime = { running: false, status: '就绪', lastAt: 0, lastMs: 0, lastError: '', lastSummary: '', genId: '', floor: -1 };
   var fetchState = 'idle', fetchSeq = 0, fetchAbort = null, fetchTimer = null, modelCache = Object.create(null);
   var runSeq = 0, llmEditor = null, llmBridgeCache = null, illPromptEditor = null, illLlmBridgeCache = null;
@@ -191,7 +274,11 @@ export function createKamiPostProcService(env) {
         writeMode: state.illustration.writeMode,
         maintainWardrobe: state.illustration.maintainWardrobe,
         injectNarrativeToMain: state.illustration.injectNarrativeToMain,
+        defaultPromptRev: PROMPT_REV,
+        taskCustom: !!state.illustration.taskCustom,
+        wardrobeCustom: !!state.illustration.wardrobeCustom,
         sumModel: Object.assign({}, state.illustration.sumModel),
+        promptConfig: normPromptConfig(state.illustration.promptConfig),
         prompts: state.illustration.prompts,
         promptTpls: state.illustration.promptTpls,
         promptTplCurrent: state.illustration.promptTplCurrent
@@ -235,8 +322,8 @@ export function createKamiPostProcService(env) {
     var prev = ppStore.setScope(nextScope);
     if (prev !== ppStore.getScope()) { syncFromScope(); }
   }
-  /* 启动时若是从本机镜像恢复且脚本变量尚未写入，静默补写一份（保持 _kami_ts 一致） */
-  if (ppStore && !((readVars() || {})[StorageKey]) && ppStore.getLoadedTs() > 0) {
+  /* 启动时若是从本机镜像恢复且脚本变量尚未写入，或触发了默认提示词升级，静默补写一份（保持 _kami_ts 一致） */
+  if (ppStore && ((!((readVars() || {})[StorageKey]) && ppStore.getLoadedTs() > 0) || didPromptUpgrade)) {
     save({ silentDirty: true });
   }
   var hubDef = null;
@@ -284,7 +371,7 @@ export function createKamiPostProcService(env) {
             toast('info', '已中断插图二次处理');
             return;
           }
-          runForFloor(-1, 'manual').then(function (r) {
+          triggerFloorManual(-1).then(function (r) {
             if (r && !r.ok && !r.skipped && !r.cancelled && !r.toasted && r.error && r.error !== '运行中') {
               toast('warning', '无法处理：' + r.error);
             }
@@ -302,7 +389,15 @@ export function createKamiPostProcService(env) {
     }
     if (hubDef) { hubDef.ping = Date.now(); }
   }
-  function notify() { syncHubButton(); onChanged(); }
+  var threadSubs = [];
+  function notifyThreads() {
+    var list = threadSubs.slice();
+    for (var i = 0; i < list.length; i++) { try { list[i](); } catch (e) { } }
+  }
+  var unsubSolveForThreads = (solve && typeof solve.subscribe === 'function') ? solve.subscribe(function () {
+    if (!disposed) { notifyThreads(); }
+  }) : null;
+  function notify() { syncHubButton(); scheduleFloorButtons(); notifyThreads(); onChanged(); }
   function configKey(cur) { return JSON.stringify([cur.source, cur.apiurl, cur.key]); }
   function cachedModels(cur) {
     var c = modelCache[cur.name];
@@ -343,7 +438,8 @@ export function createKamiPostProcService(env) {
     if (!illPromptEditor) {
       illPromptEditor = createKamiLlmSettingsController({
         state: illTarget, pool: pool, copy: copy, defaultTask: DEFAULT_POSTPROC_TASK,
-        save: save, render: notify, toast: toast, invalidate: invalidateModels
+        save: save, render: notify, toast: toast, invalidate: invalidateModels,
+        onTaskChange: function (isCustom) { state.illustration.taskCustom = !!isCustom; }
       });
     }
     return illPromptEditor;
@@ -412,51 +508,378 @@ export function createKamiPostProcService(env) {
     return 'f' + index + '_s' + sw;
   }
 
-  function buildPromptMessages(mesText) {
-    var range = effectiveCountRange();
-    var tasks = [];
-    tasks.push('【任务 1：智能插图 imagetags】请生成 ' + range.min + '~' + range.max + ' 组插图（每项带 4~12 字简短 title；anchor 紧扣正文段落；' + (state.illustration.allowModelSize ? '可按构图自选 portrait/landscape/square；' : '不要输出 size 字段；') + '已有角色尽量填 ref 并沿用衣柜 clothingMode）。');
-    if (state.illustration.maintainWardrobe) {
-      tasks.push('【任务 2：角色视觉档案与衣柜 characters】仅在出现新角色、或已有角色设定/当前服装发生明显变动时输出增量更新；无变化返回 []。visual 域仅写英文标签，narrative 域仅写中文剧情锚点（禁止生图 tags）。');
-    } else {
-      tasks.push('【任务 2：角色档案】本次关闭，characters 返回 []。');
+  function getActiveModelName() {
+    var sm = state.illustration.sumModel;
+    if (sm.mode === 'custom') {
+      var cur = illustrationEditor().currentConfig();
+      return (cur && cur.model) ? String(cur.model) : '';
     }
-    var charSnap = {};
-    if (solve && solve.ready()) {
-      var allC = solve.getAllCharacters();
-      for (var i = 0; i < allC.length; i++) {
-        var c = allC[i];
-        charSnap[c.id] = {
-          name: (c.narrative && c.narrative.name) || (c.visual && c.visual.name) || c.id,
-          kind: (c.visual && c.visual.kind) || 'oc',
-          role: c.narrative ? c.narrative.role : '',
-          activeOutfitId: (c.visual && c.visual.activeOutfitId) || '',
-          wardrobe: c.visual ? c.visual.wardrobe : '',
-          outfits: c.visual ? Object.keys(c.visual.outfits || {}) : []
-        };
+    var profs = profilesFn() || [];
+    if (sm.tavernPick) {
+      for (var i = 0; i < profs.length; i++) {
+        if (profs[i] && profs[i].name === sm.tavernPick && profs[i].model) { return String(profs[i].model); }
       }
     }
-    var sharedOutfits = {};
-    if (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') {
-      var vo = solve.getVisualOutfits();
-      var voKeys = Object.keys(vo || {});
-      for (var vk = 0; vk < voKeys.length; vk++) { sharedOutfits[voKeys[vk]] = (vo[voKeys[vk]] && vo[voKeys[vk]].name) || voKeys[vk]; }
+    try {
+      var ctx = contextFn();
+      var md = ctx && (ctx.chatCompletionSettings && ctx.chatCompletionSettings.model || ctx.model);
+      if (md) { return String(md); }
+    } catch (e) { }
+    return '';
+  }
+
+  function collectCardRef(ctx) {
+    if (!ctx) { return ''; }
+    var parts = [];
+    try {
+      var ch = ctx.characters && typeof ctx.characterId === 'number' ? ctx.characters[ctx.characterId] : (ctx.characters && ctx.characterId ? ctx.characters[ctx.characterId] : null);
+      if (ch && ch.description) { parts.push('【AI角色卡描述】\n' + String(ch.description).trim()); }
+      else if (typeof ctx.description === 'string' && ctx.description.trim()) { parts.push('【AI角色卡描述】\n' + ctx.description.trim()); }
+      var persona = (ctx.powerUserSettings && ctx.powerUserSettings.persona_description) || ctx.persona_description || '';
+      if (persona && String(persona).trim()) { parts.push('【用户人设】\n' + String(persona).trim()); }
+    } catch (e) { }
+    return parts.join('\n\n');
+  }
+
+  function collectFolderNames(explicit, items) {
+    var out = [], seen = Object.create(null);
+    var src = (Array.isArray(explicit) ? explicit : []).concat((Array.isArray(items) ? items : []).map(function (x) { return x && x.folder; }));
+    for (var i = 0; i < src.length; i++) {
+      var nm = String(src[i] || '').trim();
+      if (!nm || seen[nm]) { continue; }
+      seen[nm] = 1;
+      out.push(nm);
     }
-    var ordered = [];
-    ordered.push({ role: 'system', content: DEFAULT_POSTPROC_SYSTEM });
-    var head = state.illustration.prompts.head || [];
-    for (var h = 0; h < head.length; h++) { if (head[h] && head[h].content) { ordered.push({ role: head[h].role, content: head[h].content }); } }
-    var userBody = [
-      tasks.join('\n'),
-      '### 当前任务要求\n' + (state.illustration.prompts.task || DEFAULT_POSTPROC_TASK),
-      '### 已有角色库摘要\n' + (Object.keys(charSnap).length ? JSON.stringify(charSnap) : '（暂无）'),
-      '### 可用共享衣柜 ID\n' + (Object.keys(sharedOutfits).length ? JSON.stringify(sharedOutfits) : '（暂无）'),
-      '### 当前回复正文\n' + String(mesText || '')
-    ].join('\n\n');
-    ordered.push({ role: state.illustration.prompts.taskRole === 'system' ? 'user' : state.illustration.prompts.taskRole, content: userBody });
-    var tail = state.illustration.prompts.tail || [];
-    for (var t = 0; t < tail.length; t++) { if (tail[t] && tail[t].content) { ordered.push({ role: tail[t].role, content: tail[t].content }); } }
-    return ordered;
+    return out;
+  }
+
+  function buildPromptMessages(mesText, targetIndex, opts) {
+    opts = opts || {};
+    var range = effectiveCountRange();
+    var ctx = contextFn();
+    var imgCtx = getImageContext ? getImageContext() : { allowModelSize: state.illustration.allowModelSize, openDelim: getImageDelims().openDelim, closeDelim: getImageDelims().closeDelim, charTemplates: [], outfitTemplates: [], charFolders: [], outfitFolders: [] };
+    var chat = (ctx && Array.isArray(ctx.chat)) ? ctx.chat : [];
+    var idx = (typeof targetIndex === 'number' && targetIndex >= 0 && targetIndex < chat.length) ? targetIndex : (chat.length - 1);
+    while (idx >= 0 && chat[idx] && (chat[idx].is_user || chat[idx].is_system)) { idx--; }
+    var historyMessages = [];
+    for (var hi = 0; hi < idx; hi++) {
+      var m = chat[hi];
+      if (!m || m.is_system) { continue; }
+      historyMessages.push({ floor: hi, isUser: !!m.is_user, text: String(m.mes || '') });
+    }
+    var prevFloorShots = [];
+    if (solve && solve.ready() && idx > 0) {
+      for (var pi = idx - 1; pi >= 0; pi--) {
+        if (!chat[pi] || chat[pi].is_user || chat[pi].is_system) { continue; }
+        var pfk = floorKeyOf(chat[pi], pi);
+        prevFloorShots = solve.getFloorImagetags(pfk) || [];
+        break;
+      }
+    }
+    var chatChars = (solve && solve.ready()) ? solve.getAllCharacters() : [];
+    var chatOutfits = (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') ? solve.getVisualOutfits() : {};
+    var activeModel = getActiveModelName();
+    var built = buildIllustrationPromptMessages({
+      promptConfig: state.illustration.promptConfig,
+      activeModelName: activeModel,
+      taskText: state.illustration.prompts.task || DEFAULT_POSTPROC_TASK,
+      extraHead: state.illustration.prompts.head || [],
+      extraTail: state.illustration.prompts.tail || [],
+      allowModelSize: !!state.illustration.allowModelSize,
+      maintainWardrobe: opts.isPastFloor ? false : !!state.illustration.maintainWardrobe,
+      minCount: range.min,
+      maxCount: range.max,
+      chatCharacters: chatChars,
+      chatOutfits: chatOutfits,
+      globalCharacters: imgCtx.charTemplates || [],
+      globalOutfits: imgCtx.outfitTemplates || [],
+      cardRefText: collectCardRef(ctx),
+      historyMessages: historyMessages,
+      prevFloorShots: prevFloorShots,
+      targetText: String(mesText || ''),
+      targetFloor: idx,
+      openDelim: imgCtx.openDelim,
+      closeDelim: imgCtx.closeDelim
+    });
+    built.activeModelName = activeModel;
+    return built;
+  }
+
+  function findLatestAiIndex(chat) {
+    if (!Array.isArray(chat)) { return -1; }
+    for (var i = chat.length - 1; i >= 0; i--) {
+      if (chat[i] && !chat[i].is_user && !chat[i].is_system) { return i; }
+    }
+    return -1;
+  }
+
+  function getExistingFloorInfo(idx, msg, fk) {
+    if (state.illustration.writeMode === 'rewrite') {
+      if (typeof parseImageWrapperBlocks === 'function') {
+        var dl = getImageDelims();
+        var pr = parseImageWrapperBlocks(String((msg && msg.mes) || ''), dl.openDelim, dl.closeDelim);
+        var blks = (pr && Array.isArray(pr.blocks)) ? pr.blocks : [];
+        return { mode: 'rewrite', count: blks.length, items: blks };
+      }
+      return { mode: 'rewrite', count: 0, items: [] };
+    }
+    var items = (solve && solve.ready()) ? (solve.getFloorImagetags(fk) || []) : [];
+    return { mode: 'solve', count: items.length, items: items };
+  }
+
+  var CONFIRM_DIALOG_ID = 'kami-pp-confirm';
+  function closeConfirmDialog() {
+    try {
+      var rt = host && host.KamiRuntimeNext;
+      if (rt && typeof rt.layer === 'function') { rt.layer().close(CONFIRM_DIALOG_ID); }
+    } catch (e) { }
+  }
+  function getSolveDirtyError() {
+    if (state.illustration.writeMode === 'solve' && solve && typeof solve.status === 'function') {
+      var sv = solve.status();
+      if (sv && sv.dirty) {
+        return '当前聊天 SOLVE 历史存在分叉，无法写入外挂变量（' + (sv.error || 'HISTORY_BRANCH_CONFLICT') + '）；可切换为「修改原文」模式，或在新聊天 / 分叉前楼层分支继续。';
+      }
+    }
+    return '';
+  }
+
+  function confirmFloorRegen(info) {
+    var rt = null;
+    try { rt = host && host.KamiRuntimeNext; } catch (e) { rt = null; }
+    var targetLabel = info.writeMode === 'rewrite' ? '本楼旧包裹标签与未收藏旧槽位' : '本楼旧插图变量与未收藏旧槽位';
+    var msgText = '第 ' + info.floorNum + ' 楼已有 ' + info.count + ' 组二次插图。继续将先删除' + targetLabel + '（已收入画廊相册的图片会保留），再重新生成。';
+    var pastNote = info.isPastFloor ? '历史楼层仅重画本楼插图，不会改动角色库与衣柜。' : '';
+    if (!rt || !rt.React || !rt.ds || !rt.ds.Dialog || !rt.ds.Button || typeof rt.layer !== 'function') {
+      try {
+        var okNative = typeof host.confirm === 'function' ? host.confirm(msgText + (pastNote ? ('\n' + pastNote) : '')) : true;
+        return Promise.resolve(!!okNative);
+      } catch (e2) { return Promise.resolve(true); }
+    }
+    var h = rt.React.createElement;
+    var Dialog = rt.ds.Dialog;
+    var Button = rt.ds.Button;
+    return new Promise(function (resolve) {
+      var settled = false;
+      var finish = function (yes) {
+        if (settled) { return; }
+        settled = true;
+        closeConfirmDialog();
+        resolve(!!yes);
+      };
+      try {
+        var bodyKids = [h('p', { key: 'm', style: { margin: 0, lineHeight: 1.55 } }, msgText)];
+        if (pastNote) {
+          bodyKids.push(h('p', { key: 'n', style: { margin: '8px 0 0', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', lineHeight: 1.5 } }, pastNote));
+        }
+        var footer = h(rt.React.Fragment, null,
+          h(Button, { key: 'no', size: 'sm', variant: 'ghost', onClick: function () { finish(false); } }, '取消'),
+          h(Button, { key: 'yes', size: 'sm', variant: 'danger', onClick: function () { finish(true); } }, '删除并重新生成')
+        );
+        rt.layer().open(CONFIRM_DIALOG_ID, h(Dialog, {
+          clean: true, open: true, size: 'sm',
+          title: '重新生成第 ' + info.floorNum + ' 楼插图',
+          onOpenChange: function (o) { if (!o) { finish(false); } },
+          footer: footer
+        }, bodyKids));
+      } catch (err) {
+        settled = true;
+        closeConfirmDialog();
+        try { resolve(typeof host.confirm === 'function' ? !!host.confirm(msgText) : true); }
+        catch (e3) { resolve(true); }
+      }
+    });
+  }
+
+  async function triggerFloorManual(mesIndex) {
+    if (disposed) { return { ok: false, error: '已注销' }; }
+    var ctx = contextFn();
+    if (!ctx || !Array.isArray(ctx.chat) || !ctx.chat.length) { return { ok: false, error: '当前没有聊天消息' }; }
+    var idx;
+    if (typeof mesIndex === 'number' && mesIndex >= 0) {
+      if (mesIndex >= ctx.chat.length || !ctx.chat[mesIndex] || ctx.chat[mesIndex].is_user || ctx.chat[mesIndex].is_system) {
+        return { ok: false, error: '未找到可处理的 AI 回复' };
+      }
+      idx = mesIndex;
+    } else {
+      idx = findLatestAiIndex(ctx.chat);
+      if (idx < 0) { return { ok: false, error: '未找到可处理的 AI 回复' }; }
+    }
+    if (runtime.running) {
+      if (runtime.floor === idx) {
+        cancel();
+        toast('info', '已中断第 ' + (idx + 1) + ' 楼插图处理');
+        return { ok: false, cancelled: true };
+      }
+      toast('warning', '第 ' + (runtime.floor + 1) + ' 楼正在处理中，请稍候');
+      return { ok: false, error: '运行中' };
+    }
+    if (state.illustration.writeMode === 'solve' && solve && !solve.ready()) {
+      try { await solve.connect(); } catch (e) { }
+    }
+    var dirtyErr = getSolveDirtyError();
+    if (dirtyErr) { return { ok: false, error: dirtyErr }; }
+    var msg = ctx.chat[idx];
+    var fk = floorKeyOf(msg, idx);
+    var latestAiIdx = findLatestAiIndex(ctx.chat);
+    var isPastFloor = latestAiIdx >= 0 && idx < latestAiIdx;
+    var existing = getExistingFloorInfo(idx, msg, fk);
+    if (existing.count > 0) {
+      var ok = await confirmFloorRegen({ floorNum: idx + 1, count: existing.count, isPastFloor: isPastFloor, writeMode: state.illustration.writeMode });
+      if (!ok || disposed) { return { ok: false, cancelled: true }; }
+    }
+    return runForFloor(idx, 'manual', { confirmedReplace: true });
+  }
+
+  /* ── 每楼原生按钮区（.mes_buttons）入口：完全独立于「正文外壳」与「消息前端」 ── */
+  var FLOOR_BTN_ATTR = 'data-kami-floor-pp';
+  var FLOOR_STYLE_ATTR = 'data-kami-floor-pp-style';
+  var FLOOR_ICON_SVG = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>';
+  var floorBtnTimer = null;
+  var chatObs = null;
+  var floorEvDoc = null;
+  var onFloorEv = null;
+
+  function ensureFloorBtnStyle() {
+    var doc = host && host.document;
+    if (!doc || !doc.head) { return; }
+    if (doc.head.querySelector('style[' + FLOOR_STYLE_ATTR + ']')) { return; }
+    try {
+      var st = doc.createElement('style');
+      st.setAttribute(FLOOR_STYLE_ATTR, '1');
+      st.textContent = [
+        '@keyframes kamiPpSpin{to{transform:rotate(360deg)}}',
+        '.kami-floor-pp-btn{position:relative;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;opacity:.78;transition:opacity .15s,color .15s;}',
+        '.kami-floor-pp-btn:hover{opacity:1;}',
+        '.kami-floor-pp-btn[data-has-img="1"]{opacity:1;color:var(--SmartThemeQuoteColor,var(--k-accent,#e59866));}',
+        '.kami-floor-pp-btn[data-has-img="1"]::after{content:"";position:absolute;top:2px;right:2px;width:5px;height:5px;border-radius:999px;background:currentColor;pointer-events:none;}',
+        '.kami-floor-pp-btn[data-busy="1"]{opacity:1;color:var(--SmartThemeQuoteColor,var(--k-accent,#e59866));}',
+        '.kami-floor-pp-btn[data-busy="1"] svg{animation:kamiPpSpin 1s linear infinite;}'
+      ].join('\n');
+      doc.head.appendChild(st);
+    } catch (e) { }
+  }
+  function removeFloorButtons() {
+    var doc = host && host.document;
+    if (!doc) { return; }
+    try {
+      var list = doc.querySelectorAll('[' + FLOOR_BTN_ATTR + ']');
+      for (var i = 0; i < list.length; i++) { list[i].remove(); }
+    } catch (e) { }
+  }
+  function removeFloorBtnStyle() {
+    var doc = host && host.document;
+    if (!doc || !doc.head) { return; }
+    try {
+      var st = doc.head.querySelector('style[' + FLOOR_STYLE_ATTR + ']');
+      if (st) { st.remove(); }
+    } catch (e) { }
+  }
+  function createFloorBtnEl() {
+    var doc = host.document;
+    var btn = doc.createElement('div');
+    btn.className = 'mes_button interactable kami-floor-pp-btn';
+    btn.setAttribute(FLOOR_BTN_ATTR, '1');
+    btn.setAttribute('role', 'button');
+    btn.setAttribute('tabindex', '0');
+    btn.innerHTML = FLOOR_ICON_SVG;
+    var activate = function (ev) {
+      ev.stopPropagation();
+      ev.preventDefault();
+      var mes = btn.closest ? btn.closest('.mes[mesid]') : null;
+      if (!mes) { return; }
+      var mid = Number(mes.getAttribute('mesid'));
+      if (!Number.isFinite(mid) || mid < 0) { return; }
+      triggerFloorManual(mid).then(function (r) {
+        if (r && !r.ok && !r.skipped && !r.cancelled && !r.toasted && r.error && r.error !== '运行中') {
+          toast('warning', '无法处理：' + r.error);
+        }
+      });
+    };
+    btn.addEventListener('click', activate);
+    btn.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter' || ev.key === ' ') { activate(ev); }
+    });
+    return btn;
+  }
+  function syncFloorButtons() {
+    if (disposed || !host || !host.document) { return; }
+    if (!state.illustration.enabled) { removeFloorButtons(); return; }
+    var doc = host.document;
+    var chatEl = doc.getElementById('chat');
+    if (!chatEl) { return; }
+    ensureFloorBtnStyle();
+    var ctx = contextFn();
+    var chat = (ctx && Array.isArray(ctx.chat)) ? ctx.chat : [];
+    var latestAiIdx = findLatestAiIndex(chat);
+    var nodes = chatEl.querySelectorAll(':scope > .mes[mesid]');
+    for (var i = 0; i < nodes.length; i++) {
+      var mes = nodes[i];
+      var isUser = mes.getAttribute('is_user') === 'true';
+      var isSys = mes.getAttribute('is_system') === 'true';
+      var existingBtn = mes.querySelector('[' + FLOOR_BTN_ATTR + ']');
+      if (isUser || isSys) { if (existingBtn) { existingBtn.remove(); } continue; }
+      var mid = Number(mes.getAttribute('mesid'));
+      var msg = (Number.isFinite(mid) && mid >= 0 && mid < chat.length) ? chat[mid] : null;
+      if (!msg || msg.is_user || msg.is_system) { if (existingBtn) { existingBtn.remove(); } continue; }
+      var bar = mes.querySelector('.mes_buttons') || mes.querySelector('.ch_name');
+      if (!bar) { continue; }
+      var btn = existingBtn || createFloorBtnEl();
+      if (!existingBtn) {
+        var anchor = bar.querySelector('.extraMesButtonsHint') || bar.querySelector('.mes_edit');
+        if (anchor && anchor.parentNode === bar) { bar.insertBefore(btn, anchor); }
+        else { bar.appendChild(btn); }
+      }
+      var fk = floorKeyOf(msg, mid);
+      var info = getExistingFloorInfo(mid, msg, fk);
+      var busy = runtime.running && runtime.floor === mid;
+      var isPast = latestAiIdx >= 0 && mid < latestAiIdx;
+      if (info.count > 0) { btn.setAttribute('data-has-img', '1'); } else { btn.removeAttribute('data-has-img'); }
+      if (busy) { btn.setAttribute('data-busy', '1'); } else { btn.removeAttribute('data-busy'); }
+      var tip = busy
+        ? ('正在为第 ' + (mid + 1) + ' 楼生成插图（点击取消）')
+        : (info.count > 0
+          ? ('重新生成第 ' + (mid + 1) + ' 楼插图（已有 ' + info.count + ' 组）' + (isPast ? ' · 仅画本楼' : ''))
+          : ('为第 ' + (mid + 1) + ' 楼生成二次插图' + (isPast ? ' · 仅画本楼' : '')));
+      btn.setAttribute('title', tip);
+      btn.setAttribute('aria-label', tip);
+    }
+  }
+  function scheduleFloorButtons() {
+    if (disposed || !host || !host.document || typeof host.setTimeout !== 'function') { return; }
+    if (floorBtnTimer) { return; }
+    floorBtnTimer = host.setTimeout(function () {
+      floorBtnTimer = null;
+      syncFloorButtons();
+    }, 120);
+  }
+  function bindFloorBtnEvents() {
+    var doc = host && host.document;
+    if (!doc) { return; }
+    floorEvDoc = doc;
+    onFloorEv = function () { scheduleFloorButtons(); };
+    try { doc.addEventListener('kami:solve-changed', onFloorEv); } catch (e) { }
+    try { doc.addEventListener('kami:image-slots-changed', onFloorEv); } catch (e) { }
+    try {
+      var chatEl = doc.getElementById('chat');
+      if (chatEl && typeof host.MutationObserver === 'function') {
+        chatObs = new host.MutationObserver(function () { scheduleFloorButtons(); });
+        chatObs.observe(chatEl, { childList: true });
+      }
+    } catch (e) { }
+  }
+  function unbindFloorBtnEvents() {
+    if (floorBtnTimer && host && typeof host.clearTimeout === 'function') {
+      try { host.clearTimeout(floorBtnTimer); } catch (e) { }
+    }
+    floorBtnTimer = null;
+    if (chatObs) { try { chatObs.disconnect(); } catch (e) { } chatObs = null; }
+    if (floorEvDoc && onFloorEv) {
+      try { floorEvDoc.removeEventListener('kami:solve-changed', onFloorEv); } catch (e) { }
+      try { floorEvDoc.removeEventListener('kami:image-slots-changed', onFloorEv); } catch (e) { }
+    }
+    floorEvDoc = null;
+    onFloorEv = null;
   }
 
   function cancel() {
@@ -469,7 +892,8 @@ export function createKamiPostProcService(env) {
     notify();
   }
 
-  async function runForFloor(mesIndex, trigger) {
+  async function runForFloor(mesIndex, trigger, opts) {
+    opts = opts || {};
     if (disposed) { return { ok: false, error: '已注销' }; }
     if (!state.illustration.enabled && trigger === 'auto') {
       return { ok: false, skipped: true };
@@ -481,6 +905,8 @@ export function createKamiPostProcService(env) {
     if (idx < 0) { return { ok: false, error: '未找到可处理的 AI 回复' }; }
     var msg = ctx.chat[idx];
     var rawText = String(msg.mes || '');
+    var latestAiIdx = findLatestAiIndex(ctx.chat);
+    var isPastFloor = latestAiIdx >= 0 && idx < latestAiIdx;
     if (trigger === 'auto' && rawText.replace(/\s/g, '').length < state.illustration.minChars) {
       runtime.status = '回复过短，已跳过';
       notify();
@@ -489,6 +915,18 @@ export function createKamiPostProcService(env) {
     if (runtime.running) {
       if (trigger === 'manual') { toast('warning', '正在处理中'); }
       return { ok: false, error: '运行中' };
+    }
+
+    if (state.illustration.writeMode === 'solve' && solve) {
+      if (!solve.ready()) { try { await solve.connect(); } catch (e) { } }
+      var preDirtyErr = getSolveDirtyError();
+      if (preDirtyErr) {
+        runtime.lastError = preDirtyErr;
+        runtime.status = '失败：' + preDirtyErr;
+        if (trigger === 'manual') { toast('error', '处理失败：' + preDirtyErr); }
+        notify();
+        return { ok: false, error: preDirtyErr, toasted: trigger === 'manual' };
+      }
     }
 
     var startAt = Date.now(), seq = ++runSeq;
@@ -500,16 +938,92 @@ export function createKamiPostProcService(env) {
     notify();
 
     try {
+      /* 若手动重新生成，先删除旧变量/旧包裹块并无条件清理本楼未收藏旧槽位，再请求副模型重新生成 */
+      if (trigger === 'manual' || opts.confirmedReplace) {
+        if (state.illustration.writeMode === 'rewrite') {
+          var oldWrapBlocks = [];
+          if (typeof parseImageWrapperBlocks === 'function' && typeof stripImageWrapperBlocks === 'function') {
+            var dlClr = getImageDelims();
+            var prClr = parseImageWrapperBlocks(rawText, dlClr.openDelim, dlClr.closeDelim);
+            oldWrapBlocks = (prClr && Array.isArray(prClr.blocks)) ? prClr.blocks : [];
+            if (oldWrapBlocks.length && writeMessages) {
+              var strippedText = stripImageWrapperBlocks(rawText, dlClr.openDelim, dlClr.closeDelim);
+              await writeMessages([{ message_id: idx, message: strippedText }]);
+              rawText = strippedText;
+            }
+          }
+          if (clearFloorSlots) { await clearFloorSlots(idx, fk, 'wrapper', oldWrapBlocks); }
+        } else {
+          if (solve && !solve.ready()) { try { await solve.connect(); } catch (e) { } }
+          var dirtyClrErr = getSolveDirtyError();
+          if (dirtyClrErr) { throw new Error(dirtyClrErr); }
+          var oldItems = (solve && solve.ready()) ? (solve.getFloorImagetags(fk) || []) : [];
+          if (oldItems.length && solve && solve.ready()) {
+            await solve.submitOps({ $unset: ['imagetags.' + fk] });
+          }
+          if (clearFloorSlots) { await clearFloorSlots(idx, fk, 'postproc', oldItems); }
+        }
+        if (disposed || seq !== runSeq) { return { ok: false, cancelled: true }; }
+      }
+
       var selection = resolveSelection();
-      var ordered = buildPromptMessages(rawText);
-      var req = { ordered_prompts: ordered, should_stream: false, generation_id: genId };
-      var resp = await runRaw(req, selection, function () { if (disposed || seq !== runSeq) { throw new Error('任务已取消'); } });
+      var built = buildPromptMessages(rawText, idx, { isPastFloor: isPastFloor });
+      var ordered = built.messages.map(function (m) { return { role: m.role, content: m.content }; });
+      var usePrefill = built.adapterId === 'claude' && !!state.illustration.promptConfig.claudePrefill;
+      var guardRun = function () { if (disposed || seq !== runSeq) { throw new Error('任务已取消'); } };
+      /* 与大总结 / 搜索保持一致：带 should_silence:true 防护脚本放行，带占位工具 + tool_choice:'none' 防外部反截断接管；
+         不强锁 should_stream:false，兼容仅支持流式端点的 Gemini 中转/反代。 */
+      var extractRawText = function (val) {
+        if (typeof val === 'string') { return val; }
+        if (val && typeof val === 'object' && typeof val.content === 'string') { return val.content; }
+        return String(val === undefined || val === null ? '' : val);
+      };
+      var makeReq = function (withNoopTool, suffix) {
+        var r = {
+          ordered_prompts: ordered,
+          should_silence: true,
+          generation_id: genId + (suffix || '')
+        };
+        if (withNoopTool) {
+          r.tools = [{ type: 'function', function: { name: 'kami_postproc_noop', description: '占位工具，不要调用。', parameters: { type: 'object', properties: {} } } }];
+          r.tool_choice = 'none';
+        }
+        return r;
+      };
+      var isRetryableRawErr = function (val) {
+        var s = extractRawText(val);
+        return /^\[API\s*(?:错误|Error)\]/i.test(s.trim())
+          || /\b(?:405|400|Method Not Allowed|tool_choice|tools? (?:is |are )?not supported|function calling)\b/i.test(s);
+      };
+      var resp;
+      var firstErr = null;
+      try {
+        resp = await runRaw(makeReq(true, ''), selection, guardRun, { task: 'postproc' });
+      } catch (eFirst) {
+        if (disposed || seq !== runSeq) { throw eFirst; }
+        firstErr = eFirst;
+        if (!isRetryableRawErr(eFirst && eFirst.message ? eFirst.message : eFirst)) { throw eFirst; }
+      }
+      if (firstErr || isRetryableRawErr(resp)) {
+        if (disposed || seq !== runSeq) { return { ok: false, cancelled: true }; }
+        /* 首次因 tools / tool_choice 或端点兼容问题返回错误时，自动剥离占位工具做一次干净重试 */
+        resp = await runRaw(makeReq(false, '-plain'), selection, guardRun, { task: 'postproc' });
+      }
       if (disposed || seq !== runSeq) { return { ok: false, cancelled: true }; }
       var curCtx = contextFn();
       if (!curCtx || (curCtx.chatId || '') !== chatId) { throw new Error('聊天已切换，结果已丢弃'); }
 
-      var parsed = parsePostProcJson(typeof resp === 'string' ? resp : String(resp || ''));
+      var parsed = parsePostProcJson(extractRawText(resp), { prefillBrace: usePrefill });
       var summaryParts = [];
+
+      if (parsed.shouldDraw === false && !parsed.imagetags.length && !(parsed.solveOps && parsed.solveOps.length) && !(parsed.characterOps && parsed.characterOps.length)) {
+        runtime.lastAt = Date.now();
+        runtime.lastMs = runtime.lastAt - startAt;
+        runtime.lastSummary = '本楼无需插图';
+        runtime.status = runtime.lastSummary;
+        if (trigger === 'manual') { toast('info', '副模型判断本楼无需插图'); }
+        return { ok: true, parsed: parsed };
+      }
 
       if (state.illustration.writeMode === 'rewrite' && parsed.imagetags.length && writeMessages) {
         var delims = getImageDelims();
@@ -519,31 +1033,67 @@ export function createKamiPostProcService(env) {
       }
 
       var useSolveForImg = state.illustration.writeMode === 'solve';
-      var useSolveForChar = state.illustration.maintainWardrobe && parsed.characterOps.length > 0;
+      var hasSolveOps = Array.isArray(parsed.solveOps) && parsed.solveOps.length > 0;
+      var hasLegacyCharOps = Array.isArray(parsed.characterOps) && parsed.characterOps.length > 0;
+      var useSolveForChar = !isPastFloor && state.illustration.maintainWardrobe && (hasSolveOps || hasLegacyCharOps);
       if (useSolveForImg || useSolveForChar) {
         if (solve && !solve.ready()) { await solve.connect(); }
         if (solve && solve.ready()) {
-          var ops = buildSolveOpsFromPostProc({
-            floorKey: fk,
-            imagetags: parsed.imagetags,
-            characterOps: parsed.characterOps,
-            includeImagetags: useSolveForImg,
-            includeCharacters: useSolveForChar,
-            existingNarrative: solve.getNarrativeCharacters(),
-            existingVisual: solve.getVisualCharacters()
-          });
-          if (ops.length) {
-            await solve.submitOps(ops, idx);
-            if (useSolveForImg) {
+          if (useSolveForChar) {
+            if (hasSolveOps && typeof sanitizeIllustrationSolveOps === 'function') {
+              var cleaned = sanitizeIllustrationSolveOps(parsed.solveOps, { existingNarrative: solve.getNarrativeCharacters() });
+              if (cleaned.ops.length) {
+                /* 非 $group 顶层提交，单条算子校验失败不影响其余算子与 imagetags */
+                await solve.submitOps(cleaned.ops);
+                summaryParts.push('视觉算子 ' + cleaned.ops.length + ' 条');
+              }
+              if (cleaned.warnings.length) { summaryParts.push('拦 ' + cleaned.warnings.length); }
+            }
+            if (hasLegacyCharOps) {
+              var legacyOps = buildSolveOpsFromPostProc({
+                characterOps: parsed.characterOps,
+                includeImagetags: false,
+                includeCharacters: true,
+                existingNarrative: solve.getNarrativeCharacters(),
+                existingVisual: solve.getVisualCharacters()
+              });
+              if (legacyOps.length) {
+                await solve.submitOps(legacyOps);
+                summaryParts.push('更新角色 ' + parsed.characterOps.length + ' 位');
+              }
+            }
+          }
+          if (useSolveForImg && Array.isArray(parsed.imagetags)) {
+            /* 为每次运行生成的插图条目分配全局唯一 ID，从根本上避免旧 slotKey 撞车复用旧图 */
+            var runTag = startAt.toString(36) + '_' + seq + '_' + Math.random().toString(36).slice(2, 6);
+            for (var ik = 0; ik < parsed.imagetags.length; ik++) {
+              if (parsed.imagetags[ik] && typeof parsed.imagetags[ik] === 'object') {
+                parsed.imagetags[ik].id = 'img' + (ik + 1) + '_' + runTag;
+              }
+            }
+            var imgOps = buildSolveOpsFromPostProc({
+              floorKey: fk,
+              imagetags: parsed.imagetags,
+              includeImagetags: true,
+              includeCharacters: false
+            });
+            if (imgOps.length) {
+              await solve.submitOps(imgOps);
+              if (parsed.imagetags.length > 0 && solve.getFloorImagetags(fk).length === 0) {
+                throw new Error('SOLVE 写入后未读回第 ' + (idx + 1) + ' 楼插图数据，请检查当前聊天 SOLVE 状态');
+              }
               summaryParts.push('挂接 ' + parsed.imagetags.length + ' 组');
               onFloorImagetags(idx, fk, parsed.imagetags, trigger === 'auto');
             }
-            if (useSolveForChar) { summaryParts.push('更新角色 ' + parsed.characterOps.length + ' 位'); }
           }
-        } else if (useSolveForImg && parsed.imagetags.length && writeMessages) {
-          var d2 = getImageDelims();
-          await writeMessages([{ message_id: idx, message: insertImagetagsIntoText(rawText, parsed.imagetags, d2.openDelim, d2.closeDelim) }]);
-          summaryParts.push('回退原文 ' + parsed.imagetags.length + ' 处');
+        } else if (useSolveForImg && parsed.imagetags.length) {
+          var postDirtyErr = getSolveDirtyError();
+          if (postDirtyErr) { throw new Error(postDirtyErr); }
+          if (writeMessages) {
+            var d2 = getImageDelims();
+            await writeMessages([{ message_id: idx, message: insertImagetagsIntoText(rawText, parsed.imagetags, d2.openDelim, d2.closeDelim) }]);
+            summaryParts.push('回退原文 ' + parsed.imagetags.length + ' 处');
+          }
         }
       }
 
@@ -580,12 +1130,60 @@ export function createKamiPostProcService(env) {
         state.illustration.maxCount = nextMax;
         if (presetSync) { presetSync.setImageCountRange(nextMin, nextMax); }
       }
-      if (typeof il.allowModelSize === 'boolean') { state.illustration.allowModelSize = il.allowModelSize; }
+      if (typeof il.allowModelSize === 'boolean') {
+        state.illustration.allowModelSize = il.allowModelSize;
+        if (getImageContext && typeof getImageContext().setAllowModelSize === 'function') {
+          getImageContext().setAllowModelSize(il.allowModelSize);
+        }
+      }
       if (il.writeMode === 'solve' || il.writeMode === 'rewrite') { state.illustration.writeMode = il.writeMode; }
       if (typeof il.maintainWardrobe === 'boolean') { state.illustration.maintainWardrobe = il.maintainWardrobe; }
       if (typeof il.injectNarrativeToMain === 'boolean') { state.illustration.injectNarrativeToMain = il.injectNarrativeToMain; }
+      if (il.promptConfig && typeof il.promptConfig === 'object') {
+        var nextPc = normPromptConfig(Object.assign({}, state.illustration.promptConfig, il.promptConfig));
+        if (Object.prototype.hasOwnProperty.call(il.promptConfig, 'wardrobePrompt')) {
+          var wpTrim = String(nextPc.wardrobePrompt || '').trim();
+          if (!wpTrim || wpTrim === DEFAULT_WARDROBE_PROMPT.trim()) {
+            nextPc.wardrobePrompt = '';
+            state.illustration.wardrobeCustom = false;
+          } else {
+            state.illustration.wardrobeCustom = true;
+          }
+        }
+        state.illustration.promptConfig = nextPc;
+      }
     }
     save(); notify();
+  }
+
+  function syncAllowModelSize(val) {
+    var next = !!val;
+    if (state.illustration.allowModelSize === next) { return; }
+    state.illustration.allowModelSize = next;
+    save(); notify();
+  }
+
+  function resetPromptConfig() {
+    state.illustration.promptConfig = normPromptConfig(null);
+    state.illustration.prompts.task = DEFAULT_POSTPROC_TASK;
+    state.illustration.taskCustom = false;
+    state.illustration.wardrobeCustom = false;
+    state.illustration.defaultPromptRev = PROMPT_REV;
+    for (var i = 0; i < state.illustration.promptTpls.length; i++) {
+      if (state.illustration.promptTpls[i] && state.illustration.promptTpls[i].name === state.illustration.promptTplCurrent) {
+        state.illustration.promptTpls[i].task = DEFAULT_POSTPROC_TASK;
+      }
+    }
+    save(); notify();
+  }
+
+  function previewPrompt(mesIndex) {
+    var ctx = contextFn();
+    var chat = (ctx && Array.isArray(ctx.chat)) ? ctx.chat : [];
+    var idx = (typeof mesIndex === 'number' && mesIndex >= 0 && mesIndex < chat.length) ? mesIndex : (chat.length - 1);
+    while (idx >= 0 && chat[idx] && (chat[idx].is_user || chat[idx].is_system)) { idx--; }
+    var sampleText = idx >= 0 && chat[idx] ? String(chat[idx].mes || '') : '（当前尚无 AI 回复，以下为占位预览）';
+    return buildPromptMessages(sampleText, idx);
   }
 
   function setIllustrationLink(on) {
@@ -593,10 +1191,183 @@ export function createKamiPostProcService(env) {
     save(); notify();
   }
 
+  var ingestedCharSigs = new Set();
+
+  async function ingestMainCharSetting(mesIndex) {
+    if (disposed || typeof extractCharSettingBlock !== 'function' || typeof sanitizeMainNarrativeSolveOps !== 'function') {
+      return { ok: false, skipped: true };
+    }
+    var ctx = contextFn();
+    if (!ctx || !Array.isArray(ctx.chat) || !ctx.chat.length) { return { ok: false, skipped: true }; }
+    var idx = (typeof mesIndex === 'number' && mesIndex >= 0 && mesIndex < ctx.chat.length) ? mesIndex : (ctx.chat.length - 1);
+    while (idx >= 0 && ctx.chat[idx] && (ctx.chat[idx].is_user || ctx.chat[idx].is_system)) { idx--; }
+    if (idx < 0 || !ctx.chat[idx]) { return { ok: false, skipped: true }; }
+    var msg = ctx.chat[idx];
+    var block = extractCharSettingBlock(msg.mes || '');
+    if (!block) { return { ok: true, skipped: true }; }
+    var chatId = ctx.chatId || '';
+    var fk = floorKeyOf(msg, idx);
+    var sig = chatId + ':' + fk + ':' + block;
+    if (ingestedCharSigs.has(sig)) { return { ok: true, dedup: true }; }
+    if (solve && !solve.ready()) {
+      try { await solve.connect(); } catch (e) { }
+    }
+    if (!solve || !solve.ready()) { return { ok: false, offline: true }; }
+    var existingNarr = solve.getNarrativeCharacters ? solve.getNarrativeCharacters() : {};
+    var existingVis = solve.getVisualCharacters ? solve.getVisualCharacters() : {};
+    var cleaned = sanitizeMainNarrativeSolveOps(block, { existingNarrative: existingNarr, existingVisual: existingVis });
+    if (!cleaned.ok || !cleaned.ops.length) {
+      if (cleaned.ok || cleaned.legacy) { ingestedCharSigs.add(sig); }
+      return { ok: cleaned.ok, legacy: !!cleaned.legacy, opsCount: 0, warnings: cleaned.warnings };
+    }
+    ingestedCharSigs.add(sig);
+    try {
+      await solve.submitOps(cleaned.ops);
+    } catch (err) {
+      ingestedCharSigs.delete(sig);
+      return { ok: false, error: (err && err.message) || String(err) };
+    }
+    try { onNarrativeUpdated(cleaned.touchedIds); } catch (e) { }
+    notify();
+    return { ok: true, opsCount: cleaned.ops.length, touchedIds: cleaned.touchedIds, warnings: cleaned.warnings };
+  }
+
   function getNarrativeInjection() {
-    if (!state.illustration.enabled || !state.illustration.maintainWardrobe || !state.illustration.injectNarrativeToMain) { return ''; }
     if (!solve || !solve.ready()) { return ''; }
+    var archiveOn = presetSync && typeof presetSync.isCharArchiveEnabled === 'function'
+      ? !!presetSync.isCharArchiveEnabled()
+      : true;
+    if (!archiveOn && !state.illustration.injectNarrativeToMain) { return ''; }
     return solve.formatNarrativeContext();
+  }
+
+  function shouldStripHistoryCharSetting() {
+    return !!getNarrativeInjection();
+  }
+
+  var ingestedThreadSigs = new Set();
+
+  async function ingestMainWorldThreads(mesIndex) {
+    if (disposed || typeof extractWorldThreadsBlock !== 'function' || typeof sanitizeMainWorldThreadOps !== 'function') {
+      return { ok: false, skipped: true };
+    }
+    var ctx = contextFn();
+    if (!ctx || !Array.isArray(ctx.chat) || !ctx.chat.length) { return { ok: false, skipped: true }; }
+    var idx = (typeof mesIndex === 'number' && mesIndex >= 0 && mesIndex < ctx.chat.length) ? mesIndex : (ctx.chat.length - 1);
+    while (idx >= 0 && ctx.chat[idx] && (ctx.chat[idx].is_user || ctx.chat[idx].is_system)) { idx--; }
+    if (idx < 0 || !ctx.chat[idx]) { return { ok: false, skipped: true }; }
+    var msg = ctx.chat[idx];
+    var block = extractWorldThreadsBlock(msg.mes || '');
+    if (!block) { return { ok: true, skipped: true }; }
+    var chatId = ctx.chatId || '';
+    var fk = floorKeyOf(msg, idx);
+    var sig = chatId + ':' + fk + ':' + block;
+    if (ingestedThreadSigs.has(sig)) { return { ok: true, dedup: true }; }
+    if (solve && !solve.ready()) {
+      try { await solve.connect(); } catch (e) { }
+    }
+    if (!solve || !solve.ready()) { return { ok: false, offline: true }; }
+    var existingThreads = typeof solve.getNarrativeThreads === 'function' ? solve.getNarrativeThreads() : {};
+    var cleaned = sanitizeMainWorldThreadOps(block, { existingThreads: existingThreads });
+    if (!cleaned.ok || !cleaned.ops.length) {
+      if (cleaned.ok) { ingestedThreadSigs.add(sig); }
+      return { ok: cleaned.ok, opsCount: 0, warnings: cleaned.warnings };
+    }
+    ingestedThreadSigs.add(sig);
+    try {
+      await solve.submitOps(cleaned.ops);
+    } catch (err) {
+      ingestedThreadSigs.delete(sig);
+      return { ok: false, error: (err && err.message) || String(err) };
+    }
+    notify();
+    return { ok: true, opsCount: cleaned.ops.length, touchedIds: cleaned.touchedIds, warnings: cleaned.warnings };
+  }
+
+  function getThreadsInjection() {
+    if (!solve || !solve.ready() || typeof solve.formatThreadsContext !== 'function') { return ''; }
+    var enabled = presetSync && typeof presetSync.isWorldThreadsEnabled === 'function'
+      ? !!presetSync.isWorldThreadsEnabled()
+      : true;
+    if (!enabled) { return ''; }
+    return solve.formatThreadsContext();
+  }
+
+  var threadsApiCache = null;
+  function threadsApi() {
+    if (threadsApiCache) { return threadsApiCache; }
+    threadsApiCache = {
+      enabled: function () {
+        return presetSync && typeof presetSync.isWorldThreadsEnabled === 'function'
+          ? !!presetSync.isWorldThreadsEnabled()
+          : true;
+      },
+      solveStatus: function () {
+        return solve
+          ? solve.status()
+          : { phase: 'offline', ready: false, dirty: false, mode: 'none', version: '', error: 'SOLVE 未挂载', characterCount: 0 };
+      },
+      list: function () {
+        if (!solve || !solve.ready() || typeof solve.getNarrativeThreads !== 'function') { return []; }
+        var raw = solve.getNarrativeThreads() || {};
+        var keys = Object.keys(raw);
+        var out = [];
+        for (var i = 0; i < keys.length; i++) {
+          var id = keys[i];
+          var t = raw[id];
+          if (!t || typeof t !== 'object') { continue; }
+          var maxRaw = Number(t.maxSteps);
+          var maxSteps = Number.isFinite(maxRaw) ? Math.max(2, Math.min(8, Math.round(maxRaw))) : 4;
+          var progRaw = Number(t.progress);
+          var progress = Number.isFinite(progRaw) ? Math.max(0, Math.min(maxSteps, Math.round(progRaw))) : 0;
+          var st = t.status === 'dormant' || t.status === 'resolved' ? t.status : 'active';
+          var vis = t.visibility === 'known' ? 'known' : 'hidden';
+          out.push({
+            id: id,
+            title: String(t.title || id),
+            actor: String(t.actor || ''),
+            status: st,
+            progress: progress,
+            maxSteps: maxSteps,
+            stage: String(t.stage || ''),
+            trigger: String(t.trigger || ''),
+            visibility: vis
+          });
+        }
+        var rank = { active: 0, dormant: 1, resolved: 2 };
+        out.sort(function (a, b) {
+          if (a.status !== b.status) { return rank[a.status] - rank[b.status]; }
+          return (b.progress / b.maxSteps) - (a.progress / a.maxSteps);
+        });
+        return out;
+      },
+      upsert: function (id, data) {
+        if (!solve || !solve.ready() || typeof solve.upsertThread !== 'function') {
+          return Promise.reject(new Error('当前聊天 SOLVE 变量尚未就绪'));
+        }
+        return solve.upsertThread(id, data).then(function (r) { notifyThreads(); return r; });
+      },
+      step: function (id, delta) {
+        if (!solve || !solve.ready() || typeof solve.stepThread !== 'function') {
+          return Promise.reject(new Error('当前聊天 SOLVE 变量尚未就绪'));
+        }
+        return solve.stepThread(id, delta).then(function (r) { notifyThreads(); return r; });
+      },
+      remove: function (id) {
+        if (!solve || !solve.ready() || typeof solve.removeThread !== 'function') {
+          return Promise.reject(new Error('当前聊天 SOLVE 变量尚未就绪'));
+        }
+        return solve.removeThread(id).then(function (r) { notifyThreads(); return r; });
+      },
+      subscribe: function (fn) {
+        if (typeof fn !== 'function') { return function () { }; }
+        threadSubs.push(fn);
+        return function () {
+          threadSubs = threadSubs.filter(function (x) { return x !== fn; });
+        };
+      }
+    };
+    return threadsApiCache;
   }
 
   function onGenerationEnded() {
@@ -614,6 +1385,9 @@ export function createKamiPostProcService(env) {
       get: function () {
         var sv = solve ? solve.status() : { phase: 'offline', ready: false, characterCount: 0, mode: 'none', version: '', error: 'SOLVE 桥未挂载' };
         var range = effectiveCountRange();
+        var imgCtx = getImageContext ? getImageContext() : null;
+        var activeModelName = getActiveModelName();
+        var detectedAdapter = typeof detectPostProcModelAdapter === 'function' ? detectPostProcModelAdapter(activeModelName) : 'none';
         return {
           illustration: {
             enabled: state.illustration.enabled,
@@ -625,7 +1399,13 @@ export function createKamiPostProcService(env) {
             allowModelSize: state.illustration.allowModelSize,
             writeMode: state.illustration.writeMode,
             maintainWardrobe: state.illustration.maintainWardrobe,
-            injectNarrativeToMain: state.illustration.injectNarrativeToMain
+            injectNarrativeToMain: state.illustration.injectNarrativeToMain,
+            promptConfig: normPromptConfig(state.illustration.promptConfig),
+            defaultWardrobePrompt: DEFAULT_WARDROBE_PROMPT,
+            activeModelName: activeModelName,
+            detectedAdapter: detectedAdapter,
+            availableGlobalCharFolders: imgCtx ? collectFolderNames(imgCtx.charFolders, imgCtx.charTemplates) : [],
+            availableGlobalOutfitFolders: imgCtx ? collectFolderNames(imgCtx.outfitFolders, imgCtx.outfitTemplates) : []
           },
           runtime: Object.assign({}, runtime),
           solve: sv
@@ -634,31 +1414,50 @@ export function createKamiPostProcService(env) {
       llm: illustrationLlmBridge(),
       illustrationLlm: illustrationLlmBridge(),
       configure: configure,
+      previewPrompt: previewPrompt,
+      resetPromptConfig: resetPromptConfig,
       setIllustrationLink: setIllustrationLink,
       isPresetText2ImgOn: function () { return presetSync ? !!presetSync.isText2ImgEnabled() : false; },
       disablePresetText2Img: function () { return presetSync ? presetSync.disableText2Img() : { ok: true }; },
-      runLatest: function () { return runForFloor(-1, 'manual'); },
-      runFloor: function (idx) { return runForFloor(idx, 'manual'); },
+      runLatest: function () { return triggerFloorManual(-1); },
+      runFloor: function (idx) { return triggerFloorManual(idx); },
       cancel: cancel
     };
     return bridgeCache;
   }
 
   syncHubButton();
+  bindFloorBtnEvents();
+  scheduleFloorButtons();
 
   return {
     getState: function () { return state; },
     setScope: setScope,
+    syncAllowModelSize: syncAllowModelSize,
     isIllustrationLinked: function () { return !!state.illustration.enabled; },
     setIllustrationLink: setIllustrationLink,
     getNarrativeInjection: getNarrativeInjection,
+    getThreadsInjection: getThreadsInjection,
+    shouldStripHistoryCharSetting: shouldStripHistoryCharSetting,
+    ingestMainCharSetting: ingestMainCharSetting,
+    ingestMainWorldThreads: ingestMainWorldThreads,
+    threadsApi: threadsApi,
+    notifyThreads: notifyThreads,
     onGenerationEnded: onGenerationEnded,
     runForFloor: runForFloor,
+    triggerFloorManual: triggerFloorManual,
+    refreshFloorButtons: scheduleFloorButtons,
     cancel: cancel,
     pingHub: syncHubButton,
     bridge: bridge,
     shutdown: function () {
       disposed = true;
+      if (unsubSolveForThreads) { try { unsubSolveForThreads(); } catch (e) { } unsubSolveForThreads = null; }
+      threadSubs = [];
+      closeConfirmDialog();
+      unbindFloorBtnEvents();
+      removeFloorButtons();
+      removeFloorBtnStyle();
       unregisterHubButton();
       if (ppStore) { try { ppStore.dispose(); } catch (e) { } }
       cancel();

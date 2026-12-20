@@ -25,6 +25,7 @@ import { TEXT_ATTR, bodyCss, markBody, unmarkBody } from './body-style';
 import { splitReply, takeTag, siteOf, type SearchRecord } from './parse';
 import { MsgBodyShell, MsgOptions, MsgPart, MsgSearch, MsgSign, MsgThink, searchMissed, type OptionItem, type OptionMode, type OptionPickHandler, type ThinkActions } from './view';
 import { MsgImageCard, type ImageSlotApi, type ImageSlotContext } from './msg-image';
+import { MsgThreads, type WorldThreadsApi } from './msg-threads';
 import { cleanCopyText } from '../../scripts/_copy-clean.js';
 
 export interface TavernMessage {
@@ -70,6 +71,8 @@ export interface ChatFrontendOptions {
   parts?: () => Partial<Record<MsgPartId, boolean>>;
   /** 生图脚本槽位接口（可选：HOST.KamiImageGen.slotApi()） */
   imageSlots?: () => ImageSlotApi | null;
+  /** 世界暗线时钟接口（可选：HOST.KamiPostProc.threadsApi()） */
+  worldThreads?: () => WorldThreadsApi | null;
   /** 顶层浮层弹层容器（让消息内生图弹窗高于酒馆输入框/预设按钮区/装饰层） */
   dialogPortal?: () => HTMLElement | null;
 }
@@ -78,7 +81,7 @@ export type MsgPartId = 'body' | 'think' | 'search' | 'options';
 export const MSG_PARTS: readonly MsgPartId[] = ['body', 'think', 'search', 'options'];
 
 interface Surface { host: HTMLElement; surface: Element | null; render: (node: React.ReactNode) => void; dispose: () => void; last: string; body: boolean }
-type Kind = 'think' | 'search' | 'options' | 'sign';
+type Kind = 'think' | 'search' | 'threads' | 'options' | 'sign';
 
 const MES_ATTR = 'data-kami-msg';
 const HOST_ATTR = 'data-kami-msg-host';          /* 我们的宿主元素（.mes_text 之外的几块），值是种类 */
@@ -108,6 +111,7 @@ const HOST_CSS = [
   '#chat .mes[' + NATIVE_THINK + ']:not([' + THINK_EDIT + ']) .mes_reasoning_details { display: none !important; }',
   '#chat .mes[' + THINK_EDIT + '] [' + HOST_ATTR + '="think"] { display: none !important; }',
   '#chat [' + HOST_ATTR + '] { display: block; margin: 4px var(--mes-right-spacing, 0) 4px 0; text-indent: 0; }',
+  '#chat [' + HOST_ATTR + '="threads"] { margin-top: 6px; }',
   '#chat [' + HOST_ATTR + '="options"] { margin-top: 6px; }',
   /* 投射进选项按钮的 Light DOM 文字节点不拦指针：点到标题/正文/公式时命中外层原生 button（React 18 在 ShadowRoot 里才找得到 Fiber） */
   '#chat [' + HOST_ATTR + '="options"] > [slot^="o"], #chat [' + HOST_ATTR + '="options"] > [slot^="o"] * { pointer-events: none !important; user-select: none; -webkit-user-select: none; }',
@@ -335,11 +339,12 @@ export class ChatFrontend {
       /* 生成中的那一楼不会在编辑（酒馆生成时不让编辑）：只按 id 看一眼酒馆的编辑框，不在越来越长的正文里逐个找 textarea */
       const editing = streaming ? this.o.doc.getElementById('curEditTextarea')?.closest('.mes_text') === text : !!text.querySelector('textarea');
       /* 酒馆助手的 iframe 只藏我们接手的那几种；关掉的那块让它照常显示 */
-      for (const th of Array.from(text.querySelectorAll('.TH-render'))) { const kd = thKind(th); if (kd && kd !== 'sign' && on[kd]) { th.setAttribute(HIDE_ATTR, kd); } else { th.removeAttribute(HIDE_ATTR); } }
+      for (const th of Array.from(text.querySelectorAll('.TH-render'))) { const kd = thKind(th); if (kd && kd !== 'sign' && kd !== 'threads' && on[kd]) { th.setAttribute(HIDE_ATTR, kd); } else { th.removeAttribute(HIDE_ATTR); } }
       const reply = splitReply(msg.mes);
       if (on.think) { this.think(mes, text, id, msg, streaming); } else { mes.removeAttribute(NATIVE_THINK); mes.removeAttribute(THINK_EDIT); this.dropKind(text, 'think'); }
       if (on.search) { this.search(text, id, reply.search, streaming && reply.searchPending); } else { this.dropKind(text, 'search'); }
       if (on.body) { this.body(text, id, msg, reply.body ? reply.body.text : '', streaming, editing); } else { this.unbody(text); }
+      this.threads(text, id === latest, streaming);
       if (on.options) { this.options(text, id, id === latest ? reply.options : null, streaming); } else { this.dropKind(text, 'options'); }
       this.images(text, id, msg, streaming, editing);
       this.sign(text, on.body && id === latest, streaming ? 'think' : searchMissed(reply.search) ? 'oops' : 'done');
@@ -351,12 +356,17 @@ export class ChatFrontend {
     const parent = text.parentElement!;
     let host = parent.querySelector(':scope > [' + HOST_ATTR + '="' + kind + '"]') as HTMLElement | null;
     if (!host) { host = this.o.doc.createElement('div'); host.setAttribute(HOST_ATTR, kind); }
-    if (kind === 'options') { if (text.nextElementSibling !== host) { text.after(host); } }
-    else if (kind === 'sign') {
-      const anchor = (parent.querySelector(':scope > [' + HOST_ATTR + '="options"]') as HTMLElement | null) || text;
+    if (kind === 'threads') {
+      if (text.nextElementSibling !== host) { text.after(host); }
+    } else if (kind === 'options') {
+      const anchor = (parent.querySelector(':scope > [' + HOST_ATTR + '="threads"]') as HTMLElement | null) || text;
       if (anchor.nextElementSibling !== host) { anchor.after(host); }
-    }
-    else {
+    } else if (kind === 'sign') {
+      const anchor = (parent.querySelector(':scope > [' + HOST_ATTR + '="options"]') as HTMLElement | null)
+        || (parent.querySelector(':scope > [' + HOST_ATTR + '="threads"]') as HTMLElement | null)
+        || text;
+      if (anchor.nextElementSibling !== host) { anchor.after(host); }
+    } else {
       const search = kind === 'think' ? parent.querySelector(':scope > [' + HOST_ATTR + '="search"]') : null;
       const anchor = search || text;
       if (host.nextElementSibling !== anchor) { anchor.before(host); }
@@ -491,6 +501,20 @@ export class ChatFrontend {
     if (text.hasAttribute(TEXT_ATTR)) { unmarkBody(text); }
     text.removeAttribute(TEXT_ATTR); text.removeAttribute(BODY_ATTR);
     this.marked.delete(text);
+  }
+
+  /* ───── 暗线时钟（仅最新一条 AI 回复） ───── */
+  private threads(text: HTMLElement, latest: boolean, streaming: boolean): void {
+    if (!latest) { this.dropKind(text, 'threads'); return; }
+    const api = this.o.worldThreads ? this.o.worldThreads() : null;
+    if (!api) { this.dropKind(text, 'threads'); return; }
+    const enabled = api.enabled();
+    const items = api.list();
+    if (!enabled && !items.length) { this.dropKind(text, 'threads'); return; }
+    const host = this.hostFor(text, 'threads');
+    const portal = this.o.dialogPortal ? this.o.dialogPortal() : null;
+    this.paint(host, 'threads|' + streaming + '|' + enabled + '|' + items.length,
+      <MsgPart kind="threads"><MsgThreads api={api} busy={streaming} dialogPortal={portal} /></MsgPart>);
   }
 
   /* ───── 行动选项（只有最新一条）：标题与内容逐个走统一管线 ───── */
@@ -642,6 +666,8 @@ export class ChatFrontend {
     this.hasImgNodes.add(text);
     const keepKeys = new Set<string>();
     const keepHidden = new Set<Element>();
+    const mounted = new Map<HTMLElement, ImageSlotContext>();
+    let tailAnchor: Element = text;
     const closeDelim = wc.closeDelim || '###';
     const paras = Array.from(text.querySelectorAll(':scope > p, :scope > div:not([data-kami-img-host])'));
 
@@ -664,6 +690,7 @@ export class ChatFrontend {
           }
         }
         if (matched.length) {
+          const firstTitle = (matched[0]?.title || '').trim();
           const hasProse = this.stripWrapperText(txt, wc.openDelim, closeDelim).trim().length > 0;
           if (!hasProse) {
             if (!pEl.hasAttribute('data-kami-img-src-hidden')) { pEl.setAttribute('data-kami-img-src-hidden', ''); }
@@ -671,6 +698,27 @@ export class ChatFrontend {
             keepHidden.add(pEl);
           } else {
             this.wrapInlineWrappers(pEl, wc.openDelim, closeDelim, keepHidden);
+            if (firstTitle) {
+              for (const fn of Array.from(pEl.querySelectorAll('font'))) {
+                const ft = (fn.textContent || '').replace(/\s+/g, ' ').trim();
+                if (ft === firstTitle) {
+                  if (!fn.hasAttribute('data-kami-img-src-hidden')) { fn.setAttribute('data-kami-img-src-hidden', ''); }
+                  if (!fn.hasAttribute('data-kami-nocopy')) { fn.setAttribute('data-kami-nocopy', ''); }
+                  keepHidden.add(fn);
+                }
+              }
+            }
+          }
+          if (firstTitle) {
+            const prevEl = pEl.previousElementSibling;
+            if (prevEl && !prevEl.hasAttribute('data-kami-img-host')) {
+              const prevTxt = (prevEl.textContent || '').replace(/\s+/g, ' ').trim();
+              if (prevTxt === firstTitle && (prevEl.tagName === 'FONT' || !!prevEl.querySelector('font'))) {
+                if (!prevEl.hasAttribute('data-kami-img-src-hidden')) { prevEl.setAttribute('data-kami-img-src-hidden', ''); }
+                if (!prevEl.hasAttribute('data-kami-nocopy')) { prevEl.setAttribute('data-kami-nocopy', ''); }
+                keepHidden.add(prevEl);
+              }
+            }
           }
           let anchor: Element = pEl;
           for (const sl of matched) {
@@ -683,7 +731,7 @@ export class ChatFrontend {
               anchor.after(h);
             }
             anchor = h;
-            this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} dialogPortal={this.o.dialogPortal ? this.o.dialogPortal() : null} />);
+            mounted.set(h, sl);
           }
         }
       }
@@ -697,9 +745,10 @@ export class ChatFrontend {
           h = this.o.doc.createElement('div');
           h.setAttribute('data-kami-img-host', sl.slotKey);
           h.setAttribute('data-kami-nocopy', '');
-          text.after(h);
+          tailAnchor.after(h);
         }
-        this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} dialogPortal={this.o.dialogPortal ? this.o.dialogPortal() : null} />);
+        tailAnchor = h;
+        mounted.set(h, sl);
       }
     }
 
@@ -720,9 +769,11 @@ export class ChatFrontend {
         h = this.o.doc.createElement('div');
         h.setAttribute('data-kami-img-host', sl.slotKey);
         h.setAttribute('data-kami-nocopy', '');
-        if (target) { target.after(h); } else { text.after(h); }
+        if (target) { target.after(h); } else { tailAnchor.after(h); tailAnchor = h; }
+      } else if (!target) {
+        tailAnchor = h;
       }
-      this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} dialogPortal={this.o.dialogPortal ? this.o.dialogPortal() : null} />);
+      mounted.set(h, sl);
     }
 
     /* 还原已失效的隐藏包裹元素/段落 */
@@ -740,6 +791,27 @@ export class ChatFrontend {
         const k = h.getAttribute('data-kami-img-host') || '';
         if (!keepKeys.has(k)) { this.drop(h as HTMLElement); }
       }
+    }
+    /* 按消息内真实自上而下的视觉 DOM 顺序统一编号并渲染 */
+    const ordered: HTMLElement[] = [];
+    const seen = new Set<HTMLElement>();
+    for (const el of Array.from(text.querySelectorAll('[data-kami-img-host]'))) {
+      const he = el as HTMLElement;
+      if (mounted.has(he) && !seen.has(he)) { seen.add(he); ordered.push(he); }
+    }
+    if (parent) {
+      for (const el of Array.from(parent.querySelectorAll(':scope > [data-kami-img-host]'))) {
+        const he = el as HTMLElement;
+        if (mounted.has(he) && !seen.has(he)) { seen.add(he); ordered.push(he); }
+      }
+    }
+    const total = ordered.length;
+    const portal = this.o.dialogPortal ? this.o.dialogPortal() : null;
+    for (let i = 0; i < total; i++) {
+      const h = ordered[i]!;
+      const sl = mounted.get(h)!;
+      const seq = i + 1;
+      this.paint(h, 'img|' + sl.slotKey + '|' + seq + '/' + total + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} seq={seq} total={total} dialogPortal={portal} />);
     }
     if (!keepKeys.size && !keepHidden.size) { this.hasImgNodes.delete(text); }
     if (!streaming) { api.maybeAutoTriggerFloor(id, slots); }

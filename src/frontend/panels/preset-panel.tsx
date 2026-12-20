@@ -7,8 +7,8 @@
  * 每次开关后提示条可撤销（撤销 = 按原来的规则反向操作一次：单选组切回原来那条、模型切回原来的模型）。
  */
 import * as React from 'react';
-import { Badge, Button, ChoiceCard, ChoiceGrid, EmojiIcon, EntryLabel, NavList, Panel, SettingSection, Tabs, Toast, useMedia, usePersistedTab, type NavItem } from '../ds';
-import { CustomStyles, GroupCards, ModelPicker, VarFields, info, plain, type Act, type CustomStyle, type Group, type State, type Tab } from './preset-parts';
+import { Badge, Button, ChoiceCard, ChoiceGrid, Dialog, EmojiIcon, EntryLabel, NavList, Panel, SettingSection, Tabs, Toast, useMedia, usePersistedTab, type NavItem } from '../ds';
+import { CustomStyles, GroupCards, ModelPicker, VarFields, info, plain, type Act, type CustomStyle, type Group, type Item, type State, type Tab } from './preset-parts';
 import type { Live } from './toolbox-types';
 
 export interface PresetView { ok: boolean; error: string; name: string; tabs: Tab[]; state: State }
@@ -31,6 +31,8 @@ export interface PresetApi extends Live {
   selectModel(name: string): PresetResult;
   customStyles?(anchorCards?: string[] | null): CustomStyleState;
   applyCustomStyles?(req: CustomStyleRequest): Promise<{ ok: boolean; code?: string; detail?: string }>;
+  isPostProcIllustrationOn?(): boolean;
+  disablePostProcIllustration?(): PresetResult;
 }
 
 function useLive(src: Live): number {
@@ -151,7 +153,9 @@ export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-widt
   const compact = useMedia(compactQuery);
   const v = api.view();
   const tabs = v.tabs, st = v.state;
+  const PRESET_TEXT2IMG_ID = 'prompt_1789310982400_v7fihu3';
   const [cur, setCur] = usePersistedTab('preset', 'overview', undefined, undefined, ['merge']);
+  const [t2iConflict, setT2iConflict] = React.useState<{ item: Item; gname: string | null } | null>(null);
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
   const timer = React.useRef(0);
   React.useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -164,8 +168,12 @@ export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-widt
   const act: Act = {
     toggle: (g, item) => {
       const wasOn = !!st.on[item.id];
-      const prev = g && g.mode === 'one' && !wasOn ? g.items.find((x) => x.id !== item.id && st.on[x.id]) : undefined;
       const gname = g ? g.name : null;
+      if (item.id === PRESET_TEXT2IMG_ID && !wasOn && api.isPostProcIllustrationOn?.()) {
+        setT2iConflict({ item, gname });
+        return;
+      }
+      const prev = g && g.mode === 'one' && !wasOn ? g.items.find((x) => x.id !== item.id && st.on[x.id]) : undefined;
       if (fail(api.toggle(item.id, gname))) { return; }
       const msg = (g && g.mode === 'one' && !wasOn ? '已切换为「' : (wasOn ? '已关闭「' : '已开启「')) + plain(item.name) + '」';
       notify(msg, () => { fail(prev ? api.toggle(prev.id, gname) : api.toggle(item.id, gname)); });
@@ -206,6 +214,24 @@ export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-widt
         </div>
       )}
       {toast ? <Toast key={toast.n} message={toast.msg} {...(toast.undo ? { action: '撤销', onAction: () => { const u = toast.undo!; setToast(null); u(); } } : {})} onClose={() => setToast(null)} /> : null}
+      {t2iConflict ? (
+        <Dialog clean open onOpenChange={(o) => { if (!o) { setT2iConflict(null); } }} title="与「二次处理插图」互斥" size="sm"
+          footer={<>
+            <Button size="sm" variant="ghost" onClick={() => setT2iConflict(null)}>取消</Button>
+            <Button size="sm" variant="primary" onClick={() => {
+              const target = t2iConflict;
+              setT2iConflict(null);
+              if (api.disablePostProcIllustration) { fail(api.disablePostProcIllustration()); }
+              if (!fail(api.toggle(target.item.id, target.gname))) {
+                notify('已关闭二次处理插图并开启「文生图」');
+              }
+            }}>关闭二次处理并开启</Button>
+          </>}>
+          <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)', lineHeight: 1.6 }}>
+            工具箱中的「二次处理 → 插图」目前处于开启状态。开启预设「🎨 文生图」将自动关闭二次处理插图（避免重复插图）；已挂载的插图槽位仍会正常显示。
+          </p>
+        </Dialog>
+      ) : null}
     </Panel>
   );
 }

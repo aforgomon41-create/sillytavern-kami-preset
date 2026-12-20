@@ -114,9 +114,18 @@ export function createKamiImageService(env) {
         { id: 'official-nai', name: 'NovelAI 官方', baseUrl: NAI_OFFICIAL_BASE, apiKey: '', model: 'nai-diffusion-4-5-full', useStProxy: false }
       ],
       activeArtistPresetId: '',
+      artistPresetExplicitNone: false,
       artistPresets: [],
+      previewConfig: Object.assign({}, typeof DEFAULT_PREVIEW_CONFIG === 'object' ? DEFAULT_PREVIEW_CONFIG : {
+        artistPrompt: '1girl, solo, upper body, long silver hair, amber eyes, white sundress, standing under dappled tree shade, soft smile, looking at viewer, breeze, floating petals, shallow depth of field',
+        artistNegative: '',
+        artistSeed: 20261220,
+        artistSize: 'portrait'
+      }),
       charTemplates: [],
       outfitTemplates: [],
+      charFolders: [],
+      outfitFolders: [],
       dismissedBuiltins: []
     };
   }
@@ -157,6 +166,15 @@ export function createKamiImageService(env) {
     } else if (d.connections.length) {
       d.activeConnectionId = d.connections[0].id;
     }
+    if (typeof s.artistPresetExplicitNone === 'boolean') { d.artistPresetExplicitNone = s.artistPresetExplicitNone; }
+    if (s.previewConfig && typeof s.previewConfig === 'object') {
+      d.previewConfig = {
+        artistPrompt: typeof s.previewConfig.artistPrompt === 'string' ? s.previewConfig.artistPrompt : d.previewConfig.artistPrompt,
+        artistNegative: typeof s.previewConfig.artistNegative === 'string' ? s.previewConfig.artistNegative : '',
+        artistSeed: typeof s.previewConfig.artistSeed === 'number' && Number.isFinite(s.previewConfig.artistSeed) ? Math.floor(s.previewConfig.artistSeed) : d.previewConfig.artistSeed,
+        artistSize: typeof s.previewConfig.artistSize === 'string' && s.previewConfig.artistSize ? s.previewConfig.artistSize : d.previewConfig.artistSize
+      };
+    }
     if (Array.isArray(s.artistPresets)) {
       d.artistPresets = s.artistPresets.map(normalizeArtistPreset).filter(Boolean);
     }
@@ -173,10 +191,23 @@ export function createKamiImageService(env) {
         return typeof normalizeOutfitRecord === 'function' ? normalizeOutfitRecord(o, o.id) : o;
       }).filter(Boolean);
     }
+    if (Array.isArray(s.charFolders)) { d.charFolders = normFolderList(s.charFolders); }
+    if (Array.isArray(s.outfitFolders)) { d.outfitFolders = normFolderList(s.outfitFolders); }
     if (Array.isArray(s.dismissedBuiltins)) {
       d.dismissedBuiltins = s.dismissedBuiltins.map(String).filter(Boolean);
     }
     return d;
+  }
+  function normFolderList(arr) {
+    var out = [], seen = Object.create(null);
+    if (!Array.isArray(arr)) { return out; }
+    for (var i = 0; i < arr.length; i++) {
+      var nm = String(arr[i] === undefined || arr[i] === null ? '' : arr[i]).trim();
+      if (!nm || seen[nm]) { continue; }
+      seen[nm] = 1;
+      out.push(nm);
+    }
+    return out;
   }
 
   function seedBuiltins(d) {
@@ -185,8 +216,13 @@ export function createKamiImageService(env) {
       for (var i = 0; i < BUILTIN_GLOBAL_OUTFITS.length; i++) {
         var bo = BUILTIN_GLOBAL_OUTFITS[i];
         if (!bo || dismissed.has(bo.id)) { continue; }
-        if (!d.outfitTemplates.some(function (x) { return x && x.id === bo.id; })) {
-          d.outfitTemplates.push(typeof normalizeOutfitRecord === 'function' ? normalizeOutfitRecord(bo, bo.id) : JSON.parse(JSON.stringify(bo)));
+        var oIdx = d.outfitTemplates.findIndex(function (x) { return x && x.id === bo.id; });
+        var freshO = typeof normalizeOutfitRecord === 'function' ? normalizeOutfitRecord(bo, bo.id) : JSON.parse(JSON.stringify(bo));
+        if (oIdx < 0) {
+          d.outfitTemplates.push(freshO);
+        } else if (!d.outfitTemplates[oIdx].userEdited) {
+          var keepOF = d.outfitTemplates[oIdx].folder;
+          d.outfitTemplates[oIdx] = Object.assign({}, freshO, { folder: typeof keepOF === 'string' && keepOF ? keepOF : freshO.folder, userEdited: false });
         }
       }
     }
@@ -194,10 +230,32 @@ export function createKamiImageService(env) {
       for (var j = 0; j < BUILTIN_GLOBAL_CHARS.length; j++) {
         var bc = BUILTIN_GLOBAL_CHARS[j];
         if (!bc || dismissed.has(bc.id)) { continue; }
-        if (!d.charTemplates.some(function (x) { return x && x.id === bc.id; })) {
-          d.charTemplates.push(typeof normalizeVisualChar === 'function' ? normalizeVisualChar(bc, bc.id) : JSON.parse(JSON.stringify(bc)));
+        var cIdx = d.charTemplates.findIndex(function (x) { return x && x.id === bc.id; });
+        var freshC = typeof normalizeVisualChar === 'function' ? normalizeVisualChar(bc, bc.id) : JSON.parse(JSON.stringify(bc));
+        if (cIdx < 0) {
+          d.charTemplates.push(freshC);
+        } else if (!d.charTemplates[cIdx].userEdited) {
+          var keepCF = d.charTemplates[cIdx].folder;
+          d.charTemplates[cIdx] = Object.assign({}, freshC, { folder: typeof keepCF === 'string' && keepCF ? keepCF : freshC.folder, userEdited: false });
         }
       }
+    }
+    if (typeof BUILTIN_ARTIST_PRESETS !== 'undefined' && Array.isArray(BUILTIN_ARTIST_PRESETS)) {
+      for (var ai = 0; ai < BUILTIN_ARTIST_PRESETS.length; ai++) {
+        var ba = BUILTIN_ARTIST_PRESETS[ai];
+        if (!ba || dismissed.has(ba.id)) { continue; }
+        var aIdx = d.artistPresets.findIndex(function (x) { return x && x.id === ba.id; });
+        var freshA = normalizeArtistPreset(ba, ai);
+        if (aIdx < 0) {
+          d.artistPresets.unshift(freshA);
+        } else if (!d.artistPresets[aIdx].userEdited) {
+          d.artistPresets[aIdx] = Object.assign({}, freshA, { userEdited: false });
+        }
+      }
+    }
+    if (!d.activeArtistPresetId && !d.artistPresetExplicitNone && d.artistPresets.length) {
+      var defHit = d.artistPresets.find(function (p) { return p && p.id === 'builtin-artist-default'; });
+      d.activeArtistPresetId = defHit ? defHit.id : d.artistPresets[0].id;
     }
   }
 
@@ -206,6 +264,8 @@ export function createKamiImageService(env) {
     var prevPresets = secondaryObj && Array.isArray(secondaryObj.artistPresets) ? secondaryObj.artistPresets : [];
     var prevTpls = secondaryObj && Array.isArray(secondaryObj.charTemplates) ? secondaryObj.charTemplates : [];
     var prevOutfits = secondaryObj && Array.isArray(secondaryObj.outfitTemplates) ? secondaryObj.outfitTemplates : [];
+    var prevCharFolders = secondaryObj && Array.isArray(secondaryObj.charFolders) ? secondaryObj.charFolders : [];
+    var prevOutfitFolders = secondaryObj && Array.isArray(secondaryObj.outfitFolders) ? secondaryObj.outfitFolders : [];
     var prevDismissed = secondaryObj && Array.isArray(secondaryObj.dismissedBuiltins) ? secondaryObj.dismissedBuiltins : [];
     applySavedObject(d, primaryObj);
     for (var i = 0; i < prevConns.length; i++) {
@@ -227,6 +287,8 @@ export function createKamiImageService(env) {
         d.outfitTemplates.push(typeof normalizeOutfitRecord === 'function' ? normalizeOutfitRecord(prevOutfits[m], prevOutfits[m].id) : prevOutfits[m]);
       }
     }
+    d.charFolders = normFolderList((d.charFolders || []).concat(prevCharFolders));
+    d.outfitFolders = normFolderList((d.outfitFolders || []).concat(prevOutfitFolders));
     for (var q = 0; q < prevDismissed.length; q++) {
       if (d.dismissedBuiltins.indexOf(prevDismissed[q]) < 0) { d.dismissedBuiltins.push(prevDismissed[q]); }
     }
@@ -262,6 +324,37 @@ export function createKamiImageService(env) {
   var autoTriggered = new Set();
   var slotStatus = Object.create(null); // slotKey -> { status, error, abort }
   var slotMetaCache = Object.create(null); // slotKey -> { history, activeImageId, override }
+  var slotEpoch = Object.create(null); // slotKey -> number（防止清理/删除前发起的旧异步读取回写脏缓存）
+  function bumpSlotEpoch(sk) {
+    if (!sk) { return 0; }
+    slotEpoch[sk] = (slotEpoch[sk] || 0) + 1;
+    return slotEpoch[sk];
+  }
+  function purgeDeletedImages(ids) {
+    if (!Array.isArray(ids) || !ids.length) { return; }
+    var delSet = new Set();
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      if (!id) { continue; }
+      delSet.add(id);
+      if (urlCache[id]) { try { URL.revokeObjectURL(urlCache[id]); } catch (e) { } delete urlCache[id]; }
+    }
+    if (!delSet.size) { return; }
+    var keys = Object.keys(slotMetaCache);
+    for (var k = 0; k < keys.length; k++) {
+      var sk = keys[k];
+      var meta = slotMetaCache[sk];
+      if (!meta || !Array.isArray(meta.history)) { continue; }
+      var nextHist = meta.history.filter(function (x) { return !delSet.has(x); });
+      var activeHit = meta.activeImageId && delSet.has(meta.activeImageId);
+      if (nextHist.length !== meta.history.length || activeHit) {
+        meta.history = nextHist;
+        if (activeHit) { meta.activeImageId = nextHist.length ? nextHist[nextHist.length - 1] : ''; }
+        bumpSlotEpoch(sk);
+        notifySlot(sk);
+      }
+    }
+  }
   var queue = []; // [{ slotKey, run, resolve, reject }]
   var activeCount = 0;
   var lastDispatchAt = 0;
@@ -281,7 +374,8 @@ export function createKamiImageService(env) {
     });
     var presetsSafe = state.artistPresets.map(function (p) {
       return {
-        id: p.id, name: p.name, positive: p.positive, positiveSuffix: p.positiveSuffix, negative: p.negative,
+        id: p.id, name: p.name, builtin: !!p.builtin, userEdited: !!p.userEdited,
+        positive: p.positive, positiveSuffix: p.positiveSuffix, negative: p.negative,
         params: cleanSamplingOverride(p.params),
         vibes: (p.vibes || []).map(function (v) {
           return { id: v.id, name: v.name || '', tensor: v.tensor || null, tensorModel: v.tensorModel || null, b64: '', thumbnail: v.thumbnail && v.thumbnail.length < 24000 ? v.thumbnail : '', info: v.info, strength: v.strength, enabled: v.enabled !== false };
@@ -297,9 +391,13 @@ export function createKamiImageService(env) {
       presetWidth: state.presetWidth, presetHeight: state.presetHeight, allowModelSize: state.allowModelSize, lockOpus1Mp: state.lockOpus1Mp,
       globalSampling: state.globalSampling, globalPrompts: state.globalPrompts,
       activeConnectionId: state.activeConnectionId, connections: connSafe,
-      activeArtistPresetId: state.activeArtistPresetId, artistPresets: presetsSafe,
+      activeArtistPresetId: state.activeArtistPresetId, artistPresetExplicitNone: !!state.artistPresetExplicitNone,
+      artistPresets: presetsSafe,
+      previewConfig: Object.assign({}, state.previewConfig),
       charTemplates: state.charTemplates,
       outfitTemplates: state.outfitTemplates,
+      charFolders: state.charFolders,
+      outfitFolders: state.outfitFolders,
       dismissedBuiltins: state.dismissedBuiltins
     };
     writeLocalStore(payload, ts);
@@ -425,9 +523,12 @@ export function createKamiImageService(env) {
 
   async function refreshSlotCache(slotKey) {
     if (!db) { return null; }
+    var ep = slotEpoch[slotKey] || 0;
     var sl = await db.getSlot(slotKey);
+    if (disposed || (slotEpoch[slotKey] || 0) !== ep) { return slotMetaCache[slotKey] || null; }
     slotMetaCache[slotKey] = sl || { slotKey: slotKey, history: [], activeImageId: '', override: null };
     if (slotMetaCache[slotKey].activeImageId) { await ensureImageUrl(slotMetaCache[slotKey].activeImageId); }
+    if (disposed || (slotEpoch[slotKey] || 0) !== ep) { return slotMetaCache[slotKey] || null; }
     notifySlot(slotKey);
     return slotMetaCache[slotKey];
   }
@@ -460,43 +561,74 @@ export function createKamiImageService(env) {
     if (activeCount < queueLimit() && queue.length) { pumpQueue(); }
   }
 
-  function resolveSlotBuild(slotCtx) {
+  function getMergedVisualMaps() {
+    /* 合并全局模板 + 当前聊天 SOLVE 角色/衣柜（当前聊天优先级高于全局） */
+    var chars = {};
+    for (var tc = 0; tc < state.charTemplates.length; tc++) {
+      var ct = state.charTemplates[tc];
+      if (ct && ct.id) { chars[ct.id] = ct; }
+    }
+    if (solve && solve.ready()) {
+      var svc = solve.getVisualCharacters() || {};
+      var svKeys = Object.keys(svc);
+      for (var si = 0; si < svKeys.length; si++) { chars[svKeys[si]] = svc[svKeys[si]]; }
+    }
+    var outfits = {};
+    for (var to = 0; to < state.outfitTemplates.length; to++) {
+      var ot = state.outfitTemplates[to];
+      if (ot && ot.id) { outfits[ot.id] = ot; }
+    }
+    if (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') {
+      var svo = solve.getVisualOutfits() || {};
+      var soKeys = Object.keys(svo);
+      for (var oi = 0; oi < soKeys.length; oi++) { outfits[soKeys[oi]] = svo[soKeys[oi]]; }
+    }
+    return { chars: chars, outfits: outfits };
+  }
+
+  function resolveSlotBuild(slotCtx, overrideArg) {
     var conn = activeConnection();
-    var ov = (slotMetaCache[slotCtx.slotKey] && slotMetaCache[slotCtx.slotKey].override) || slotCtx.override || null;
+    var ov = overrideArg !== undefined
+      ? overrideArg
+      : ((slotMetaCache[slotCtx.slotKey] && slotMetaCache[slotCtx.slotKey].override) || slotCtx.override || null);
     var parsed = ov && ov.parsed ? ov.parsed : slotCtx.parsed;
     var preset = (ov && ov.artistPresetId === '__none__') ? null
       : (ov && ov.artistPresetId) ? artistPresetById(ov.artistPresetId)
       : (parsed && parsed.presetHint) ? (artistPresetByName(parsed.presetHint) || activeArtistPreset())
       : activeArtistPreset();
-    /* 合并全局模板 + 当前聊天 SOLVE 角色/衣柜（当前聊天优先级高于全局） */
-    var mergedChars = {};
-    for (var tc = 0; tc < state.charTemplates.length; tc++) {
-      var ct = state.charTemplates[tc];
-      if (ct && ct.id) { mergedChars[ct.id] = ct; }
+    var composed;
+    if (ov && ov.editMode === 'raw' && ov.rawPrompt && typeof ov.rawPrompt === 'object') {
+      var rawChars = Array.isArray(ov.rawPrompt.charCaptions) ? ov.rawPrompt.charCaptions : [];
+      var cleanChars = [];
+      for (var rc = 0; rc < rawChars.length; rc++) {
+        var rci = rawChars[rc];
+        if (!rci || typeof rci !== 'object') { continue; }
+        var pTxt = sanitizeNaiWeightSyntax(String(rci.prompt || '').trim());
+        if (!pTxt) { continue; }
+        var ctr = (rci.center && typeof rci.center.x === 'number' && typeof rci.center.y === 'number')
+          ? { x: Math.max(0, Math.min(1, rci.center.x)), y: Math.max(0, Math.min(1, rci.center.y)) }
+          : { x: 0.5, y: 0.5 };
+        cleanChars.push({ prompt: pTxt, uc: sanitizeNaiWeightSyntax(String(rci.uc || '').trim()), center: ctr });
+      }
+      composed = {
+        baseCaption: sanitizeNaiWeightSyntax(String(ov.rawPrompt.baseCaption || '').trim()),
+        negativeCaption: sanitizeNaiWeightSyntax(String(ov.rawPrompt.negativeCaption || '').trim()),
+        charCaptions: cleanChars,
+        useCoords: cleanChars.some(function (c) { return c.center.x !== 0.5 || c.center.y !== 0.5; }),
+        sizeHint: (ov && ov.sizeHint) || (parsed && parsed.sizeHint) || '',
+        presetHint: (parsed && parsed.presetHint) || ''
+      };
+    } else {
+      var maps = getMergedVisualMaps();
+      composed = composeNaiPrompt({
+        parsed: parsed || { scene: '', negative: '', characters: [] },
+        globalPrompts: state.globalPrompts,
+        artistPreset: preset || {},
+        visualChars: Object.keys(maps.chars).length ? maps.chars : null,
+        visualOutfits: Object.keys(maps.outfits).length ? maps.outfits : null,
+        useWardrobe: state.useWardrobe
+      });
     }
-    if (solve && solve.ready()) {
-      var svc = solve.getVisualCharacters() || {};
-      var svKeys = Object.keys(svc);
-      for (var si = 0; si < svKeys.length; si++) { mergedChars[svKeys[si]] = svc[svKeys[si]]; }
-    }
-    var mergedOutfits = {};
-    for (var to = 0; to < state.outfitTemplates.length; to++) {
-      var ot = state.outfitTemplates[to];
-      if (ot && ot.id) { mergedOutfits[ot.id] = ot; }
-    }
-    if (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') {
-      var svo = solve.getVisualOutfits() || {};
-      var soKeys = Object.keys(svo);
-      for (var oi = 0; oi < soKeys.length; oi++) { mergedOutfits[soKeys[oi]] = svo[soKeys[oi]]; }
-    }
-    var composed = composeNaiPrompt({
-      parsed: parsed || { scene: '', negative: '', characters: [] },
-      globalPrompts: state.globalPrompts,
-      artistPreset: preset || {},
-      visualChars: Object.keys(mergedChars).length ? mergedChars : null,
-      visualOutfits: Object.keys(mergedOutfits).length ? mergedOutfits : null,
-      useWardrobe: state.useWardrobe
-    });
     var dims = resolveNaiDimensions({
       presetWidth: (ov && ov.width) || state.presetWidth,
       presetHeight: (ov && ov.height) || state.presetHeight,
@@ -553,6 +685,11 @@ export function createKamiImageService(env) {
       negativeCaption: built.composed.negativeCaption,
       charCaptions: built.composed.charCaptions
     };
+    if (disposed || (signal && signal.aborted)) {
+      var abErr1 = new Error('已取消');
+      abErr1.name = 'AbortError';
+      throw abErr1;
+    }
     var saved = await db.saveGeneratedImage({
       slotKey: slotCtx.slotKey,
       blob: packed.blob,
@@ -570,6 +707,419 @@ export function createKamiImageService(env) {
     await ensureImageUrl(saved.image.id);
     slotStatus[slotCtx.slotKey] = { status: 'done', error: '', abort: null };
     notifySlot(slotCtx.slotKey);
+    notifyGlobal();
+    return saved;
+  }
+
+  function previewKey(kind, id, scope) {
+    var cleanId = String(id || '').trim();
+    if (!cleanId) { return ''; }
+    if (kind === 'artist') { return 'preview:artist:' + cleanId; }
+    var sc = String(scope || 'global').trim() || 'global';
+    if (sc === 'chat') {
+      var ctx = contextFn();
+      sc = (ctx && ctx.chatId) ? ('chat_' + ctx.chatId) : 'chat_default';
+    }
+    return 'preview:' + kind + ':' + sc + ':' + cleanId;
+  }
+
+  function inferPreviewGenderTag(charObj) {
+    var raw = '';
+    if (charObj && charObj.traits && Array.isArray(charObj.traits.gender)) {
+      raw += ' ' + charObj.traits.gender.join(' ');
+    }
+    if (charObj && typeof charObj.base === 'string') { raw += ' ' + charObj.base; }
+    if (charObj && typeof charObj.name === 'string') { raw += ' ' + charObj.name; }
+    if (charObj && typeof charObj.ageGender === 'string') { raw += ' ' + charObj.ageGender; }
+    var lo = raw.toLowerCase();
+    if (/\b(?:1boy|boy|male|man|shota|otoko)\b/.test(lo) || /男|少年|大叔|先生/.test(raw)) { return '1boy'; }
+    return '1girl';
+  }
+
+  function inferOutfitGenderTag(outfitObj) {
+    var parts = outfitObj && outfitObj.parts ? outfitObj.parts : {};
+    var all = [];
+    Object.keys(parts).forEach(function (k) { if (Array.isArray(parts[k])) { all = all.concat(parts[k]); } });
+    var hay = (String((outfitObj && outfitObj.name) || '') + ' ' + all.join(' ')).toLowerCase();
+    if (/\b(?:menswear|male clothes|suit)\b/.test(hay) || /男士|男装/.test(hay)) { return '1boy'; }
+    return '1girl';
+  }
+
+  function cleanupPreviewSlot(slotKey) {
+    if (!db || !slotKey || typeof db.deleteSlot !== 'function') { return Promise.resolve(null); }
+    bumpSlotEpoch(slotKey);
+    return db.deleteSlot(slotKey).then(function (r) {
+      if (r && Array.isArray(r.deletedImages)) {
+        for (var i = 0; i < r.deletedImages.length; i++) {
+          var imgId = r.deletedImages[i];
+          if (urlCache[imgId]) { try { URL.revokeObjectURL(urlCache[imgId]); } catch (e) { } delete urlCache[imgId]; }
+        }
+      }
+      bumpSlotEpoch(slotKey);
+      delete slotMetaCache[slotKey];
+      notifySlot(slotKey);
+      return r;
+    }).catch(function () { return null; });
+  }
+
+  async function clearFloorSlots(mesIdx, fk, source, oldItems) {
+    var ctx = contextFn();
+    var chatId = (ctx && ctx.chatId) || 'chat';
+    var tag = source === 'wrapper' ? ':w:' : ':p:';
+    var prefix = chatId + ':' + fk + tag;
+    var keySet = new Set();
+    if (Array.isArray(oldItems)) {
+      for (var i = 0; i < oldItems.length; i++) {
+        var it = oldItems[i];
+        var suffix = source === 'wrapper'
+          ? (it && typeof it.index === 'number' ? it.index : i)
+          : ((it && it.id) ? it.id : i);
+        keySet.add(prefix + suffix);
+      }
+    }
+    var cachedKeys = Object.keys(slotMetaCache);
+    for (var ci = 0; ci < cachedKeys.length; ci++) {
+      if (cachedKeys[ci].indexOf(prefix) === 0) { keySet.add(cachedKeys[ci]); }
+    }
+    var statusKeys = Object.keys(slotStatus);
+    for (var si = 0; si < statusKeys.length; si++) {
+      if (statusKeys[si].indexOf(prefix) === 0) { keySet.add(statusKeys[si]); }
+    }
+    for (var qi = 0; qi < queue.length; qi++) {
+      if (queue[qi] && queue[qi].slotKey && queue[qi].slotKey.indexOf(prefix) === 0) { keySet.add(queue[qi].slotKey); }
+    }
+    autoTriggered.forEach(function (ak) {
+      if (ak.indexOf(prefix) === 0) { keySet.add(ak); }
+    });
+    var keys = Array.from(keySet);
+    for (var k = 0; k < keys.length; k++) {
+      var sk = keys[k];
+      bumpSlotEpoch(sk);
+      cancelSlot(sk);
+      autoTriggered.delete(sk);
+      delete slotStatus[sk];
+      delete slotMetaCache[sk];
+    }
+    if (db && typeof db.deleteSlotsByPrefix === 'function') {
+      try {
+        var res = await db.deleteSlotsByPrefix(prefix);
+        if (res && Array.isArray(res.deletedImages)) {
+          for (var di = 0; di < res.deletedImages.length; di++) {
+            var imgId = res.deletedImages[di];
+            if (urlCache[imgId]) { try { URL.revokeObjectURL(urlCache[imgId]); } catch (e) { } delete urlCache[imgId]; }
+          }
+        }
+        if (res && Array.isArray(res.deletedSlots)) {
+          for (var ds = 0; ds < res.deletedSlots.length; ds++) {
+            var dKey = res.deletedSlots[ds];
+            keySet.add(dKey);
+            bumpSlotEpoch(dKey);
+            autoTriggered.delete(dKey);
+            delete slotStatus[dKey];
+            delete slotMetaCache[dKey];
+          }
+        }
+      } catch (e) {
+        try { console.warn('[生图] deleteSlotsByPrefix 失败，回退逐条清理', e); } catch (_) { }
+        for (var fb = 0; fb < keys.length; fb++) {
+          await cleanupPreviewSlot(keys[fb]);
+        }
+      }
+    } else {
+      for (var fkIdx = 0; fkIdx < keys.length; fkIdx++) {
+        await cleanupPreviewSlot(keys[fkIdx]);
+      }
+    }
+    keySet.forEach(function (nk) { notifySlot(nk); });
+    notifySlotsChanged(mesIdx);
+    notifyGlobal();
+    return keySet.size;
+  }
+
+  async function runDirectPreviewJob(slotKey, built, signal) {
+    var conn = built.conn;
+    if (!conn || !conn.baseUrl) { throw new Error('请先在「生图 → 概览」中配置 NovelAI 连接'); }
+    if (!conn.apiKey) { throw new Error('请先在「生图 → 概览」中填写 API Key / Access Token'); }
+    var eps = resolveNaiEndpoints(conn.baseUrl, conn.useStProxy);
+    var bodyStr = JSON.stringify(built.payload);
+    var headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + conn.apiKey };
+    slotStatus[slotKey] = { status: 'generating', error: '', abort: slotStatus[slotKey] && slotStatus[slotKey].abort };
+    notifySlot(slotKey);
+    var res = await fetcher(eps.generate, { method: 'POST', headers: headers, body: bodyStr, signal: signal });
+    if (!res.ok && (res.status === 404 || res.status === 405) && eps.alternateGenerate && eps.alternateGenerate !== eps.generate) {
+      res = await fetcher(eps.alternateGenerate, { method: 'POST', headers: headers, body: bodyStr, signal: signal });
+    }
+    if (!res.ok) {
+      var errText = '';
+      try { errText = (await res.text()).slice(0, 240); } catch (e) { }
+      if (conn.apiKey) { errText = errText.split(conn.apiKey).join('[密钥已隐藏]'); }
+      throw new Error('HTTP ' + res.status + (errText ? '：' + errText : ''));
+    }
+    var buf = await res.arrayBuffer();
+    var extracted = await extractImageBytesFromResponse(buf, res.headers && res.headers.get ? res.headers.get('content-type') : '');
+    var packed = await maybeConvertToWebp(extracted.bytes, extracted.mime);
+    var snapshot = {
+      model: built.model,
+      width: packed.width || built.dims.width,
+      height: packed.height || built.dims.height,
+      seed: built.payload.parameters && built.payload.parameters.seed,
+      steps: built.payload.parameters && built.payload.parameters.steps,
+      scale: built.payload.parameters && built.payload.parameters.scale,
+      sampler: built.payload.parameters && built.payload.parameters.sampler,
+      artistPresetName: built.preset ? built.preset.name : '',
+      baseCaption: built.composed.baseCaption,
+      negativeCaption: built.composed.negativeCaption,
+      charCaptions: built.composed.charCaptions
+    };
+    if (disposed || (signal && signal.aborted)) {
+      var abErr2 = new Error('已取消');
+      abErr2.name = 'AbortError';
+      throw abErr2;
+    }
+    var saved = await db.saveGeneratedImage({
+      slotKey: slotKey,
+      blob: packed.blob,
+      thumbBlob: packed.thumbBlob,
+      mime: packed.mime,
+      width: snapshot.width,
+      height: snapshot.height,
+      chatId: '',
+      mesIndex: -1,
+      swipeId: 0,
+      source: 'preview',
+      promptSnapshot: snapshot
+    });
+    slotMetaCache[slotKey] = saved.slot;
+    await ensureImageUrl(saved.image.id);
+    slotStatus[slotKey] = { status: 'done', error: '', abort: null };
+    notifySlot(slotKey);
+    notifyGlobal();
+    return saved;
+  }
+
+  function enqueuePreview(slotKey, buildFn) {
+    if (!db) { return Promise.reject(new Error('图片数据库未就绪')); }
+    if (!slotKey) { return Promise.reject(new Error('无效的预览槽位')); }
+    if (queuePosOf(slotKey) > 0 || (slotStatus[slotKey] && slotStatus[slotKey].status === 'generating')) {
+      return Promise.resolve(null);
+    }
+    var ac = new host.AbortController();
+    slotStatus[slotKey] = { status: 'queued', error: '', abort: ac };
+    notifySlot(slotKey);
+    return new Promise(function (resolve, reject) {
+      queue.push({
+        slotKey: slotKey,
+        run: async function () {
+          try {
+            var built = buildFn();
+            return await runDirectPreviewJob(slotKey, built, ac.signal);
+          } catch (err) {
+            var aborted = ac.signal.aborted || (err && err.name === 'AbortError');
+            var msg = aborted ? '' : (err && err.message ? err.message : String(err));
+            slotStatus[slotKey] = { status: aborted ? 'idle' : 'error', error: msg, abort: null };
+            notifySlot(slotKey);
+            if (!aborted) { toast('error', '预览生成失败：' + msg); }
+            return null;
+          }
+        },
+        resolve: resolve,
+        reject: reject
+      });
+      pumpQueue();
+      notifyGlobal();
+    });
+  }
+
+  function generateArtistPreview(presetId) {
+    var preset = artistPresetById(presetId);
+    if (!preset) { return Promise.reject(new Error('未找到画师串预设')); }
+    var key = previewKey('artist', preset.id);
+    return enqueuePreview(key, function () {
+      var conn = activeConnection();
+      var pc = state.previewConfig || {};
+      var scene = String(pc.artistPrompt || '').trim() || '1girl, solo, upper body, long silver hair, amber eyes, white sundress, soft smile, looking at viewer';
+      var neg = String(pc.artistNegative || '').trim();
+      var composed = composeNaiPrompt({
+        parsed: { scene: scene, negative: neg, characters: [] },
+        globalPrompts: state.globalPrompts,
+        artistPreset: preset,
+        useWardrobe: false
+      });
+      var dims = resolveNaiDimensions({
+        presetWidth: state.presetWidth, presetHeight: state.presetHeight,
+        modelSize: pc.artistSize || 'portrait', allowModelSize: true, lockOpus1Mp: state.lockOpus1Mp
+      });
+      var model = conn ? conn.model : 'nai-diffusion-4-5-full';
+      var presetSampling = Object.assign({}, preset.params || {});
+      if (typeof pc.artistSeed === 'number' && pc.artistSeed >= 0) { presetSampling.seed = Math.floor(pc.artistSeed); }
+      var vibes = (state.vibesEnabled && state.followPresetVibes && Array.isArray(preset.vibes)) ? preset.vibes : [];
+      var payload = buildNaiGeneratePayload({
+        model: model, composed: composed, globalSampling: state.globalSampling,
+        presetSampling: presetSampling, width: dims.width, height: dims.height, vibes: vibes
+      });
+      return { conn: conn, preset: preset, composed: composed, dims: dims, model: model, family: inferNaiModelFamily(model), payload: payload, vibes: vibes };
+    });
+  }
+
+  async function generateMissingArtistPreviews() {
+    if (!db) { return { queued: 0 }; }
+    var queued = 0;
+    for (var i = 0; i < state.artistPresets.length; i++) {
+      var p = state.artistPresets[i];
+      if (!p || !p.id) { continue; }
+      var key = previewKey('artist', p.id);
+      var sl = slotMetaCache[key] || await db.getSlot(key);
+      if (sl) { slotMetaCache[key] = sl; }
+      if (sl && Array.isArray(sl.history) && sl.history.length > 0) { continue; }
+      if (queuePosOf(key) > 0 || (slotStatus[key] && slotStatus[key].status === 'generating')) { continue; }
+      queued++;
+      generateArtistPreview(p.id).catch(function () { });
+    }
+    return { queued: queued };
+  }
+
+  function generateCharPreview(opts) {
+    opts = opts || {};
+    var ch = opts.char;
+    if (!ch) { return Promise.reject(new Error('缺少角色数据')); }
+    var cid = String(opts.id || ch.id || '').trim();
+    if (!cid) { return Promise.reject(new Error('请先保存角色后再生成预览图')); }
+    var key = previewKey('char', cid, opts.scope || 'global');
+    var withOutfit = opts.withOutfit !== false;
+    return enqueuePreview(key, function () {
+      var conn = activeConnection();
+      var preset = activeArtistPreset();
+      var maps = getMergedVisualMaps();
+      var charRec = Object.assign({}, ch, { id: cid });
+      var charMap = Object.assign({}, maps.chars);
+      charMap[cid] = charRec;
+      var genderTag = inferPreviewGenderTag(charRec);
+      var composed = composeNaiPrompt({
+        parsed: {
+          scene: genderTag + ', solo, 1.3::full body::, standing, simple background, white background, soft studio lighting, looking at viewer, neutral pose, character reference sheet',
+          negative: 'multiple girls, multiple boys, crowd, complex background, cropped, cut off, dark background',
+          characters: [{
+            ref: cid,
+            clothingMode: withOutfit ? 'wardrobe' : 'new',
+            clothing: withOutfit ? '' : 'plain white sleeveless shirt, simple dark shorts',
+            prompt: 'standing straight, relaxed arms, gentle neutral expression, facing viewer'
+          }]
+        },
+        globalPrompts: state.globalPrompts,
+        artistPreset: preset || {},
+        visualChars: charMap,
+        visualOutfits: maps.outfits,
+        useWardrobe: true
+      });
+      var dims = resolveNaiDimensions({ presetWidth: 832, presetHeight: 1216, modelSize: 'portrait', allowModelSize: false, lockOpus1Mp: state.lockOpus1Mp });
+      var model = conn ? conn.model : 'nai-diffusion-4-5-full';
+      var vibes = (state.vibesEnabled && state.followPresetVibes && preset && Array.isArray(preset.vibes)) ? preset.vibes : [];
+      var payload = buildNaiGeneratePayload({
+        model: model, composed: composed, globalSampling: state.globalSampling,
+        presetSampling: (preset && preset.params) || {}, width: dims.width, height: dims.height, vibes: vibes
+      });
+      return { conn: conn, preset: preset, composed: composed, dims: dims, model: model, family: inferNaiModelFamily(model), payload: payload, vibes: vibes };
+    });
+  }
+
+  function generateOutfitPreview(opts) {
+    opts = opts || {};
+    var outfit = opts.outfit;
+    if (!outfit) { return Promise.reject(new Error('缺少衣服数据')); }
+    var oid = String(opts.id || outfit.id || '').trim();
+    if (!oid) { return Promise.reject(new Error('请先保存衣服后再生成预览图')); }
+    var key = previewKey('outfit', oid, opts.scope || 'global');
+    var modelChar = opts.modelChar || null;
+    return enqueuePreview(key, function () {
+      var conn = activeConnection();
+      var preset = activeArtistPreset();
+      var maps = getMergedVisualMaps();
+      var outfitMap = Object.assign({}, maps.outfits);
+      outfitMap[oid] = Object.assign({}, outfit, { id: oid });
+      var charMap = Object.assign({}, maps.chars);
+      var parsedChars;
+      var genderTag;
+      if (modelChar && modelChar.id) {
+        charMap[modelChar.id] = modelChar;
+        genderTag = inferPreviewGenderTag(modelChar);
+        parsedChars = [{
+          ref: modelChar.id,
+          clothingMode: 'wardrobe',
+          outfit: oid,
+          prompt: 'standing straight, arms slightly out, showing outfit clearly, neutral expression, looking at viewer'
+        }];
+      } else {
+        genderTag = inferOutfitGenderTag(outfit);
+        var modelId = '__preview_model__';
+        charMap[modelId] = {
+          id: modelId, kind: 'oc', name: '标准模特',
+          traits: {
+            gender: [genderTag === '1boy' ? 'male' : 'female'],
+            body: ['average build', 'slender'],
+            hairColor: ['brown hair'],
+            hairStyle: [genderTag === '1boy' ? 'short hair' : 'medium hair'],
+            eyes: ['brown eyes']
+          },
+          activeOutfitId: oid, defaultUc: []
+        };
+        parsedChars = [{
+          ref: modelId,
+          clothingMode: 'wardrobe',
+          outfit: oid,
+          prompt: 'standing straight, facing viewer, showing outfit clearly, neutral expression'
+        }];
+      }
+      var composed = composeNaiPrompt({
+        parsed: {
+          scene: genderTag + ', solo, 1.3::full body::, standing, simple background, white background, soft studio lighting, looking at viewer, outfit showcase',
+          negative: 'multiple girls, multiple boys, crowd, complex background, cropped, cut off, dark background',
+          characters: parsedChars
+        },
+        globalPrompts: state.globalPrompts,
+        artistPreset: preset || {},
+        visualChars: charMap,
+        visualOutfits: outfitMap,
+        useWardrobe: true
+      });
+      var dims = resolveNaiDimensions({ presetWidth: 832, presetHeight: 1216, modelSize: 'portrait', allowModelSize: false, lockOpus1Mp: state.lockOpus1Mp });
+      var model = conn ? conn.model : 'nai-diffusion-4-5-full';
+      var vibes = (state.vibesEnabled && state.followPresetVibes && preset && Array.isArray(preset.vibes)) ? preset.vibes : [];
+      var payload = buildNaiGeneratePayload({
+        model: model, composed: composed, globalSampling: state.globalSampling,
+        presetSampling: (preset && preset.params) || {}, width: dims.width, height: dims.height, vibes: vibes
+      });
+      return { conn: conn, preset: preset, composed: composed, dims: dims, model: model, family: inferNaiModelFamily(model), payload: payload, vibes: vibes };
+    });
+  }
+
+  async function uploadPreviewImage(slotKey, fileOrBlob) {
+    if (!db) { throw new Error('图片数据库未就绪'); }
+    if (!slotKey || !fileOrBlob) { throw new Error('参数不完整'); }
+    var buf = await fileOrBlob.arrayBuffer();
+    var bytes = new Uint8Array(buf);
+    var mime = (fileOrBlob.type && /^image\//.test(fileOrBlob.type)) ? fileOrBlob.type : 'image/png';
+    var packed = await maybeConvertToWebp(bytes, mime);
+    if (disposed) {
+      var abErrUp = new Error('已取消');
+      abErrUp.name = 'AbortError';
+      throw abErrUp;
+    }
+    var saved = await db.saveGeneratedImage({
+      slotKey: slotKey,
+      blob: packed.blob,
+      thumbBlob: packed.thumbBlob,
+      mime: packed.mime,
+      width: packed.width || 0,
+      height: packed.height || 0,
+      chatId: '',
+      mesIndex: -1,
+      swipeId: 0,
+      source: 'preview',
+      promptSnapshot: { uploaded: true, name: fileOrBlob.name || '本地封面' }
+    });
+    slotMetaCache[slotKey] = saved.slot;
+    await ensureImageUrl(saved.image.id);
+    notifySlot(slotKey);
     notifyGlobal();
     return saved;
   }
@@ -711,6 +1261,7 @@ export function createKamiImageService(env) {
         return {
           slotKey: chatId + ':' + fk + ':w:' + b.index,
           mesId: mesId, swipeId: swipeId, source: 'wrapper', index: b.index,
+          title: b.title || '',
           raw: b.raw, inner: b.inner, parsed: b.parsed, start: b.start, end: b.end
         };
       });
@@ -759,6 +1310,12 @@ export function createKamiImageService(env) {
     for (var i = 0; i < keys.length; i++) {
       if (Object.prototype.hasOwnProperty.call(patch, keys[i])) { state[keys[i]] = patch[keys[i]]; }
     }
+    if (Object.prototype.hasOwnProperty.call(patch, 'activeArtistPresetId')) {
+      state.artistPresetExplicitNone = !patch.activeArtistPresetId;
+    }
+    if (patch.previewConfig && typeof patch.previewConfig === 'object') {
+      state.previewConfig = Object.assign({}, state.previewConfig, patch.previewConfig);
+    }
     if (patch.globalSampling && typeof patch.globalSampling === 'object') {
       state.globalSampling = Object.assign({}, state.globalSampling, cleanSamplingOverride(patch.globalSampling));
     }
@@ -768,6 +1325,10 @@ export function createKamiImageService(env) {
     save(); notifyGlobal(); notifyAllSlots();
     var nextSig = state.enabled + '|' + state.wrapperEnabled + '|' + state.openDelim + '|' + state.closeDelim;
     if (nextSig !== prevSig) { notifySlotsChanged(); }
+    if (Object.prototype.hasOwnProperty.call(patch, 'allowModelSize')) {
+      var ppSync = getPostProc();
+      if (ppSync && typeof ppSync.syncAllowModelSize === 'function') { ppSync.syncAllowModelSize(!!state.allowModelSize); }
+    }
     if (Object.prototype.hasOwnProperty.call(patch, 'activeConnectionId')) {
       var ac = activeConnection();
       if (ac && ac.baseUrl && ac.apiKey && !fetchedModels[ac.id] && !/image\.novelai\.net|api\.novelai\.net/i.test(ac.baseUrl)) {
@@ -878,14 +1439,31 @@ export function createKamiImageService(env) {
     var norm = normalizeArtistPreset(p);
     if (!norm) { return null; }
     var idx = state.artistPresets.findIndex(function (x) { return x.id === norm.id; });
+    if (norm.builtin || String(norm.id).indexOf('builtin-artist-') === 0) {
+      if (p && p.userEdited === false) { norm.userEdited = false; }
+      else if (idx >= 0) {
+        var prev = Object.assign({}, state.artistPresets[idx], { userEdited: false });
+        var nextC = Object.assign({}, norm, { userEdited: false });
+        try { norm.userEdited = !!state.artistPresets[idx].userEdited || JSON.stringify(prev) !== JSON.stringify(nextC); } catch (e) { norm.userEdited = true; }
+      } else { norm.userEdited = true; }
+    }
     if (idx >= 0) { state.artistPresets[idx] = norm; } else { state.artistPresets.push(norm); }
-    if (!state.activeArtistPresetId) { state.activeArtistPresetId = norm.id; }
+    state.dismissedBuiltins = state.dismissedBuiltins.filter(function (x) { return x !== norm.id; });
+    if (!state.activeArtistPresetId && !state.artistPresetExplicitNone) { state.activeArtistPresetId = norm.id; }
     save(); notifyGlobal();
     return norm;
   }
   function deleteArtistPreset(id) {
+    var target = state.artistPresets.find(function (x) { return x && x.id === id; });
     state.artistPresets = state.artistPresets.filter(function (x) { return x.id !== id; });
-    if (state.activeArtistPresetId === id) { state.activeArtistPresetId = state.artistPresets[0] ? state.artistPresets[0].id : ''; }
+    if ((target && target.builtin) || String(id).indexOf('builtin-artist-') === 0) {
+      if (state.dismissedBuiltins.indexOf(id) < 0) { state.dismissedBuiltins.push(id); }
+    }
+    if (state.activeArtistPresetId === id) {
+      state.activeArtistPresetId = state.artistPresets[0] ? state.artistPresets[0].id : '';
+      state.artistPresetExplicitNone = !state.activeArtistPresetId;
+    }
+    cleanupPreviewSlot(previewKey('artist', id));
     save(); notifyGlobal();
   }
   function importArtistPresets(items) {
@@ -903,6 +1481,11 @@ export function createKamiImageService(env) {
     return added;
   }
 
+  function sameContentExceptFolder(a, b) {
+    var ca = Object.assign({}, a || {}, { folder: '', userEdited: false });
+    var cb = Object.assign({}, b || {}, { folder: '', userEdited: false });
+    try { return JSON.stringify(ca) === JSON.stringify(cb); } catch (e) { return false; }
+  }
   function upsertCharTemplate(tpl) {
     if (!tpl) { return null; }
     var id = String(tpl.id || imUid('tpl')).trim();
@@ -911,7 +1494,13 @@ export function createKamiImageService(env) {
       : Object.assign({ id: id, name: '新角色', aliases: [], nameTag: '', base: '', wardrobe: '', outfits: {}, defaultUc: [], role: '', appearanceText: '', personality: '' }, tpl, { id: id });
     if (!rec) { return null; }
     var idx = state.charTemplates.findIndex(function (x) { return x.id === id; });
+    if (rec.builtin || id.indexOf('builtin-') === 0) {
+      if (tpl.userEdited === false) { rec.userEdited = false; }
+      else if (idx >= 0) { rec.userEdited = !!state.charTemplates[idx].userEdited || !sameContentExceptFolder(state.charTemplates[idx], rec); }
+      else { rec.userEdited = true; }
+    }
     if (idx >= 0) { state.charTemplates[idx] = rec; } else { state.charTemplates.push(rec); }
+    if (rec.folder && state.charFolders.indexOf(rec.folder) < 0) { state.charFolders.push(rec.folder); }
     state.dismissedBuiltins = state.dismissedBuiltins.filter(function (x) { return x !== id; });
     save(); notifyGlobal();
     return rec;
@@ -922,6 +1511,7 @@ export function createKamiImageService(env) {
     if ((target && target.builtin) || String(id).indexOf('builtin-') === 0) {
       if (state.dismissedBuiltins.indexOf(id) < 0) { state.dismissedBuiltins.push(id); }
     }
+    cleanupPreviewSlot(previewKey('char', id, 'global'));
     save(); notifyGlobal();
   }
   function upsertOutfitTemplate(outfit) {
@@ -932,24 +1522,95 @@ export function createKamiImageService(env) {
       : Object.assign({ id: id, name: '新衣服', parts: {}, uc: [] }, outfit, { id: id });
     if (!rec) { return null; }
     var idx = state.outfitTemplates.findIndex(function (x) { return x.id === id; });
+    if (rec.builtin || id.indexOf('builtin-') === 0) {
+      if (outfit.userEdited === false) { rec.userEdited = false; }
+      else if (idx >= 0) { rec.userEdited = !!state.outfitTemplates[idx].userEdited || !sameContentExceptFolder(state.outfitTemplates[idx], rec); }
+      else { rec.userEdited = true; }
+    }
     if (idx >= 0) { state.outfitTemplates[idx] = rec; } else { state.outfitTemplates.push(rec); }
+    if (rec.folder && state.outfitFolders.indexOf(rec.folder) < 0) { state.outfitFolders.push(rec.folder); }
     state.dismissedBuiltins = state.dismissedBuiltins.filter(function (x) { return x !== id; });
     save(); notifyGlobal();
     return rec;
   }
   function deleteOutfitTemplate(id) {
-    var target = state.outfitTemplates.find(function (x) { return x.id === id; });
-    state.outfitTemplates = state.outfitTemplates.filter(function (x) { return x.id !== id; });
-    if ((target && target.builtin) || String(id).indexOf('builtin-') === 0) {
-      if (state.dismissedBuiltins.indexOf(id) < 0) { state.dismissedBuiltins.push(id); }
+    var targetId = String(id || '').trim();
+    if (!targetId) { return; }
+    var target = state.outfitTemplates.find(function (x) { return x && x.id === targetId; });
+    state.outfitTemplates = state.outfitTemplates.filter(function (x) { return x && x.id !== targetId; });
+    for (var i = 0; i < state.charTemplates.length; i++) {
+      if (state.charTemplates[i] && String(state.charTemplates[i].activeOutfitId || '').trim() === targetId) {
+        state.charTemplates[i] = Object.assign({}, state.charTemplates[i], { activeOutfitId: '' });
+      }
     }
+    if ((target && target.builtin) || targetId.indexOf('builtin-') === 0) {
+      if (state.dismissedBuiltins.indexOf(targetId) < 0) { state.dismissedBuiltins.push(targetId); }
+    }
+    cleanupPreviewSlot(previewKey('outfit', targetId, 'global'));
     save(); notifyGlobal();
   }
   function restoreBuiltinTemplates() {
     state.dismissedBuiltins = [];
+    for (var ai = 0; ai < state.artistPresets.length; ai++) {
+      if (state.artistPresets[ai] && (state.artistPresets[ai].builtin || String(state.artistPresets[ai].id || '').indexOf('builtin-artist-') === 0)) {
+        state.artistPresets[ai].userEdited = false;
+      }
+    }
+    state.artistPresetExplicitNone = false;
+    for (var i = 0; i < state.charTemplates.length; i++) {
+      if (state.charTemplates[i] && (state.charTemplates[i].builtin || String(state.charTemplates[i].id || '').indexOf('builtin-') === 0)) {
+        state.charTemplates[i].userEdited = false;
+      }
+    }
+    for (var j = 0; j < state.outfitTemplates.length; j++) {
+      if (state.outfitTemplates[j] && (state.outfitTemplates[j].builtin || String(state.outfitTemplates[j].id || '').indexOf('builtin-') === 0)) {
+        state.outfitTemplates[j].userEdited = false;
+      }
+    }
     seedBuiltins(state);
     save(); notifyGlobal();
     return { chars: state.charTemplates.length, outfits: state.outfitTemplates.length };
+  }
+  function manageFolder(scope, kind, action, name, nextName) {
+    var k = kind === 'outfits' ? 'outfits' : 'characters';
+    var target = String(name === undefined || name === null ? '' : name).trim();
+    var dest = String(nextName === undefined || nextName === null ? '' : nextName).trim();
+    if (scope === 'chat') {
+      if (!solve) { return Promise.reject(new Error('SOLVE 未挂载')); }
+      var fn = action === 'create' ? solve.createVisualFolder
+        : action === 'rename' ? solve.renameVisualFolder
+        : action === 'delete' ? solve.deleteVisualFolder
+        : null;
+      if (typeof fn !== 'function') { return Promise.reject(new Error('当前 SOLVE 桥不支持文件夹操作')); }
+      var p = action === 'rename' ? fn(k, target, dest) : fn(k, target);
+      return Promise.resolve(p).then(function (res) { notifyGlobal(); return res; });
+    }
+    var listKey = k === 'outfits' ? 'outfitFolders' : 'charFolders';
+    var itemsKey = k === 'outfits' ? 'outfitTemplates' : 'charTemplates';
+    var folders = normFolderList(state[listKey]);
+    var items = state[itemsKey];
+    if (action === 'create') {
+      if (target && folders.indexOf(target) < 0) { folders.push(target); }
+    } else if (action === 'rename') {
+      if (!target || !dest || target === dest) { return folders; }
+      folders = normFolderList(folders.map(function (f) { return f === target ? dest : f; }).concat([dest]));
+      for (var i = 0; i < items.length; i++) {
+        if (items[i] && String(items[i].folder || '').trim() === target) {
+          items[i] = Object.assign({}, items[i], { folder: dest });
+        }
+      }
+    } else if (action === 'delete') {
+      if (!target) { return folders; }
+      folders = folders.filter(function (f) { return f !== target; });
+      for (var j = 0; j < items.length; j++) {
+        if (items[j] && String(items[j].folder || '').trim() === target) {
+          items[j] = Object.assign({}, items[j], { folder: '' });
+        }
+      }
+    }
+    state[listKey] = folders;
+    save(); notifyGlobal();
+    return folders;
   }
   function importTspCharacters(jsonText) {
     var parsed = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
@@ -1038,6 +1699,57 @@ export function createKamiImageService(env) {
           sampler: b.payload.parameters.sampler, seed: b.payload.parameters.seed
         };
       },
+      compileSlot: function (slotCtx, draftOverride) {
+        var b = resolveSlotBuild(slotCtx, Object.assign({}, draftOverride || {}, { editMode: 'structured', rawPrompt: null }));
+        return {
+          model: b.model, family: b.family, width: b.dims.width, height: b.dims.height,
+          baseCaption: b.composed.baseCaption, negativeCaption: b.composed.negativeCaption,
+          charCaptions: (b.composed.charCaptions || []).map(function (c) {
+            return { prompt: c.prompt || '', uc: c.uc || '', center: c.center ? { x: c.center.x, y: c.center.y } : { x: 0.5, y: 0.5 } };
+          })
+        };
+      },
+      listCharacters: function () {
+        var out = [], seen = Object.create(null);
+        if (solve && solve.ready()) {
+          var list = solve.getAllCharacters() || [];
+          for (var i = 0; i < list.length; i++) {
+            var e = list[i];
+            if (!e || !e.id) { continue; }
+            seen[e.id] = 1;
+            var v = e.visual || {}, n = e.narrative || {};
+            out.push({ id: e.id, name: String(n.name || v.name || e.id), scope: 'chat', kind: v.kind === 'fandom' ? 'fandom' : 'oc', activeOutfitId: String(v.activeOutfitId || '') });
+          }
+        }
+        for (var j = 0; j < state.charTemplates.length; j++) {
+          var ct = state.charTemplates[j];
+          if (!ct || !ct.id || seen[ct.id]) { continue; }
+          seen[ct.id] = 1;
+          out.push({ id: ct.id, name: String(ct.name || ct.id), scope: 'global', kind: ct.kind === 'fandom' ? 'fandom' : 'oc', activeOutfitId: String(ct.activeOutfitId || '') });
+        }
+        return out;
+      },
+      listOutfits: function () {
+        var out = [], seen = Object.create(null);
+        if (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') {
+          var svo = solve.getVisualOutfits() || {};
+          var keys = Object.keys(svo);
+          for (var i = 0; i < keys.length; i++) {
+            var co = svo[keys[i]];
+            if (!co) { continue; }
+            var cid = String(co.id || keys[i]);
+            seen[cid] = 1;
+            out.push({ id: cid, name: String(co.name || cid), scope: 'chat' });
+          }
+        }
+        for (var j = 0; j < state.outfitTemplates.length; j++) {
+          var ot = state.outfitTemplates[j];
+          if (!ot || !ot.id || seen[ot.id]) { continue; }
+          seen[ot.id] = 1;
+          out.push({ id: String(ot.id), name: String(ot.name || ot.id), scope: 'global' });
+        }
+        return out;
+      },
       getImageMeta: function (imageId) { return db ? db.getImage(imageId) : Promise.resolve(null); },
       ensureImageUrl: ensureImageUrl,
       listArtistPresets: function () { return state.artistPresets.map(function (p) { return { id: p.id, name: p.name }; }); },
@@ -1073,14 +1785,19 @@ export function createKamiImageService(env) {
           fetchingModelsConn: fetchingModelsConn,
           activeArtistPresetId: state.activeArtistPresetId,
           artistPresets: state.artistPresets.map(function (p) { return Object.assign({}, p, { vibes: (p.vibes || []).slice(), params: Object.assign({}, p.params || {}) }); }),
+          previewConfig: Object.assign({}, state.previewConfig),
+          previewTemplates: (typeof PREVIEW_ARTIST_TEMPLATES !== 'undefined' && Array.isArray(PREVIEW_ARTIST_TEMPLATES)) ? PREVIEW_ARTIST_TEMPLATES.slice() : [],
           charTemplates: state.charTemplates.slice(),
           outfitTemplates: state.outfitTemplates.slice(),
+          charFolders: state.charFolders.slice(),
+          outfitFolders: state.outfitFolders.slice(),
           dismissedBuiltins: state.dismissedBuiltins.slice(),
           queue: { active: activeCount, pending: queue.length, limit: queueLimit() },
           linkedPostProc: pp ? pp.isIllustrationLinked() : false,
           solve: solve ? solve.status() : { phase: 'offline', ready: false, mode: 'none', version: '', error: '', characterCount: 0 },
           solveCharacters: (solve && solve.ready()) ? solve.getAllCharacters() : [],
           solveOutfits: (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') ? solve.getVisualOutfits() : {},
+          solveFolders: (solve && solve.ready() && typeof solve.getVisualFolders === 'function') ? solve.getVisualFolders() : { characters: [], outfits: [] },
           summary: {
             connName: conn ? conn.name : '未配置',
             model: conn ? conn.model : '',
@@ -1113,9 +1830,57 @@ export function createKamiImageService(env) {
       importTspCharacters: importTspCharacters,
       solveConnect: function () { return solve ? solve.connect() : Promise.resolve(false); },
       solveUpsertChar: function (id, narr, vis) { return solve ? solve.upsertCharacter(id, narr, vis).then(function (r) { notifyGlobal(); return r; }) : Promise.reject(new Error('SOLVE 未挂载')); },
-      solveRemoveChar: function (id) { return solve ? solve.removeCharacter(id).then(function () { notifyGlobal(); }) : Promise.resolve(); },
+      solveRemoveChar: function (id) { return solve ? solve.removeCharacter(id).then(function () { cleanupPreviewSlot(previewKey('char', id, 'chat')); notifyGlobal(); }) : Promise.resolve(); },
       solveUpsertOutfit: function (id, outfit) { return solve && typeof solve.upsertOutfit === 'function' ? solve.upsertOutfit(id, outfit).then(function (r) { notifyGlobal(); return r; }) : Promise.reject(new Error('SOLVE 未挂载')); },
-      solveRemoveOutfit: function (id) { return solve && typeof solve.removeOutfit === 'function' ? solve.removeOutfit(id).then(function () { notifyGlobal(); }) : Promise.resolve(); },
+      solveRemoveOutfit: function (id) { return solve && typeof solve.removeOutfit === 'function' ? solve.removeOutfit(id).then(function () { cleanupPreviewSlot(previewKey('outfit', id, 'chat')); notifyGlobal(); }) : Promise.resolve(); },
+      previewKey: previewKey,
+      getPreviewState: function (slotKey) {
+        var meta = slotMetaCache[slotKey] || { history: [], activeImageId: '' };
+        var st = slotStatus[slotKey] || { status: 'idle', error: '' };
+        var qpos = queuePosOf(slotKey);
+        return {
+          status: qpos > 0 ? 'queued' : st.status,
+          queuePos: qpos,
+          error: st.error || '',
+          history: Array.isArray(meta.history) ? meta.history.slice() : [],
+          activeImageId: meta.activeImageId || '',
+          activeUrl: meta.activeImageId ? (urlCache[meta.activeImageId] || '') : ''
+        };
+      },
+      loadPreviewSlot: refreshSlotCache,
+      subscribePreview: function (slotKey, fn) {
+        if (!slotKey) { return function () { }; }
+        if (!slotSubs[slotKey]) { slotSubs[slotKey] = []; }
+        slotSubs[slotKey].push(fn);
+        refreshSlotCache(slotKey).catch(function () { });
+        return function () {
+          if (slotSubs[slotKey]) { slotSubs[slotKey] = slotSubs[slotKey].filter(function (x) { return x !== fn; }); }
+        };
+      },
+      cancelPreview: cancelSlot,
+      selectPreviewReroll: async function (slotKey, imageId) {
+        if (!db) { return null; }
+        var sl = await db.setSlotActive(slotKey, imageId);
+        if (sl) { slotMetaCache[slotKey] = sl; await ensureImageUrl(imageId); notifySlot(slotKey); }
+        return sl;
+      },
+      deletePreviewReroll: async function (slotKey, imageId) {
+        if (!db) { return null; }
+        var res = await db.deleteSlotReroll(slotKey, imageId);
+        if (res && res.slot) {
+          slotMetaCache[slotKey] = res.slot;
+          if (res.slot.activeImageId) { await ensureImageUrl(res.slot.activeImageId); }
+          if (res.deletedImage && urlCache[imageId]) { try { URL.revokeObjectURL(urlCache[imageId]); } catch (e) { } delete urlCache[imageId]; }
+          notifySlot(slotKey); notifyGlobal();
+        }
+        return res;
+      },
+      uploadPreviewImage: uploadPreviewImage,
+      generateArtistPreview: generateArtistPreview,
+      generateMissingArtistPreviews: generateMissingArtistPreviews,
+      generateCharPreview: generateCharPreview,
+      generateOutfitPreview: generateOutfitPreview,
+      manageFolder: manageFolder,
       tagCatalog: tagCatalog,
       cancelAll: cancelAll,
       db: db ? {
@@ -1124,15 +1889,15 @@ export function createKamiImageService(env) {
         listImages: db.listImages,
         getImage: db.getImage,
         ensureImageUrl: ensureImageUrl,
-        deleteImages: function (ids, opts) { return db.deleteImages(ids, opts).then(function (r) { notifyGlobal(); notifyAllSlots(); return r; }); },
-        clearCache: function (opts) { return db.clearCache(opts).then(function (r) { notifyGlobal(); notifyAllSlots(); return r; }); },
+        deleteImages: function (ids, opts) { return db.deleteImages(ids, opts).then(function (r) { if (r && r.deletedIds && r.deletedIds.length) { purgeDeletedImages(r.deletedIds); } notifyGlobal(); notifyAllSlots(); return r; }); },
+        clearCache: function (opts) { return db.clearCache(opts).then(function (r) { if (r && r.deletedIds && r.deletedIds.length) { purgeDeletedImages(r.deletedIds); } notifyGlobal(); notifyAllSlots(); return r; }); },
         listGalleries: db.listGalleries,
         createGallery: function (o) { return db.createGallery(o).then(function (g) { notifyGlobal(); return g; }); },
         updateGallery: function (id, p) { return db.updateGallery(id, p).then(function (g) { notifyGlobal(); return g; }); },
         addImagesToGallery: function (gid, ids) { return db.addImagesToGallery(gid, ids).then(function (r) { notifyGlobal(); return r; }); },
         removeImagesFromGallery: function (gid, ids) { return db.removeImagesFromGallery(gid, ids).then(function (r) { notifyGlobal(); return r; }); },
         removeImageFromAllGalleries: db.removeImageFromAllGalleries ? function (id) { return db.removeImageFromAllGalleries(id).then(function (r) { notifyGlobal(); return r; }); } : undefined,
-        deleteGallery: function (gid, opts) { return db.deleteGallery(gid, opts).then(function (r) { notifyGlobal(); notifyAllSlots(); return r; }); },
+        deleteGallery: function (gid, opts) { return db.deleteGallery(gid, opts).then(function (r) { if (r && r.deletedIds && r.deletedIds.length) { purgeDeletedImages(r.deletedIds); } notifyGlobal(); notifyAllSlots(); return r; }); },
         download: saveImageDownload
       } : null,
       models: NAI_MODELS,
@@ -1146,13 +1911,22 @@ export function createKamiImageService(env) {
     return bridgeCache;
   }
 
+  function setAllowModelSizeQuiet(val) {
+    var next = !!val;
+    if (state.allowModelSize === next) { return; }
+    state.allowModelSize = next;
+    save(); notifyGlobal();
+  }
+
   return {
     getState: function () { return state; },
     setKeyScope: setKeyScope,
+    setAllowModelSizeQuiet: setAllowModelSizeQuiet,
     bridge: bridge,
     slotApi: slotApi,
     notifyGlobal: notifyGlobal,
     notifySlotsChanged: notifySlotsChanged,
+    clearFloorSlots: clearFloorSlots,
     shutdown: function () {
       disposed = true;
       cancelAll();

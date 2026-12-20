@@ -68,14 +68,33 @@ export function openToolbox(key) {
         canRun: function () { return !pipeline.running; },
         count: countText,
         openManual: function (trigger) { if (MANUAL_SEARCH_UI) { MANUAL_SEARCH_UI.open(trigger); } },
-        raw: async function (request, selection, guard) {
+        raw: async function (request, selection, guard, meta) {
+          function normalizeCustomApi(picked, fallbackUrl) {
+            var src = picked.source || 'custom';
+            var apiurl = String(fallbackUrl || picked.apiurl || '').trim();
+            var model = String(picked.model || '').trim();
+            if (src === 'makersuite') {
+              apiurl = apiurl
+                .replace(/\/+$/, '')
+                .replace(/\/(?:chat\/completions|messages|models)$/i, '')
+                .replace(/\/v1beta\/openai$/i, '')
+                .replace(/\/(?:v1|v1beta)$/i, '')
+                .replace(/\/+$/, '');
+              model = model.replace(/^models\//i, '');
+            }
+            return { apiurl: apiurl, key: picked.key, model: model, source: src };
+          }
+          var task = (meta && meta.task) || 'web_search';
           function callRaw() { if (guard) { guard(); } return generateRaw(request); }
           if (typeof generateRaw !== 'function') { throw new Error('需要更新酒馆助手才能调用搜索模型'); }
-          if (selection && typeof selection === 'object' && selection.custom_api) { request.custom_api = selection.custom_api; return withTavernProfile('', function () { return callRaw(); }); }
+          if (selection && typeof selection === 'object' && selection.custom_api) {
+            request.custom_api = normalizeCustomApi(selection.custom_api, selection.custom_api.apiurl);
+            return withRawRequest({ task: task, customApi: request.custom_api }, function () { return callRaw(); });
+          }
           if (selection && selection.indexOf('profile:') === 0) {
             if (!findTavernProfile(selection.slice(8))) { throw new Error('所选酒馆连接已不存在，请重新选择搜索模型'); }
             var result;
-            await withTavernProfile(selection.slice(8), async function () { result = await callRaw(); });
+            await withRawRequest({ task: task, profileName: selection.slice(8) }, async function () { result = await callRaw(); });
             return result;
           }
           if (selection && selection.indexOf('config:') === 0) {
@@ -84,9 +103,10 @@ export function openToolbox(key) {
             if (!picked) { for (var i = 0; i < cfg.sumConfigs.length; i++) { if (cfg.sumConfigs[i].name === name) { picked = cfg.sumConfigs[i]; break; } } }
             var pickedUrl = picked ? (picked.apiurl || defaultApiUrl(picked.source)) : '';
             if (!picked || !pickedUrl || !picked.key || !picked.model) { throw new Error('所选自定义连接不存在或配置不完整，请在副模型配置中检查'); }
-            request.custom_api = { apiurl: pickedUrl, key: picked.key, model: picked.model, source: picked.source || 'custom' };
+            request.custom_api = normalizeCustomApi(picked, pickedUrl);
+            return withRawRequest({ task: task, customApi: request.custom_api }, function () { return callRaw(); });
           }
-          return withTavernProfile('', function () { return callRaw(); });
+          return withRawRequest({ task: task }, function () { return callRaw(); });
         },
         stopRaw: function (id) { if (typeof stopGenerationById === 'function') { stopGenerationById(id); } },
         createMessages: function (messages) { if (typeof createChatMessages !== 'function') { throw new Error('缺少聊天消息接口'); } return createChatMessages(messages); },
@@ -107,6 +127,9 @@ export function openToolbox(key) {
       IMAGE_DB = createKamiImageDb({ indexedDB: HOST.indexedDB || (typeof indexedDB !== 'undefined' ? indexedDB : null), navigator: HOST.navigator || (typeof navigator !== 'undefined' ? navigator : null) });
     } catch (e) { log('图片数据库初始化失败：' + msgOf(e)); IMAGE_DB = null; }
     try {
+      if (HOST.KamiSolve && typeof HOST.KamiSolve.dispose === 'function') {
+        try { HOST.KamiSolve.dispose(); } catch (e0) { }
+      }
       SOLVE_BRIDGE = createKamiSolveBridge({
         host: HOST,
         getCustomSource: function () { return IMAGE_GEN ? IMAGE_GEN.getState().solveCustomSource : ''; },
@@ -117,12 +140,23 @@ export function openToolbox(key) {
     var readToolVars = function () { return typeof getVariables === 'function' ? getVariables({ type: 'script' }) || {} : {}; };
     var writeToolVars = function (data) { if (typeof replaceVariables === 'function') { replaceVariables(data, { type: 'script' }); } };
     var PRESET_TEXT2IMG_ID = 'prompt_1789310982400_v7fihu3';
+    var PRESET_CHAR_ARCHIVE_ID = '3ef16a01-56ce-4c5a-ba6c-4310361bbdda';
+    var PRESET_WORLD_THREADS_ID = 'prompt_kami_world_threads_task';
     var presetSubOff = null;
     var getPresetBridge = function () {
       try {
         var pb = HOST.KamiPreset && typeof HOST.KamiPreset.presetBridge === 'function' ? HOST.KamiPreset.presetBridge() : null;
         if (pb && !presetSubOff && typeof pb.subscribe === 'function') {
-          presetSubOff = pb.subscribe(function () { if (!disposed) { bridgeNotify(); } });
+          presetSubOff = pb.subscribe(function () {
+            if (disposed) { return; }
+            bridgeNotify();
+            if (POSTPROC && typeof POSTPROC.notifyThreads === 'function') { POSTPROC.notifyThreads(); }
+            try {
+              if (HOST && HOST.document && typeof HOST.CustomEvent === 'function') {
+                HOST.document.dispatchEvent(new HOST.CustomEvent('kami:solve-changed', { detail: { phase: 'preset' } }));
+              }
+            } catch (e) { }
+          });
           unsubs.push({ stop: function () { if (presetSubOff) { try { presetSubOff(); } catch (e) { } presetSubOff = null; } } });
         }
         return pb;
@@ -165,6 +199,20 @@ export function openToolbox(key) {
           return { ok: true, alreadyOff: true };
         }
         return pb.toggle(PRESET_TEXT2IMG_ID);
+      },
+      isCharArchiveEnabled: function () {
+        var pb = getPresetBridge();
+        if (!pb) { return true; }
+        var v = pb.view();
+        if (!v || !v.ok || !v.state || !v.state.on) { return true; }
+        return v.state.on[PRESET_CHAR_ARCHIVE_ID] !== false;
+      },
+      isWorldThreadsEnabled: function () {
+        var pb = getPresetBridge();
+        if (!pb) { return true; }
+        var v = pb.view();
+        if (!v || !v.ok || !v.state || !v.state.on) { return true; }
+        return v.state.on[PRESET_WORLD_THREADS_ID] !== false;
       }
     };
     var TAG_CATALOG = null;
@@ -197,12 +245,30 @@ export function openToolbox(key) {
           var stImg = IMAGE_GEN ? IMAGE_GEN.getState() : null;
           return { openDelim: (stImg && stImg.openDelim) || 'image###', closeDelim: (stImg && stImg.closeDelim) || '###' };
         },
+        getImageContext: function () {
+          var stImg = IMAGE_GEN ? IMAGE_GEN.getState() : null;
+          return {
+            allowModelSize: stImg ? !!stImg.allowModelSize : true,
+            setAllowModelSize: function (v) { if (IMAGE_GEN && typeof IMAGE_GEN.setAllowModelSizeQuiet === 'function') { IMAGE_GEN.setAllowModelSizeQuiet(!!v); } },
+            openDelim: (stImg && stImg.openDelim) || 'image###',
+            closeDelim: (stImg && stImg.closeDelim) || '###',
+            charTemplates: stImg && Array.isArray(stImg.charTemplates) ? stImg.charTemplates : [],
+            outfitTemplates: stImg && Array.isArray(stImg.outfitTemplates) ? stImg.outfitTemplates : [],
+            charFolders: stImg && Array.isArray(stImg.charFolders) ? stImg.charFolders : [],
+            outfitFolders: stImg && Array.isArray(stImg.outfitFolders) ? stImg.outfitFolders : []
+          };
+        },
         readVariables: readToolVars, writeVariables: writeToolVars,
         context: stCtx, localStorage: hostLocalStorage,
         raw: searchEnv ? searchEnv.raw : async function () { throw new Error('模型调用接口未就绪'); },
         stopRaw: function (id) { if (typeof stopGenerationById === 'function') { stopGenerationById(id); } },
         fetchModels: fetchLlmModelCatalog, profiles: tavernCCProfiles, copy: COPY,
         writeMessages: function (messages) { if (typeof setChatMessages === 'function') { return setChatMessages(messages); } },
+        clearFloorSlots: function (mesIdx, fk, source, oldItems) {
+          return (IMAGE_GEN && typeof IMAGE_GEN.clearFloorSlots === 'function')
+            ? IMAGE_GEN.clearFloorSlots(mesIdx, fk, source, oldItems)
+            : Promise.resolve();
+        },
         toast: function (kind, msg) { toast(kind, msg, '二次处理'); },
         onFloorImagetags: function (mesIdx) {
           if (IMAGE_GEN) {
@@ -216,6 +282,9 @@ export function openToolbox(key) {
             }
           }
         },
+        onNarrativeUpdated: function () {
+          if (IMAGE_GEN) { IMAGE_GEN.notifyGlobal(); }
+        },
         onChanged: function () { bridgeNotify(); }
       });
       HOST.KamiPostProc = POSTPROC;
@@ -226,13 +295,50 @@ export function openToolbox(key) {
     if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined' && tavern_events.GENERATION_ENDED) {
       try {
         unsubs.push(eventOn(tavern_events.GENERATION_ENDED, function () {
-          if (!disposed && POSTPROC) { POSTPROC.onGenerationEnded(); }
+          if (!disposed && POSTPROC) {
+            if (typeof POSTPROC.ingestMainCharSetting === 'function') { POSTPROC.ingestMainCharSetting(-1).catch(function () { }); }
+            if (typeof POSTPROC.ingestMainWorldThreads === 'function') { POSTPROC.ingestMainWorldThreads(-1).catch(function () { }); }
+            POSTPROC.onGenerationEnded();
+          }
         }));
       } catch (e) { }
     }
+    if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined' && tavern_events.MESSAGE_RECEIVED) {
+      try {
+        unsubs.push(eventOn(tavern_events.MESSAGE_RECEIVED, function (mesId) {
+          if (!disposed && POSTPROC) {
+            var targetId = typeof mesId === 'number' ? mesId : -1;
+            if (typeof POSTPROC.ingestMainCharSetting === 'function') { POSTPROC.ingestMainCharSetting(targetId).catch(function () { }); }
+            if (typeof POSTPROC.ingestMainWorldThreads === 'function') { POSTPROC.ingestMainWorldThreads(targetId).catch(function () { }); }
+            if (typeof POSTPROC.refreshFloorButtons === 'function') { POSTPROC.refreshFloorButtons(); }
+          }
+        }));
+      } catch (e) { }
+    }
+    if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined') {
+      ['CHAT_CHANGED', 'CHARACTER_MESSAGE_RENDERED', 'MESSAGE_SWIPED', 'MESSAGE_UPDATED', 'MESSAGE_DELETED', 'GENERATION_ENDED'].forEach(function (evName) {
+        if (!tavern_events[evName]) { return; }
+        try {
+          unsubs.push(eventOn(tavern_events[evName], function () {
+            if (!disposed && POSTPROC && typeof POSTPROC.refreshFloorButtons === 'function') {
+              POSTPROC.refreshFloorButtons();
+            }
+          }));
+        } catch (e) { }
+      });
+    }
     var promptChanged = function (event) {
       var target = event.target;
-      if (target && target.closest && target.closest('.prompt-manager-toggle-action, [id$="prompt_manager_popup_entry_form_save"]')) { HOST.setTimeout(function () { if (SEARCH && !disposed) { SEARCH.syncTask(); } }, 0); }
+      if (target && target.closest && target.closest('.prompt-manager-toggle-action, [id$="prompt_manager_popup_entry_form_save"]')) {
+        HOST.setTimeout(function () {
+          if (disposed) { return; }
+          if (SEARCH) { SEARCH.syncTask(); }
+          if (POSTPROC && POSTPROC.isIllustrationLinked() && presetSync.isText2ImgEnabled()) {
+            POSTPROC.setIllustrationLink(false);
+            toast('warning', '已开启预设「文生图」，已自动关闭「二次处理插图」以避免重复插图', '插图互斥');
+          }
+        }, 0);
+      }
     };
     HDOC.addEventListener('click', promptChanged, true); unsubs.push({ stop: function () { HDOC.removeEventListener('click', promptChanged, true); } });
   }

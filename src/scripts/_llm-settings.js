@@ -1,7 +1,7 @@
 /* 模型配置与提示词模板的共用写回逻辑。每个调用方传入独立状态，编辑不互相覆盖。 */
 export function createKamiLlmSettingsController(env){
 var cfg=env.state,COPY=env.copy,DEFAULT_TASK=env.defaultTask,MAX_PROMPT_ENTRIES=6,pool=env.pool||null;
-var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelList=env.invalidate||function(){};
+var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelList=env.invalidate||function(){},onTaskChange=typeof env.onTaskChange==='function'?env.onTaskChange:null;
   function poolConfigs() { return pool ? pool.list() : cfg.sumConfigs; }
   function clonePromptList(list) {
     var out = [];
@@ -120,7 +120,10 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
   }
   function applyPromptChange(list, pi, pf, value) {
     if (list === 'task') {
-      if (pf === 'content') { cfg.prompts.task = String(value === undefined || value === null ? '' : value); }
+      if (pf === 'content') {
+        cfg.prompts.task = String(value === undefined || value === null ? '' : value);
+        if (onTaskChange) { onTaskChange(cfg.prompts.task !== DEFAULT_TASK); }
+      }
       else if (pf === 'role' && ['system', 'user', 'assistant'].indexOf(value) >= 0) { cfg.prompts.taskRole = value; }
     } else if (list === 'head' || list === 'tail') {
       var it = cfg.prompts[list][pi];
@@ -149,6 +152,7 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
   function resetTask() {
     cfg.prompts.task = DEFAULT_TASK;
     cfg.prompts.taskRole = 'system';
+    if (onTaskChange) { onTaskChange(false); }
     syncCurrentTpl();
     saveVars();
     renderContent();
@@ -168,6 +172,7 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
     cfg.prompts.taskRole = t.taskRole;
     cfg.prompts.task = t.task;
     cfg.prompts.tail = clonePromptList(t.tail);
+    if (onTaskChange) { onTaskChange(cfg.prompts.task !== DEFAULT_TASK); }
     saveVars();
     renderContent();
   }

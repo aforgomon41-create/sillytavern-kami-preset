@@ -60,9 +60,19 @@ export const COMPONENTS = {
     states: ['open', 'closed', 'streaming', 'selected', 'armed', 'done', 'busy']
   },
   'msg-image': {
-    parts: ['bar', 'btn', 'status', 'tools', 'pager', 'stage', 'img', 'badge', 'error', 'hint'],
+    parts: ['head', 'caption', 'index', 'title', 'bar', 'btn', 'status', 'tools', 'pager', 'stage', 'img', 'badge', 'error', 'hint'],
     variants: { source: ['wrapper', 'postproc'], layout: ['empty', 'filled'] },
     states: ['idle', 'queued', 'encoding', 'generating', 'done', 'error']
+  },
+  'msg-threads': {
+    parts: [
+      'head', 'toggle', 'icon', 'title', 'count', 'chevron', 'tools', 'fold', 'body',
+      'note', 'error', 'list', 'item', 'item-top', 'item-title', 'actor', 'item-row',
+      'clock', 'pips', 'pip', 'ratio', 'item-actions', 'step-btn', 'item-meta',
+      'inactive', 'inactive-toggle'
+    ],
+    variants: {},
+    states: ['open', 'closed']
   }
 } as const satisfies Record<string, ComponentSpec>;
 

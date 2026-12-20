@@ -1,14 +1,18 @@
 /**
  * 二次处理中心（工具箱页签）：
- * - 无总控开关，每个用途自带独立子页签、开关、副模型选择（共用同一 API/密钥池）与提示词。
- * - 目前首个用途「插图」同时负责插图生成与角色视觉域/衣柜维护；插图数与预设变量联动。
- * - 开启「插图」时若预设「文生图」仍开启，弹出互斥提醒并支持一键关闭文生图（已有标签块仍正常渲染）。
+ * - 无总控开关，每个用途自带独立子页签、开关、副模型选择（共用同一 API/密钥池）与专属模块化提示词。
+ * - 「插图」用途使用 6 段式纯 NAI V5 模块化提示词：
+ *   ① 模型适配（自动识别 / Gemini / DS·GLM / Claude / 通用）
+ *   ② 任务与导演说明（自适应导演 + 取消镜头禁忌 + 条件注入画幅与 SOLVE 原生算子）
+ *   ③ 聊天参考（默认最近 6 楼智能精简 + 角色卡参考 + 上楼分镜防重）
+ *   ④ 角色库与共享衣柜注入（联动全局文件夹筛选）
+ * - 支持一键「预览 Prompt」查看实际拼装消息与预估 Token。
  */
 import * as React from 'react';
 import {
-  Badge, Button, CollapseCard, Dialog, InfoPopover, Segmented, SettingRow, Switch, Tabs, TextField, ICONS
+  Badge, Button, CollapseCard, Dialog, InfoPopover, Segmented, Select, SettingRow, Switch, Tabs, TextArea, TextField, ICONS
 } from '../ds';
-import type { LlmApi, PostProcBridge } from './toolbox-types';
+import type { LlmApi, PostProcBridge, PostProcPromptConfig, PostProcPromptPreview } from './toolbox-types';
 
 const Row = ({ children }: { children: React.ReactNode }): React.JSX.Element => (
   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>{children}</div>
@@ -17,8 +21,49 @@ const Stack = ({ children }: { children: React.ReactNode }): React.JSX.Element =
   <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-group)' }}>{children}</div>
 );
 const Note = ({ children, tone }: { children: React.ReactNode; tone?: 'danger' | 'warning' }): React.JSX.Element => (
-  <p style={{ color: tone ? 'var(--k-' + tone + ')' : 'var(--k-on-muted)', fontSize: 'var(--k-fs-xs)', margin: 0 }}>{children}</p>
+  <p style={{ color: tone ? 'var(--k-' + tone + ')' : 'var(--k-on-muted)', fontSize: 'var(--k-fs-xs)', margin: 0, lineHeight: 1.5 }}>{children}</p>
 );
+
+const DEFAULT_PROMPT_CFG: PostProcPromptConfig = {
+  modelAdapter: 'auto',
+  geminiBlockCot: true,
+  claudePrefill: false,
+  customAdapterHead: '',
+  customAdapterTail: '',
+  wardrobePrompt: '',
+  historyEnabled: true,
+  historyCount: 6,
+  historyIncludeAi: true,
+  historyIncludeUser: true,
+  historyTrimMode: 'smart',
+  historyPerFloorChars: 1200,
+  historyTotalChars: 6000,
+  includeCardRef: true,
+  includePrevFloor: true,
+  includeGlobalChars: true,
+  includeGlobalOutfits: true,
+  globalCharFolders: [],
+  globalOutfitFolders: []
+};
+
+const ADAPTER_LABELS: Record<string, string> = {
+  auto: '自动识别',
+  gemini: 'Gemini 适配',
+  ds_glm: 'DeepSeek / GLM 适配',
+  claude: 'Claude 适配',
+  none: '通用 / 不开'
+};
+
+const SECTION_LABELS: Record<string, string> = {
+  adapter_head: '① 模型适配·顶',
+  extra_head: '① 附加前置',
+  task_protocol: '② 任务说明与协议',
+  payload: '④⑤ 角色库 / 聊天参考 / 目标正文',
+  extra_tail: '⑥ 附加后置',
+  adapter_tail: '⑥ 模型适配·底',
+  adapter_cot: '⑥ Gemini 卡思维链',
+  adapter_prefill: '⑥ Claude 预填'
+};
 
 function MiniNum({ value, label, min, max, width = 76, onCommit }: {
   value: number; label: string; min: number; max: number; width?: number; onCommit: (n: number) => void;
@@ -38,29 +83,85 @@ function MiniNum({ value, label, min, max, width = 76, onCommit }: {
   );
 }
 
+function CommitArea({ value, label, rows = 4, placeholder, onCommit }: {
+  value: string; label: string; rows?: number; placeholder?: string; onCommit: (v: string) => void;
+}): React.JSX.Element {
+  const [draft, setDraft] = React.useState(value);
+  const editing = React.useRef(false);
+  React.useEffect(() => { if (!editing.current) { setDraft(value); } }, [value]);
+  return (
+    <TextArea rows={rows} aria-label={label} value={draft} {...(placeholder ? { placeholder } : {})}
+      onFocus={() => { editing.current = true; }}
+      onChange={(e) => setDraft(e.target.value)}
+      onBlur={() => { editing.current = false; if (draft !== value) { onCommit(draft); } }} />
+  );
+}
+
+function FolderToggleChips({ folders, selected, onChange }: {
+  folders: string[]; selected: string[]; onChange: (next: string[]) => void;
+}): React.JSX.Element {
+  const toggle = (name: string): void => {
+    if (selected.includes(name)) { onChange(selected.filter((x) => x !== name)); }
+    else { onChange([...selected, name]); }
+  };
+  if (!folders.length) { return <Note>暂无全局文件夹（默认全部参与注入）。</Note>; }
+  return (
+    <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5 }}>
+      <button type="button" onClick={() => onChange([])} style={{
+        padding: '2px 8px', borderRadius: 999, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
+        border: 'var(--k-border-w) solid ' + (!selected.length ? 'var(--k-accent)' : 'var(--k-divider)'),
+        background: !selected.length ? 'var(--k-selected)' : 'var(--k-surface-1)',
+        color: !selected.length ? 'var(--k-on-selected)' : 'var(--k-on-muted)'
+      }}>全部</button>
+      {folders.map((fn) => {
+        const on = selected.includes(fn);
+        return (
+          <button key={fn} type="button" onClick={() => toggle(fn)} style={{
+            padding: '2px 8px', borderRadius: 999, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
+            border: 'var(--k-border-w) solid ' + (on ? 'var(--k-accent)' : 'var(--k-divider)'),
+            background: on ? 'var(--k-selected)' : 'var(--k-surface-1)',
+            color: on ? 'var(--k-on-selected)' : 'var(--k-on-muted)'
+          }}>{fn}</button>
+        );
+      })}
+    </div>
+  );
+}
+
 export interface PostProcPanelProps {
   api: PostProcBridge;
   notify: (msg: string) => void;
   onJump: (tab: string, subTab?: string) => void;
   renderModel: (api: LlmApi, title: string, note: string) => React.ReactNode;
-  renderPrompts: (api: LlmApi, title: string, hint: string) => React.ReactNode;
 }
 
-export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts }: PostProcPanelProps): React.JSX.Element {
+export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPanelProps): React.JSX.Element {
   const s = api.get();
   const il = s.illustration;
   const rt = s.runtime;
   const illLlm = api.illustrationLlm || api.llm;
+  const llmSnap = illLlm.get();
+  const pc: PostProcPromptConfig = { ...DEFAULT_PROMPT_CFG, ...(il.promptConfig || {}) };
   const [purpose, setPurpose] = React.useState('illustration');
   const [conflictOpen, setConflictOpen] = React.useState(false);
+  const [tplName, setTplName] = React.useState('');
+  const [preview, setPreview] = React.useState<PostProcPromptPreview | null>(null);
 
   const External = ICONS['external-link'];
   const Stop = ICONS['square'];
+  const Eye = ICONS['eye'];
 
-  const llmSnap = illLlm.get();
   const modelMeta = llmSnap.mode === 'custom'
     ? (llmSnap.current?.model || llmSnap.current?.name || '自定义接口')
     : (llmSnap.pick || '当前酒馆连接');
+  const resolvedAdapter = pc.modelAdapter === 'auto' ? (il.detectedAdapter || 'none') : pc.modelAdapter;
+  const adapterMeta = pc.modelAdapter === 'auto'
+    ? ('自动 → ' + (ADAPTER_LABELS[resolvedAdapter] || resolvedAdapter))
+    : (ADAPTER_LABELS[pc.modelAdapter] || pc.modelAdapter);
+
+  const patchPc = (patch: Partial<PostProcPromptConfig>): void => {
+    api.configure({ illustration: { promptConfig: patch } });
+  };
 
   const toggleIllustration = (next: boolean): void => {
     if (next && api.isPresetText2ImgOn()) {
@@ -77,6 +178,17 @@ export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts 
     notify('已关闭预设「文生图」并开启二次处理插图');
   };
 
+  const openPreview = (): void => {
+    if (!api.previewPrompt) { notify('当前版本暂不支持预览 Prompt'); return; }
+    setPreview(api.previewPrompt());
+  };
+
+  const roleOpts = [
+    { value: 'system', label: 'system' },
+    { value: 'user', label: 'user' },
+    { value: 'assistant', label: 'assistant' }
+  ];
+
   const illustrationTab = (
     <Stack>
       {/* 用途独立控制条 */}
@@ -91,18 +203,21 @@ export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts 
           <Button size="sm" variant="ghost" onClick={() => onJump('image', 'overview')}>生图设置 {External ? <External width={13} height={13} aria-hidden="true" /> : null}</Button>
         </div>
       </div>
+      <div style={{ padding: '7px 10px', borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', borderLeft: '3px solid var(--k-accent)', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', lineHeight: 1.55 }}>
+        <strong style={{ color: 'var(--k-on)' }}>「🖼 插图」按钮</strong>：开启「插图二次处理」后，酒馆底部预设按钮栏最右侧会出现<strong>「🖼 插图」</strong>按钮；点击即可对<strong>最新一条 AI 回复</strong>手动执行一次插图二次处理（生成分镜并按需更新角色/衣柜），运行中再次点击可随时中断。
+      </div>
       {rt.status !== '就绪' || rt.lastError ? (
         <Note {...(rt.lastError ? { tone: 'danger' as const } : {})}>
           {rt.status}{rt.lastMs > 0 && !rt.running ? ('（耗时 ' + (rt.lastMs / 1000).toFixed(1) + 's）') : ''}
         </Note>
       ) : null}
 
-      {/* 本用途独立选择的副模型（API/Key 仍来自共享池） */}
+      {/* 本用途独立选择的副模型 */}
       <CollapseCard title="插图副模型" persistKey="postproc:illustration:model" meta={modelMeta} defaultOpen={false}>
         {renderModel(illLlm, '插图副模型', '每个用途可独立选用不同模型；所有自定义接口与本机密钥仍与压缩、手动搜索共用同一配置池。')}
       </CollapseCard>
 
-      {/* 插图设置（可折叠 + 清晰说明） */}
+      {/* 插图基础设置 */}
       <CollapseCard title="插图设置" persistKey="postproc:illustration:settings" meta={il.writeMode === 'solve' ? '外挂变量' : '修改原文'} defaultOpen>
         <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
           <SettingRow
@@ -118,7 +233,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts 
           <SettingRow
             label="插图数量范围"
             description="与预设变量联动，修改会同步写回预设"
-            info={<InfoPopover label="插图数量范围说明"><p>此范围与预设变量 <code>image_count_min</code> / <code>image_count_max</code> 实时同步，用于告诉插图副模型每轮建议生成的插图数量。</p></InfoPopover>}
+            info={<InfoPopover label="插图数量范围说明"><p style={{ margin: 0 }}>此范围与预设变量 <code>image_count_min</code> / <code>image_count_max</code> 实时同步，用于告诉插图副模型每轮建议生成的插图数量。</p></InfoPopover>}
             control={
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                 <MiniNum width={64} value={il.minCount} label="最少插图数" min={0} max={20} onCommit={(n) => api.configure({ illustration: { minCount: n } })} />
@@ -128,8 +243,8 @@ export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts 
             }
           />
           <SettingRow
-            label="允许模型自选尺寸"
-            description="根据画面构图自动输出竖图、横图或方图建议（仍受 1MP 保护）"
+            label="允许模型自选画幅"
+            description="与「生图 → 概览」同一开关；开启后才会向提示词注入画幅自选规则与 size 字段"
             control={<Switch size="sm" checked={il.allowModelSize} onCheckedChange={(v) => api.configure({ illustration: { allowModelSize: v } })} />}
           />
           <SettingRow
@@ -151,26 +266,224 @@ export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts 
           />
           <SettingRow
             label="维护角色视觉档案与衣柜"
-            description="由插图副模型在出图时一并增量更新角色外貌与服装"
+            description="开启后向副模型开放 SOLVE 原生算子（$set / $push / $pull / $unset），自动维护角色外貌与衣服串"
             control={
-              <Row>
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
                 <Button size="sm" variant="ghost" onClick={() => onJump('image', 'wardrobe')}>前往衣柜 {External ? <External width={13} height={13} aria-hidden="true" /> : null}</Button>
                 <Switch size="sm" checked={il.maintainWardrobe} onCheckedChange={(v) => api.configure({ illustration: { maintainWardrobe: v } })} />
-              </Row>
+              </div>
             }
           />
           {il.maintainWardrobe ? (
             <SettingRow
-              label="叙事档案注入主模型"
-              description="发送给主模型时仅附加性格、关系等叙事设定，不含生图标签"
+              label="强制注入叙事档案"
+              description="预设开启「👥 角色存档」时已自动在对话历史后注入 <kami_characters>（仅叙事域，零生图标签）；此处可在关闭角色存档时强制注入"
               control={<Switch size="sm" checked={il.injectNarrativeToMain} onCheckedChange={(v) => api.configure({ illustration: { injectNarrativeToMain: v } })} />}
             />
           ) : null}
         </div>
       </CollapseCard>
 
-      {/* 本用途独立提示词 */}
-      {renderPrompts(illLlm, '插图提示词', '仅作用于「插图」用途，后续新增的其他二次处理用途各自独立。')}
+      {/* 专属 6 段式模块化插图提示词 */}
+      <CollapseCard title="插图提示词（NAI V5）" persistKey="postproc:illustration:prompts" meta={adapterMeta} defaultOpen>
+        <div style={{ display: 'grid', gap: 10 }}>
+          {/* 顶部工具栏：模板 + 预览 Prompt */}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <span style={{ flex: '1 1 140px', minWidth: 0 }}>
+              <Select size="sm" aria-label="提示词模板" options={llmSnap.templates.map((t) => ({ value: t, label: t }))}
+                value={llmSnap.template} onValueChange={(v) => illLlm.switchTemplate(v)} />
+            </span>
+            <Button size="sm" variant="primary" onClick={openPreview}>
+              {Eye ? <Eye width={13} height={13} aria-hidden="true" /> : null} 预览 Prompt
+            </Button>
+          </div>
+          <Row>
+            <span style={{ flex: '1 1 140px', minWidth: 0 }}>
+              <TextField size="sm" placeholder="输入模板名" aria-label="模板名称" value={tplName} onChange={(e) => setTplName(e.target.value)} />
+            </span>
+            <Button size="sm" onClick={() => { illLlm.saveTemplate(tplName); if (tplName.trim()) { setTplName(''); } }}>存为模板</Button>
+            <Button size="sm" variant="ghost" onClick={() => illLlm.deleteTemplate()}>删除模板</Button>
+            {api.resetPromptConfig ? (
+              <Button size="sm" variant="ghost" onClick={() => { api.resetPromptConfig?.(); notify('已恢复插图提示词默认配置'); }}>恢复默认</Button>
+            ) : null}
+          </Row>
+
+          {/* 模块 ①：模型适配 */}
+          <CollapseCard title="① 模型适配（头尾成对）" persistKey="postproc:illustration:m-adapter" meta={adapterMeta} defaultOpen={false}>
+            <div style={{ display: 'grid', gap: 8 }}>
+              <SettingRow
+                label="适配预设"
+                description={il.activeModelName ? ('当前识别模型：' + il.activeModelName) : '自动按所选副模型名称匹配'}
+                control={
+                  <span style={{ width: 170 }}>
+                    <Select size="sm" aria-label="模型适配预设"
+                      options={[
+                        { value: 'auto', label: '自动识别' },
+                        { value: 'gemini', label: 'Gemini 适配' },
+                        { value: 'ds_glm', label: 'DeepSeek / GLM 适配' },
+                        { value: 'claude', label: 'Claude 适配' },
+                        { value: 'none', label: '通用 / 不开' }
+                      ]}
+                      value={pc.modelAdapter}
+                      onValueChange={(v) => patchPc({ modelAdapter: v as PostProcPromptConfig['modelAdapter'] })} />
+                  </span>
+                }
+              />
+              {resolvedAdapter === 'gemini' ? (
+                <SettingRow label="Gemini 卡原生思维链" description="在末尾附带禁用冗长思考标记，显著提速防超时"
+                  control={<Switch size="sm" checked={pc.geminiBlockCot} onCheckedChange={(v) => patchPc({ geminiBlockCot: v })} />} />
+              ) : null}
+              {resolvedAdapter === 'claude' ? (
+                <SettingRow label="Claude 预填 {" description="末尾加 assistant 预填左花括号提升 JSON 稳定率（不兼容中转请关闭）"
+                  control={<Switch size="sm" checked={pc.claudePrefill} onCheckedChange={(v) => patchPc({ claudePrefill: v })} />} />
+              ) : null}
+              <div style={{ display: 'grid', gap: 4 }}>
+                <Note>自定义覆盖顶部适配（留空使用内置预设）：</Note>
+                <CommitArea rows={2} label="自定义顶部适配" placeholder="留空则使用所选内置预设顶部声明"
+                  value={pc.customAdapterHead} onCommit={(v) => patchPc({ customAdapterHead: v })} />
+              </div>
+              <div style={{ display: 'grid', gap: 4 }}>
+                <Note>自定义覆盖底部复核锚（留空使用内置预设）：</Note>
+                <CommitArea rows={2} label="自定义底部适配" placeholder="留空则使用所选内置预设底部复核锚"
+                  value={pc.customAdapterTail} onCommit={(v) => patchPc({ customAdapterTail: v })} />
+              </div>
+            </div>
+          </CollapseCard>
+
+          {/* 模块 ②：任务与导演说明 */}
+          <CollapseCard title="② 任务与导演说明" persistKey="postproc:illustration:m-task" meta="自适应 · 纯 NAI V5" defaultOpen={false}>
+            <div style={{ display: 'grid', gap: 8 }}>
+              <Row>
+                <Badge tone="accent">自适应导演</Badge>
+                <Badge tone="info">纯 NAI V5 混写</Badge>
+                <Badge tone={il.allowModelSize ? 'success' : 'neutral'}>自选画幅：{il.allowModelSize ? '已注入' : '未注入'}</Badge>
+                <Badge tone={il.maintainWardrobe ? 'success' : 'neutral'}>SOLVE 算子：{il.maintainWardrobe ? '已注入' : '未注入'}</Badge>
+              </Row>
+              <Note>画幅规则随上方开关动态注入/剥离；SOLVE 角色与衣柜管理提示词请在下方「③ 角色库与衣服串管理」中查看与编排。此处编辑核心导演与分镜规则：</Note>
+              <CommitArea rows={8} label="插图任务与导演说明" value={llmSnap.prompts.task}
+                onCommit={(v) => illLlm.prompt('task', 0, 'content', v)} />
+              <Row>
+                <Button size="sm" variant="ghost" onClick={() => illLlm.resetTask()}>重置任务正文</Button>
+              </Row>
+
+              <CollapseCard title="附加自定义前置 / 后置条目" persistKey="postproc:illustration:m-extra" meta={(llmSnap.prompts.head.length + llmSnap.prompts.tail.length) + ' 条'} defaultOpen={false}>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  {(['head', 'tail'] as const).map((listKey) => (
+                    <div key={listKey} style={{ display: 'grid', gap: 6 }}>
+                      <Row>
+                        <strong style={{ fontSize: 'var(--k-fs-xs)' }}>{listKey === 'head' ? '附加前置' : '附加后置'}</strong>
+                        <Badge>{llmSnap.prompts[listKey].length} 条</Badge>
+                        <Button size="sm" variant="ghost" onClick={() => illLlm.addPrompt(listKey)}>添加</Button>
+                      </Row>
+                      {llmSnap.prompts[listKey].map((entry, idx) => (
+                        <div key={idx} style={{ display: 'grid', gap: 4 }}>
+                          <Row>
+                            <span style={{ width: 108 }}>
+                              <Select size="sm" aria-label="条目角色" options={roleOpts} value={entry.role}
+                                onValueChange={(v) => illLlm.prompt(listKey, idx, 'role', v)} />
+                            </span>
+                            <Button size="sm" variant="ghost" onClick={() => illLlm.removePrompt(listKey, idx)}>删除</Button>
+                          </Row>
+                          <CommitArea rows={2} label="条目内容" value={entry.content} onCommit={(v) => illLlm.prompt(listKey, idx, 'content', v)} />
+                        </div>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              </CollapseCard>
+            </div>
+          </CollapseCard>
+
+          {/* 模块 ③：角色库与衣服串管理（SOLVE 算子） */}
+          <CollapseCard
+            title="③ 角色库与衣服串管理（SOLVE 算子）"
+            persistKey="postproc:illustration:m-wardrobe"
+            meta={il.maintainWardrobe ? ((pc.wardrobePrompt && pc.wardrobePrompt.trim()) ? '已自定义' : '默认 · 已注入') : '未开启'}
+            defaultOpen={false}>
+            <div style={{ display: 'grid', gap: 8 }}>
+              <Row>
+                <Badge tone={il.maintainWardrobe ? 'success' : 'neutral'}>
+                  {il.maintainWardrobe ? '已随开关注入' : '上方「维护角色视觉档案与衣柜」已关闭，暂不注入'}
+                </Badge>
+                <Button size="sm" variant="ghost" onClick={() => onJump('image', 'wardrobe')}>前往衣柜 {External ? <External width={13} height={13} aria-hidden="true" /> : null}</Button>
+              </Row>
+              <Note>
+                控制副模型如何通过 SOLVE 算子建档、换装，以及在衣服串中补全裸露状态与暴露部位标签。留空或恢复默认将随新版预设自动更新。
+              </Note>
+              <CommitArea
+                rows={9}
+                label="角色库与衣服串管理提示词"
+                value={(pc.wardrobePrompt && pc.wardrobePrompt.trim()) ? pc.wardrobePrompt : (il.defaultWardrobePrompt || '')}
+                onCommit={(v) => {
+                  const trimmed = v.trim();
+                  const defTxt = (il.defaultWardrobePrompt || '').trim();
+                  patchPc({ wardrobePrompt: (!trimmed || trimmed === defTxt) ? '' : v });
+                }}
+              />
+              <Row>
+                <Button size="sm" variant="ghost" onClick={() => {
+                  patchPc({ wardrobePrompt: '' });
+                  notify('已恢复角色库与衣服串默认管理提示词');
+                }}>重置管理提示词</Button>
+              </Row>
+            </div>
+          </CollapseCard>
+
+          {/* 模块 ④：聊天参考 */}
+          <CollapseCard title="④ 聊天参考" persistKey="postproc:illustration:m-history" meta={pc.historyEnabled ? ('最近 ' + pc.historyCount + ' 楼') : '已关闭'} defaultOpen={false}>
+            <div style={{ display: 'grid', gap: 8 }}>
+              <SettingRow label="注入聊天历史参考" description="仅帮助副模型理解指代、场景连续性与换装脉络，严禁为历史楼层出图"
+                control={<Switch size="sm" checked={pc.historyEnabled} onCheckedChange={(v) => patchPc({ historyEnabled: v })} />} />
+              {pc.historyEnabled ? (
+                <>
+                  <SettingRow label="参考楼层数" description="默认 6 楼（0~20）"
+                    control={<MiniNum width={68} value={pc.historyCount} label="参考楼层数" min={0} max={20} onCommit={(n) => patchPc({ historyCount: n })} />} />
+                  <SettingRow label="包含 AI 正文" control={<Switch size="sm" checked={pc.historyIncludeAi} onCheckedChange={(v) => patchPc({ historyIncludeAi: v })} />} />
+                  <SettingRow label="包含用户回复" description="换装、转场、动作指令常出现在用户楼层"
+                    control={<Switch size="sm" checked={pc.historyIncludeUser} onCheckedChange={(v) => patchPc({ historyIncludeUser: v })} />} />
+                  <SettingRow label="历史裁剪模式" description={pc.historyTrimMode === 'smart' ? '最近 2 楼全正文，更早优先摘要或截断' : '全部参考楼层保留清洗后完整正文'}
+                    control={
+                      <Segmented size="sm" label="历史裁剪模式" value={pc.historyTrimMode}
+                        options={[{ value: 'smart', label: '智能精简' }, { value: 'full', label: '完整正文' }]}
+                        onValueChange={(v) => patchPc({ historyTrimMode: v as 'smart' | 'full' })} />
+                    } />
+                  <SettingRow label="字数上限（单楼 / 总计）"
+                    control={
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <MiniNum width={72} value={pc.historyPerFloorChars} label="单楼字数上限" min={150} max={8000} onCommit={(n) => patchPc({ historyPerFloorChars: n })} />
+                        <span style={{ color: 'var(--k-on-muted)', fontSize: 'var(--k-fs-xs)' }}>/</span>
+                        <MiniNum width={76} value={pc.historyTotalChars} label="总字数上限" min={300} max={24000} onCommit={(n) => patchPc({ historyTotalChars: n })} />
+                      </div>
+                    } />
+                </>
+              ) : null}
+              <SettingRow label="附带角色卡/用户人设外貌" description="解决开局前 1~2 楼正文无外貌描写导致无法建档的问题"
+                control={<Switch size="sm" checked={pc.includeCardRef} onCheckedChange={(v) => patchPc({ includeCardRef: v })} />} />
+              <SettingRow label="附带上一楼分镜简表" description="帮助副模型主动错开相邻楼层的景别与构图"
+                control={<Switch size="sm" checked={pc.includePrevFloor} onCheckedChange={(v) => patchPc({ includePrevFloor: v })} />} />
+            </div>
+          </CollapseCard>
+
+          {/* 模块 ⑤：角色库与共享衣柜注入 */}
+          <CollapseCard title="⑤ 角色库与共享衣柜注入" persistKey="postproc:illustration:m-library" meta={((pc.includeGlobalChars ? 1 : 0) + (pc.includeGlobalOutfits ? 1 : 0)) + '/2 全局索引'} defaultOpen={false}>
+            <div style={{ display: 'grid', gap: 8 }}>
+              <Note>当前聊天角色与当前聊天衣柜始终自动注入。下方控制只读全局模板索引是否注入及参与的文件夹：</Note>
+              <SettingRow label="注入全局角色索引" description="如内置「无脸男」，让副模型直接填 ref 复用"
+                control={<Switch size="sm" checked={pc.includeGlobalChars} onCheckedChange={(v) => patchPc({ includeGlobalChars: v })} />} />
+              {pc.includeGlobalChars ? (
+                <FolderToggleChips folders={il.availableGlobalCharFolders || []} selected={pc.globalCharFolders}
+                  onChange={(next) => patchPc({ globalCharFolders: next })} />
+              ) : null}
+              <SettingRow label="注入全局衣柜索引" description="如内置「全裸」「水手服」，供直接填 activeOutfitId 复用"
+                control={<Switch size="sm" checked={pc.includeGlobalOutfits} onCheckedChange={(v) => patchPc({ includeGlobalOutfits: v })} />} />
+              {pc.includeGlobalOutfits ? (
+                <FolderToggleChips folders={il.availableGlobalOutfitFolders || []} selected={pc.globalOutfitFolders}
+                  onChange={(next) => patchPc({ globalOutfitFolders: next })} />
+              ) : null}
+            </div>
+          </CollapseCard>
+        </div>
+      </CollapseCard>
     </Stack>
   );
 
@@ -189,6 +502,31 @@ export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts 
           <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)', lineHeight: 1.6 }}>
             预设中的「🎨 文生图」目前处于开启状态。开启「二次处理插图」将自动关闭它（避免重复插图）；正文里已有的标签块仍会正常渲染。
           </p>
+        </Dialog>
+      ) : null}
+
+      {preview ? (
+        <Dialog clean open onOpenChange={(o) => { if (!o) { setPreview(null); } }}
+          title={'Prompt 预览（约 ' + preview.stats.approxTokens + ' tokens · ' + preview.stats.totalChars + ' 字）'} size="lg"
+          footer={<>
+            <span style={{ marginRight: 'auto', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>
+              适配器：{ADAPTER_LABELS[preview.adapterId] || preview.adapterId}
+              {' · '}历史 {preview.stats.historyCount} 楼 · 聊天角色 {preview.stats.charCount} · 全局角色 {preview.stats.globalCharCount} · 衣柜 {preview.stats.outfitCount}
+            </span>
+            <Button size="sm" variant="primary" onClick={() => setPreview(null)}>关闭</Button>
+          </>}>
+          <div style={{ display: 'grid', gap: 8, maxHeight: '62dvh', overflowY: 'auto', paddingRight: 2 }}>
+            {preview.messages.map((m, idx) => (
+              <div key={idx} style={{ display: 'grid', gap: 4, padding: 8, borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
+                <Row>
+                  <Badge tone="accent">{m.role}</Badge>
+                  <Badge>{SECTION_LABELS[m.section || ''] || m.section || ('消息 #' + (idx + 1))}</Badge>
+                  <span style={{ marginLeft: 'auto', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>{m.content.length} 字</span>
+                </Row>
+                <pre style={{ margin: 0, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 'var(--k-fs-xs)', lineHeight: 1.5, fontFamily: 'var(--k-font-mono, monospace)', color: 'var(--k-on)' }}>{m.content}</pre>
+              </div>
+            ))}
+          </div>
         </Dialog>
       ) : null}
     </Stack>

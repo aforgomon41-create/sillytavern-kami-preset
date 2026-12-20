@@ -20,7 +20,7 @@ import { EntryLabel } from '../ds';
 import { GroupCards, ModelPicker, VarFields, info, plain, type Act, type Group, type Item, type State, type Tab } from './preset-parts';
 import type { PresetApi } from './preset-panel';
 import type { Live } from './toolbox-types';
-import { Badge, Button, Checkbox, ChoiceCard, ChoiceGrid, NavList, Panel, SettingRow, SettingSection, Switch, Toast, useMedia } from '../ds';
+import { Badge, Button, Checkbox, ChoiceCard, ChoiceGrid, Dialog, NavList, Panel, SettingRow, SettingSection, Switch, Toast, useMedia } from '../ds';
 
 export type GuideCopy = typeof G0;
 export interface GuideLong {
@@ -181,9 +181,19 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
   const LAYERS = tabs.filter((t) => t.kind === 'layer');
   const layersOrdered = [...LAYERS.filter((t) => (t.groups || []).length), ...LAYERS.filter((t) => !(t.groups || []).length)];
   const LANG = tabs.flatMap((t) => t.groups || []).find((g) => /语言/.test(g.name));
+  const PRESET_TEXT2IMG_ID = 'prompt_1789310982400_v7fihu3';
+  const [t2iConflict, setT2iConflict] = React.useState<{ item: Item; gname: string | null } | null>(null);
   const fail = (r: { ok: boolean; msg?: string }): void => { if (!r.ok) { notify(r.msg || '写入失败'); } };
   const act: Act = {
-    toggle: (g, item) => { if (preset) { if (g && g.mode === 'one' && st.on[item.id]) { return; } fail(preset.toggle(item.id, g ? g.name : null)); } },
+    toggle: (g, item) => {
+      if (!preset) { return; }
+      if (g && g.mode === 'one' && st.on[item.id]) { return; }
+      if (item.id === PRESET_TEXT2IMG_ID && !st.on[item.id] && preset.isPostProcIllustrationOn?.()) {
+        setT2iConflict({ item, gname: g ? g.name : null });
+        return;
+      }
+      fail(preset.toggle(item.id, g ? g.name : null));
+    },
     setVar: (k, x) => { if (preset) { fail(preset.setVar(k, x)); } },
     setModel: (m) => { if (preset && m.name !== st.model) { fail(preset.selectModel(m.name)); } }
   };
@@ -412,6 +422,23 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
         </div>
       </div>
       {toast ? <Toast key={toast.n} message={toast.msg} onClose={() => setToast(null)} /> : null}
+      {t2iConflict && preset ? (
+        <Dialog clean open onOpenChange={(o) => { if (!o) { setT2iConflict(null); } }} title="与「二次处理插图」互斥" size="sm"
+          footer={<>
+            <Button size="sm" variant="ghost" onClick={() => setT2iConflict(null)}>取消</Button>
+            <Button size="sm" variant="primary" onClick={() => {
+              const target = t2iConflict;
+              setT2iConflict(null);
+              if (preset.disablePostProcIllustration) { fail(preset.disablePostProcIllustration()); }
+              fail(preset.toggle(target.item.id, target.gname));
+              notify('已关闭二次处理插图并开启「文生图」');
+            }}>关闭二次处理并开启</Button>
+          </>}>
+          <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)', lineHeight: 1.6 }}>
+            工具箱中的「二次处理 → 插图」目前处于开启状态。开启预设「🎨 文生图」将自动关闭二次处理插图（避免重复插图）；已挂载的插图槽位仍会正常显示。
+          </p>
+        </Dialog>
+      ) : null}
     </Panel>
   );
 }

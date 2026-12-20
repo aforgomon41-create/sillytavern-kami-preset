@@ -879,8 +879,7 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
           { value: 'search', label: tabLabel('search', '网络搜索'), content: toolbox ? <Search bridge={toolbox} openManual={() => { if (onManualSearch) { onManualSearch(); } }} /> : missing },
           { value: 'postproc', label: tabLabel('wand', '二次处理'), content: toolbox?.postproc ? (
             <PostProcPanel api={toolbox.postproc} notify={notify} onJump={jumpTab}
-              renderModel={(api, title, note) => <ModelConfig api={api} title={title} note={note} />}
-              renderPrompts={(api, title, hint) => <PromptEditor api={api} title={title} hint={hint} persistKey="postproc:illustration:prompts" />} />
+              renderModel={(api, title, note) => <ModelConfig api={api} title={title} note={note} />} />
           ) : missing },
           { value: 'image', label: tabLabel('image', '生图'), content: toolbox?.imageGen ? (
             <ImagePanel api={toolbox.imageGen} notify={notify} subTab={imgSub} onSubTabChange={setImgSub}

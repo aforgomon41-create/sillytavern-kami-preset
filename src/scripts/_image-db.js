@@ -234,6 +234,7 @@ export function createKamiImageDb(env) {
       for (var i = 0; i < rows.length; i++) {
         var r = rows[i];
         if (!r) { continue; }
+        if (opts.includePreviews !== true && r.source === 'preview') { continue; }
         if (opts.chatId && r.chatId !== opts.chatId) { continue; }
         if (opts.ungroupedOnly && prot.has(r.id)) { continue; }
         filtered.push(r);
@@ -255,21 +256,23 @@ export function createKamiImageDb(env) {
   function deleteImages(ids, opts) {
     opts = opts || {};
     var targetSet = new Set(Array.isArray(ids) ? ids : []);
-    if (!targetSet.size) { return Promise.resolve({ deletedCount: 0, skippedProtectedCount: 0 }); }
+    if (!targetSet.size) { return Promise.resolve({ deletedCount: 0, skippedProtectedCount: 0, deletedIds: [] }); }
     return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var gs = tx.objectStore('galleries');
-      var galleries = await idbWrap(gs.getAll());
+      var ss = tx.objectStore('slots');
+      var imgs = tx.objectStore('images');
+      var pair = await Promise.all([idbWrap(gs.getAll()), idbWrap(ss.getAll())]);
+      var galleries = pair[0];
+      var slots = pair[1];
       var prot = opts.forceProtected ? new Set() : collectProtected(galleries);
       var deleted = new Set(), skipped = 0;
-      var imgs = tx.objectStore('images');
+      var reqs = [];
       for (var id of targetSet) {
         if (prot.has(id)) { skipped++; continue; }
-        await idbWrap(imgs.delete(id));
+        reqs.push(idbWrap(imgs.delete(id)));
         deleted.add(id);
       }
       if (deleted.size) {
-        var ss = tx.objectStore('slots');
-        var slots = await idbWrap(ss.getAll());
         for (var i = 0; i < slots.length; i++) {
           var sl = slots[i];
           if (!sl || !Array.isArray(sl.history)) { continue; }
@@ -277,7 +280,7 @@ export function createKamiImageDb(env) {
           if (nextHist.length !== sl.history.length) {
             sl.history = nextHist;
             if (deleted.has(sl.activeImageId)) { sl.activeImageId = nextHist.length ? nextHist[nextHist.length - 1] : ''; }
-            await idbWrap(ss.put(sl));
+            reqs.push(idbWrap(ss.put(sl)));
           }
         }
         if (opts.forceProtected) {
@@ -288,12 +291,13 @@ export function createKamiImageDb(env) {
             if (ng.length !== gal.imageIds.length || deleted.has(gal.coverImageId)) {
               gal.imageIds = ng;
               if (deleted.has(gal.coverImageId)) { gal.coverImageId = ng[0] || ''; }
-              await idbWrap(gs.put(gal));
+              reqs.push(idbWrap(gs.put(gal)));
             }
           }
         }
       }
-      return { deletedCount: deleted.size, skippedProtectedCount: skipped };
+      if (reqs.length) { await Promise.all(reqs); }
+      return { deletedCount: deleted.size, skippedProtectedCount: skipped, deletedIds: Array.from(deleted) };
     });
   }
 
@@ -374,24 +378,28 @@ export function createKamiImageDb(env) {
     opts = opts || {};
     return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var gs = tx.objectStore('galleries');
-      var gal = await idbWrap(gs.get(galleryId));
-      if (!gal) { return { deletedGallery: false, deletedUnusedImages: 0 }; }
+      var ss = tx.objectStore('slots');
+      var imgs = tx.objectStore('images');
+      var readPair = await Promise.all([idbWrap(gs.getAll()), idbWrap(ss.getAll())]);
+      var allGalleries = readPair[0];
+      var slots = readPair[1];
+      var gal = null;
+      var remaining = [];
+      for (var gi = 0; gi < allGalleries.length; gi++) {
+        if (allGalleries[gi] && allGalleries[gi].id === galleryId) { gal = allGalleries[gi]; }
+        else if (allGalleries[gi]) { remaining.push(allGalleries[gi]); }
+      }
+      if (!gal) { return { deletedGallery: false, deletedUnusedImages: 0, deletedIds: [] }; }
       var candidates = Array.isArray(gal.imageIds) ? gal.imageIds.slice() : [];
-      await idbWrap(gs.delete(galleryId));
-      var deletedUnused = 0;
+      var reqs = [idbWrap(gs.delete(galleryId))];
+      var removedSet = new Set();
       if (opts.deleteUnusedImages && candidates.length) {
-        var remaining = await idbWrap(gs.getAll());
         var stillProtected = collectProtected(remaining);
-        var ss = tx.objectStore('slots');
-        var slots = await idbWrap(ss.getAll());
-        var imgs = tx.objectStore('images');
-        var removedSet = new Set();
         for (var i = 0; i < candidates.length; i++) {
           var id = candidates[i];
-          if (stillProtected.has(id)) { continue; }
-          await idbWrap(imgs.delete(id));
+          if (!id || stillProtected.has(id) || removedSet.has(id)) { continue; }
+          reqs.push(idbWrap(imgs.delete(id)));
           removedSet.add(id);
-          deletedUnused++;
         }
         if (removedSet.size) {
           for (var j = 0; j < slots.length; j++) {
@@ -401,12 +409,13 @@ export function createKamiImageDb(env) {
             if (nh.length !== sl.history.length) {
               sl.history = nh;
               if (removedSet.has(sl.activeImageId)) { sl.activeImageId = nh[nh.length - 1] || ''; }
-              await idbWrap(ss.put(sl));
+              reqs.push(idbWrap(ss.put(sl)));
             }
           }
         }
       }
-      return { deletedGallery: true, deletedUnusedImages: deletedUnused };
+      await Promise.all(reqs);
+      return { deletedGallery: true, deletedUnusedImages: removedSet.size, deletedIds: Array.from(removedSet) };
     });
   }
 
@@ -417,62 +426,70 @@ export function createKamiImageDb(env) {
     });
   }
 
-  /* 清理缓存：严格跳过所有相册（galleries）引用的图片！ */
+  /* 清理缓存：严格跳过所有相册（galleries）引用的图片与预览图（source === 'preview'）！ */
   function clearCache(opts) {
     opts = opts || {};
     return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var imgs = tx.objectStore('images');
-      var rows = await idbWrap(imgs.getAll());
-      var galleries = await idbWrap(tx.objectStore('galleries').getAll());
+      var ss = tx.objectStore('slots');
+      var gs = tx.objectStore('galleries');
+      var triple = await Promise.all([idbWrap(imgs.getAll()), idbWrap(gs.getAll()), idbWrap(ss.getAll())]);
+      var rows = triple[0];
+      var galleries = triple[1];
+      var slots = triple[2];
       var prot = collectProtected(galleries);
       var deleted = new Set(), freedBytes = 0, skippedProtectedCount = 0;
+      var reqs = [];
       for (var i = 0; i < rows.length; i++) {
         var r = rows[i];
         if (!r) { continue; }
         if (opts.chatId && r.chatId !== opts.chatId) { continue; }
-        if (prot.has(r.id)) { skippedProtectedCount++; continue; }
-        await idbWrap(imgs.delete(r.id));
+        if (r.source === 'preview' || prot.has(r.id)) { skippedProtectedCount++; continue; }
+        reqs.push(idbWrap(imgs.delete(r.id)));
         deleted.add(r.id);
         freedBytes += (r.bytes || blobBytes(r.blob));
       }
       if (deleted.size) {
-        var ss = tx.objectStore('slots');
-        var slots = await idbWrap(ss.getAll());
         for (var j = 0; j < slots.length; j++) {
           var sl = slots[j];
           if (!sl || !Array.isArray(sl.history)) { continue; }
           var nextHist = sl.history.filter(function (x) { return !deleted.has(x); });
           if (nextHist.length !== sl.history.length) {
             sl.history = nextHist;
-            if (deleted.has(sl.activeImageId)) { sl.activeImageId = nextHist[nextHist.length - 1] || ''; }
-            await idbWrap(ss.put(sl));
+            if (deleted.has(sl.activeImageId)) { sl.activeImageId = nextHist.length ? nextHist[nextHist.length - 1] : ''; }
+            reqs.push(idbWrap(ss.put(sl)));
           }
         }
       }
-      return { deletedCount: deleted.size, freedBytes: freedBytes, skippedProtectedCount: skippedProtectedCount };
+      if (reqs.length) { await Promise.all(reqs); }
+      return { deletedCount: deleted.size, freedBytes: freedBytes, skippedProtectedCount: skippedProtectedCount, deletedIds: Array.from(deleted) };
     });
   }
 
   function stats() {
     return withTx(['images', 'galleries'], 'readonly', async function (tx) {
-      var rows = await idbWrap(tx.objectStore('images').getAll());
-      var galleries = await idbWrap(tx.objectStore('galleries').getAll());
+      var pair = await Promise.all([idbWrap(tx.objectStore('images').getAll()), idbWrap(tx.objectStore('galleries').getAll())]);
+      var rows = pair[0];
+      var galleries = pair[1];
       var prot = collectProtected(galleries);
-      var cacheCount = 0, cacheBytes = 0, galleryImgCount = 0, galleryImgBytes = 0;
+      var cacheCount = 0, cacheBytes = 0, galleryImgCount = 0, galleryImgBytes = 0, previewCount = 0, previewBytes = 0;
       for (var i = 0; i < rows.length; i++) {
         var r = rows[i];
         if (!r) { continue; }
         var sz = r.bytes || blobBytes(r.blob);
-        if (prot.has(r.id)) { galleryImgCount++; galleryImgBytes += sz; }
+        if (r.source === 'preview') { previewCount++; previewBytes += sz; }
+        else if (prot.has(r.id)) { galleryImgCount++; galleryImgBytes += sz; }
         else { cacheCount++; cacheBytes += sz; }
       }
       return {
-        totalCount: rows.length,
+        totalCount: cacheCount + galleryImgCount,
         totalBytes: cacheBytes + galleryImgBytes,
         cacheCount: cacheCount,
         cacheBytes: cacheBytes,
         protectedCount: galleryImgCount,
         protectedBytes: galleryImgBytes,
+        previewCount: previewCount,
+        previewBytes: previewBytes,
         galleryCount: galleries.length
       };
     });
@@ -546,10 +563,115 @@ export function createKamiImageDb(env) {
     });
   }
 
+  /* 删除整个槽位并物理清理其下未被相册或其他槽位引用的孤立图片 */
+  function deleteSlot(slotKey) {
+    var key = String(slotKey || '');
+    if (!key) { return Promise.resolve({ deletedSlot: false, deletedImages: [] }); }
+    return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
+      var ss = tx.objectStore('slots');
+      var imgs = tx.objectStore('images');
+      var triple = await Promise.all([idbWrap(ss.getAll()), idbWrap(tx.objectStore('galleries').getAll())]);
+      var allSlots = triple[0];
+      var galleries = triple[1];
+      var slot = null;
+      var otherSlots = [];
+      for (var s = 0; s < allSlots.length; s++) {
+        if (allSlots[s] && String(allSlots[s].slotKey) === key) { slot = allSlots[s]; }
+        else if (allSlots[s]) { otherSlots.push(allSlots[s]); }
+      }
+      if (!slot) { return { deletedSlot: false, deletedImages: [] }; }
+      var candidates = Array.isArray(slot.history) ? slot.history.slice() : [];
+      var reqs = [idbWrap(ss.delete(key))];
+      var deletedImages = [];
+      if (candidates.length) {
+        var prot = collectProtected(galleries);
+        var usedElsewhere = new Set();
+        for (var j = 0; j < otherSlots.length; j++) {
+          var oHist = otherSlots[j] && otherSlots[j].history;
+          if (Array.isArray(oHist)) {
+            for (var oh = 0; oh < oHist.length; oh++) {
+              if (oHist[oh]) { usedElsewhere.add(oHist[oh]); }
+            }
+          }
+        }
+        var seenDel = new Set();
+        for (var i = 0; i < candidates.length; i++) {
+          var imgId = candidates[i];
+          if (!imgId || prot.has(imgId) || usedElsewhere.has(imgId) || seenDel.has(imgId)) { continue; }
+          seenDel.add(imgId);
+          reqs.push(idbWrap(imgs.delete(imgId)));
+          deletedImages.push(imgId);
+        }
+      }
+      await Promise.all(reqs);
+      return { deletedSlot: true, deletedImages: deletedImages };
+    });
+  }
+
+  /* 按前缀批量删除槽位（如重新生成某楼层二次插图时清理旧槽位），保留相册或其他槽位引用的图片 */
+  function deleteSlotsByPrefix(prefix) {
+    var p = String(prefix || '');
+    if (!p) { return Promise.resolve({ deletedSlots: [], deletedImages: [] }); }
+    return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
+      var ss = tx.objectStore('slots');
+      var imgs = tx.objectStore('images');
+      var pair = await Promise.all([idbWrap(ss.getAll()), idbWrap(tx.objectStore('galleries').getAll())]);
+      var allSlots = pair[0];
+      var galleries = pair[1];
+      var matched = [];
+      var remaining = [];
+      for (var i = 0; i < allSlots.length; i++) {
+        var sl = allSlots[i];
+        var sk = sl && sl.slotKey ? String(sl.slotKey) : '';
+        if (sk && sk.indexOf(p) === 0) { matched.push(sl); }
+        else { remaining.push(sl); }
+      }
+      if (!matched.length) { return { deletedSlots: [], deletedImages: [] }; }
+      var deletedSlots = [];
+      var candidateSet = new Set();
+      var reqs = [];
+      for (var m = 0; m < matched.length; m++) {
+        var mKey = String(matched[m].slotKey);
+        deletedSlots.push(mKey);
+        reqs.push(idbWrap(ss.delete(mKey)));
+        var hist = matched[m].history;
+        if (Array.isArray(hist)) {
+          for (var h = 0; h < hist.length; h++) {
+            if (hist[h]) { candidateSet.add(hist[h]); }
+          }
+        }
+      }
+      var deletedImages = [];
+      if (candidateSet.size) {
+        var prot = collectProtected(galleries);
+        var usedElsewhere = new Set();
+        for (var r = 0; r < remaining.length; r++) {
+          var rHist = remaining[r] && remaining[r].history;
+          if (Array.isArray(rHist)) {
+            for (var rh = 0; rh < rHist.length; rh++) {
+              if (rHist[rh]) { usedElsewhere.add(rHist[rh]); }
+            }
+          }
+        }
+        var candidates = Array.from(candidateSet);
+        for (var c = 0; c < candidates.length; c++) {
+          var imgId = candidates[c];
+          if (!imgId || prot.has(imgId) || usedElsewhere.has(imgId)) { continue; }
+          reqs.push(idbWrap(imgs.delete(imgId)));
+          deletedImages.push(imgId);
+        }
+      }
+      await Promise.all(reqs);
+      return { deletedSlots: deletedSlots, deletedImages: deletedImages };
+    });
+  }
+
   return {
     saveGeneratedImage: saveGeneratedImage,
     getImage: getImage,
     getSlot: getSlot,
+    deleteSlot: deleteSlot,
+    deleteSlotsByPrefix: deleteSlotsByPrefix,
     setSlotActive: setSlotActive,
     updateSlotMeta: updateSlotMeta,
     deleteSlotReroll: deleteSlotReroll,

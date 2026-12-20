@@ -7,13 +7,70 @@ import * as React from 'react';
 import { Badge, Button, Dialog, IconButton, TextField, ICONS } from '../ds';
 import type { FandomCharResult, TagCatalogBridge } from './toolbox-types';
 
+function stripWeight(t: string): string {
+  let s = String(t || '').trim();
+  const m = /^[-+]?\d+(?:\.\d+)?::([\s\S]*?)\s*::\s*$/.exec(s);
+  if (m) { s = m[1]!.trim(); }
+  s = s.replace(/^[{[(]+/, '').replace(/[}\])]+$/, '').replace(/:\s*-?\d+(?:\.\d+)?\s*$/, '');
+  return s.trim();
+}
+
+function parseWeightTag(raw: string): { weight: number | null; tag: string } {
+  const s = String(raw || '').trim();
+  if (!s) { return { weight: null, tag: '' }; }
+  const m = /^([-+]?\d+(?:\.\d+)?)::([\s\S]*?)\s*::\s*$/.exec(s);
+  if (m) {
+    const n = Number(m[1]);
+    return { weight: Number.isFinite(n) ? n : null, tag: m[2]!.trim() };
+  }
+  let up = 0; let t = s;
+  while (t.length >= 2 && t[0] === '{' && t[t.length - 1] === '}') { t = t.slice(1, -1); up++; }
+  if (up > 0) { return { weight: Number(Math.pow(1.05, up).toFixed(2)), tag: t.trim() }; }
+  let dn = 0; t = s;
+  while (t.length >= 2 && t[0] === '[' && t[t.length - 1] === ']') { t = t.slice(1, -1); dn++; }
+  if (dn > 0) { return { weight: Number(Math.pow(1.05, -dn).toFixed(2)), tag: t.trim() }; }
+  return { weight: null, tag: s };
+}
+
+function formatWeightTag(baseTag: string, weight: number | null): string {
+  const tag = stripWeight(baseTag);
+  if (!tag) { return ''; }
+  if (weight === null || !Number.isFinite(weight) || Math.abs(weight - 1) < 0.001) { return tag; }
+  const w = Number(weight.toFixed(2));
+  return w + '::' + tag + (/\d$/.test(tag) ? ' ::' : '::');
+}
+
 function normKey(t: string): string {
-  return String(t || '').trim().toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ');
+  return stripWeight(t).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 function splitTags(raw: string): string[] {
-  return raw.split(/[,，\n]+/).map((s) => s.trim()).filter(Boolean);
+  const s = String(raw || '');
+  const out: string[] = [];
+  let cur = '', inNum = false, depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === ':' && s[i + 1] === ':') {
+      cur += '::'; i++;
+      if (!inNum) { if (/[-+]?\d+(?:\.\d+)?::$/.test(cur)) { inNum = true; } }
+      else { inNum = false; }
+      continue;
+    }
+    if (!inNum && (ch === '{' || ch === '[')) { depth++; cur += ch; continue; }
+    if (!inNum && (ch === '}' || ch === ']') && depth > 0) { depth--; cur += ch; continue; }
+    if (!inNum && depth === 0 && (ch === ',' || ch === '，' || ch === '\n')) {
+      const tr = cur.trim().replace(/^,+|,+$/g, '').trim();
+      if (tr) { out.push(tr); }
+      cur = ''; continue;
+    }
+    cur += ch;
+  }
+  const tail = cur.trim().replace(/^,+|,+$/g, '').trim();
+  if (tail) { out.push(tail); }
+  return out;
 }
+
+const WEIGHT_PRESETS = [-2, -1, 0.7, 0.8, 1, 1.2, 1.4, 1.6, 1.8];
 
 /** 原生 label 包裹 file input：跨 iframe 避免 React 合成 change 丢失 */
 function DictFilePick({ label, onText }: { label: string; onText: (text: string, name: string) => void }): React.JSX.Element {
@@ -46,27 +103,89 @@ function DictFilePick({ label, onText }: { label: string; onText: (text: string,
   );
 }
 
-/** 单个中英双语 Tag 胶囊 */
-export function TagChip({ tag, catalog, onRemove }: {
-  tag: string; catalog?: TagCatalogBridge | null | undefined; onRemove?: () => void;
+/** 单个中英双语 Tag 胶囊（支持 NAI V5 权重角标与点击快捷调权） */
+export function TagChip({ tag, catalog, onRemove, onWeightChange }: {
+  tag: string;
+  catalog?: TagCatalogBridge | null | undefined;
+  onRemove?: () => void;
+  onWeightChange?: (nextTag: string) => void;
 }): React.JSX.Element {
-  const zhInfo = React.useMemo(() => catalog?.lookupZh(tag) || null, [catalog, tag]);
+  const parsed = React.useMemo(() => parseWeightTag(tag), [tag]);
+  const zhInfo = React.useMemo(() => catalog?.lookupZh(parsed.tag) || null, [catalog, parsed.tag]);
+  const [editingW, setEditingW] = React.useState(false);
+  const [wDraft, setWDraft] = React.useState('');
   const Close = ICONS['x'];
+  const wVal = parsed.weight;
+  const hasWeight = wVal !== null && Math.abs(wVal - 1) >= 0.001;
+  const wLabel = hasWeight ? (wVal! < 0 ? String(wVal) : ('×' + wVal)) : '';
+  const wColor = !hasWeight ? undefined : (wVal! < 0 ? 'var(--k-danger)' : wVal! > 1 ? 'var(--k-accent)' : 'var(--k-on-muted)');
+
+  const applyWeight = (next: number | null): void => {
+    if (!onWeightChange) { return; }
+    const formatted = formatWeightTag(parsed.tag, next);
+    if (formatted) { onWeightChange(formatted); }
+  };
+  const openEditor = (): void => {
+    if (!onWeightChange) { return; }
+    setWDraft(hasWeight ? String(wVal) : '1');
+    setEditingW((v) => !v);
+  };
+
   return (
-    <span title={zhInfo?.notes || (zhInfo ? zhInfo.zh + ' / ' + tag : tag)} style={{
-      display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%',
-      padding: '2px 6px', borderRadius: 999, fontSize: 'var(--k-fs-xs)', lineHeight: 1.35,
-      background: 'var(--k-surface-2)', border: 'var(--k-border-w) solid var(--k-divider)', color: 'var(--k-on)'
-    }}>
-      {zhInfo?.zh ? <span style={{ fontWeight: 600, color: 'var(--k-on)' }}>{zhInfo.zh}</span> : null}
-      <span style={{ color: zhInfo?.zh ? 'var(--k-on-muted)' : 'var(--k-on)', wordBreak: 'break-word' }}>{tag}</span>
-      {onRemove ? (
-        <button type="button" aria-label={'移除 ' + tag} onClick={onRemove} style={{
-          display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0, marginLeft: 1,
-          width: 14, height: 14, border: 0, background: 'transparent', color: 'var(--k-on-muted)', cursor: 'pointer', flexShrink: 0
-        }}>
-          {Close ? <Close width={11} height={11} /> : '×'}
-        </button>
+    <span style={{ display: 'inline-grid', gap: 4, maxWidth: '100%' }}>
+      <span title={zhInfo?.notes || (zhInfo ? zhInfo.zh + ' / ' + parsed.tag : tag)} style={{
+        display: 'inline-flex', alignItems: 'center', gap: 4, maxWidth: '100%',
+        padding: '2px 6px', borderRadius: 999, fontSize: 'var(--k-fs-xs)', lineHeight: 1.35,
+        background: 'var(--k-surface-2)',
+        border: 'var(--k-border-w) solid ' + (hasWeight && wVal! < 0 ? 'var(--k-danger)' : hasWeight && wVal! > 1 ? 'var(--k-accent)' : 'var(--k-divider)'),
+        color: 'var(--k-on)',
+        cursor: onWeightChange ? 'pointer' : 'default'
+      }} onClick={onWeightChange ? openEditor : undefined}>
+        {hasWeight ? (
+          <span style={{ fontWeight: 700, color: wColor, fontVariantNumeric: 'tabular-nums' }}>{wLabel}</span>
+        ) : null}
+        {zhInfo?.zh ? <span style={{ fontWeight: 600, color: 'var(--k-on)' }}>{zhInfo.zh}</span> : null}
+        <span style={{ color: zhInfo?.zh ? 'var(--k-on-muted)' : 'var(--k-on)', wordBreak: 'break-word' }}>{parsed.tag}</span>
+        {onRemove ? (
+          <button type="button" aria-label={'移除 ' + tag} onClick={(e) => { e.stopPropagation(); onRemove(); }} style={{
+            display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0, marginLeft: 1,
+            width: 14, height: 14, border: 0, background: 'transparent', color: 'var(--k-on-muted)', cursor: 'pointer', flexShrink: 0
+          }}>
+            {Close ? <Close width={11} height={11} /> : '×'}
+          </button>
+        ) : null}
+      </span>
+      {editingW && onWeightChange ? (
+        <span style={{
+          display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 3,
+          padding: '4px 6px', borderRadius: 'var(--k-r-sm)',
+          background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)'
+        }} onClick={(e) => e.stopPropagation()}>
+          {WEIGHT_PRESETS.map((pv) => {
+            const on = pv === 1 ? !hasWeight : (hasWeight && Math.abs(wVal! - pv) < 0.005);
+            return (
+              <button key={pv} type="button" onClick={() => { applyWeight(pv === 1 ? null : pv); setWDraft(String(pv)); }} style={{
+                padding: '1px 5px', borderRadius: 4, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
+                border: 'var(--k-border-w) solid ' + (on ? 'var(--k-accent)' : 'var(--k-divider)'),
+                background: on ? 'var(--k-selected)' : 'var(--k-surface-2)',
+                color: on ? 'var(--k-on-selected)' : 'var(--k-on)', fontVariantNumeric: 'tabular-nums'
+              }}>{pv === 1 ? '原词' : pv}</button>
+            );
+          })}
+          <button type="button" aria-label="权重减0.1" onClick={() => {
+            const next = Number(((hasWeight ? wVal! : 1) - 0.1).toFixed(2));
+            applyWeight(Math.abs(next - 1) < 0.001 ? null : next); setWDraft(String(next));
+          }} style={{ padding: '1px 6px', borderRadius: 4, fontSize: 'var(--k-fs-xs)', cursor: 'pointer', border: 'var(--k-border-w) solid var(--k-divider)', background: 'var(--k-surface-2)', color: 'var(--k-on)' }}>-0.1</button>
+          <button type="button" aria-label="权重加0.1" onClick={() => {
+            const next = Number(((hasWeight ? wVal! : 1) + 0.1).toFixed(2));
+            applyWeight(Math.abs(next - 1) < 0.001 ? null : next); setWDraft(String(next));
+          }} style={{ padding: '1px 6px', borderRadius: 4, fontSize: 'var(--k-fs-xs)', cursor: 'pointer', border: 'var(--k-border-w) solid var(--k-divider)', background: 'var(--k-surface-2)', color: 'var(--k-on)' }}>+0.1</button>
+          <input type="number" step="0.1" value={wDraft} aria-label="自定义权重" onChange={(e) => setWDraft(e.target.value)}
+            onBlur={() => { const n = Number(wDraft); if (Number.isFinite(n)) { applyWeight(Math.abs(n - 1) < 0.001 ? null : n); } }}
+            onKeyDown={(e) => { if (e.key === 'Enter') { const n = Number(wDraft); if (Number.isFinite(n)) { applyWeight(Math.abs(n - 1) < 0.001 ? null : n); } setEditingW(false); } }}
+            style={{ width: 52, padding: '1px 4px', borderRadius: 4, fontSize: 'var(--k-fs-xs)', border: 'var(--k-border-w) solid var(--k-divider)', background: 'var(--k-sunken)', color: 'var(--k-on)' }} />
+          <button type="button" onClick={() => setEditingW(false)} style={{ padding: '1px 6px', borderRadius: 4, fontSize: 'var(--k-fs-xs)', cursor: 'pointer', border: 0, background: 'var(--k-accent)', color: 'var(--k-on-accent)' }}>完成</button>
+        </span>
       ) : null}
     </span>
   );
@@ -272,13 +391,30 @@ export function TagCapsuleInput({ value, onChange, catalog, category, placeholde
   const addMany = (raw: string): void => {
     const incoming = splitTags(raw);
     if (!incoming.length) { return; }
-    const seen = new Set(value.map(normKey));
+    const seenIdx = new Map<string, number>();
     const next = value.slice();
+    next.forEach((item, idx) => { const k = normKey(item); if (k) { seenIdx.set(k, idx); } });
+    let changed = false;
     for (const t of incoming) {
       const k = normKey(t);
-      if (k && !seen.has(k)) { seen.add(k); next.push(t); }
+      if (!k) { continue; }
+      const existingAt = seenIdx.get(k);
+      if (existingAt !== undefined) {
+        if (next[existingAt] !== t) { next[existingAt] = t; changed = true; }
+      } else {
+        seenIdx.set(k, next.length);
+        next.push(t);
+        changed = true;
+      }
     }
-    if (next.length !== value.length) { onChange(next); }
+    if (changed) { onChange(next); }
+  };
+
+  const replaceAt = (idx: number, nextTag: string): void => {
+    if (idx < 0 || idx >= value.length || value[idx] === nextTag) { return; }
+    const next = value.slice();
+    next[idx] = nextTag;
+    onChange(next);
   };
 
   const removeOne = (tag: string): void => {
@@ -299,13 +435,17 @@ export function TagCapsuleInput({ value, onChange, catalog, category, placeholde
     <div style={{ display: 'grid', gap: 4, position: 'relative' }}>
       {value.length ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
-          {value.map((t) => <TagChip key={t} tag={t} catalog={catalog} onRemove={() => removeOne(t)} />)}
+          {value.map((t, idx) => (
+            <TagChip key={normKey(t) + ':' + idx} tag={t} catalog={catalog}
+              onRemove={() => removeOne(t)}
+              onWeightChange={(nextTag) => replaceAt(idx, nextTag)} />
+          ))}
         </div>
       ) : null}
       <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
         <span style={{ flex: 1, minWidth: 0 }}>
           <TextField size="sm" value={draft}
-            placeholder={placeholder || '输入中/英文 tag，回车或逗号添加'}
+            placeholder={placeholder || '支持 1.4::tag:: 权重，点胶囊可调权'}
             onFocus={() => setFocused(true)}
             onBlur={() => { window.setTimeout(() => setFocused(false), 160); if (draft.trim()) { addMany(draft); setDraft(''); } }}
             onChange={(e) => {

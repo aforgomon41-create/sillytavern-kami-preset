@@ -96,6 +96,7 @@ const stBefore = await db.stats();
 eq([stBefore.cacheCount, stBefore.protectedCount], [1, 1]);
 const cleared = await db.clearCache();
 eq([cleared.deletedCount, cleared.skippedProtectedCount], [1, 1], '清缓存跳过相册保护图片');
+eq(cleared.deletedIds, [s3.image.id], 'clearCache 返回 deletedIds 供前端失效缓存');
 assert.ok(await db.getImage(s2.image.id), '清缓存后相册图片 s2 仍在'); count++;
 eq(await db.getImage(s3.image.id), undefined, '清缓存后临时图片 s3 已删');
 
@@ -115,11 +116,44 @@ eq((await db.getTagDict('general')).entries.length, 1);
 await db.deleteTagDict('general');
 eq(await db.getTagDict('general'), null);
 
+/* 预览图（source: 'preview'）：默认不进画廊历史流、清缓存跳过保护、deleteSlot 清理孤立图 */
+const pv = await db.saveGeneratedImage({ slotKey: 'preview:artist:p1', blob: new Blob(['prev']), mime: 'image/png', width: 832, height: 1216, chatId: '', mesIndex: -1, source: 'preview' });
+const stWithPrev = await db.stats();
+eq([stWithPrev.totalCount, stWithPrev.protectedCount, stWithPrev.previewCount], [1, 1, 1], 'stats() 将 preview 单独统计，不虚增 totalCount / protectedCount');
+assert.ok(stWithPrev.previewBytes >= 4, 'stats() 返回 previewBytes'); count++;
+eq((await db.listImages({})).items.some(x => x.id === pv.image.id), false, 'listImages 默认排除预览图');
+eq((await db.listImages({ includePreviews: true })).items.some(x => x.id === pv.image.id), true, 'includePreviews:true 时可读取预览图');
+const pvClear = await db.clearCache();
+assert.ok(pvClear.skippedProtectedCount >= 1 && !!(await db.getImage(pv.image.id)), '清缓存跳过保护预览图'); count++;
+const pvDel = await db.deleteSlot('preview:artist:p1');
+eq([pvDel.deletedSlot, pvDel.deletedImages.includes(pv.image.id)], [true, true], 'deleteSlot 删除槽位并清理孤立预览图');
+eq(await db.getImage(pv.image.id), undefined);
+
+/* deleteSlotsByPrefix：按楼层前缀批量清理，跳过相册保护图，不影响其他楼层或 wrapper 槽位 */
+const pf1 = await db.saveGeneratedImage({ slotKey: 'chatA:f3_s0:p:img1', blob: new Blob(['f3-1']), mime: 'image/png', width: 512, height: 512, chatId: 'chatA', mesIndex: 3, source: 'postproc' });
+const pf2 = await db.saveGeneratedImage({ slotKey: 'chatA:f3_s0:p:img2', blob: new Blob(['f3-2']), mime: 'image/png', width: 512, height: 512, chatId: 'chatA', mesIndex: 3, source: 'postproc' });
+const pfOther = await db.saveGeneratedImage({ slotKey: 'chatA:f4_s0:p:img1', blob: new Blob(['f4-1']), mime: 'image/png', width: 512, height: 512, chatId: 'chatA', mesIndex: 4, source: 'postproc' });
+const pfWrap = await db.saveGeneratedImage({ slotKey: 'chatA:f3_s0:w:0', blob: new Blob(['f3-w0']), mime: 'image/png', width: 512, height: 512, chatId: 'chatA', mesIndex: 3, source: 'wrapper' });
+const pfGal = await db.createGallery({ name: '保护相册', imageIds: [pf2.image.id] });
+const pfRes = await db.deleteSlotsByPrefix('chatA:f3_s0:p:');
+eq(pfRes.deletedSlots.sort(), ['chatA:f3_s0:p:img1', 'chatA:f3_s0:p:img2'], 'deleteSlotsByPrefix 命中同前缀全部槽位');
+eq(pfRes.deletedImages, [pf1.image.id], '未收藏旧图被物理删除，相册保护图保留');
+eq(await db.getSlot('chatA:f3_s0:p:img1'), undefined);
+eq(await db.getImage(pf1.image.id), undefined);
+assert.ok(!!(await db.getImage(pf2.image.id)), '被相册收藏的旧图仍保留'); count++;
+assert.ok(!!(await db.getSlot('chatA:f4_s0:p:img1')) && !!(await db.getImage(pfOther.image.id)), '其他楼层槽位不受影响'); count++;
+assert.ok(!!(await db.getSlot('chatA:f3_s0:w:0')) && !!(await db.getImage(pfWrap.image.id)), '同楼层 wrapper 槽位不受影响'); count++;
+await db.deleteGallery(pfGal.id, { deleteUnusedImages: true });
+
 /* 解散 gal1 留图，再删 gal2 并清理孤儿图 */
 await db.deleteGallery(gal1.id, { deleteUnusedImages: false });
 assert.ok(await db.getImage(s2.image.id), '解散留图保留原图'); count++;
 const dg2 = await db.deleteGallery(gal2.id, { deleteUnusedImages: true });
 eq(dg2.deletedUnusedImages, 1, '删除最后相册并清理未引用图');
+eq(dg2.deletedIds, [s2.image.id], 'deleteGallery 返回 deletedIds');
+const delTmp = await db.saveGeneratedImage({ slotKey: 'tmp:del', blob: new Blob(['del']), mime: 'image/png', width: 64, height: 64, chatId: 'c1', mesIndex: 9, source: 'wrapper' });
+const delRes = await db.deleteImages([delTmp.image.id]);
+eq([delRes.deletedCount, delRes.deletedIds], [1, [delTmp.image.id]], 'deleteImages 返回 deletedIds');
 eq(await db.getImage(s2.image.id), undefined);
 
 console.log('✓ 图片数据库与多相册画廊：' + count + ' 项通过');

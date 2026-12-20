@@ -2,6 +2,8 @@
  * 零外部依赖，行首 export，供构建期内联与 Node 离线单测共用。
  * 数据来源（MIT License）：amenorira/danbooru-tags-data-zh（按需远程拉取 + IndexedDB 离线缓存 + ETag 更新）。 */
 
+export var BUILTIN_CATALOG_REV = 2;
+
 export var VISUAL_TRAIT_FIELDS = [
   { key: 'gender', label: '性别与人数', category: 'gender' },
   { key: 'age', label: '年龄气质', category: 'age' },
@@ -23,7 +25,7 @@ export var OUTFIT_PART_FIELDS = [
   { key: 'legwear', label: '袜类', category: 'legwear' },
   { key: 'footwear', label: '鞋履', category: 'footwear' },
   { key: 'accessories', label: '服饰配饰', category: 'clothAcc' },
-  { key: 'extra', label: '其他服装细节', category: 'clothAcc' }
+  { key: 'extra', label: '裸露状态与细节', category: 'exposure' }
 ];
 
 export var REMOTE_TAG_DICT_SOURCES = {
@@ -240,6 +242,24 @@ export var BUILTIN_TAG_CATEGORIES = [
     ]
   },
   {
+    id: 'exposure', label: '裸露与状态', tags: [
+      ['nude', '全裸'], ['completely nude', '完全赤裸', '一丝不挂'], ['topless', '半裸/无上衣', '赤裸上身'],
+      ['bottomless', '无下装', '下身真空'], ['no bra', '真空/不穿文胸'], ['no panties', '不穿内裤', '下身真空'],
+      ['no underwear', '不穿内衣'], ['no clothes', '未穿衣物'],
+      ['bare breasts', '裸胸/裸乳'], ['nipples', '乳头'], ['areolae', '乳晕'], ['erect nipples', '挺立乳头'],
+      ['cleavage', '乳沟'], ['sideboob', '侧乳'], ['underboob', '下乳'],
+      ['bare shoulders', '露肩'], ['bare back', '露背'], ['bare midriff', '露腰腹'], ['navel', '肚脐'], ['collarbone', '锁骨'],
+      ['bare legs', '光腿'], ['barefoot', '赤脚'], ['thigh gap', '大腿缝'],
+      ['pussy', '阴部'], ['ass', '臀部'], ['pubic hair', '阴毛'], ['penis', '阴茎'], ['erection', '勃起'],
+      ['open shirt', '敞开衬衫'], ['open jacket', '敞开外套'], ['shirt lift', '掀上衣'], ['skirt lift', '掀裙子'],
+      ['dress lift', '掀连衣裙'], ['clothes lift', '掀衣'], ['panties aside', '拨开内裤'], ['bra pull', '扯下文胸'],
+      ['nipple slip', '乳头滑出/走光'], ['wardrobe malfunction', '走光/衣物错位'], ['torn clothes', '破损衣物'],
+      ['wet clothes', '湿透衣物'], ['see-through', '透视/薄纱'], ['nipples through clothes', '隔衣凸点'],
+      ['clothes pull', '拉扯衣物'], ['partially undressed', '半脱/衣衫不整'], ['disheveled clothes', '衣物凌乱'],
+      ['naked apron', '裸体围裙'], ['naked shirt', '裸穿衬衫'], ['naked ribbon', '裸体丝带']
+    ]
+  },
+  {
     id: 'uc', label: '常用排除负面', tags: [
       ['clothes', '衣服'], ['clothing', '服装'], ['shirt', '衬衫'], ['pants', '长裤'], ['skirt', '裙子'],
       ['dress', '连衣裙'], ['underwear', '内衣'], ['bra', '文胸'], ['panties', '内裤'], ['socks', '袜子'],
@@ -298,26 +318,79 @@ export var BUILTIN_GLOBAL_OUTFITS = [
   {
     id: 'builtin-outfit-nude',
     name: '全裸',
+    folder: '基础状态',
     builtin: true,
     parts: {
       top: [],
       bottom: [],
-      dress: ['nude', 'completely nude', 'unclothed', 'naked', 'no clothes', 'no underwear'],
+      dress: ['1.4::nude::', '1.5::completely nude::', 'unclothed', 'naked', '1.3::no clothes::', '1.3::no underwear::'],
       outer: [],
       legwear: ['bare legs'],
       footwear: ['barefoot'],
       accessories: ['exposed skin'],
-      extra: ['no bra', 'no panties', 'bare shoulders', 'bare breasts', 'nipples', 'navel']
+      extra: ['no bra', 'no panties', 'bare shoulders', 'bare back', 'collarbone', '1.3::bare breasts::', '1.3::nipples::', 'areolae', 'navel']
     },
     uc: ['clothes', 'clothing', 'dress', 'shirt', 'skirt', 'pants', 'shorts', 'jacket', 'underwear', 'bra', 'panties', 'lingerie', 'swimsuit', 'bikini', 'socks', 'thighhighs', 'pantyhose', 'shoes', 'boots', 'uniform', 'apron', 'towel']
   },
   {
-    id: 'builtin-outfit-sailor',
-    name: '水手服（JK制服）',
+    id: 'builtin-outfit-topless',
+    name: '半裸·无上衣',
+    folder: '基础状态',
     builtin: true,
     parts: {
-      top: ['sailor shirt', 'white shirt', 'serafuku', 'navy sailor collar', 'short sleeves', 'red neckerchief', 'school emblem'],
-      bottom: ['navy pleated skirt', 'miniskirt', 'high-waist skirt'],
+      top: [],
+      bottom: [],
+      dress: [],
+      outer: [],
+      legwear: [],
+      footwear: [],
+      accessories: [],
+      extra: ['1.5::topless::', '1.4::bare breasts::', '1.4::nipples::', '1.2::areolae::', '1.3::no bra::', 'bare shoulders', 'bare back', 'collarbone', 'navel']
+    },
+    uc: ['shirt', 'top', 'blouse', 't-shirt', 'bra', 'sweater', 'jacket', 'coat', 'dress', 'bikini top']
+  },
+  {
+    id: 'builtin-outfit-naked-apron',
+    name: '裸体围裙',
+    folder: '基础状态',
+    builtin: true,
+    parts: {
+      top: [],
+      bottom: [],
+      dress: ['1.4::naked apron::', 'white frilled apron', 'waist bow'],
+      outer: [],
+      legwear: ['bare legs'],
+      footwear: ['barefoot'],
+      accessories: ['frilled straps'],
+      extra: ['1.4::no clothes::', '1.3::no bra::', '1.3::no panties::', '1.3::sideboob::', '1.3::bare back::', 'bare shoulders', 'bare breasts', 'nipples', 'exposed skin']
+    },
+    uc: ['shirt', 'dress', 'skirt', 'pants', 'shorts', 'bra', 'panties', 'underwear', 'shoes']
+  },
+  {
+    id: 'builtin-outfit-naked-shirt',
+    name: '裸穿宽大衬衫',
+    folder: '基础状态',
+    builtin: true,
+    parts: {
+      top: ['1.3::oversized white dress shirt::', '1.2::naked shirt::', 'unbuttoned collar', 'long sleeves', 'loose cuffs'],
+      bottom: [],
+      dress: [],
+      outer: [],
+      legwear: ['bare legs'],
+      footwear: ['barefoot'],
+      accessories: ['exposed collarbone'],
+      extra: ['1.4::bottomless::', '1.3::no bra::', '1.3::no panties::', 'cleavage', 'bare shoulders', 'thigh gap']
+    },
+    uc: ['pants', 'shorts', 'skirt', 'panties', 'bra', 'underwear', 'shoes', 'socks']
+  },
+  {
+    id: 'builtin-outfit-sailor',
+    name: '水手服（JK制服）',
+    folder: '校园制服',
+    builtin: true,
+    parts: {
+      top: ['1.2::sailor shirt::', 'white shirt', 'serafuku', '1.2::navy sailor collar::', 'short sleeves', '1.2::red neckerchief::', 'school emblem'],
+      bottom: ['1.2::navy pleated skirt::', 'miniskirt', 'high-waist skirt'],
       dress: ['school uniform', 'sailor uniform'],
       outer: [],
       legwear: ['white ankle socks', 'zettai ryouiki'],
@@ -330,6 +403,7 @@ export var BUILTIN_GLOBAL_OUTFITS = [
   {
     id: 'builtin-outfit-blazer',
     name: '学院西装制服',
+    folder: '校园制服',
     builtin: true,
     parts: {
       top: ['white collared shirt', 'dress shirt', 'beige sweater vest', 'red ribbon bow tie'],
@@ -346,13 +420,14 @@ export var BUILTIN_GLOBAL_OUTFITS = [
   {
     id: 'builtin-outfit-maid',
     name: '经典女仆装',
+    folder: '职业与角色',
     builtin: true,
     parts: {
       top: ['puffy short sleeves', 'white peter pan collar', 'black ribbon bow'],
       bottom: ['layered frilled skirt', 'knee-length skirt', 'petticoat'],
-      dress: ['maid', 'black maid dress', 'white maid apron', 'frilled apron', 'waist bow'],
+      dress: ['1.2::maid::', '1.3::black maid dress::', '1.3::white maid apron::', 'frilled apron', 'waist bow'],
       outer: [],
-      legwear: ['white thighhighs', 'lace-trimmed thighhighs', 'garter straps'],
+      legwear: ['1.2::white thighhighs::', 'lace-trimmed thighhighs', 'garter straps'],
       footwear: ['black mary janes', 'low heels'],
       accessories: ['maid headdress', 'white frilled headband', 'white wrist cuffs'],
       extra: ['victorian maid style', 'lace trim']
@@ -362,13 +437,14 @@ export var BUILTIN_GLOBAL_OUTFITS = [
   {
     id: 'builtin-outfit-ol',
     name: '白衬衫 OL 通勤装',
+    folder: '职业与角色',
     builtin: true,
     parts: {
       top: ['white button-up collared shirt', 'fitted blouse', 'long sleeves', 'slightly unbuttoned collar'],
-      bottom: ['black high-waist pencil skirt', 'tight skirt', 'knee-length skirt', 'back slit skirt'],
+      bottom: ['1.2::black high-waist pencil skirt::', 'tight skirt', 'knee-length skirt', 'back slit skirt'],
       dress: ['office lady'],
       outer: [],
-      legwear: ['black pantyhose', 'sheer pantyhose', '20 denier'],
+      legwear: ['1.3::black pantyhose::', '1.2::sheer pantyhose::', '20 denier'],
       footwear: ['black stiletto heels', 'pointed pumps'],
       accessories: ['leather belt', 'id card lanyard', 'silver wristwatch'],
       extra: ['form-fitting', 'professional attire', 'tucked-in shirt']
@@ -378,6 +454,7 @@ export var BUILTIN_GLOBAL_OUTFITS = [
   {
     id: 'builtin-outfit-casual',
     name: '清新日常休闲装',
+    folder: '日常与休闲',
     builtin: true,
     parts: {
       top: ['white fitted t-shirt', 'crew neck', 'short sleeves', 'casual top'],
@@ -394,6 +471,7 @@ export var BUILTIN_GLOBAL_OUTFITS = [
   {
     id: 'builtin-outfit-sleepwear',
     name: '居家睡衣 / 吊带裙',
+    folder: '日常与休闲',
     builtin: true,
     parts: {
       top: ['spaghetti straps', 'lace-trimmed neckline', 'ribbon bow at chest'],
@@ -403,13 +481,14 @@ export var BUILTIN_GLOBAL_OUTFITS = [
       legwear: ['bare legs'],
       footwear: ['barefoot'],
       accessories: ['delicate lace', 'slightly sheer fabric'],
-      extra: ['sleepwear', 'soft silky texture', 'bare shoulders']
+      extra: ['sleepwear', 'soft silky texture', 'bare shoulders', 'collarbone', 'cleavage', 'bare back']
     },
     uc: ['shoes', 'outdoor clothes', 'jacket']
   },
   {
     id: 'builtin-outfit-bikini',
     name: '比基尼泳装',
+    folder: '日常与休闲',
     builtin: true,
     parts: {
       top: ['white string bikini top', 'triangle bikini', 'halterneck straps', 'tie front'],
@@ -419,13 +498,14 @@ export var BUILTIN_GLOBAL_OUTFITS = [
       legwear: ['bare legs'],
       footwear: ['barefoot'],
       accessories: ['bare shoulders', 'exposed midriff', 'navel', 'collarbone'],
-      extra: ['beachwear', 'minimal coverage']
+      extra: ['beachwear', 'minimal coverage', 'cleavage', 'bare back', 'sideboob']
     },
     uc: ['jacket', 'coat', 'sweater', 'pants', 'skirt', 'shoes', 'socks']
   },
   {
     id: 'builtin-outfit-male-casual',
     name: '男士日常便服',
+    folder: '日常与休闲',
     builtin: true,
     parts: {
       top: ['grey cotton t-shirt', 'crew neck', 'plain casual tee'],
@@ -447,6 +527,7 @@ export var BUILTIN_GLOBAL_CHARS = [
     builtin: true,
     kind: 'oc',
     name: '无脸男',
+    folder: '常用路人',
     aliases: ['无脸路人', '路人男', '男主视角', 'mob', 'faceless', 'protagonist'],
     nameTag: '',
     copyright: '',
@@ -455,13 +536,13 @@ export var BUILTIN_GLOBAL_CHARS = [
     appearanceText: '典型无脸男性路人角色，额前碎发与阴影彻底遮住双眼与上半张脸，身材普通偏结实，存在感克制。',
     personality: '',
     traits: {
-      gender: ['1boy', 'male', 'faceless male'],
+      gender: ['1boy', 'male', '1.5::faceless male::'],
       age: ['adult', 'young man'],
       body: ['average build', 'broad shoulders', 'slightly muscular', 'short neck', 'fair skin', 'veiny hands', 'large hands'],
       hairColor: ['dark brown hair', 'black hair'],
-      hairStyle: ['short messy hair', 'medium-short bangs', 'hair over eyes', 'heavy bangs covering eyes', 'uncombed hair'],
-      eyes: ['no eyes', 'hidden eyes', 'covered eyes', 'shaded eyes'],
-      face: ['faceless', 'shadowed face', 'dark shadow over upper face', 'no nose', 'blank upper face', 'obscured face', 'plain lower face'],
+      hairStyle: ['short messy hair', 'medium-short bangs', '1.4::hair over eyes::', '1.4::heavy bangs covering eyes::', 'uncombed hair'],
+      eyes: ['1.4::no eyes::', '1.3::hidden eyes::', 'covered eyes', 'shaded eyes'],
+      face: ['1.5::faceless::', '1.3::shadowed face::', '1.3::dark shadow over upper face::', 'no nose', 'blank upper face', 'obscured face', 'plain lower face'],
       species: ['human'],
       accessories: [],
       extra: ['generic anime guy', 'plain appearance', 'hentai protagonist hairstyle', 'face obscured by shadow']
@@ -486,21 +567,102 @@ export function stripNaiTagWeight(tag) {
   return tcTrim(s);
 }
 
+export function splitWeightedTags(raw) {
+  var s = String(raw === undefined || raw === null ? '' : raw);
+  var out = [];
+  var cur = '';
+  var inNum = false;
+  var depth = 0;
+  var len = s.length;
+  for (var i = 0; i < len; i++) {
+    var ch = s.charAt(i);
+    if (ch === ':' && i + 1 < len && s.charAt(i + 1) === ':') {
+      cur += '::';
+      i++;
+      if (!inNum) {
+        if (/[-+]?\d+(?:\.\d+)?::$/.test(cur)) { inNum = true; }
+      } else {
+        inNum = false;
+      }
+      continue;
+    }
+    if (!inNum && (ch === '{' || ch === '[')) { depth++; cur += ch; continue; }
+    if (!inNum && (ch === '}' || ch === ']') && depth > 0) { depth--; cur += ch; continue; }
+    if (!inNum && depth === 0 && (ch === ',' || ch === '，' || ch === '\n')) {
+      var trimmed = cur.trim().replace(/^,+|,+$/g, '').trim();
+      if (trimmed) { out.push(trimmed); }
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  var tail = cur.trim().replace(/^,+|,+$/g, '').trim();
+  if (tail) { out.push(tail); }
+  return out;
+}
+
+export function parseWeightedTag(raw) {
+  var s = tcTrim(raw);
+  if (!s) { return { weight: null, tag: '', kind: 'none' }; }
+  var m = /^([-+]?\d+(?:\.\d+)?)::([\s\S]*?)\s*::\s*$/.exec(s);
+  if (m) {
+    var num = Number(m[1]);
+    return { weight: Number.isFinite(num) ? num : null, tag: tcTrim(m[2]), kind: 'num' };
+  }
+  var up = 0;
+  var t = s;
+  while (t.length >= 2 && t.charAt(0) === '{' && t.charAt(t.length - 1) === '}') {
+    t = t.slice(1, -1); up++;
+  }
+  if (up > 0) {
+    return { weight: Number(Math.pow(1.05, up).toFixed(2)), tag: tcTrim(t), kind: 'brace' };
+  }
+  var dn = 0;
+  t = s;
+  while (t.length >= 2 && t.charAt(0) === '[' && t.charAt(t.length - 1) === ']') {
+    t = t.slice(1, -1); dn++;
+  }
+  if (dn > 0) {
+    return { weight: Number(Math.pow(1.05, -dn).toFixed(2)), tag: tcTrim(t), kind: 'brace' };
+  }
+  return { weight: null, tag: s, kind: 'none' };
+}
+
+export function formatWeightedTag(baseTag, weight) {
+  var tag = tcTrim(stripNaiTagWeight(baseTag));
+  if (!tag) { return ''; }
+  if (weight === null || weight === undefined || weight === '') { return tag; }
+  var w = Number(weight);
+  if (!Number.isFinite(w) || Math.abs(w - 1) < 0.001) { return tag; }
+  var cleanW = Number(w.toFixed(2));
+  return cleanW + '::' + tag + (/\d$/.test(tag) ? ' ::' : '::');
+}
+
 export function normalizeTagKey(tag) {
   return stripNaiTagWeight(tag).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
 export function normalizeTagList(v) {
   var raw = [];
-  if (Array.isArray(v)) { raw = v; }
-  else if (typeof v === 'string') { raw = v.split(/[,，\n]+/); }
-  var out = [], seen = Object.create(null);
+  if (Array.isArray(v)) {
+    for (var ri = 0; ri < v.length; ri++) {
+      var piece = splitWeightedTags(v[ri]);
+      for (var pi = 0; pi < piece.length; pi++) { raw.push(piece[pi]); }
+    }
+  } else if (typeof v === 'string') {
+    raw = splitWeightedTags(v);
+  }
+  var out = [], seenIdx = Object.create(null);
   for (var i = 0; i < raw.length; i++) {
     var t = tcTrim(raw[i]).replace(/^,+|,+$/g, '').trim();
     if (!t) { continue; }
     var k = normalizeTagKey(t);
-    if (!k || seen[k]) { continue; }
-    seen[k] = 1;
+    if (!k) { continue; }
+    if (seenIdx[k] !== undefined) {
+      out[seenIdx[k]] = t;
+      continue;
+    }
+    seenIdx[k] = out.length;
     out.push(t);
   }
   return out;
@@ -545,7 +707,9 @@ export function normalizeOutfitRecord(raw, fallbackId) {
   return {
     id: id,
     name: tcTrim(raw.name) || '未命名衣服',
+    folder: tcTrim(raw.folder || ''),
     builtin: !!raw.builtin,
+    userEdited: !!raw.userEdited,
     parts: parts,
     uc: normalizeTagList(raw.uc)
   };
@@ -563,8 +727,10 @@ export function normalizeVisualChar(raw, fallbackId) {
   var out = {
     id: tcTrim(raw.id || fallbackId || ''),
     builtin: !!raw.builtin,
+    userEdited: !!raw.userEdited,
     kind: raw.kind === 'fandom' ? 'fandom' : 'oc',
     name: tcTrim(raw.name || fallbackId || '未命名角色'),
+    folder: tcTrim(raw.folder || ''),
     aliases: Array.isArray(raw.aliases) ? raw.aliases.map(tcTrim).filter(Boolean)
       : (typeof raw.aliases === 'string' ? raw.aliases.split(/[,，]/).map(tcTrim).filter(Boolean) : []),
     nameTag: tcTrim(raw.nameTag || ''),
@@ -714,22 +880,32 @@ export function createKamiTagCatalogService(env) {
 
   function rebuildRemoteIndex(kind, entries) {
     if (kind === 'general') {
-      generalEntries = entries || [];
+      generalEntries = Array.isArray(entries) ? entries : [];
+    } else if (kind === 'character') {
+      characterEntries = Array.isArray(entries) ? entries : [];
+    } else if (kind === 'copyright') {
+      copyrightEntries = Array.isArray(entries) ? entries : [];
+    }
+    if (kind === 'general' || kind === 'character') {
       remoteZh = Object.create(null);
       for (var i = 0; i < generalEntries.length; i++) {
         var r = generalEntries[i];
         var k = normalizeTagKey(r[0]);
         if (k && r[1]) { remoteZh[k] = { zh: r[1], notes: r[4] || '', count: r[3] || 0 }; }
       }
-    } else if (kind === 'character') {
-      characterEntries = entries || [];
       for (var j = 0; j < characterEntries.length; j++) {
         var cr = characterEntries[j];
         var ck = normalizeTagKey(cr[0]);
         if (ck && cr[1] && !remoteZh[ck]) { remoteZh[ck] = { zh: cr[1], notes: cr[4] || '', count: cr[3] || 0 }; }
       }
-    } else if (kind === 'copyright') {
-      copyrightEntries = entries || [];
+    }
+    if (kind === 'copyright') {
+      copyrightMap = Object.create(null);
+      for (var fi = 0; fi < BUILTIN_FANDOM_CHARS.length; fi++) {
+        var fc = BUILTIN_FANDOM_CHARS[fi];
+        var fk = normalizeTagKey(fc.copyright);
+        if (fk && !copyrightMap[fk]) { copyrightMap[fk] = { tag: fc.copyright, zh: fc.copyrightZh || '' }; }
+      }
       for (var m = 0; m < copyrightEntries.length; m++) {
         var pr = copyrightEntries[m];
         var pk = normalizeTagKey(pr[0]);
@@ -995,6 +1171,8 @@ export function createKamiTagCatalogService(env) {
 
   return {
     lookupZh: lookupZh,
+    parseWeightedTag: parseWeightedTag,
+    formatWeightedTag: formatWeightedTag,
     searchTags: searchTags,
     searchFandomCharacters: searchFandomCharacters,
     searchCopyrights: searchCopyrights,

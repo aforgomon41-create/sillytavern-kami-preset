@@ -245,4 +245,93 @@ ok(relayModels.models.some(m => m.id === 'nai-diffusion-4-5-full'), '保留合�
 svc1.shutdown();
 svc2.shutdown();
 
+/* NAI V5 权重感知 tempAdd / tempRemove + 自然语言短句 + 负权重透传 */
+const weightedComp = naiPure.composeNaiPrompt({
+  parsed: {
+    scene: '1girl, 1.3::medium shot::, rainy alley, a silver-haired woman turns back under neon lights, -2::text::',
+    negative: '',
+    characters: [{
+      ref: 'heroine',
+      clothingMode: 'modified',
+      tempAdd: ['1.6::black pantyhose::', '1.3::wet clothes::'],
+      tempRemove: ['glasses'],
+      prompt: '1.4::looking back::, slight smile'
+    }]
+  },
+  visualChars: {
+    heroine: {
+      name: 'ヒロイン',
+      traits: { gender: ['girl'], hairColor: ['1.4::silver hair::'] },
+      activeOutfitId: 'ol'
+    }
+  },
+  visualOutfits: {
+    ol: {
+      id: 'ol',
+      name: 'OL',
+      parts: { legwear: ['1.3::black pantyhose::'], accessories: ['1.2::glasses::'], top: ['white shirt'] },
+      uc: []
+    }
+  },
+  useWardrobe: true
+});
+ok(weightedComp.baseCaption.includes('a silver-haired woman turns back under neon lights') && weightedComp.baseCaption.includes('-2::text::'), 'scene 保留 V5 自然语言短句与负权重');
+ok(weightedComp.charCaptions[0].prompt.includes('1.6::black pantyhose::') && !weightedComp.charCaptions[0].prompt.includes('1.3::black pantyhose::'), 'tempAdd 新权重覆盖旧衣柜权重');
+ok(!weightedComp.charCaptions[0].prompt.includes('glasses'), 'tempRemove 权重无关剔除带权标签');
+
+/* 内置默认画师串 + 前置 <font> 标题提取 + 三类预览图生成与本地上传 */
+ok(Array.isArray(naiPure.BUILTIN_ARTIST_PRESETS) && naiPure.BUILTIN_ARTIST_PRESETS.length >= 1, '存在内置默认画师串');
+ok(naiPure.BUILTIN_ARTIST_PRESETS[0].positive.includes('artist:shion(mirudakemann)'), '内置默认画师串包含用户指定画师');
+const titledSample = '<image>\n<font color="steelblue">图1：雨巷执伞对峙</font>\nimage###size:landscape; Scene Composition: rain, alley;###\n</image>';
+const twb = parseImageWrapperBlocks(titledSample, 'image###', '###');
+eq(twb.blocks.length, 1);
+eq(twb.blocks[0].title, '图1：雨巷执伞对峙', '提取前置 <font> 标题');
+ok(twb.blocks[0].raw.startsWith('image###') && twb.blocks[0].raw.endsWith('###'), '标题提取不改变 start/end 与 raw');
+
+const pvMap = new Map();
+const pvSlots = new Map();
+const fakePvDb = {
+  saveGeneratedImage: async (entry) => {
+    const id = 'pv-' + (pvMap.size + 1);
+    const rec = { ...entry, id };
+    pvMap.set(id, rec);
+    const sl = pvSlots.get(entry.slotKey) || { slotKey: entry.slotKey, history: [], activeImageId: '' };
+    sl.history.push(id); sl.activeImageId = id;
+    pvSlots.set(entry.slotKey, sl);
+    return { image: { id, source: entry.source }, slot: { ...sl } };
+  },
+  getImage: async id => pvMap.get(id) || null,
+  getSlot: async k => pvSlots.get(k) || null,
+  setSlotActive: async (k, id) => { const s = pvSlots.get(k); if (!s) return null; s.activeImageId = id; return { ...s }; },
+  deleteSlotReroll: async () => ({ slot: null, deletedImage: false }),
+  deleteSlot: async k => { pvSlots.delete(k); return { deletedSlot: true, deletedImages: [] }; }
+};
+const sentPayloads = [];
+const pvFetch = async (_u, init) => {
+  sentPayloads.push(JSON.parse(init.body));
+  return { ok: true, status: 200, headers: { get: () => 'image/png' }, arrayBuffer: async () => pngMagic.buffer };
+};
+const pvLs = new Map();
+const pvSvc = createKamiImageService({
+  host: { localStorage: { getItem: k => pvLs.get(k) || null, setItem: (k, v) => pvLs.set(k, v), removeItem: k => pvLs.delete(k) }, setTimeout, clearTimeout, AbortController, URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} } },
+  localStorage: () => ({ getItem: k => pvLs.get(k) || null, setItem: (k, v) => pvLs.set(k, v), removeItem: k => pvLs.delete(k) }),
+  readVariables: () => ({}), writeVariables: () => {},
+  db: fakePvDb, fetcher: pvFetch
+});
+const pvBr = pvSvc.bridge();
+ok(pvBr.get().artistPresets.some(p => p.id === 'builtin-artist-default'), '新服务自动预置默认画师串');
+eq(pvBr.get().activeArtistPresetId, 'builtin-artist-default', '默认自动激活内置画师串');
+pvBr.upsertConnection({ id: 'official-nai', name: 'NAI', baseUrl: 'https://image.novelai.net', apiKey: 'sk-test', model: 'nai-diffusion-5-full', useStProxy: false });
+await pvBr.generateArtistPreview('builtin-artist-default');
+eq(sentPayloads.length, 1, '生成画师串预览图发起 1 次请求');
+ok(sentPayloads[0].input.includes('artist:shion(mirudakemann)'), '画师串预览携带该预设画师串');
+eq(pvMap.get('pv-1').source, 'preview', '画师串预览图标记 source=preview');
+await pvBr.generateCharPreview({ scope: 'global', id: 'c1', char: { name: '测试女', traits: { gender: ['girl'], hairColor: ['silver hair'] } }, withOutfit: false });
+ok(sentPayloads[1].parameters.characterPrompts[0].prompt.includes('silver hair'), '角色预览携带角色特征');
+await pvBr.generateOutfitPreview({ scope: 'global', id: 'o1', outfit: { id: 'o1', name: '无上衣测试', parts: { extra: ['topless', 'nipples'] }, uc: ['bra'] }, modelChar: null });
+ok(sentPayloads[2].parameters.characterPrompts[0].prompt.includes('topless'), '衣服预览携带裸露部位标签');
+await pvBr.uploadPreviewImage(pvBr.previewKey('artist', 'builtin-artist-default'), new Blob([pngMagic], { type: 'image/png' }));
+eq(pvSlots.get('preview:artist:builtin-artist-default').history.length, 2, '本地上传封面追加到同一预览槽位');
+pvSvc.shutdown();
+
 console.log('✓ NAI 纯引擎与解析器：' + count + ' 项通过');

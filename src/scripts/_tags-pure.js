@@ -68,6 +68,7 @@ export var TAG_SPECS = [
   { tag: 'medium_content', label: 'HTML 留档', sibling: false },
   { tag: 'summary', label: '摘要', sibling: true },
   { tag: 'char_setting', label: '角色设定', sibling: true },
+  { tag: 'world_threads', label: '暗线时钟', sibling: true },
   { tag: 'options', label: '行动选项', sibling: true },
   { tag: 'image', label: '文生图', sibling: true },
   { tag: 'image_Tag', label: '图片标签', sibling: true },

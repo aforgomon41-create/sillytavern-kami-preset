@@ -103,7 +103,43 @@ export interface ManualApi {
 }
 /** 60 号 KamiToolbox.bridge() */
 export interface SolveStatusView {
-  phase: string; sessionPhase?: string; mode: string; version: string; error: string; chatId?: string; ready: boolean; characterCount: number;
+  phase: string; sessionPhase?: string; mode: string; version: string; error: string; dirty?: boolean; chatId?: string; ready: boolean; characterCount: number;
+}
+export interface PostProcPromptConfig {
+  modelAdapter: 'auto' | 'gemini' | 'ds_glm' | 'claude' | 'none';
+  geminiBlockCot: boolean;
+  claudePrefill: boolean;
+  customAdapterHead: string;
+  customAdapterTail: string;
+  wardrobePrompt?: string;
+  historyEnabled: boolean;
+  historyCount: number;
+  historyIncludeAi: boolean;
+  historyIncludeUser: boolean;
+  historyTrimMode: 'smart' | 'full';
+  historyPerFloorChars: number;
+  historyTotalChars: number;
+  includeCardRef: boolean;
+  includePrevFloor: boolean;
+  includeGlobalChars: boolean;
+  includeGlobalOutfits: boolean;
+  globalCharFolders: string[];
+  globalOutfitFolders: string[];
+}
+export interface PostProcPromptPreview {
+  messages: Array<{ role: string; content: string; section?: string }>;
+  adapterId: string;
+  activeModelName?: string;
+  stats: {
+    totalChars: number;
+    approxTokens: number;
+    historyCount: number;
+    charCount: number;
+    globalCharCount: number;
+    outfitCount: number;
+    hasCardRef: boolean;
+    hasPrevShots: boolean;
+  };
 }
 export interface PostProcState {
   illustration: {
@@ -117,6 +153,12 @@ export interface PostProcState {
     writeMode: 'solve' | 'rewrite';
     maintainWardrobe: boolean;
     injectNarrativeToMain: boolean;
+    promptConfig?: PostProcPromptConfig;
+    defaultWardrobePrompt?: string;
+    activeModelName?: string;
+    detectedAdapter?: string;
+    availableGlobalCharFolders?: string[];
+    availableGlobalOutfitFolders?: string[];
   };
   runtime: { running: boolean; status: string; lastAt: number; lastMs: number; lastError: string; lastSummary: string; floor: number };
   solve: SolveStatusView;
@@ -126,6 +168,8 @@ export interface PostProcBridge {
   llm: LlmApi;
   illustrationLlm?: LlmApi;
   configure(patch: Record<string, unknown>): void;
+  previewPrompt?(mesIndex?: number): PostProcPromptPreview;
+  resetPromptConfig?(): void;
   setIllustrationLink(on: boolean): void;
   isPresetText2ImgOn(): boolean;
   disablePresetText2Img(): { ok?: boolean; msg?: string; alreadyOff?: boolean };
@@ -141,14 +185,36 @@ export interface NaiSampling {
   ucPreset: number; qualityToggle: boolean; transparent: boolean; seed: number;
 }
 export interface ArtistPreset {
-  id: string; name: string; positive: string; positiveSuffix: string; negative: string;
+  id: string; name: string; builtin?: boolean; userEdited?: boolean;
+  positive: string; positiveSuffix: string; negative: string;
   vibes: NaiVibeItem[]; params: Partial<NaiSampling>;
+}
+export interface PreviewConfig {
+  artistPrompt: string;
+  artistNegative: string;
+  artistSeed: number;
+  artistSize: string;
+}
+export interface PreviewArtistTemplate {
+  id: string;
+  label: string;
+  size: string;
+  prompt: string;
+}
+export interface PreviewSlotState {
+  status: 'idle' | 'queued' | 'encoding' | 'generating' | 'done' | 'error';
+  queuePos: number;
+  error: string;
+  history: string[];
+  activeImageId: string;
+  activeUrl: string;
 }
 export type VisualTraits = Record<string, string[]>;
 export type OutfitParts = Record<string, string[]>;
 export interface OutfitRecord {
   id: string;
   name: string;
+  folder?: string;
   builtin?: boolean;
   parts: OutfitParts;
   uc: string[];
@@ -158,6 +224,7 @@ export interface VisualCharData {
   builtin?: boolean;
   kind?: 'oc' | 'fandom';
   name?: string;
+  folder?: string;
   aliases?: string[];
   nameTag?: string;
   copyright?: string;
@@ -170,8 +237,17 @@ export interface VisualCharData {
   outfits?: Record<string, string>;
   defaultUc?: string | string[];
   role?: string;
+  tier?: string;
+  status?: string;
+  ageGender?: string;
   appearanceText?: string;
   personality?: string;
+  background?: string;
+  relationships?: string;
+  speech?: string;
+  motivation?: string;
+  nsfwModel?: string;
+  nsfwTraits?: string;
 }
 export interface CharTemplate extends VisualCharData {
   id: string; name: string; aliases: string[]; nameTag: string;
@@ -205,7 +281,7 @@ export interface ImageMetaItem {
 }
 export interface ImageDbStats {
   totalCount: number; totalBytes: number; cacheCount: number; cacheBytes: number;
-  protectedCount: number; protectedBytes: number; galleryCount: number;
+  protectedCount: number; protectedBytes: number; previewCount?: number; previewBytes?: number; galleryCount: number;
 }
 export interface ImageGenState {
   enabled: boolean; wrapperEnabled: boolean; openDelim: string; closeDelim: string;
@@ -220,14 +296,19 @@ export interface ImageGenState {
   fetchedModels?: Record<string, Array<{ id: string; label: string }>>;
   fetchingModelsConn?: string;
   activeArtistPresetId: string; artistPresets: ArtistPreset[];
+  previewConfig?: PreviewConfig;
+  previewTemplates?: PreviewArtistTemplate[];
   charTemplates: CharTemplate[];
   outfitTemplates?: OutfitRecord[];
+  charFolders?: string[];
+  outfitFolders?: string[];
   dismissedBuiltins?: string[];
   queue: { active: number; pending: number; limit: number };
   linkedPostProc: boolean;
   solve: SolveStatusView;
   solveCharacters: SolveCharEntry[];
   solveOutfits?: Record<string, OutfitRecord>;
+  solveFolders?: { characters: string[]; outfits: string[] };
   summary: { connName: string; model: string; family: string; artistName: string };
 }
 export interface ImageDbBridge {
@@ -276,6 +357,19 @@ export interface ImageGenBridge {
   solveRemoveChar(id: string): Promise<void>;
   solveUpsertOutfit?(id: string, outfit: Record<string, unknown>): Promise<string>;
   solveRemoveOutfit?(id: string): Promise<void>;
+  previewKey?(kind: 'artist' | 'char' | 'outfit', id: string, scope?: 'global' | 'chat'): string;
+  getPreviewState?(slotKey: string): PreviewSlotState;
+  loadPreviewSlot?(slotKey: string): Promise<unknown>;
+  subscribePreview?(slotKey: string, fn: () => void): () => void;
+  cancelPreview?(slotKey: string): void;
+  selectPreviewReroll?(slotKey: string, imageId: string): Promise<unknown>;
+  deletePreviewReroll?(slotKey: string, imageId: string): Promise<{ keptByGallery?: boolean } | null>;
+  uploadPreviewImage?(slotKey: string, file: Blob): Promise<unknown>;
+  generateArtistPreview?(presetId: string): Promise<unknown>;
+  generateMissingArtistPreviews?(): Promise<{ queued: number }>;
+  generateCharPreview?(opts: { scope: 'global' | 'chat'; id?: string; char: VisualCharData; withOutfit?: boolean }): Promise<unknown>;
+  generateOutfitPreview?(opts: { scope: 'global' | 'chat'; id?: string; outfit: OutfitRecord; modelChar?: VisualCharData | null }): Promise<unknown>;
+  manageFolder?(scope: 'tpl' | 'chat', kind: 'characters' | 'outfits', action: 'create' | 'rename' | 'delete', name: string, nextName?: string): Promise<unknown> | unknown;
   tagCatalog?: TagCatalogBridge | null;
   cancelAll(): void;
   db: ImageDbBridge | null;

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import * as tc from '../../src/scripts/_tag-catalog.js';
+import * as naiPure from '../../src/scripts/_nai-pure.js';
 import { composeNaiPrompt } from '../../src/scripts/_nai-pure.js';
 import { buildSolveOpsFromPostProc } from '../../src/scripts/_postproc-pure.js';
+import { createKamiImageService } from '../../src/scripts/_image-service.js';
+import { buildKamiSolveDefinition, createKamiSolveBridge } from '../../src/scripts/_solve-kami.js';
 
 let count = 0;
 const eq = (a, b, label) => { assert.deepEqual(a, b, label); count++; };
@@ -12,10 +15,10 @@ ok(tc.BUILTIN_TAG_CATEGORIES.length >= 16, '内置分类货架至少 16 类');
 const totalBuiltinTags = tc.BUILTIN_TAG_CATEGORIES.reduce((s, c) => s + c.tags.length, 0);
 ok(totalBuiltinTags >= 400, '内置精选标签数充足（' + totalBuiltinTags + '）');
 const faceless = tc.BUILTIN_GLOBAL_CHARS.find(c => c.id === 'builtin-faceless-male');
-ok(faceless && faceless.name === '无脸男' && faceless.traits.face.includes('faceless'), '预设自带详细「无脸男」');
+ok(faceless && faceless.name === '无脸男' && faceless.traits.face.some(t => t.includes('faceless')), '预设自带详细「无脸男」');
 ok(faceless.defaultUc.includes('detailed face') && faceless.defaultUc.includes('visible eyes'), '无脸男含详细排除五官负面');
 const nude = tc.BUILTIN_GLOBAL_OUTFITS.find(o => o.id === 'builtin-outfit-nude');
-ok(nude && nude.name === '全裸' && nude.parts.dress.includes('completely nude') && nude.uc.includes('clothes'), '预设自带详细「全裸」衣服串');
+ok(nude && nude.name === '全裸' && nude.parts.dress.some(t => t.includes('completely nude')) && nude.uc.includes('clothes'), '预设自带详细「全裸」衣服串');
 ok(tc.BUILTIN_GLOBAL_OUTFITS.length >= 8, '预设自带多套常用服装');
 
 /* ② CSV 解析（BOM + 引号内逗号 + 过滤分类） */
@@ -66,6 +69,18 @@ await cat.syncRemoteDict('character');
 const hits = cat.searchFandomCharacters('测试英雄');
 eq(hits.length, 1, '远程同人角色按中文别名检索命中');
 eq([hits[0].tag, hits[0].copyright, hits[0].copyrightZh], ['custom hero (test series)', 'test series', '测试作品'], '自动关联作品库中文名');
+
+/* 验证更新 general 不清空 character 索引，且 clearDict 彻底清除残留索引 */
+curEtag = 'W/"v3"';
+curGenBody = 'tag,category,aliases,zh,count,notes\nberet_hat,0,,最新贝雷帽,92000,更新版\n';
+await cat.syncRemoteDict('general');
+eq(cat.lookupZh('custom hero (test series)')?.zh, '测试角色', '更新 general 后仍保留 character 词库反查');
+await cat.clearDict('character');
+eq(cat.lookupZh('custom hero (test series)'), null, 'clearDict(character) 清除已删角色反查');
+await cat.clearDict('copyright');
+eq(cat.searchCopyrights('test series').length, 0, 'clearDict(copyright) 清除已删作品索引');
+const builtinCp = tc.BUILTIN_FANDOM_CHARS[0].copyright;
+ok(cat.searchCopyrights(builtinCp).some(x => x.tag === builtinCp), 'clearDict(copyright) 保留内置作品索引');
 
 /* ④ 结构化视觉域 + 共享衣柜 + 同人常服 + 旧格式回退合成 */
 const outfits = Object.fromEntries(tc.BUILTIN_GLOBAL_OUTFITS.map(o => [o.id, o]));
@@ -120,5 +135,209 @@ const ops = buildSolveOpsFromPostProc({
 eq(ops[0].$set['visual.characters.oc_alice'].traits.hairColor, ['silver hair'], '增量合并保留未改动发色字段');
 eq(ops[0].$set['visual.characters.oc_alice'].traits.hairStyle, ['ponytail'], '更新目标发型字段');
 eq(ops[0].$set['visual.outfits.test_dress'].name, '测试裙', '支持增量写入共享衣柜');
+
+/* ⑥ 文件夹字段保留、内置默认文件夹、全局模板文件夹管理与持久化 */
+eq(faceless.folder, '常用路人', '内置无脸男带有默认文件夹');
+eq(nude.folder, '基础状态', '内置全裸带有默认文件夹');
+ok(tc.BUILTIN_GLOBAL_OUTFITS.every(o => typeof o.folder === 'string' && o.folder.length > 0), '全部内置衣服串均分配默认文件夹');
+eq(tc.normalizeVisualChar({ id: 'c1', name: '测试', folder: ' 主角组 ' }).folder, '主角组', 'normalizeVisualChar 规整并保留 folder');
+eq(tc.normalizeOutfitRecord({ id: 'o1', name: '测试装', folder: ' 礼服 ' }).folder, '礼服', 'normalizeOutfitRecord 规整并保留 folder');
+
+/* 验证 SOLVE schema 包含 visual.folders */
+const fakeZ = {
+  object: (shape) => ({ _shape: shape, optional: function () { return this; }, default: function (v) { this._def = v; return this; }, passthrough: function () { return this; } }),
+  string: () => ({ optional: function () { return this; }, default: function () { return this; } }),
+  number: () => ({ optional: function () { return this; }, default: function () { return this; } }),
+  boolean: () => ({ optional: function () { return this; }, default: function () { return this; } }),
+  array: () => ({ optional: function () { return this; }, default: function () { return this; } }),
+  record: () => ({ optional: function () { return this; }, default: function () { return this; } }),
+  enum: () => ({ optional: function () { return this; }, default: function () { return this; } }),
+  union: () => ({ optional: function () { return this; }, default: function () { return this; } }),
+  any: () => ({ optional: function () { return this; } })
+};
+const svDef = buildKamiSolveDefinition(fakeZ);
+ok(svDef.initialData.visual && svDef.initialData.visual.folders && Array.isArray(svDef.initialData.visual.folders.characters) && Array.isArray(svDef.initialData.visual.folders.outfits), 'SOLVE 初始结构含 visual.folders');
+
+/* 验证 _image-service 全局模板文件夹 create / rename / delete + 重载持久化 */
+Object.assign(globalThis, naiPure, tc);
+const memVars = {};
+const lsMap = new Map();
+const fakeLs = () => ({
+  getItem: k => lsMap.has(k) ? lsMap.get(k) : null,
+  setItem: (k, v) => { lsMap.set(k, String(v)); },
+  removeItem: k => { lsMap.delete(k); }
+});
+const makeSvc = () => createKamiImageService({
+  host: { setTimeout, clearTimeout, AbortController, CustomEvent: class {} },
+  readVariables: () => memVars,
+  writeVariables: v => { Object.assign(memVars, v); },
+  localStorage: fakeLs,
+  tagCatalog: cat
+});
+const svc1 = makeSvc();
+const br1 = svc1.bridge();
+br1.manageFolder('tpl', 'characters', 'create', '原创建档');
+const createdChar = br1.upsertCharTemplate({ id: 'tmp-c1', name: '林月', folder: '原创建档' });
+eq(createdChar.folder, '原创建档', '角色模板保存所属文件夹');
+ok(br1.get().charFolders.includes('原创建档'), 'charFolders 包含新建文件夹');
+br1.manageFolder('tpl', 'characters', 'rename', '原创建档', '主角团');
+eq(br1.get().charTemplates.find(x => x.id === 'tmp-c1').folder, '主角团', '重命名文件夹同步更新下属角色');
+ok(br1.get().charFolders.includes('主角团') && !br1.get().charFolders.includes('原创建档'), 'charFolders 更新完成');
+br1.manageFolder('tpl', 'characters', 'delete', '主角团');
+const afterDel = br1.get().charTemplates.find(x => x.id === 'tmp-c1');
+ok(afterDel && afterDel.folder === '', '删除文件夹不删角色，仅移回未分组');
+br1.manageFolder('tpl', 'outfits', 'create', '私服收藏');
+br1.upsertOutfitTemplate({ id: 'tmp-o1', name: '风衣', folder: '私服收藏', parts: { outer: ['trench coat'] }, uc: [] });
+svc1.shutdown();
+const svc2 = makeSvc();
+const br2 = svc2.bridge();
+ok(br2.get().outfitFolders.includes('私服收藏'), '重载后 outfitFolders 完整持久化');
+eq(br2.get().outfitTemplates.find(x => x.id === 'tmp-o1').folder, '私服收藏', '重载后衣服 folder 完整持久化');
+svc2.shutdown();
+
+/* 验证 createKamiSolveBridge 文件夹 create / rename / delete 原子更新 */
+let solveData = {
+  narrative: { characters: {} },
+  visual: {
+    characters: { c1: { name: '艾莉', folder: '旧组' } },
+    outfits: { o1: { id: 'o1', name: '制服', folder: '旧衣', parts: {}, uc: [] } },
+    folders: { characters: ['旧组'], outfits: ['旧衣'] }
+  },
+  imagetags: {}
+};
+const fakeCtrl = {
+  getState: () => ({ data: solveData }),
+  subscribe: () => () => {},
+  submit: async (op) => {
+    const sets = op.$set || {};
+    for (const [path, val] of Object.entries(sets)) {
+      const segs = path.split('.');
+      let cur = solveData;
+      for (let i = 0; i < segs.length - 1; i++) { cur = cur[segs[i]] || (cur[segs[i]] = {}); }
+      cur[segs[segs.length - 1]] = val;
+    }
+    const unsets = Array.isArray(op.$unset) ? op.$unset : [];
+    for (const path of unsets) {
+      const segs = path.split('.');
+      let cur = solveData;
+      for (let i = 0; i < segs.length - 1; i++) {
+        if (!cur || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, segs[i])) {
+          throw new Error('PATH_NOT_FOUND: ' + path);
+        }
+        cur = cur[segs[i]];
+      }
+      const leaf = segs[segs.length - 1];
+      if (!cur || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, leaf)) {
+        throw new Error('PATH_NOT_FOUND: ' + path);
+      }
+      delete cur[leaf];
+    }
+  }
+};
+const fakeKernel = {
+  abiVersion: 1,
+  version: '1.0.0-test',
+  isNative: true,
+  engine: { z: fakeZ },
+  openNamespace: () => ({
+    controller: fakeCtrl,
+    sessions: {
+      register: async () => {},
+      settled: async () => {},
+      subscribe: () => () => {},
+      getStatus: () => ({ phase: 'ready', chatId: 'test-chat' })
+    },
+    dispose: async () => {}
+  })
+};
+const svBridge = createKamiSolveBridge({
+  host: { __SOLVE_KERNEL__: fakeKernel, SillyTavern: { getContext: () => ({ chat: [{}] }) } }
+});
+ok(await svBridge.connect(), '假内核连接就绪');
+await svBridge.createVisualFolder('characters', '新组');
+ok(svBridge.getVisualFolders().characters.includes('新组'), 'SOLVE 创建角色文件夹');
+await svBridge.renameVisualFolder('characters', '旧组', '主角组');
+eq(svBridge.getVisualCharacters().c1.folder, '主角组', 'SOLVE 重命名文件夹同步更新角色');
+await svBridge.deleteVisualFolder('outfits', '旧衣');
+eq(svBridge.getVisualOutfits().o1.folder, '', 'SOLVE 删除文件夹仅清空衣服 folder 不删条目');
+
+/* 回归：旧存档中 id:'' 的衣服自动回填 map 键、removeOutfit 真实删除并解绑角色、removeCharacter 仅删除存在路径 */
+solveData.visual.outfits.o_legacy_empty = { id: '', name: '逆兔测试', folder: '', parts: {}, uc: [] };
+solveData.visual.characters.c_wearer = { name: '白石凛', activeOutfitId: 'o_legacy_empty' };
+solveData.visual.characters.c_visual_only = { name: '无叙事角色', activeOutfitId: '' };
+eq(svBridge.getVisualOutfits().o_legacy_empty.id, 'o_legacy_empty', 'getVisualOutfits 自动回填缺失的 id 为 map 键');
+await svBridge.removeOutfit('o_legacy_empty');
+eq(svBridge.getVisualOutfits().o_legacy_empty, undefined, 'removeOutfit 真实删除目标衣服');
+eq(svBridge.getVisualCharacters().c_wearer.activeOutfitId, '', 'removeOutfit 同步清空引用该衣服的角色 activeOutfitId');
+await svBridge.removeCharacter('c_visual_only');
+eq(svBridge.getVisualCharacters().c_visual_only, undefined, 'removeCharacter 仅 $unset 存在路径不报 PATH_NOT_FOUND');
+
+await svBridge.dispose();
+
+/* ⑦ NAI V5 全链路权重解析 / 格式化 / 拆词 / 后者覆盖 / 内置模板权重 */
+eq(tc.splitWeightedTags('1.3::long hair, silver hair::, -2::glasses::, {blush}'), ['1.3::long hair, silver hair::', '-2::glasses::', '{blush}'], 'splitWeightedTags 不拆断多词权重块与括号');
+eq(tc.parseWeightedTag('1.4::silver hair::'), { weight: 1.4, tag: 'silver hair', kind: 'num' }, 'parseWeightedTag 解析正数权重');
+eq(tc.parseWeightedTag('-2::glasses::'), { weight: -2, tag: 'glasses', kind: 'num' }, 'parseWeightedTag 解析负权重');
+eq(tc.parseWeightedTag('{{blush}}'), { weight: 1.1, tag: 'blush', kind: 'brace' }, 'parseWeightedTag 解析花括号权重');
+eq(tc.formatWeightedTag('20 denier', 1.3), '1.3::20 denier::', 'formatWeightedTag 常规格式化');
+eq(tc.formatWeightedTag('artist1910', 0.8), '0.8::artist1910 ::', 'formatWeightedTag 数字结尾自动补空格防 :: 碰撞');
+eq(tc.formatWeightedTag('silver hair', 1), 'silver hair', '权重为 1 时输出原词');
+eq(tc.normalizeTagList(['silver hair', 'blue eyes', '1.4::silver hair::']), ['1.4::silver hair::', 'blue eyes'], 'normalizeTagList 同词新权重覆盖旧词');
+ok(faceless.traits.face.includes('1.5::faceless::') && faceless.traits.gender.includes('1.5::faceless male::'), '内置无脸男关键特征已启用 V5 权重');
+ok(nude.parts.dress.includes('1.5::completely nude::'), '内置全裸核心标签已启用 V5 权重');
+
+/* ⑧ 裸露分类 + 新增半裸/裸体围裙/裸穿衬衫内置衣服串 + 内置模板升级刷新 + 双模式 slotApi */
+ok(tc.BUILTIN_TAG_CATEGORIES.some(c => c.id === 'exposure' && c.tags.length >= 30), '新增「裸露与状态」分类且标签充足');
+const extraField = tc.OUTFIT_PART_FIELDS.find(f => f.key === 'extra');
+eq([extraField.label, extraField.category], ['裸露状态与细节', 'exposure'], 'extra 字段已更名并指向 exposure 分类');
+const topless = tc.BUILTIN_GLOBAL_OUTFITS.find(o => o.id === 'builtin-outfit-topless');
+const nakedApron = tc.BUILTIN_GLOBAL_OUTFITS.find(o => o.id === 'builtin-outfit-naked-apron');
+const nakedShirt = tc.BUILTIN_GLOBAL_OUTFITS.find(o => o.id === 'builtin-outfit-naked-shirt');
+ok(topless && topless.parts.extra.some(t => t.includes('topless')) && topless.parts.extra.some(t => t.includes('nipples')) && topless.uc.includes('bra'), '内置「半裸·无上衣」含裸露标签与排除词');
+ok(nakedApron && nakedApron.parts.extra.some(t => t.includes('sideboob')) && nakedApron.parts.extra.some(t => t.includes('nipples')), '内置「裸体围裙」含裸露部位标签');
+ok(nakedShirt && nakedShirt.parts.extra.some(t => t.includes('bottomless')) && nakedShirt.parts.extra.some(t => t.includes('no panties')), '内置「裸穿宽大衬衫」含下身真空标签');
+
+/* 重载时自动刷新未编辑的 builtin-*，保留 userEdited:true 的自定义修改 */
+const upgVars = {
+  'kami-image-gen': {
+    outfitTemplates: [
+      { id: 'builtin-outfit-nude', name: '全裸', folder: '自定义文件夹', builtin: true, userEdited: false, parts: { dress: ['old nude'] }, uc: ['old'] },
+      { id: 'builtin-outfit-bikini', name: '我的比基尼', folder: '日常与休闲', builtin: true, userEdited: true, parts: { dress: ['custom bikini'] }, uc: [] }
+    ],
+    charTemplates: []
+  }
+};
+const upgLs = new Map();
+const upgSvc = createKamiImageService({
+  host: { setTimeout, clearTimeout, AbortController, CustomEvent: class {} },
+  readVariables: () => upgVars,
+  writeVariables: v => { Object.assign(upgVars, v); },
+  localStorage: () => ({ getItem: k => upgLs.has(k) ? upgLs.get(k) : null, setItem: (k, v) => upgLs.set(k, String(v)), removeItem: k => upgLs.delete(k) }),
+  tagCatalog: cat
+});
+const refreshedNude = upgSvc.bridge().get().outfitTemplates.find(o => o.id === 'builtin-outfit-nude');
+const keptBikini = upgSvc.bridge().get().outfitTemplates.find(o => o.id === 'builtin-outfit-bikini');
+ok(refreshedNude.parts.dress.includes('1.5::completely nude::') && refreshedNude.folder === '自定义文件夹', '未编辑内置模板自动刷新标签并保留用户文件夹');
+ok(keptBikini.name === '我的比基尼' && keptBikini.parts.dress.includes('custom bikini'), 'userEdited:true 的内置模板不被升级覆盖');
+
+/* 验证 slotApi 新增 listCharacters / listOutfits / compileSlot 及 editMode:'raw' 直改覆盖 */
+const sa = upgSvc.slotApi();
+ok(sa.listCharacters().some(c => c.id === 'builtin-faceless-male'), 'slotApi.listCharacters 返回内置角色');
+ok(sa.listOutfits().some(o => o.id === 'builtin-outfit-topless'), 'slotApi.listOutfits 返回新增内置衣服串');
+const testSlot = {
+  slotKey: 's-test-raw', mesId: 0, swipeId: 0, source: 'postproc', index: 0,
+  parsed: { scene: 'bedroom', negative: '', characters: [{ ref: 'builtin-faceless-male', clothingMode: 'wardrobe', outfit: 'builtin-outfit-topless', tempAdd: ['1.2::sweat::'], tempRemove: [], prompt: 'standing' }] }
+};
+const compiled = sa.compileSlot(testSlot);
+ok(compiled.baseCaption.includes('bedroom') && compiled.charCaptions[0].prompt.includes('topless') && compiled.charCaptions[0].prompt.includes('sweat'), 'compileSlot 按结构与 tempAdd 拼装完整提示词');
+const rawPrev = sa.previewPrompt({
+  ...testSlot,
+  override: {
+    editMode: 'raw',
+    rawPrompt: { baseCaption: 'raw scene only', negativeCaption: 'raw neg', charCaptions: [{ prompt: '1.3::raw char::', uc: 'bad', center: { x: 0.3, y: 0.5 } }] }
+  }
+});
+eq([rawPrev.baseCaption, rawPrev.negativeCaption, rawPrev.charCaptions[0].prompt, rawPrev.charCaptions[0].center], ['raw scene only', 'raw neg', '1.3::raw char::', { x: 0.3, y: 0.5 }], 'editMode:raw 直改原样发送不二次拼接');
+upgSvc.shutdown();
 
 console.log('✓ 标签超市与结构化角色/衣柜：' + count + ' 项通过');

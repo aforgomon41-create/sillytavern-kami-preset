@@ -419,6 +419,7 @@ function makeEnv(opts) {
     tavern_events: {
       GENERATION_STARTED: 'generation_started', CHAT_CHANGED: 'chat_changed',
       MESSAGE_DELETED: 'message_deleted', WORLDINFO_UPDATED: 'worldinfo_updated',
+      CHAT_COMPLETION_SETTINGS_READY: 'chat_completion_settings_ready',
     },
     getChatLorebook: () => boundLb,
     createLorebook: async (name) => {
@@ -1137,6 +1138,102 @@ console.log('\n--- 用例 12（加测）：未绑世界书自动创建 / 生成�
   api2.shutdown();
 }
 {
+  /* 12c-4：TauriTavern custom_api_format 残留隔离（主聊天 Vertex AI + 残留 gemini_generate_content → 副模型 Custom DeepSeek） */
+  const ttEnv = makeEnv({
+    vars: VARS({
+      keep: 5, chunk: 10,
+      sumModel: { mode: 'custom', current: 'DeepSeek', tavernPick: '' },
+      sumConfigs: [{ name: 'DeepSeek', source: 'custom', apiurl: 'https://api.deepseek.com/v1', key: 'sk-ds', model: 'deepseek-flash' }],
+    }),
+  });
+  Object.assign(ttEnv.ctx.chatCompletionSettings, {
+    chat_completion_source: 'vertexai',
+    custom_api_format: 'gemini_generate_content',
+    custom_claude_prompt_caching: true,
+    custom_include_body: 'thinking: true',
+  });
+  CUR = ttEnv;
+  await settle();
+  const ttApi = ttEnv.api();
+  const ttSeen = [];
+  ttEnv.setGen(async (req, n) => {
+    const s = ttEnv.ctx.chatCompletionSettings;
+    const readyData = {
+      chat_completion_source: 'custom',
+      custom_api_format: 'gemini_generate_content',
+      reasoning_effort: 'high',
+      request_images: true,
+      enable_web_search: true,
+    };
+    await ttEnv.emit('chat_completion_settings_ready', readyData);
+    ttSeen.push({
+      settingsFormat: s.custom_api_format,
+      settingsCaching: s.custom_claude_prompt_caching,
+      settingsIncludeBody: s.custom_include_body,
+      readyData,
+    });
+    return goodJson(n);
+  });
+  await ttApi.runOnce();
+  await settle();
+  eq(ttEnv.blockRanges(), ['0-9', '10-14'], 'TauriTavern 残留 gemini_generate_content 下 custom DeepSeek 仍正常落盘');
+  ok(ttSeen.length === 2 && ttSeen.every(x =>
+    x.settingsFormat === 'openai_compat' &&
+    x.settingsCaching === false &&
+    x.settingsIncludeBody === '' &&
+    x.readyData.custom_api_format === 'openai_compat' &&
+    x.readyData._kami_background_task === 'summarize' &&
+    x.readyData.request_images === false &&
+    x.readyData.enable_web_search === false &&
+    x.readyData.reasoning_effort === undefined &&
+    String(x.readyData.custom_include_headers || '').includes('Bearer sk-ds')
+  ), '请求期间 settings 与 readyData 均被重置为 openai_compat 且隔离后台任务标记', JSON.stringify(ttSeen));
+  ok(ttEnv.ctx.chatCompletionSettings.custom_api_format === 'gemini_generate_content' &&
+    ttEnv.ctx.chatCompletionSettings.custom_claude_prompt_caching === true &&
+    ttEnv.ctx.chatCompletionSettings.custom_include_body === 'thinking: true',
+    '跑完立刻还原 TauriTavern 宿主 custom_api_format / caching / include_body');
+  ttApi.shutdown();
+
+  /* 12c-5：酒馆连接配置别名 google -> makersuite + proxy 预设解析 + 跑完无残留 */
+  const pfEnv = makeEnv({
+    vars: VARS({ keep: 5, chunk: 10, sumModel: { mode: 'tavern', current: '', tavernPick: 'Google代理' } }),
+    profiles: [{ name: 'Google代理', mode: 'cc', api: 'google', model: 'gemini-2.5-flash', proxy: '我的反代', 'secret-id': 'sec-123' }],
+  });
+  pfEnv.ctx.CONNECT_API_MAP = { google: { selected: 'openai', source: 'makersuite' } };
+  pfEnv.ctx.proxies = [{ name: '我的反代', url: 'https://gemini-proxy.example.com', password: 'pw-1' }];
+  CUR = pfEnv;
+  await settle();
+  const pfApi = pfEnv.api();
+  const pfSeen = [];
+  pfEnv.setGen(async (req, n) => {
+    const readyData = {};
+    await pfEnv.emit('chat_completion_settings_ready', readyData);
+    pfSeen.push({
+      src: pfEnv.ctx.chatCompletionSettings.chat_completion_source,
+      model: pfEnv.ctx.chatCompletionSettings.google_model,
+      proxy: pfEnv.ctx.chatCompletionSettings.reverse_proxy,
+      pwd: pfEnv.ctx.chatCompletionSettings.proxy_password,
+      readyData,
+    });
+    return goodJson(n);
+  });
+  await pfApi.runOnce();
+  await settle();
+  ok(pfSeen.length === 2 && pfSeen.every(x =>
+    x.src === 'makersuite' &&
+    x.model === 'gemini-2.5-flash' &&
+    x.proxy === 'https://gemini-proxy.example.com' &&
+    x.pwd === 'pw-1' &&
+    x.readyData.chat_completion_source === 'makersuite' &&
+    x.readyData.secret_id === 'sec-123'
+  ), 'google 别名正确解析为 makersuite 并解析 proxy 预设与 secret_id', JSON.stringify(pfSeen));
+  ok(pfEnv.ctx.chatCompletionSettings.chat_completion_source === undefined &&
+    !Object.hasOwn(pfEnv.ctx.chatCompletionSettings, 'google_model') &&
+    !Object.hasOwn(pfEnv.ctx.chatCompletionSettings, 'reverse_proxy') &&
+    !Object.hasOwn(pfEnv.ctx.chatCompletionSettings, 'proxy_password'),
+    'google 代理连接跑完无任何残留属性');
+  pfApi.shutdown();
+
   /* 12d：重入保护 */
   const env = makeEnv({ vars: VARS({ keep: 5, chunk: 10 }) });
   CUR = env;

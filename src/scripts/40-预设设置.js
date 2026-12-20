@@ -1680,7 +1680,7 @@
   }
 
   function continuationOnReady(data) {
-    if (disposed || !data || !Array.isArray(data.messages)) { return; }
+    if (disposed || !data || !Array.isArray(data.messages) || data._kami_background_task || data._kami_native_probe || (HOST && HOST.__kamiBgRawActive)) { return; }
     if (data.messages.some(function (row) { return row.role === 'system' && typeof row.content === 'string' && row.content.indexOf('__kami_search_private_') >= 0; })) { return; }
     if (['normal', 'regenerate', 'swipe', 'continue'].indexOf(data.type) < 0) { return; }
     continuationEnvelope = null;

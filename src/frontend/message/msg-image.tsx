@@ -1,13 +1,32 @@
 /**
  * 消息内联生图组件（msg-image，完全走 Shadow DOM 与 --k-* 令牌）：
- * - 单行紧凑控制条：按钮 + 二次处理图片名（若有）+ 翻页 + 图标化「编辑/收藏/删除」。
+ * - 头部含极简标题行（程序计数「图N」+ 图片名，高度随字体自然撑开）与单行紧凑控制条（按钮 + 翻页 + 图标化「编辑/收藏/删除」）。
  * - 图片区支持左右滑动切换重 roll 结果（阻止冒泡以免触发酒馆 swipe）；长按 500ms 保存原图；点击放大预览。
  * - 弹窗渲染到顶层浮层 <kami-layer> 的 portal，避免被 AI 娘装饰层、预设按钮区或输入框遮挡。
  */
 import * as React from 'react';
 import { k, part, PortalProvider, usePortal } from '../ds/index';
-import { Button, Dialog, Field, IconButton, Select, Spinner, TextArea, TextField, ICONS } from '../ds';
+import { Button, CollapseCard, Dialog, Field, IconButton, Segmented, Select, Spinner, TextArea, TextField, ICONS } from '../ds';
 import type { GalleryItem } from '../panels/toolbox-types';
+
+export interface ImageSlotCharacter {
+  ref?: string;
+  name?: string;
+  prompt: string;
+  uc?: string;
+  center?: { x: number; y: number };
+  clothingMode?: string;
+  clothing?: string;
+  outfit?: string;
+  tempAdd?: string[];
+  tempRemove?: string[];
+}
+
+export interface RawPromptOverride {
+  baseCaption: string;
+  negativeCaption: string;
+  charCaptions: Array<{ prompt: string; uc: string; center: { x: number; y: number } }>;
+}
 
 export interface ImageSlotContext {
   slotKey: string;
@@ -21,7 +40,7 @@ export interface ImageSlotContext {
     negative: string;
     sizeHint?: string;
     presetHint?: string;
-    characters: Array<{ ref?: string; name?: string; prompt: string; uc?: string; center?: { x: number; y: number }; clothingMode?: string; clothing?: string; outfit?: string }>;
+    characters: ImageSlotCharacter[];
     isMultiChar?: boolean;
   };
 }
@@ -33,7 +52,14 @@ export interface ImageSlotState {
   history: string[];
   activeImageId: string;
   activeUrl: string;
-  override: { parsed?: ImageSlotContext['parsed']; artistPresetId?: string; sizeHint?: string; seed?: string | number } | null;
+  override: {
+    editMode?: 'structured' | 'raw';
+    parsed?: ImageSlotContext['parsed'];
+    rawPrompt?: RawPromptOverride;
+    artistPresetId?: string;
+    sizeHint?: string;
+    seed?: string | number;
+  } | null;
 }
 
 export interface ImageSlotApi {
@@ -50,7 +76,10 @@ export interface ImageSlotApi {
   selectReroll(slotKey: string, imageId: string): Promise<unknown>;
   deleteReroll(slotKey: string, imageId: string): Promise<{ keptByGallery?: boolean } | null>;
   updateOverride(slotKey: string, ov: ImageSlotState['override']): Promise<unknown>;
-  previewPrompt(slotCtx: ImageSlotContext): { model: string; family: string; width: number; height: number; baseCaption: string; negativeCaption: string; steps: number; scale: number; sampler: string; seed: number };
+  previewPrompt(slotCtx: ImageSlotContext): { model: string; family: string; width: number; height: number; baseCaption: string; negativeCaption: string; charCaptions?: Array<{ prompt: string; uc: string; center: { x: number; y: number } }>; steps: number; scale: number; sampler: string; seed: number };
+  compileSlot?(slotCtx: ImageSlotContext, draftOverride?: ImageSlotState['override']): { model: string; family: string; width: number; height: number; baseCaption: string; negativeCaption: string; charCaptions: Array<{ prompt: string; uc: string; center: { x: number; y: number } }> };
+  listCharacters?(): Array<{ id: string; name: string; scope: 'chat' | 'global'; kind: 'oc' | 'fandom'; activeOutfitId?: string }>;
+  listOutfits?(): Array<{ id: string; name: string; scope: 'chat' | 'global' }>;
   getImageMeta(imageId: string): Promise<{ width?: number; height?: number; bytes?: number; promptSnapshot?: Record<string, unknown> | null } | null>;
   ensureImageUrl(imageId: string): Promise<string>;
   listArtistPresets(): Array<{ id: string; name: string }>;
@@ -79,6 +108,83 @@ function useSlotState(api: ImageSlotApi, slotKey: string): ImageSlotState {
 function parseWxH(raw: string): { w: string; h: string } {
   const m = /(\d{2,4})\s*[xX×*]\s*(\d{2,4})/.exec(raw || '');
   return m ? { w: m[1]!, h: m[2]! } : { w: '832', h: '1216' };
+}
+
+const GRID_COLS: Array<[string, number]> = [['a', 0.1], ['b', 0.3], ['c', 0.5], ['d', 0.7], ['e', 0.9]];
+const GRID_ROWS: Array<[string, number]> = [['1', 0.1], ['2', 0.3], ['3', 0.5], ['4', 0.7], ['5', 0.9]];
+const GRID_LABEL_MAP: Record<string, string> = {
+  b3: 'b3 · 左中', d3: 'd3 · 右中', c3: 'c3 · 正中', a3: 'a3 · 极左', e3: 'e3 · 极右', c2: 'c2 · 中上', c4: 'c4 · 中下'
+};
+const GRID_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'auto', label: 'AI 自选' },
+  { value: 'b3', label: 'b3 · 左中' },
+  { value: 'd3', label: 'd3 · 右中' },
+  { value: 'c3', label: 'c3 · 正中' },
+  { value: 'a3', label: 'a3 · 极左' },
+  { value: 'e3', label: 'e3 · 极右' },
+  { value: 'c2', label: 'c2 · 中上' },
+  { value: 'c4', label: 'c4 · 中下' },
+  ...GRID_COLS.flatMap(([c]) => GRID_ROWS.map(([r]) => c + r)).filter((k) => !GRID_LABEL_MAP[k]).map((k) => ({ value: k, label: k }))
+];
+
+function centerToGrid(c?: { x: number; y: number }): string {
+  if (!c || typeof c.x !== 'number' || typeof c.y !== 'number') { return 'auto'; }
+  if (Math.abs(c.x - 0.5) < 0.02 && Math.abs(c.y - 0.5) < 0.02) { return 'auto'; }
+  let bestCol = 'c', bestDx = 9;
+  for (const [k, v] of GRID_COLS) { const d = Math.abs(c.x - v); if (d < bestDx) { bestDx = d; bestCol = k; } }
+  let bestRow = '3', bestDy = 9;
+  for (const [k, v] of GRID_ROWS) { const d = Math.abs(c.y - v); if (d < bestDy) { bestDy = d; bestRow = k; } }
+  return bestCol + bestRow;
+}
+function gridToCenter(code: string): { x: number; y: number } {
+  const s = String(code || '').trim().toLowerCase();
+  if (!s || s === 'auto') { return { x: 0.5, y: 0.5 }; }
+  const col = GRID_COLS.find(([k]) => k === s[0])?.[1] ?? 0.5;
+  const row = GRID_ROWS.find(([k]) => k === s[1])?.[1] ?? 0.5;
+  return { x: col, y: row };
+}
+function splitWeightedList(raw: string): string[] {
+  const s = String(raw || '');
+  const out: string[] = [];
+  let cur = '', inNum = false, depth = 0;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s[i]!;
+    if (ch === ':' && s[i + 1] === ':') {
+      cur += '::'; i++;
+      if (!inNum) { if (/[-+]?\d+(?:\.\d+)?::$/.test(cur)) { inNum = true; } }
+      else { inNum = false; }
+      continue;
+    }
+    if (!inNum && (ch === '{' || ch === '[')) { depth++; cur += ch; continue; }
+    if (!inNum && (ch === '}' || ch === ']') && depth > 0) { depth--; cur += ch; continue; }
+    if (!inNum && depth === 0 && (ch === ',' || ch === '，' || ch === '\n')) {
+      const tr = cur.trim().replace(/^,+|,+$/g, '').trim();
+      if (tr) { out.push(tr); }
+      cur = ''; continue;
+    }
+    cur += ch;
+  }
+  const tail = cur.trim().replace(/^,+|,+$/g, '').trim();
+  if (tail) { out.push(tail); }
+  return out;
+}
+
+interface DraftCharCard {
+  ref: string;
+  name: string;
+  clothingMode: 'wardrobe' | 'modified' | 'new';
+  outfit: string;
+  clothing: string;
+  tempAdd: string;
+  tempRemove: string;
+  grid: string;
+  prompt: string;
+  uc: string;
+}
+interface DraftRawChar {
+  grid: string;
+  prompt: string;
+  uc: string;
 }
 
 /** 图片区左右滑动切图 + 长按保存（阻止冒泡，不触发酒馆 swipe） */
@@ -146,7 +252,7 @@ function useSwipeStage(
   }, [ref, opts.active]);
 }
 
-export function MsgImageCard({ api, slot, dialogPortal }: { api: ImageSlotApi; slot: ImageSlotContext; dialogPortal?: HTMLElement | null }): React.JSX.Element {
+export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { api: ImageSlotApi; slot: ImageSlotContext; seq?: number; total?: number; dialogPortal?: HTMLElement | null }): React.JSX.Element {
   const st = useSlotState(api, slot.slotKey);
   const localPortal = usePortal();
   const topPortal = dialogPortal || localPortal;
@@ -161,6 +267,12 @@ export function MsgImageCard({ api, slot, dialogPortal }: { api: ImageSlotApi; s
   const [meta, setMeta] = React.useState<{ width?: number; height?: number; promptSnapshot?: Record<string, unknown> | null } | null>(null);
   const [draftScene, setDraftScene] = React.useState('');
   const [draftNeg, setDraftNeg] = React.useState('');
+  const [draftChars, setDraftChars] = React.useState<DraftCharCard[]>([]);
+  const [draftMode, setDraftMode] = React.useState<'structured' | 'raw'>('structured');
+  const [rawDirty, setRawDirty] = React.useState(false);
+  const [rawBase, setRawBase] = React.useState('');
+  const [rawNeg, setRawNeg] = React.useState('');
+  const [rawChars, setRawChars] = React.useState<DraftRawChar[]>([]);
   const [draftPreset, setDraftPreset] = React.useState('');
   const [draftSizeMode, setDraftSizeMode] = React.useState('');
   const [draftW, setDraftW] = React.useState('832');
@@ -197,7 +309,10 @@ export function MsgImageCard({ api, slot, dialogPortal }: { api: ImageSlotApi; s
     : hasImg ? '重画'
     : '生图';
 
-  const imgTitle = (slot.title || '').trim();
+  const order = typeof seq === 'number' && seq >= 1 ? Math.floor(seq) : ((slot.index || 0) + 1);
+  const orderLabel = '图' + order;
+  const rawTitle = (slot.title || '').trim();
+  const cleanTitle = rawTitle.replace(/^图\s*\d+\s*(?:[:：\-—·.、]|\s)+/, '').replace(/^图\s*\d+$/, '').trim();
 
   const stepReroll = React.useCallback((dir: 1 | -1): void => {
     if (st.history.length <= 1) { return; }
@@ -221,11 +336,83 @@ export function MsgImageCard({ api, slot, dialogPortal }: { api: ImageSlotApi; s
   React.useEffect(() => {
     if (lightOpen && st.activeImageId) { void api.getImageMeta(st.activeImageId).then((m) => setMeta(m)); }
   }, [lightOpen, st.activeImageId, api]);
+  React.useEffect(() => { if (!hasImg && lightOpen) { setLightOpen(false); } }, [hasImg, lightOpen]);
+  React.useEffect(() => { if (!st.activeImageId && albumOpen) { setAlbumOpen(false); } }, [st.activeImageId, albumOpen]);
+
+  const toDraftChar = (c: ImageSlotCharacter): DraftCharCard => ({
+    ref: c.ref || '',
+    name: c.name || '',
+    clothingMode: c.clothingMode === 'modified' || c.clothingMode === 'new' ? c.clothingMode : 'wardrobe',
+    outfit: c.outfit || '',
+    clothing: c.clothing || '',
+    tempAdd: Array.isArray(c.tempAdd) ? c.tempAdd.join(', ') : '',
+    tempRemove: Array.isArray(c.tempRemove) ? c.tempRemove.join(', ') : '',
+    grid: centerToGrid(c.center),
+    prompt: c.prompt || '',
+    uc: c.uc || ''
+  });
+
+  const buildStructuredChars = (cards: DraftCharCard[]): ImageSlotCharacter[] => cards.map((c) => {
+    const tAdd = splitWeightedList(c.tempAdd);
+    const tRem = splitWeightedList(c.tempRemove);
+    return {
+      ref: c.ref.trim(),
+      ...(c.name.trim() ? { name: c.name.trim() } : {}),
+      center: gridToCenter(c.grid),
+      clothingMode: c.clothingMode,
+      outfit: c.outfit.trim(),
+      clothing: c.clothing.trim(),
+      prompt: c.prompt.trim(),
+      uc: c.uc.trim(),
+      ...(tAdd.length ? { tempAdd: tAdd } : {}),
+      ...(tRem.length ? { tempRemove: tRem } : {})
+    };
+  });
+
+  const currentSizeHint = (): string => {
+    const wNum = Math.max(64, Math.min(4096, Math.round(Number(draftW) || 832)));
+    const hNum = Math.max(64, Math.min(4096, Math.round(Number(draftH) || 1216)));
+    return draftSizeMode === 'custom' ? (wNum + 'x' + hNum) : draftSizeMode;
+  };
+
+  const buildStructuredOverride = (): NonNullable<ImageSlotState['override']> => {
+    const sizeHint = currentSizeHint();
+    const chars = buildStructuredChars(draftChars);
+    return {
+      editMode: 'structured',
+      parsed: {
+        ...(st.override?.parsed || slot.parsed),
+        scene: draftScene,
+        negative: draftNeg,
+        sizeHint,
+        characters: chars,
+        isMultiChar: chars.length > 0
+      },
+      ...(draftPreset ? { artistPresetId: draftPreset } : {}),
+      ...(sizeHint ? { sizeHint } : {}),
+      ...(draftSeed.trim() ? { seed: Number(draftSeed) } : {})
+    };
+  };
+
+  const compileRawFromStructured = (ovArg?: ImageSlotState['override']): void => {
+    const compiled = api.compileSlot
+      ? api.compileSlot(slot, ovArg || buildStructuredOverride())
+      : api.previewPrompt(slot);
+    setRawBase(compiled.baseCaption || '');
+    setRawNeg(compiled.negativeCaption || '');
+    setRawChars((compiled.charCaptions || []).map((c) => ({
+      grid: centerToGrid(c.center),
+      prompt: c.prompt || '',
+      uc: c.uc || ''
+    })));
+    setRawDirty(false);
+  };
 
   const openEditor = (): void => {
     const p = st.override?.parsed || slot.parsed;
     setDraftScene(p.scene || '');
     setDraftNeg(p.negative || '');
+    setDraftChars((Array.isArray(p.characters) ? p.characters : []).map(toDraftChar));
     setDraftPreset(st.override?.artistPresetId || '');
     const sh = (st.override?.sizeHint || p.sizeHint || '').trim();
     if (!sh) {
@@ -243,6 +430,23 @@ export function MsgImageCard({ api, slot, dialogPortal }: { api: ImageSlotApi; s
       }
     }
     setDraftSeed(st.override?.seed !== undefined ? String(st.override.seed) : '');
+    if (st.override?.editMode === 'raw' && st.override.rawPrompt) {
+      setDraftMode('raw');
+      setRawBase(st.override.rawPrompt.baseCaption || '');
+      setRawNeg(st.override.rawPrompt.negativeCaption || '');
+      setRawChars((st.override.rawPrompt.charCaptions || []).map((c) => ({
+        grid: centerToGrid(c.center),
+        prompt: c.prompt || '',
+        uc: c.uc || ''
+      })));
+      setRawDirty(true);
+    } else {
+      setDraftMode('structured');
+      setRawBase('');
+      setRawNeg('');
+      setRawChars([]);
+      setRawDirty(false);
+    }
     setEditOpen(true);
   };
   const openAlbums = (): void => {
@@ -250,15 +454,42 @@ export function MsgImageCard({ api, slot, dialogPortal }: { api: ImageSlotApi; s
   };
 
   const buildOverride = (): ImageSlotState['override'] => {
-    const wNum = Math.max(64, Math.min(4096, Math.round(Number(draftW) || 832)));
-    const hNum = Math.max(64, Math.min(4096, Math.round(Number(draftH) || 1216)));
-    const sizeHint = draftSizeMode === 'custom' ? (wNum + 'x' + hNum) : draftSizeMode;
-    return {
-      parsed: { ...(st.override?.parsed || slot.parsed), scene: draftScene, negative: draftNeg, sizeHint },
-      ...(draftPreset ? { artistPresetId: draftPreset } : {}),
-      ...(sizeHint ? { sizeHint } : {}),
-      ...(draftSeed.trim() ? { seed: Number(draftSeed) } : {})
-    };
+    if (draftMode === 'raw') {
+      const sizeHint = currentSizeHint();
+      const sp = buildStructuredOverride().parsed;
+      return {
+        editMode: 'raw',
+        ...(sp ? { parsed: sp } : {}),
+        rawPrompt: {
+          baseCaption: rawBase,
+          negativeCaption: rawNeg,
+          charCaptions: rawChars
+            .map((c) => ({ prompt: c.prompt.trim(), uc: c.uc.trim(), center: gridToCenter(c.grid) }))
+            .filter((c) => !!c.prompt)
+        },
+        ...(draftPreset ? { artistPresetId: draftPreset } : {}),
+        ...(sizeHint ? { sizeHint } : {}),
+        ...(draftSeed.trim() ? { seed: Number(draftSeed) } : {})
+      };
+    }
+    return buildStructuredOverride();
+  };
+
+  const switchEditMode = (next: 'structured' | 'raw'): void => {
+    if (next === draftMode) { return; }
+    if (next === 'raw' && !rawDirty) {
+      compileRawFromStructured();
+    }
+    setDraftMode(next);
+  };
+
+  const updateCharCard = (idx: number, patch: Partial<DraftCharCard>): void => {
+    setDraftChars((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
+    setRawDirty(false);
+  };
+  const updateRawChar = (idx: number, patch: Partial<DraftRawChar>): void => {
+    setRawChars((prev) => prev.map((it, i) => (i === idx ? { ...it, ...patch } : it)));
+    setRawDirty(true);
   };
 
   /* 桌面鼠标长按保存（触屏由 useSwipeStage 统一接管） */
@@ -290,44 +521,175 @@ export function MsgImageCard({ api, slot, dialogPortal }: { api: ImageSlotApi; s
     { value: 'custom', label: '自定义' }
   ];
 
+  const libChars = editOpen && api.listCharacters ? api.listCharacters() : [];
+  const libOutfits = editOpen && api.listOutfits ? api.listOutfits() : [];
+  const outfitSelectOptions = [
+    { value: '__default__', label: '跟随角色当前穿搭' },
+    ...libOutfits.map((o) => ({ value: o.id, label: (o.scope === 'chat' ? '[聊天] ' : '[全局] ') + o.name }))
+  ];
+  const commonParamsBlock = (
+    <>
+      <Field label="尺寸">
+        <Select options={sizeOptions} value={draftSizeMode || '__global__'} onValueChange={(v) => {
+          const next = v === '__global__' ? '' : v;
+          setDraftSizeMode(next);
+          const hit = presets.find((x) => x.id === next);
+          if (hit) { setDraftW(String(hit.width)); setDraftH(String(hit.height)); }
+        }} />
+      </Field>
+      {draftSizeMode === 'custom' ? (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+          <Field label="宽"><TextField size="sm" type="number" inputMode="numeric" value={draftW} min={64} max={4096} step={64} onChange={(e) => setDraftW(e.target.value)} /></Field>
+          <Field label="高"><TextField size="sm" type="number" inputMode="numeric" value={draftH} min={64} max={4096} step={64} onChange={(e) => setDraftH(e.target.value)} /></Field>
+        </div>
+      ) : null}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+        <Field label={draftMode === 'raw' ? '画师串（采样/氛围）' : '画师串'}>
+          <Select options={[{ value: '__global__', label: '跟随全局' }, { value: '__none__', label: '无' }, ...api.listArtistPresets().map((p) => ({ value: p.id, label: p.name }))]}
+            value={draftPreset || '__global__'} onValueChange={(v) => { setDraftPreset(v === '__global__' ? '' : v); if (draftMode === 'structured') { setRawDirty(false); } }} />
+        </Field>
+        <Field label="Seed"><TextField size="sm" value={draftSeed} placeholder="随机" onChange={(e) => setDraftSeed(e.target.value)} /></Field>
+      </div>
+    </>
+  );
+
   const dialogs = (editOpen || albumOpen || lightOpen) ? (
     <PortalProvider container={topPortal}>
       {editOpen ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setEditOpen(false); } }} title="编辑标签" size="md"
+        <Dialog clean open onOpenChange={(o) => { if (!o) { setEditOpen(false); } }}
+          title={cleanTitle ? ('编辑标签 · ' + orderLabel + ' ' + cleanTitle) : ('编辑标签 · ' + orderLabel)} size="lg"
           footer={<>
+            {st.override ? (
+              <Button size="sm" variant="ghost" style={{ marginRight: 'auto' }} onClick={() => {
+                void api.updateOverride(slot.slotKey, null).then(() => setEditOpen(false));
+              }}>恢复原始</Button>
+            ) : null}
             <Button size="sm" variant="ghost" onClick={() => setEditOpen(false)}>取消</Button>
             <Button size="sm" onClick={() => { void api.updateOverride(slot.slotKey, buildOverride()).then(() => setEditOpen(false)); }}>保存</Button>
             <Button size="sm" variant="primary" onClick={() => { void api.updateOverride(slot.slotKey, buildOverride()).then(() => { setEditOpen(false); void api.generate(slot); }); }}>重绘</Button>
           </>}>
-          <div style={{ display: 'grid', gap: 10 }}>
-            <Field label="正面 Tags"><TextArea rows={3} value={draftScene} onChange={(e) => setDraftScene(e.target.value)} /></Field>
-            <Field label="负面 Tags"><TextArea rows={2} value={draftNeg} onChange={(e) => setDraftNeg(e.target.value)} /></Field>
-            <Field label="尺寸">
-              <Select options={sizeOptions} value={draftSizeMode || '__global__'} onValueChange={(v) => {
-                const next = v === '__global__' ? '' : v;
-                setDraftSizeMode(next);
-                const hit = presets.find((x) => x.id === next);
-                if (hit) { setDraftW(String(hit.width)); setDraftH(String(hit.height)); }
-              }} />
-            </Field>
-            {draftSizeMode === 'custom' ? (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                <Field label="宽"><TextField size="sm" type="number" inputMode="numeric" value={draftW} min={64} max={4096} step={64} onChange={(e) => setDraftW(e.target.value)} /></Field>
-                <Field label="高"><TextField size="sm" type="number" inputMode="numeric" value={draftH} min={64} max={4096} step={64} onChange={(e) => setDraftH(e.target.value)} /></Field>
-              </div>
-            ) : null}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <Field label="画师串">
-                <Select options={[{ value: '__global__', label: '跟随全局' }, { value: '__none__', label: '无' }, ...api.listArtistPresets().map((p) => ({ value: p.id, label: p.name }))]}
-                  value={draftPreset || '__global__'} onValueChange={(v) => setDraftPreset(v === '__global__' ? '' : v)} />
-              </Field>
-              <Field label="Seed"><TextField size="sm" value={draftSeed} placeholder="随机" onChange={(e) => setDraftSeed(e.target.value)} /></Field>
+          <div style={{ display: 'grid', gap: 10, maxHeight: '64dvh', overflowY: 'auto', paddingRight: 2 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
+              <Segmented size="sm" label="编辑模式" value={draftMode}
+                options={[{ value: 'structured', label: '结构化编辑' }, { value: 'raw', label: '整体提示词' }]}
+                onValueChange={(v) => switchEditMode(v as 'structured' | 'raw')} />
+              {draftMode === 'raw' ? (
+                <Button size="sm" variant="ghost" onClick={() => compileRawFromStructured()}>从结构重算</Button>
+              ) : null}
             </div>
+
+            {draftMode === 'structured' ? (
+              <>
+                <Field label="场景与画面 (scene)"><TextArea rows={3} value={draftScene} onChange={(e) => { setDraftScene(e.target.value); setRawDirty(false); }} /></Field>
+                <Field label="全局负面 (negative)"><TextArea rows={2} value={draftNeg} onChange={(e) => { setDraftNeg(e.target.value); setRawDirty(false); }} /></Field>
+
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <strong style={{ fontSize: 'var(--k-fs-xs)' }}>角色分栏（{draftChars.length}）</strong>
+                    <Button size="sm" variant="ghost" onClick={() => {
+                      setDraftChars((prev) => [...prev, { ref: '', name: '', clothingMode: 'wardrobe', outfit: '', clothing: '', tempAdd: '', tempRemove: '', grid: 'auto', prompt: '', uc: '' }]);
+                      setRawDirty(false);
+                    }}>+ 添加角色</Button>
+                  </div>
+                  {draftChars.map((ch, idx) => {
+                    const matchedChar = libChars.find((x) => x.id === ch.ref);
+                    const charLabel = matchedChar ? matchedChar.name : (ch.name || ch.ref || ('角色 #' + (idx + 1)));
+                    const charOptions = [
+                      { value: '__none__', label: '不使用角色库 / 手写' },
+                      ...libChars.map((x) => ({ value: x.id, label: (x.scope === 'chat' ? '[聊天] ' : '[全局] ') + x.name })),
+                      ...(ch.ref && !matchedChar ? [{ value: ch.ref, label: ch.ref + '（当前）' }] : [])
+                    ];
+                    const outfitOpts = ch.outfit && !libOutfits.some((o) => o.id === ch.outfit)
+                      ? [...outfitSelectOptions, { value: ch.outfit, label: ch.outfit + '（当前）' }]
+                      : outfitSelectOptions;
+                    return (
+                      <CollapseCard key={idx} persist={false} defaultOpen={draftChars.length <= 2 || idx === 0}
+                        title={charLabel} meta={ch.clothingMode === 'new' ? '全新穿着' : ch.clothingMode === 'modified' ? '局部微调' : '衣柜默认'}>
+                        <div style={{ display: 'grid', gap: 8 }}>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                            <Field label="角色引用">
+                              <Select size="sm" options={charOptions} value={ch.ref || '__none__'}
+                                onValueChange={(v) => updateCharCard(idx, { ref: v === '__none__' ? '' : v })} />
+                            </Field>
+                            <Field label="站位">
+                              <Select size="sm" options={GRID_OPTIONS} value={ch.grid || 'auto'}
+                                onValueChange={(v) => updateCharCard(idx, { grid: v })} />
+                            </Field>
+                          </div>
+                          <div style={{ display: 'grid', gridTemplateColumns: ch.clothingMode === 'new' ? '1fr' : '1fr 1fr', gap: 8 }}>
+                            <Field label="服装模式">
+                              <Select size="sm" options={[
+                                { value: 'wardrobe', label: '衣柜默认' },
+                                { value: 'modified', label: '局部微调' },
+                                { value: 'new', label: '全新穿着' }
+                              ]} value={ch.clothingMode}
+                                onValueChange={(v) => updateCharCard(idx, { clothingMode: v as DraftCharCard['clothingMode'] })} />
+                            </Field>
+                            {ch.clothingMode !== 'new' ? (
+                              <Field label="指定衣服串">
+                                <Select size="sm" options={outfitOpts} value={ch.outfit || '__default__'}
+                                  onValueChange={(v) => updateCharCard(idx, { outfit: v === '__default__' ? '' : v })} />
+                              </Field>
+                            ) : null}
+                          </div>
+                          {ch.clothingMode === 'modified' || ch.clothingMode === 'new' ? (
+                            <Field label="服装词 (clothing)"><TextField size="sm" value={ch.clothing} placeholder="如 topless, bare breasts, nipples" onChange={(e) => updateCharCard(idx, { clothing: e.target.value })} /></Field>
+                          ) : null}
+                          {ch.clothingMode !== 'new' ? (
+                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                              <Field label="临时增补 (tempAdd)"><TextField size="sm" value={ch.tempAdd} placeholder="湿衣/暴露词，逗号分隔" onChange={(e) => updateCharCard(idx, { tempAdd: e.target.value })} /></Field>
+                              <Field label="临时移除 (tempRemove)"><TextField size="sm" value={ch.tempRemove} placeholder="移除遮挡衣物，逗号分隔" onChange={(e) => updateCharCard(idx, { tempRemove: e.target.value })} /></Field>
+                            </div>
+                          ) : null}
+                          <Field label="角色动作与表情 (prompt)"><TextArea rows={2} value={ch.prompt} onChange={(e) => updateCharCard(idx, { prompt: e.target.value })} /></Field>
+                          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
+                            <span style={{ flex: 1, minWidth: 0 }}>
+                              <Field label="角色负面 (uc)"><TextField size="sm" value={ch.uc} onChange={(e) => updateCharCard(idx, { uc: e.target.value })} /></Field>
+                            </span>
+                            <Button size="sm" variant="danger" onClick={() => { setDraftChars((prev) => prev.filter((_, i) => i !== idx)); setRawDirty(false); }}>删除</Button>
+                          </div>
+                        </div>
+                      </CollapseCard>
+                    );
+                  })}
+                </div>
+                {commonParamsBlock}
+              </>
+            ) : (
+              <>
+                <p style={{ margin: 0, fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', lineHeight: 1.5 }}>
+                  直改最终发送给 NovelAI 的完整提示词；保存后将按此处内容原样发送，不再重复拼接画师串与衣柜。
+                </p>
+                <Field label="整体正向提示词 (baseCaption)"><TextArea rows={4} value={rawBase} onChange={(e) => { setRawBase(e.target.value); setRawDirty(true); }} /></Field>
+                <Field label="整体负面提示词 (negativeCaption)"><TextArea rows={2} value={rawNeg} onChange={(e) => { setRawNeg(e.target.value); setRawDirty(true); }} /></Field>
+                <div style={{ display: 'grid', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+                    <strong style={{ fontSize: 'var(--k-fs-xs)' }}>分角色完整提示词（{rawChars.length}）</strong>
+                    <Button size="sm" variant="ghost" onClick={() => { setRawChars((prev) => [...prev, { grid: 'auto', prompt: '', uc: '' }]); setRawDirty(true); }}>+ 添加分栏</Button>
+                  </div>
+                  {rawChars.map((rc, idx) => (
+                    <div key={idx} style={{ display: 'grid', gap: 6, padding: 8, borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                        <strong style={{ fontSize: 'var(--k-fs-xs)', flexShrink: 0 }}>角色 #{idx + 1}</strong>
+                        <span style={{ width: 132 }}>
+                          <Select size="sm" aria-label={'角色 #' + (idx + 1) + ' 站位'} options={GRID_OPTIONS} value={rc.grid || 'auto'}
+                            onValueChange={(v) => updateRawChar(idx, { grid: v })} />
+                        </span>
+                        <Button size="sm" variant="danger" style={{ marginLeft: 'auto' }} onClick={() => { setRawChars((prev) => prev.filter((_, i) => i !== idx)); setRawDirty(true); }}>删除</Button>
+                      </div>
+                      <Field label="完整正向词"><TextArea rows={3} value={rc.prompt} onChange={(e) => updateRawChar(idx, { prompt: e.target.value })} /></Field>
+                      <Field label="角色负面 (uc)"><TextField size="sm" value={rc.uc} onChange={(e) => updateRawChar(idx, { uc: e.target.value })} /></Field>
+                    </div>
+                  ))}
+                </div>
+                {commonParamsBlock}
+              </>
+            )}
           </div>
         </Dialog>
       ) : null}
 
-      {albumOpen ? (
+      {albumOpen && !!st.activeImageId ? (
         <Dialog clean open onOpenChange={(o) => { if (!o) { setAlbumOpen(false); } }} title="收入相册" size="sm">
           <div style={{ display: 'grid', gap: 8 }}>
             {albums.map((g) => (
@@ -350,9 +712,9 @@ export function MsgImageCard({ api, slot, dialogPortal }: { api: ImageSlotApi; s
         </Dialog>
       ) : null}
 
-      {lightOpen ? (
+      {lightOpen && hasImg ? (
         <Dialog clean open onOpenChange={(o) => { if (!o) { setLightOpen(false); } }}
-          title={(imgTitle || '预览') + (meta?.width ? (' · ' + meta.width + '×' + meta.height) : '')} size="lg"
+          title={(cleanTitle ? (orderLabel + ' · ' + cleanTitle) : orderLabel) + (meta?.width ? (' · ' + meta.width + '×' + meta.height) : '')} size="lg"
           footer={<>
             {st.history.length > 1 ? (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, marginRight: 'auto', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>
@@ -386,47 +748,52 @@ export function MsgImageCard({ api, slot, dialogPortal }: { api: ImageSlotApi; s
 
   return (
     <div {...k('msg-image', { source: slot.source, layout: hasImg ? 'filled' : 'empty' })} data-state={st.status} data-kami-nocopy="">
-      <div {...part('bar')}>
-        <button type="button" {...part('btn')} onClick={() => { if (busy) { api.cancel(slot.slotKey); } else { void api.generate(slot); } }}>
-          {busy ? <Spinner size="sm" label={btnText} /> : (Wand ? <Wand width={13} height={13} aria-hidden="true" /> : null)}
-          <span>{btnText}</span>
-        </button>
-        {imgTitle ? <span {...part('status')} title={imgTitle}>{imgTitle}</span> : null}
-        <div {...part('tools')}>
-          {hasImg && st.history.length > 1 ? (
-            <span {...part('pager')}>
-              <IconButton size="sm" variant="ghost" label="上一张" onClick={() => stepReroll(-1)}>
-                {Left ? <Left width={14} height={14} /> : '<'}
-              </IconButton>
-              <span>{(activeIdx + 1) + '/' + st.history.length}</span>
-              <IconButton size="sm" variant="ghost" label="下一张" onClick={() => stepReroll(1)}>
-                {Right ? <Right width={14} height={14} /> : '>'}
-              </IconButton>
-            </span>
-          ) : null}
-          <IconButton size="sm" variant="ghost" label="编辑标签" onClick={openEditor}>
-            {Pen ? <Pen width={14} height={14} /> : '✎'}
-          </IconButton>
-          {hasImg ? (
-            <>
-              <IconButton size="sm" variant="ghost" label="收入相册" onClick={openAlbums}>
-                {FolderPlus ? <FolderPlus width={14} height={14} /> : '+'}
-              </IconButton>
-              <IconButton size="sm" variant="ghost" label="删除当前图" onClick={() => {
-                void api.deleteReroll(slot.slotKey, st.activeImageId).then((r) => {
-                  if (r && r.keptByGallery) { flashTip('已移除（相册保留）', 1800); }
-                });
-              }}>
-                {Trash ? <Trash width={14} height={14} /> : '删'}
-              </IconButton>
-            </>
-          ) : null}
+      <div {...part('head')}>
+        <div {...part('caption')}>
+          <span {...part('index')}>{orderLabel}</span>
+          {cleanTitle ? <span {...part('title')} title={cleanTitle}>{cleanTitle}</span> : null}
+        </div>
+        <div {...part('bar')}>
+          <button type="button" {...part('btn')} onClick={() => { if (busy) { api.cancel(slot.slotKey); } else { void api.generate(slot); } }}>
+            {busy ? <Spinner size="sm" label={btnText} /> : (Wand ? <Wand width={13} height={13} aria-hidden="true" /> : null)}
+            <span>{btnText}</span>
+          </button>
+          <div {...part('tools')}>
+            {hasImg && st.history.length > 1 ? (
+              <span {...part('pager')}>
+                <IconButton size="sm" variant="ghost" label="上一张" onClick={() => stepReroll(-1)}>
+                  {Left ? <Left width={14} height={14} /> : '<'}
+                </IconButton>
+                <span>{(activeIdx + 1) + '/' + st.history.length}</span>
+                <IconButton size="sm" variant="ghost" label="下一张" onClick={() => stepReroll(1)}>
+                  {Right ? <Right width={14} height={14} /> : '>'}
+                </IconButton>
+              </span>
+            ) : null}
+            <IconButton size="sm" variant="ghost" label="编辑标签" onClick={openEditor}>
+              {Pen ? <Pen width={14} height={14} /> : '✎'}
+            </IconButton>
+            {hasImg ? (
+              <>
+                <IconButton size="sm" variant="ghost" label="收入相册" onClick={openAlbums}>
+                  {FolderPlus ? <FolderPlus width={14} height={14} /> : '+'}
+                </IconButton>
+                <IconButton size="sm" variant="ghost" label="删除当前图" onClick={() => {
+                  void api.deleteReroll(slot.slotKey, st.activeImageId).then((r) => {
+                    if (r && r.keptByGallery) { flashTip('已移除（相册保留）', 1800); }
+                  });
+                }}>
+                  {Trash ? <Trash width={14} height={14} /> : '删'}
+                </IconButton>
+              </>
+            ) : null}
+          </div>
         </div>
       </div>
 
       {hasImg ? (
         <div ref={stageRef} {...part('stage')}>
-          <img {...part('img')} src={st.activeUrl} alt={imgTitle || '插图'} draggable={false}
+          <img {...part('img')} src={st.activeUrl} alt={cleanTitle || orderLabel} draggable={false}
             onPointerDown={onMouseDown} onPointerMove={onMouseMove} onPointerUp={onMouseUp} onPointerCancel={onMouseUp}
             onClick={() => { if (suppressClickRef.current) { return; } setLightOpen(true); }} />
           {savedTip ? <span {...part('hint')}>{savedTip}</span> : null}

@@ -158,6 +158,20 @@ export function presetFlat(t) { return String(t || '').replace(/\s+/g, ' ').trim
         toolsNotify();
         return { ok: currentModel === m.emoji };
       },
+      isPostProcIllustrationOn: function () {
+        try {
+          return !!(HOST && HOST.KamiPostProc && typeof HOST.KamiPostProc.isIllustrationLinked === 'function' && HOST.KamiPostProc.isIllustrationLinked());
+        } catch (e) { return false; }
+      },
+      disablePostProcIllustration: function () {
+        try {
+          if (HOST && HOST.KamiPostProc && typeof HOST.KamiPostProc.setIllustrationLink === 'function') {
+            HOST.KamiPostProc.setIllustrationLink(false);
+            return { ok: true };
+          }
+          return { ok: false, msg: '二次处理服务未就绪' };
+        } catch (e) { return { ok: false, msg: String(e) }; }
+      },
       customStyles: function (anchorCards) { return readCustomStyleState({ anchorCards: anchorCards || null }); },
       applyCustomStyles: function (req) {
         return Promise.resolve(applyCustomStyles(req)).then(function (r) { refresh(false); toolsNotify(); return r; },

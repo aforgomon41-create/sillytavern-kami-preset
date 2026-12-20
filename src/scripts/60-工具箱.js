@@ -520,6 +520,7 @@
     sumModel: { mode: 'tavern', current: '', tavernPick: '' },   // tavernPick: '' = 当前连接，否则是酒馆连接配置名
     sumConfigs: [],   // [{name, source, apiurl, key, model}]
     prompts: { head: [], taskRole: 'system', task: DEFAULT_TASK, tail: [] },
+    taskCustom: false,
     /* 摘要提示词模板（v1.1 起）：prompts 是**当前正在编辑的那一套**，promptTpls 是
        若干份快照，promptTplCurrent 指向其中一份。编辑 prompts 时同步写回当前模板
        （见 syncCurrentTpl），所以切走再切回来不会丢改动。 */
@@ -529,7 +530,7 @@
   var INSTANCE_ID = 'sum-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
   var DEFAULT_API_URLS = {
     openai: 'https://api.openai.com/v1', claude: 'https://api.anthropic.com/v1',
-    makersuite: 'https://generativelanguage.googleapis.com', deepseek: 'https://api.deepseek.com',
+    makersuite: 'https://generativelanguage.googleapis.com', deepseek: 'https://api.deepseek.com/v1',
     xai: 'https://api.x.ai/v1', openrouter: 'https://openrouter.ai/api/v1'
   };
   function defaultApiUrl(source) { return DEFAULT_API_URLS[source] || ''; }
@@ -612,7 +613,7 @@
     return llmKeyScopePromise;
   }
   var LLM_POOL = createKamiLlmPool({ localStorage: hostLocalStorage, onSave: saveVars });
-  var compressLlmEditor = createKamiLlmSettingsController({state:cfg,pool:LLM_POOL,copy:COPY,defaultTask:DEFAULT_TASK,save:saveVars,render:renderContent,toast:toast,invalidate:invalidateModelList,onDeleteKey:deleteLocalCompressKey});
+  var compressLlmEditor = createKamiLlmSettingsController({state:cfg,pool:LLM_POOL,copy:COPY,defaultTask:DEFAULT_TASK,save:saveVars,render:renderContent,toast:toast,invalidate:invalidateModelList,onDeleteKey:deleteLocalCompressKey,onTaskChange:function(isCustom){cfg.taskCustom=!!isCustom;}});
   function snapPrompts(){ return compressLlmEditor.snapshot(); }
   function currentTpl(){ return compressLlmEditor.currentTemplate(); }
   function currentSumConfig(){ return compressLlmEditor.currentConfig(); }
@@ -701,6 +702,7 @@
         sumModel: { mode: cfg.sumModel.mode, current: cfg.sumModel.current, tavernPick: cfg.sumModel.tavernPick },
         sumConfigs: [],
         prompts: { head: cfg.prompts.head, taskRole: cfg.prompts.taskRole, task: cfg.prompts.task, tail: cfg.prompts.tail },
+        taskCustom: !!cfg.taskCustom,
         promptTpls: cfg.promptTpls,
         promptTplCurrent: cfg.promptTplCurrent
       }
@@ -798,6 +800,22 @@
         }
       }
       if (typeof saved.cfg.promptTplCurrent === 'string') { cfg.promptTplCurrent = saved.cfg.promptTplCurrent; }
+      var looksLikeBuiltinCompressTask = function (txt) {
+        var s = String(txt === undefined || txt === null ? '' : txt).trim();
+        return !s || s === String(DEFAULT_TASK || '').trim() || s.indexOf('<compress_task>\n# 任务：撰写剧情压缩块') === 0 || s.indexOf('你是负责给角色扮演对话做剧情摘要') === 0;
+      };
+      var isCompressTaskCustom = (typeof saved.cfg.taskCustom === 'boolean')
+        ? (saved.cfg.taskCustom && String(cfg.prompts.task || '').trim() !== String(DEFAULT_TASK || '').trim())
+        : !looksLikeBuiltinCompressTask(cfg.prompts.task);
+      cfg.taskCustom = isCompressTaskCustom;
+      if (!isCompressTaskCustom) {
+        cfg.prompts.task = DEFAULT_TASK;
+      }
+      for (var bt = 0; bt < cfg.promptTpls.length; bt++) {
+        if (cfg.promptTpls[bt] && cfg.promptTpls[bt].name === COPY.prompts.tplDefaultName && (looksLikeBuiltinCompressTask(cfg.promptTpls[bt].task) || !isCompressTaskCustom)) {
+          cfg.promptTpls[bt].task = DEFAULT_TASK;
+        }
+      }
       if (!cfg.promptTpls.length) {
         var first = snapPrompts();
         first.name = COPY.prompts.tplDefaultName;
@@ -1451,8 +1469,8 @@
     var stamp = chatStamp();
     try {
       var body = JSON.parse(raw);
-      /* 独立搜索不含剧情头部，不能用它覆盖剧情生成的用量基线。 */
-      if (body && (body._kami_native_probe || body._kami_background_task === 'web_search')) { return; }
+      /* 独立搜索 / 二次处理 / 大总结不含剧情头部，不能用它们覆盖剧情生成的用量基线。 */
+      if (body && (body._kami_native_probe || body._kami_background_task)) { return; }
       var msgs = body && body.messages;
       if (!Array.isArray(msgs) || !msgs.length) { return; }
       var total = 0;
@@ -1592,11 +1610,22 @@
       var cc = currentSumConfig();
       var ccUrl = cc ? (cc.apiurl || defaultApiUrl(cc.source)) : '';
       if (cc && ccUrl && cc.key && cc.model) {
+        var ccSrc = cc.source || 'custom';
+        var ccModel = cc.model;
+        if (ccSrc === 'makersuite') {
+          ccUrl = String(ccUrl).trim()
+            .replace(/\/+$/, '')
+            .replace(/\/(?:chat\/completions|messages|models)$/i, '')
+            .replace(/\/v1beta\/openai$/i, '')
+            .replace(/\/(?:v1|v1beta)$/i, '')
+            .replace(/\/+$/, '');
+          ccModel = String(ccModel).trim().replace(/^models\//i, '');
+        }
         customApi = {
           apiurl: ccUrl,
           key: cc.key,
-          model: cc.model,
-          source: cc.source || 'custom'   // 请求格式跟所选接口格式走（custom=OpenAI 兼容自定义）
+          model: ccModel,
+          source: ccSrc   // 请求格式跟所选接口格式走（custom=OpenAI 兼容自定义）
         };
       } else { toast('warning', COPY.model.customHint); }
     }
@@ -1612,12 +1641,11 @@
       if (useSchema) { req.json_schema = summaryJsonSchema(); }
       if (customApi) { req.custom_api = customApi; }
       var callPromise;
-      if (customApi) { callPromise = withTavernProfile('', function () { return generateRaw(req); }); }
-      else if (cfg.sumModel.tavernPick) {
-        callPromise = withTavernProfile(cfg.sumModel.tavernPick, function () { return generateRaw(req); });
-      } else {
-        callPromise = withTavernProfile('', function () { return generateRaw(req); });
-      }
+      callPromise = withRawRequest({
+        task: 'summarize',
+        customApi: customApi || null,
+        profileName: customApi ? '' : (cfg.sumModel.tavernPick || '')
+      }, function () { return generateRaw(req); });
       var timerId = null;
       var deadline = new Promise(function (_, reject) {
         timerId = setTimeout(function () {
@@ -2035,45 +2063,201 @@
      不保存、不碰预设文件，跑完 fn 立刻还原。主生成此刻正等着我们
      （GENERATION_STARTED 是 await 的），不会有并发生成读到临时值。 */
   var profileQueue = Promise.resolve();
-  function withTavernProfile(name, fn) {
-    var task = profileQueue.then(function () { return applyTavernProfile(name, fn); });
+  var activeRawOverride = null;
+  var bgRawOwnerToken = null;
+  function resolveProfileSource(ctx, apiName) {
+    if (!apiName) { return ''; }
+    try {
+      var map = ctx && ctx.CONNECT_API_MAP;
+      if (map && map[apiName] && map[apiName].source) { return String(map[apiName].source); }
+    } catch (e) { }
+    if (apiName === 'google') { return 'makersuite'; }
+    if (apiName === 'oai') { return 'openai'; }
+    return String(apiName);
+  }
+  function resolveProxyPreset(ctx, s, proxyName) {
+    if (!proxyName || proxyName === 'None') { return null; }
+    var list = [];
+    if (s && Array.isArray(s.proxies)) { list = s.proxies; }
+    else if (ctx && Array.isArray(ctx.proxies)) { list = ctx.proxies; }
+    for (var i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (p && p.name === proxyName) {
+        return { url: String(p.url || ''), password: String(p.password || '') };
+      }
+    }
+    return null;
+  }
+  function hasAuthHeaderInCustomHeaders(raw) {
+    return typeof raw === 'string' && /(?:^|[\r\n{,])\s*["']?authorization["']?\s*:/i.test(raw);
+  }
+  function applyActiveRawOverride(data) {
+    if (disposed || !activeRawOverride || !data || typeof data !== 'object') { return; }
+    data._kami_background_task = activeRawOverride.task || 'background';
+    data.enable_web_search = false;
+    data.request_images = false;
+    if (activeRawOverride.task !== 'web_search') {
+      delete data.reasoning_effort;
+      delete data.verbosity;
+    }
+    if (activeRawOverride.customApi) {
+      var ca = activeRawOverride.customApi;
+      var src = ca.source || 'custom';
+      data.chat_completion_source = src;
+      if (ca.model) { data.model = ca.model; }
+      if (src === 'custom') {
+        data.custom_api_format = 'openai_compat';
+        data.custom_claude_prompt_caching = false;
+        data.custom_openai_responses_websocket = false;
+        if (ca.apiurl) { data.custom_url = ca.apiurl; }
+        delete data.custom_include_body;
+        delete data.custom_exclude_body;
+        if (ca.key && !hasAuthHeaderInCustomHeaders(data.custom_include_headers)) {
+          data.custom_include_headers = JSON.stringify({ Authorization: 'Bearer ' + ca.key });
+        }
+      } else {
+        delete data.custom_api_format;
+        if (ca.apiurl) { data.reverse_proxy = ca.apiurl; }
+        data.proxy_password = ca.key || '';
+      }
+    } else if (activeRawOverride.profile) {
+      var pr = activeRawOverride.profile;
+      if (pr.source) { data.chat_completion_source = pr.source; }
+      if (pr.model) { data.model = pr.model; }
+      if (pr.source === 'custom') { data.custom_api_format = pr.customApiFormat || 'openai_compat'; }
+      if (pr.customUrl) { data.custom_url = pr.customUrl; delete data.reverse_proxy; }
+      else if (pr.reverseProxy) { data.reverse_proxy = pr.reverseProxy; data.proxy_password = pr.proxyPassword || ''; }
+      else { delete data.reverse_proxy; delete data.proxy_password; }
+      if (pr.secretId) { data.secret_id = pr.secretId; }
+    }
+  }
+  function withRawRequest(rawOpts, fn) {
+    var task = profileQueue.then(function () { return applyRawSettings(rawOpts, fn); });
     profileQueue = task.catch(function () {});
     return task;
   }
-  async function applyTavernProfile(name, fn) {
+  function withTavernProfile(name, fn) {
+    return withRawRequest({ profileName: name }, fn);
+  }
+  async function applyRawSettings(rawOpts, fn) {
+    rawOpts = rawOpts || {};
+    var name = rawOpts.profileName || '';
+    var customApi = rawOpts.customApi || null;
+    var task = rawOpts.task || '';
     var ctx = stCtx();
     var s = settingsOf(ctx);
-    var pf = findTavernProfile(name);
-    if (!ctx || !s || !pf) {
-      if (name) { toast('warning', COPY.model.pickMissing.replace('{name}', name)); }
-      return await fn();
+    var hostObj = (typeof HOST !== 'undefined' && HOST) ? HOST : null;
+    var prevOverride = activeRawOverride;
+    var prevBgActive = hostObj ? hostObj.__kamiBgRawActive : undefined;
+    var prevOwner = bgRawOwnerToken;
+    var hasPrevBg = !!(hostObj && Object.prototype.hasOwnProperty.call(hostObj, '__kamiBgRawActive'));
+    var token = {};
+    if (hostObj) {
+      hostObj.__kamiBgRawActive = task || 'background';
+      bgRawOwnerToken = token;
     }
-    /* 酒馆按来源读取 custom_model / deepseek_model 等字段，model 只是兼容字段。 */
-    var source = pf.api || s.chat_completion_source;
-    var modelField = source && /^[a-z_]+$/.test(source) ? (source === 'makersuite' ? 'google' : source) + '_model' : null;
-    var keys = ['chat_completion_source', 'reverse_proxy', 'proxy_password', 'custom_url', 'model'];
-    if (modelField) { keys.push(modelField); }
     var old = {};
     var owned = {};
     var applied = {};
-    for (var i = 0; i < keys.length; i++) { old[keys[i]] = s[keys[i]]; owned[keys[i]] = Object.prototype.hasOwnProperty.call(s, keys[i]); }
-    try {
-      if (pf.api) { s.chat_completion_source = pf.api; }
-      if (pf.model) { s.model = pf.model; if (modelField) { s[modelField] = pf.model; } }
-      var url = (typeof pf['api-url'] === 'string') ? pf['api-url'] : '';
-      if (url) {
-        if (pf.api === 'custom') { s.custom_url = url; delete s.reverse_proxy; }
-        else { s.reverse_proxy = url; }
-      } else {
-        delete s.reverse_proxy;
+    var keys = [];
+    function remember(k) {
+      if (keys.indexOf(k) >= 0) { return; }
+      keys.push(k);
+      old[k] = s[k];
+      owned[k] = Object.prototype.hasOwnProperty.call(s, k);
+    }
+    function restoreKeys() {
+      if (!s) { return; }
+      for (var j = 0; j < keys.length; j++) {
+        var k = keys[j];
+        if (s[k] === applied[k]) {
+          if (owned[k]) { s[k] = old[k]; } else { delete s[k]; }
+        }
       }
-      if (typeof pf['proxy-password'] === 'string' && pf['proxy-password']) { s.proxy_password = pf['proxy-password']; }
-      else { delete s.proxy_password; }
-      for (var a = 0; a < keys.length; a++) { applied[keys[a]] = s[keys[a]]; }
+    }
+    try {
+      if (customApi) {
+        var caSrc = customApi.source || 'custom';
+        if (s && caSrc === 'custom') {
+          var customPatches = {
+            custom_api_format: 'openai_compat',
+            custom_claude_prompt_caching: false,
+            custom_openai_responses_websocket: false,
+            custom_include_body: '',
+            custom_exclude_body: '',
+            custom_include_headers: ''
+          };
+          for (var ck in customPatches) {
+            if (Object.prototype.hasOwnProperty.call(customPatches, ck)) {
+              remember(ck);
+              s[ck] = customPatches[ck];
+              applied[ck] = s[ck];
+            }
+          }
+        }
+        activeRawOverride = { task: task || 'background', customApi: customApi, profile: null };
+        return await fn();
+      }
+      if (name) {
+        var pf = findTavernProfile(name);
+        if (!ctx || !s || !pf) {
+          toast('warning', COPY.model.pickMissing.replace('{name}', name));
+          activeRawOverride = task ? { task: task, customApi: null, profile: null } : null;
+          return await fn();
+        }
+        /* 酒馆按来源读取 custom_model / deepseek_model 等字段，model 只是兼容字段。 */
+        var source = resolveProfileSource(ctx, pf.api) || s.chat_completion_source;
+        var modelField = source && /^[a-z_]+$/.test(source) ? (source === 'makersuite' ? 'google' : source) + '_model' : null;
+        var customApiFormat = (typeof pf['custom-api-format'] === 'string' && pf['custom-api-format'].trim()) ? pf['custom-api-format'].trim() : 'openai_compat';
+        var url = (typeof pf['api-url'] === 'string') ? pf['api-url'].trim() : '';
+        var proxyPreset = (!url && typeof pf.proxy === 'string') ? resolveProxyPreset(ctx, s, pf.proxy.trim()) : null;
+        var secretId = (typeof pf['secret-id'] === 'string' && pf['secret-id'].trim()) ? pf['secret-id'].trim() : (pf.secretRef && typeof pf.secretRef.id === 'string' ? pf.secretRef.id.trim() : '');
+        var pKeys = ['chat_completion_source', 'reverse_proxy', 'proxy_password', 'custom_url', 'model'];
+        if (modelField) { pKeys.push(modelField); }
+        if (source === 'custom') { pKeys.push('custom_api_format'); }
+        for (var i = 0; i < pKeys.length; i++) { remember(pKeys[i]); }
+        if (pf.api) { s.chat_completion_source = source; }
+        if (pf.model) { s.model = pf.model; if (modelField) { s[modelField] = pf.model; } }
+        if (source === 'custom') { s.custom_api_format = customApiFormat; }
+        if (url) {
+          if (source === 'custom') { s.custom_url = url; delete s.reverse_proxy; }
+          else { s.reverse_proxy = url; }
+        } else if (proxyPreset && proxyPreset.url) {
+          s.reverse_proxy = proxyPreset.url;
+          s.proxy_password = proxyPreset.password;
+        } else {
+          delete s.reverse_proxy;
+        }
+        var hasPfPwd = (typeof pf['proxy-password'] === 'string' && pf['proxy-password']);
+        if (hasPfPwd) { s.proxy_password = pf['proxy-password']; }
+        else if (!(proxyPreset && proxyPreset.url)) { delete s.proxy_password; }
+        for (var a = 0; a < keys.length; a++) { applied[keys[a]] = s[keys[a]]; }
+        activeRawOverride = {
+          task: task || 'background',
+          customApi: null,
+          profile: {
+            source: pf.api ? source : '',
+            model: pf.model || '',
+            customApiFormat: customApiFormat,
+            customUrl: (source === 'custom' && url) ? url : '',
+            reverseProxy: (source !== 'custom' && url) ? url : (proxyPreset ? proxyPreset.url : ''),
+            proxyPassword: hasPfPwd ? pf['proxy-password'] : (proxyPreset ? proxyPreset.password : ''),
+            secretId: secretId
+          }
+        };
+        return await fn();
+      }
+      activeRawOverride = task ? { task: task, customApi: null, profile: null } : null;
       return await fn();
     } finally {
-      for (var j = 0; j < keys.length; j++) { if (s[keys[j]] === applied[keys[j]]) { if (owned[keys[j]]) { s[keys[j]] = old[keys[j]]; } else { delete s[keys[j]]; } } }
-      log('已还原酒馆连接设置（' + name + '）');
+      restoreKeys();
+      activeRawOverride = prevOverride;
+      if (hostObj && bgRawOwnerToken === token) {
+        if (hasPrevBg) { hostObj.__kamiBgRawActive = prevBgActive; }
+        else { try { delete hostObj.__kamiBgRawActive; } catch (e) { hostObj.__kamiBgRawActive = undefined; } }
+        bgRawOwnerToken = prevOwner;
+      }
+      if (name) { log('已还原酒馆连接设置（' + name + '）'); }
     }
   }
   /* 从接口拉模型列表：走酒馆服务端的 /status（各源按它的字段要求给地址与密钥）。 */
@@ -2094,7 +2278,7 @@
   }
   function modelListRequest(cur) {
     var source = cur.source || 'custom';
-    var def = (typeof defaultApiUrl === 'function') ? defaultApiUrl(source) : ({ openai: 'https://api.openai.com/v1', claude: 'https://api.anthropic.com/v1', makersuite: 'https://generativelanguage.googleapis.com', deepseek: 'https://api.deepseek.com', xai: 'https://api.x.ai/v1', openrouter: 'https://openrouter.ai/api/v1' }[source] || '');
+    var def = (typeof defaultApiUrl === 'function') ? defaultApiUrl(source) : ({ openai: 'https://api.openai.com/v1', claude: 'https://api.anthropic.com/v1', makersuite: 'https://generativelanguage.googleapis.com', deepseek: 'https://api.deepseek.com/v1', xai: 'https://api.x.ai/v1', openrouter: 'https://openrouter.ai/api/v1' }[source] || '');
     var base = String(cur.apiurl || def || '').trim().replace(/\/+$/, '');
     if (!base) { throw new Error('请先填写接口根地址，例如 https://服务地址/v1'); }
     var url;
@@ -2119,8 +2303,8 @@
     if (source === 'makersuite') {
       return { chat_completion_source: 'makersuite', reverse_proxy: base.replace(/\/(?:v1|v1beta)$/, ''), proxy_password: String(cur.key || '').trim() };
     }
-    /* JSON 是 YAML 的子集，避免特殊字符把自定义头串成额外字段。 */
-    return { chat_completion_source: 'custom', custom_url: base, custom_include_headers: JSON.stringify(headers) };
+    /* JSON 是 YAML 的子集，避免特殊字符把自定义头串成额外字段；显式声明 openai_compat 防 TauriTavern 残留格式。 */
+    return { chat_completion_source: 'custom', custom_api_format: 'openai_compat', custom_url: base, custom_include_headers: JSON.stringify(headers) };
   }
   async function modelListHeaders(requestFetch) {
     var ctx = stCtx();
@@ -2360,6 +2544,8 @@
       flushVarsNow(true);
     }
     disposed = true;
+    activeRawOverride = null;
+    if (HOST && bgRawOwnerToken) { try { delete HOST.__kamiBgRawActive; } catch (e) { HOST.__kamiBgRawActive = undefined; } bgRawOwnerToken = null; }
     if (compressStore) { try { compressStore.dispose(); } catch (e) { } }
     disposeToolboxServices();
     modelFetchSeq++;
@@ -2390,6 +2576,13 @@
     installMeasureHook();
 
     if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined') {
+      try {
+        if (tavern_events.CHAT_COMPLETION_SETTINGS_READY) {
+          var offBgReady = eventOn(tavern_events.CHAT_COMPLETION_SETTINGS_READY, applyActiveRawOverride);
+          if (typeof offBgReady === 'function') { unsubs.push({ stop: offBgReady }); }
+          else if (offBgReady && typeof offBgReady.stop === 'function') { unsubs.push(offBgReady); }
+        }
+      } catch (e) { log('挂后台请求隔离事件失败：' + msgOf(e)); }
       try { unsubs.push(eventOn(tavern_events.GENERATION_STARTED, onGenerationStarted)); } catch (e) { log('挂生成事件失败：' + msgOf(e)); }
       try { unsubs.push(eventOn(tavern_events.CHAT_CHANGED, onChatChanged)); } catch (e) { }
       try { unsubs.push(eventOn(tavern_events.MESSAGE_DELETED, onMessagesChanged)); } catch (e) { }
