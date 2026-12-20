@@ -88,10 +88,29 @@ function dsSheetFor(doc: Document): CSSStyleSheet | null {
   return sheet;
 }
 
-function SkinPreview({ mgr, st, m }: { mgr: SkinManager; st: StoredSettings; m: SkinManifest }): React.JSX.Element {
+const SkinPreview = React.memo(function SkinPreview({ mgr, st, m }: { mgr: SkinManager; st: StoredSettings; m: SkinManifest }): React.JSX.Element {
   const host = React.useRef<HTMLSpanElement>(null);
+  const [visible, setVisible] = React.useState(false);
   const [mount, setMount] = React.useState<{ root: HTMLElement; setCss: (css: string) => void } | null>(null);
+  const deferredGlobal = React.useDeferredValue(st.global);
+  const per = st.perSkin[m.id] || {};
+  const deferredPer = React.useDeferredValue(per);
+
+  /* 进入视口附近才创建 Shadow DOM 并编译皮肤样式，避免打开面板一次性编译 31 套皮肤 */
+  React.useEffect(() => {
+    const h = host.current;
+    if (!h || visible) { return undefined; }
+    const W = h.ownerDocument.defaultView as (Window & typeof globalThis) | null;
+    if (!W || typeof W.IntersectionObserver !== 'function') { setVisible(true); return undefined; }
+    const io = new W.IntersectionObserver((entries) => {
+      if (entries.some((e) => e.isIntersecting)) { setVisible(true); io.disconnect(); }
+    }, { rootMargin: '160px' });
+    io.observe(h);
+    return () => io.disconnect();
+  }, [visible]);
+
   React.useLayoutEffect(() => {
+    if (!visible) { return undefined; }
     const h = host.current!;
     const doc = h.ownerDocument;
     const sr = h.shadowRoot || h.attachShadow({ mode: 'open' });
@@ -128,15 +147,15 @@ function SkinPreview({ mgr, st, m }: { mgr: SkinManager; st: StoredSettings; m: 
     const ro = typeof W.ResizeObserver === 'function' ? new W.ResizeObserver(fit) : null;
     if (ro) { ro.observe(h); ro.observe(root); } else { fit(); }
     return () => { if (ro) { ro.disconnect(); } sr.textContent = ''; setMount(null); };
-  }, []);
-  const per = st.perSkin[m.id] || {};
+  }, [visible]);
+
   const dark = useMedia('(prefers-color-scheme: dark)');
-  const key = JSON.stringify([m.id, m.version, per, st.global, dark]);
+  const key = JSON.stringify([m.id, m.version, deferredPer, deferredGlobal, dark]);
   React.useLayoutEffect(() => {
     if (!mount) { return; }
     const e = mgr.entry(m.id);
     try {
-      const c = composeSkin(m, { ...DEFAULT_SETTINGS, ...st.global, scheme: per.scheme ?? 'auto', ...(per.effects ? { effects: per.effects } : {}), ...(per.params ? { params: per.params } : {}) },
+      const c = composeSkin(m, { ...DEFAULT_SETTINGS, ...deferredGlobal, scheme: deferredPer.scheme ?? 'auto', ...(deferredPer.effects ? { effects: deferredPer.effects } : {}), ...(deferredPer.params ? { params: deferredPer.params } : {}) },
         { systemDark: dark, ...(e?.css ? { skinCss: e.css } : {}), ...(e?.assetUrls ? { assetUrls: e.assetUrls } : {}) });
       mount.setCss(c.css);
       for (const [n, v] of Object.entries(c.attrs)) { mount.root.setAttribute(n, v); }
@@ -144,7 +163,7 @@ function SkinPreview({ mgr, st, m }: { mgr: SkinManager; st: StoredSettings; m: 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mount, key]);
   return (
-    <span ref={host} aria-hidden="true" {...{ inert: '' }} style={{ display: 'block', marginTop: 8, pointerEvents: 'none', overflow: 'hidden' }}>
+    <span ref={host} aria-hidden="true" {...{ inert: '' }} style={{ display: 'block', marginTop: 8, pointerEvents: 'none', overflow: 'hidden', ...(visible ? {} : { minHeight: 84, borderRadius: 6, background: 'var(--k-sunken)' }) }}>
       {mount ? createPortal(
         <LevelProvider level="bg">
           <Card title="示例卡片" meta="预览">
@@ -161,7 +180,7 @@ function SkinPreview({ mgr, st, m }: { mgr: SkinManager; st: StoredSettings; m: 
         </LevelProvider>, mount.root) : null}
     </span>
   );
-}
+});
 
 /* ───────── 小工具 ───────── */
 

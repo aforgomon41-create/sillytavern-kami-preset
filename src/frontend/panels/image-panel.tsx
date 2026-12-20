@@ -761,6 +761,8 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
   const [stats, setStats] = React.useState<ImageDbStats | null>(null);
   const [items, setItems] = React.useState<ImageMetaItem[]>([]);
   const [urls, setUrls] = React.useState<Record<string, string>>({});
+  const urlsRef = React.useRef<Record<string, string>>({});
+  const [pageLimit, setPageLimit] = React.useState(24);
   const [albums, setAlbums] = React.useState<GalleryItem[]>([]);
   const [activeAlbumId, setActiveAlbumId] = React.useState('');
   const [selectMode, setSelectMode] = React.useState(false);
@@ -773,36 +775,55 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
   const [pickAlbumOpen, setPickAlbumOpen] = React.useState(false);
   const [pickIds, setPickIds] = React.useState<string[]>([]);
 
-  const Refresh = ICONS['refresh']; const Trash = ICONS['trash']; const Plus = ICONS['plus'];
+  const Refresh = ICONS['refresh']; const Plus = ICONS['plus'];
   const Left = ICONS['chevron-left']; const Right = ICONS['chevron-right'];
   const FolderPlus = ICONS['folder-plus']; const Download = ICONS['download']; const Star = ICONS['star'];
-  const Check = ICONS['check-mark']; const Shield = ICONS['shield'];
+  const Check = ICONS['check-mark'];
 
   const reload = React.useCallback(async () => {
     if (!db) { return; }
     const [st, list, gals] = await Promise.all([
       db.stats(),
-      db.listImages({ ...(onlyChat ? { chatId: api.currentChatId() } : {}), limit: 150 }),
+      db.listImages({ ...(onlyChat ? { chatId: api.currentChatId() } : {}), limit: 300 }),
       db.listGalleries()
     ]);
     setStats(st); setItems(list.items); setAlbums(gals);
-    const map: Record<string, string> = {};
-    for (const it of list.items.slice(0, 90)) {
-      const u = await db.ensureImageUrl(it.id);
-      if (u) { map[it.id] = u; }
-    }
-    setUrls((prev) => ({ ...prev, ...map }));
   }, [db, onlyChat, api]);
 
   React.useEffect(() => { void reload(); }, [reload]);
+  React.useEffect(() => { setPageLimit(24); }, [view, activeAlbumId, onlyChat]);
   React.useEffect(() => { if (!armedClear) { return; } const t = setTimeout(() => setArmedClear(false), 3500); return () => clearTimeout(t); }, [armedClear]);
 
-  if (!db) { return <Empty title="图片库未就绪" description="请确认浏览器支持 IndexedDB 并重启工具箱。" />; }
-  const selIds = Object.keys(selected).filter((id) => selected[id]);
   const activeAlbum = albums.find((g) => g.id === activeAlbumId) || null;
   const shownItems = view === 'albums'
     ? (activeAlbum ? activeAlbum.imageIds.map((id) => items.find((x) => x.id === id)).filter((x): x is ImageMetaItem => !!x) : [])
     : items;
+  const visibleItems = shownItems.slice(0, pageLimit);
+  const visibleIdsKey = visibleItems.map((it) => it.id).join('|');
+
+  /* 按分页窗口、并发上限 6 懒加载图片 URL，已缓存项直接跳过 */
+  React.useEffect(() => {
+    if (!db || !visibleIdsKey) { return undefined; }
+    const missing = visibleIdsKey.split('|').filter((id) => id && !urlsRef.current[id]);
+    if (!missing.length) { return undefined; }
+    let cancelled = false;
+    let cursor = 0;
+    const workers = Array.from({ length: Math.min(6, missing.length) }, async () => {
+      while (!cancelled && cursor < missing.length) {
+        const id = missing[cursor++]!;
+        const u = await db.ensureImageUrl(id);
+        if (u && !cancelled) {
+          urlsRef.current[id] = u;
+          setUrls((prev) => (prev[id] === u ? prev : { ...prev, [id]: u }));
+        }
+      }
+    });
+    void Promise.all(workers);
+    return () => { cancelled = true; };
+  }, [db, visibleIdsKey]);
+
+  if (!db) { return <Empty title="图片库未就绪" description="请确认浏览器支持 IndexedDB 并重启工具箱。" />; }
+  const selIds = Object.keys(selected).filter((id) => selected[id]);
   const previewImg = previewIdx >= 0 && previewIdx < shownItems.length ? shownItems[previewIdx]! : null;
   const showBatchBar = selectMode || selIds.length > 0;
 
@@ -845,9 +866,6 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
             setArmedClear(false);
             void db.clearCache().then((r) => { notify('已清理 ' + r.deletedCount + ' 张未收藏缓存，跳过保护 ' + r.skippedProtectedCount + ' 张'); return reload(); });
           }}>{armedClear ? '再点确认清理' : '清理缓存'}</Button>
-          <IconButton size="sm" variant="ghost" label="申请浏览器持久化存储" onClick={() => { void db.requestPersist().then((ok) => notify(ok ? '已申请持久化保护' : '浏览器未授权持久化')); }}>
-            {Shield ? <Shield width={14} height={14} /> : '保'}
-          </IconButton>
           <IconButton size="sm" variant="ghost" label="刷新图片列表" onClick={() => void reload()}>
             {Refresh ? <Refresh width={14} height={14} /> : '刷'}
           </IconButton>
@@ -899,18 +917,19 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
 
       {/* 图片网格（点击图片放大预览；底部独立操作条放大勾选与收藏热区） */}
       {shownItems.length ? (
+        <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(108px, 1fr))', gap: 6 }}>
-          {shownItems.map((it, idx) => {
+          {visibleItems.map((it, idx) => {
             const isSel = !!selected[it.id];
             const src = urls[it.id];
             return (
               <div key={it.id} style={{
                 position: 'relative', borderRadius: 'var(--k-r-md)', overflow: 'hidden', background: 'var(--k-sunken)',
                 aspectRatio: '3 / 4', outline: isSel ? '3px solid var(--k-accent)' : '1px solid var(--k-divider)', outlineOffset: -2,
-                cursor: selectMode ? 'pointer' : 'default'
+                cursor: selectMode ? 'pointer' : 'default', contain: 'layout style paint'
               }} onClick={() => { if (selectMode) { toggleSelect(it.id); } }}>
                 {src ? (
-                  <img src={src} alt="" loading="lazy" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', cursor: selectMode ? 'pointer' : 'zoom-in' }}
+                  <img src={src} alt="" loading="lazy" decoding="async" style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', cursor: selectMode ? 'pointer' : 'zoom-in' }}
                     onClick={(e) => {
                       if (selectMode) { return; }
                       e.stopPropagation();
@@ -956,6 +975,14 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
             );
           })}
         </div>
+        {shownItems.length > visibleItems.length ? (
+          <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 4 }}>
+            <Button size="sm" onClick={() => setPageLimit((n) => n + 24)}>
+              加载更多（{visibleItems.length}/{shownItems.length}）
+            </Button>
+          </div>
+        ) : null}
+        </>
       ) : <Empty title={view === 'albums' && !activeAlbum ? (albums.length ? '请选择一个相册' : '暂无画廊相册') : '暂无图片记录'} description="生成后的图片与重 roll 历史都会显示在这里。" />}
 
       {/* 新建相册 */}

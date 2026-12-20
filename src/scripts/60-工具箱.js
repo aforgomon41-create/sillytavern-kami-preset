@@ -2403,8 +2403,17 @@
 
     expose();
     initToolboxServices();
+    if (LLM_POOL && typeof LLM_POOL.subscribe === 'function') {
+      unsubs.push({ stop: LLM_POOL.subscribe(bridgeNotify) });
+    }
     ensureCompressKeyScope();
-    pingTimer = setInterval(function () { if (!disposed) { if (SEARCH) { SEARCH.syncTask(); } if (MANUAL_SEARCH_UI) { MANUAL_SEARCH_UI.ping(); } } }, 2500);
+    pingTimer = setInterval(function () {
+      if (!disposed) {
+        if (SEARCH) { SEARCH.syncTask(); }
+        if (MANUAL_SEARCH_UI) { MANUAL_SEARCH_UI.ping(); }
+        if (POSTPROC && typeof POSTPROC.pingHub === 'function') { POSTPROC.pingHub(); }
+      }
+    }, 2500);
     hideHandler = function (ev) { if (ev && ev.persisted) { return; } try { teardown('脚本关闭'); } catch (e) { } };
     try { window.addEventListener('pagehide', hideHandler); } catch (e) { }
     if (HOST !== window) { try { HOST.addEventListener('pagehide', hideHandler); } catch (e) { } }

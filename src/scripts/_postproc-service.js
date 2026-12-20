@@ -239,7 +239,70 @@ export function createKamiPostProcService(env) {
   if (ppStore && !((readVars() || {})[StorageKey]) && ppStore.getLoadedTs() > 0) {
     save({ silentDirty: true });
   }
-  function notify() { onChanged(); }
+  var hubDef = null;
+  function emitHubDef() {
+    try {
+      if (!host || typeof host.dispatchEvent !== 'function') { return; }
+      if (typeof host.Event === 'function') { host.dispatchEvent(new host.Event('kami-hub-def')); return; }
+      if (host.document && typeof host.document.createEvent === 'function') {
+        var ev = host.document.createEvent('Event');
+        ev.initEvent('kami-hub-def', false, false);
+        host.dispatchEvent(ev);
+      }
+    } catch (e) { }
+  }
+  function unregisterHubButton() {
+    if (!hubDef) { return; }
+    var old = hubDef;
+    old.active = false;
+    hubDef = null;
+    try {
+      var defs = host.__hubDefs || [];
+      var at = defs.indexOf(old);
+      if (at >= 0) { defs.splice(at, 1); }
+    } catch (e) { }
+    try { if (host.__hub && typeof host.__hub.unregister === 'function') { host.__hub.unregister(old.name); } } catch (e) { }
+    emitHubDef();
+  }
+  function syncHubButton() {
+    if (disposed || !host) { return; }
+    var wanted = !!state.illustration.enabled;
+    var defs = host.__hubDefs || (host.__hubDefs = []);
+    if (wanted && !hubDef) {
+      var reg = {
+        name: '🖼 插图',
+        order: 42,
+        tip: '插图二次处理：点击立即处理最新回复（运行中点击中断）',
+        ping: Date.now(),
+        active: true,
+        alive: function () { return !disposed && reg.active; },
+        ready: function () { return true; },
+        label: function () { return runtime.running ? '🖼 插图·处理中' : '🖼 插图'; },
+        click: function () {
+          if (runtime.running) {
+            cancel();
+            toast('info', '已中断插图二次处理');
+            return;
+          }
+          runForFloor(-1, 'manual').then(function (r) {
+            if (r && !r.ok && !r.skipped && !r.cancelled && !r.toasted && r.error && r.error !== '运行中') {
+              toast('warning', '无法处理：' + r.error);
+            }
+          });
+        }
+      };
+      for (var i = defs.length - 1; i >= 0; i--) {
+        if (defs[i] && defs[i].name === reg.name) { defs.splice(i, 1); }
+      }
+      hubDef = reg;
+      defs.push(reg);
+      emitHubDef();
+    } else if (!wanted && hubDef) {
+      unregisterHubButton();
+    }
+    if (hubDef) { hubDef.ping = Date.now(); }
+  }
+  function notify() { syncHubButton(); onChanged(); }
   function configKey(cur) { return JSON.stringify([cur.source, cur.apiurl, cur.key]); }
   function cachedModels(cur) {
     var c = modelCache[cur.name];
@@ -486,7 +549,7 @@ export function createKamiPostProcService(env) {
       runtime.lastError = msgText;
       runtime.status = '失败：' + msgText;
       if (trigger === 'manual') { toast('error', '处理失败：' + msgText); }
-      return { ok: false, error: msgText };
+      return { ok: false, error: msgText, toasted: trigger === 'manual' };
     } finally {
       if (seq === runSeq) { runtime.running = false; runtime.genId = ''; notify(); }
     }
@@ -535,8 +598,10 @@ export function createKamiPostProcService(env) {
     }, 350);
   }
 
+  var bridgeCache = null;
   function bridge() {
-    return {
+    if (bridgeCache) { return bridgeCache; }
+    bridgeCache = {
       get: function () {
         var sv = solve ? solve.status() : { phase: 'offline', ready: false, characterCount: 0, mode: 'none', version: '', error: 'SOLVE 桥未挂载' };
         var range = effectiveCountRange();
@@ -567,7 +632,10 @@ export function createKamiPostProcService(env) {
       runFloor: function (idx) { return runForFloor(idx, 'manual'); },
       cancel: cancel
     };
+    return bridgeCache;
   }
+
+  syncHubButton();
 
   return {
     getState: function () { return state; },
@@ -578,9 +646,11 @@ export function createKamiPostProcService(env) {
     onGenerationEnded: onGenerationEnded,
     runForFloor: runForFloor,
     cancel: cancel,
+    pingHub: syncHubButton,
     bridge: bridge,
     shutdown: function () {
       disposed = true;
+      unregisterHubButton();
       if (ppStore) { try { ppStore.dispose(); } catch (e) { } }
       cancel();
       invalidateModels('');

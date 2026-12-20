@@ -75,7 +75,8 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
       if (pool) { pool.updateField(cur.name, field, nextVal); } else { cur[field] = nextVal; }
     }
     if (field === 'apiurl' || field === 'key') { invalidateModelList(cur.name); }
-    saveVars();   // 不重画：保住输入焦点
+    saveVars();
+    if (field === 'model') { renderContent(); }   // 选模型后立刻刷新输入框与下拉选中态
   }
   function saveConfigAs(name) {
     name = String(name || '').trim();

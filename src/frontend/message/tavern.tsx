@@ -621,14 +621,27 @@ export class ChatFrontend {
       }
     }
   }
+  private readonly hasImgNodes = new WeakSet<Element>();
   private images(text: HTMLElement, id: number, msg: TavernMessage, streaming: boolean, editing: boolean): void {
-    if (editing) { this.dropImages(text); return; }
+    if (editing) {
+      if (this.hasImgNodes.has(text)) { this.dropImages(text); this.hasImgNodes.delete(text); }
+      return;
+    }
     const api = this.o.imageSlots ? this.o.imageSlots() : null;
-    if (!api || !api.enabled()) { this.dropImages(text); return; }
+    if (!api || !api.enabled()) {
+      if (this.hasImgNodes.has(text)) { this.dropImages(text); this.hasImgNodes.delete(text); }
+      return;
+    }
+    const wc = api.wrapperConfig();
+    const mayHaveWrapper = !!(wc.enabled && wc.openDelim && msg.mes.includes(wc.openDelim));
     const slots = api.getFloorSlots(id, msg.mes);
+    if (!mayHaveWrapper && !slots.wrapperBlocks.length && !slots.postprocItems.length) {
+      if (this.hasImgNodes.has(text)) { this.dropImages(text); this.hasImgNodes.delete(text); }
+      return;
+    }
+    this.hasImgNodes.add(text);
     const keepKeys = new Set<string>();
     const keepHidden = new Set<Element>();
-    const wc = api.wrapperConfig();
     const closeDelim = wc.closeDelim || '###';
     const paras = Array.from(text.querySelectorAll(':scope > p, :scope > div:not([data-kami-img-host])'));
 
@@ -728,6 +741,7 @@ export class ChatFrontend {
         if (!keepKeys.has(k)) { this.drop(h as HTMLElement); }
       }
     }
+    if (!keepKeys.size && !keepHidden.size) { this.hasImgNodes.delete(text); }
     if (!streaming) { api.maybeAutoTriggerFloor(id, slots); }
   }
 

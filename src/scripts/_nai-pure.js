@@ -88,14 +88,14 @@ function naiCombine() {
 
 export function inferNaiModelFamily(modelId) {
   var m = naiTrim(modelId).toLowerCase();
-  if (/4[-_.]?5|v4\.5/.test(m)) { return 'v4.5'; }
-  if (/(?:^|[-_])v?5(?:$|[-_])|diffusion-5/.test(m)) { return 'v5'; }
-  if (/(?:^|[-_])v?4(?:$|[-_])|diffusion-4/.test(m)) { return 'v4'; }
+  if (/4[-_.]?5|v4\.?5/.test(m)) { return 'v4.5'; }
+  if (/(?:^|[-_/.])(?:nai[-_]?)?v?5(?:$|[-_/.fmc]|full|medium|curated)|diffusion[-_]?5/.test(m)) { return 'v5'; }
+  if (/(?:^|[-_/.])(?:nai[-_]?)?v?4(?:$|[-_/.fc]|full|curated)|diffusion[-_]?4/.test(m)) { return 'v4'; }
   return 'v3';
 }
 
 export function isV5MediumModel(modelId) {
-  return /diffusion-5.*medium/i.test(naiTrim(modelId));
+  return /diffusion[-_]?5.*medium|(?:^|[-_/.])(?:nai[-_]?)?v?5[-_]?m(?:edium)?(?:$|[-_/.])/i.test(naiTrim(modelId));
 }
 
 /* 自动纠正 NovelAI 权重块以数字结尾紧贴 :: 导致的解析错误，如 0.6::artist:dishwasher1910:: -> 0.6::artist:dishwasher1910 :: */

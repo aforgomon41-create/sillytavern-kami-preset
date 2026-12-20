@@ -19,6 +19,15 @@ eq(inferNaiModelFamily('nai-diffusion-4-full'), 'v4');
 eq(inferNaiModelFamily('nai-diffusion-4-5-full'), 'v4.5');
 eq(inferNaiModelFamily('nai-diffusion-5-full-medium'), 'v5');
 eq(inferNaiModelFamily('my-relay-v5-anime'), 'v5');
+eq(inferNaiModelFamily('v5f'), 'v5', '识别简写 v5f');
+eq(inferNaiModelFamily('v5m'), 'v5', '识别简写 v5m');
+eq(inferNaiModelFamily('v5c'), 'v5', '识别简写 v5c');
+eq(inferNaiModelFamily('nai-v5f'), 'v5', '识别 nai-v5f');
+eq(inferNaiModelFamily('v4.5f'), 'v4.5', '识别简写 v4.5f');
+eq(inferNaiModelFamily('v45'), 'v4.5', '识别简写 v45');
+eq(naiPure.isV5MediumModel('v5m'), true, '识别简写 v5m 为 medium');
+eq(naiPure.isV5MediumModel('nai-v5-medium'), true, '识别 nai-v5-medium');
+eq(naiPure.isV5MediumModel('v5f'), false, 'v5f 不是 medium');
 
 /* 权重词法修正 */
 eq(sanitizeNaiWeightSyntax('0.6::artist:dishwasher1910::, 1girl'), '0.6::artist:dishwasher1910 ::, 1girl');
@@ -200,6 +209,12 @@ const svc1 = createKamiImageService({
 const br1 = svc1.bridge();
 const relay = br1.upsertConnection({ id: 'relay-1', name: '测试中转', baseUrl: 'https://relay.example.com', apiKey: 'sk-relay-secret', model: 'relay-nai-v5', useStProxy: false });
 br1.configure({ activeConnectionId: 'relay-1' });
+/* 复用同一 br1 单例时 summary 必须实时反映新中转与 v5f 代际 */
+eq(svc1.bridge(), br1, 'bridge() 返回缓存单例');
+eq(svc1.slotApi(), svc1.slotApi(), 'slotApi() 返回缓存单例');
+eq(br1.get().summary.connName, '测试中转', '复用同一 bridge 实例时 summary.connName 实时更新为第三方中转');
+br1.upsertConnection({ ...relay, model: 'v5f' });
+eq(br1.get().summary.family, 'v5', '选中 v5f 后 summary.family 实时更新为 v5');
 br1.importArtistPresets([{ name: '持久画师', positive: 'artist:keep' }]);
 ok(!JSON.stringify(scriptVars).includes('sk-relay-secret'), '脚本变量不含明文 API Key');
 const storedMeta = fakeLs.getItem('kami-nai-store-v1:local') || '';

@@ -61,7 +61,8 @@ export function openToolbox(key) {
         connections: function () {
           var choices = [{ value: '', label: '当前剧情连接' }];
           tavernCCProfiles().forEach(function (item) { choices.push({ value: 'profile:' + item.name, label: '酒馆：' + item.name }); });
-          cfg.sumConfigs.forEach(function (item) { choices.push({ value: 'config:' + item.name, label: '已存自定义：' + item.name }); });
+          var poolRows = (typeof LLM_POOL !== 'undefined' && LLM_POOL && typeof LLM_POOL.list === 'function') ? LLM_POOL.list() : cfg.sumConfigs;
+          poolRows.forEach(function (item) { choices.push({ value: 'config:' + item.name, label: '已存自定义：' + item.name }); });
           return choices;
         },
         canRun: function () { return !pipeline.running; },
@@ -79,9 +80,10 @@ export function openToolbox(key) {
           }
           if (selection && selection.indexOf('config:') === 0) {
             var name = selection.slice(7), picked = null;
-            for (var i = 0; i < cfg.sumConfigs.length; i++) { if (cfg.sumConfigs[i].name === name) { picked = cfg.sumConfigs[i]; break; } }
+            if (typeof LLM_POOL !== 'undefined' && LLM_POOL && typeof LLM_POOL.get === 'function') { picked = LLM_POOL.get(name); }
+            if (!picked) { for (var i = 0; i < cfg.sumConfigs.length; i++) { if (cfg.sumConfigs[i].name === name) { picked = cfg.sumConfigs[i]; break; } } }
             var pickedUrl = picked ? (picked.apiurl || defaultApiUrl(picked.source)) : '';
-            if (!picked || !pickedUrl || !picked.key || !picked.model) { throw new Error('所选自定义连接不存在或配置不完整，请在压缩页检查'); }
+            if (!picked || !pickedUrl || !picked.key || !picked.model) { throw new Error('所选自定义连接不存在或配置不完整，请在副模型配置中检查'); }
             request.custom_api = { apiurl: pickedUrl, key: picked.key, model: picked.model, source: picked.source || 'custom' };
           }
           return withTavernProfile('', function () { return callRaw(); });
@@ -194,6 +196,7 @@ export function openToolbox(key) {
         onFloorImagetags: function (mesIdx) {
           if (IMAGE_GEN) {
             IMAGE_GEN.notifyGlobal();
+            if (typeof IMAGE_GEN.notifySlotsChanged === 'function') { IMAGE_GEN.notifySlotsChanged(mesIdx); }
             var ctxNow = stCtx();
             var msgNow = ctxNow && ctxNow.chat && ctxNow.chat[mesIdx];
             if (msgNow) {

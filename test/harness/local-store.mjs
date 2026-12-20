@@ -193,7 +193,16 @@ function makeHost(ls, fetchImpl) {
   eq(st2.prompts.task, '自定义插图任务要求', '新预设恢复自定义插图提示词');
   ok(st2.promptTpls.some(t => t.name === '我的模板'), '新预设恢复插图提示词模板');
   ok(!JSON.stringify(vars).includes('sk-pp-secret'), '脚本变量不含副模型明文密钥');
+
+  /* 预设按钮区「🖼 插图」自动注册与撤下 */
+  pp2.setIllustrationLink(true);
+  const hubBtn = (host.__hubDefs || []).find(d => d && d.name === '🖼 插图');
+  ok(!!hubBtn && hubBtn.order === 42, '开启插图二次处理时在预设按钮区注册「🖼 插图」(order 42)');
+  pp2.setIllustrationLink(false);
+  ok(!(host.__hubDefs || []).some(d => d && d.name === '🖼 插图'), '关闭插图二次处理时撤下按钮');
+  pp2.setIllustrationLink(true);
   pp2.shutdown();
+  ok(!(host.__hubDefs || []).some(d => d && d.name === '🖼 插图'), '注销时自动撤下「🖼 插图」按钮');
 }
 
 /* ⑨ 端到端集成：网络搜索（_search-service.js）空变量导入新预设后恢复来源/端点/手动模板且镜像无明文密钥 */

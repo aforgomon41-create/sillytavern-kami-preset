@@ -67,7 +67,7 @@
   var FIT_VARS = ['--kami-hub-fs', '--kami-hub-pad-x', '--kami-hub-label-pad', '--kami-hub-gap', '--kami-hub-ref-fs'];
   var CSS_ID = 'kami-hub-css';
   var EVT_DEF = 'kami-hub-def';
-  var POLL_MS = 800;
+  var POLL_MS = 2500;
   var HB_MS = 2500;       // 心跳写入间隔（其它脚本据此判断本实例是否还活着）
   var HB_STALE = 120000;  // 心跳超过这么久没更新 = 本实例已经死了（脚本被关掉/iframe 被销毁）
                           // 注意：脚本 iframe 是隐藏的，浏览器会节流定时器（极端情况 1 分钟才跑一次），
@@ -1095,7 +1095,13 @@
              以前每次都重画、逐个按钮全页 querySelectorAll，长回复流式时拖慢整页（用户 2026-11-15 报） */
           try {
             var chat = HDOC.getElementById('chat');
-            if (chat && records && records.length && records.every(function (r) { return chat.contains(r.target); })) { return; }
+            if (records && records.length && records.every(function (r) {
+              var tgt = r && r.target;
+              if (!tgt) { return true; }
+              if (chat && chat.contains(tgt)) { return true; }
+              var el = tgt.nodeType === 1 ? tgt : tgt.parentElement;
+              return !!(el && typeof el.closest === 'function' && el.closest('kami-layer'));
+            })) { return; }
           } catch (e) { }
           queued = true;
           hsetTimeout(function () { queued = false; paint(); }, 400);

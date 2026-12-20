@@ -167,12 +167,22 @@
       ['MESSAGE_UPDATED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED', 'CHARACTER_MESSAGE_RENDERED', 'MESSAGE_REASONING_EDITED', 'MESSAGE_REASONING_DELETED'].forEach(function (n) { on(n, one); });
       ['STREAM_TOKEN_RECEIVED', 'STREAM_REASONING_DONE'].forEach(function (n) { on(n, function () { one(); }); });
       try {
-        var onImgEv = function () { again(); };
+        var imgRescanTimer = null;
+        var scheduleImgRescan = function () {
+          if (imgRescanTimer) { return; }
+          imgRescanTimer = setTimeout(function () { imgRescanTimer = null; again(); }, 120);
+        };
+        var onImgEv = function (ev) {
+          var mid = ev && ev.detail && typeof ev.detail.mesId === 'number' ? ev.detail.mesId : -1;
+          if (mid >= 0) { one(mid); } else { scheduleImgRescan(); }
+        };
+        var onSolveEv = function () { scheduleImgRescan(); };
         HDOC.addEventListener('kami:image-slots-changed', onImgEv);
-        HDOC.addEventListener('kami:solve-changed', onImgEv);
+        HDOC.addEventListener('kami:solve-changed', onSolveEv);
         unsubs.push(function () {
+          if (imgRescanTimer) { try { clearTimeout(imgRescanTimer); } catch (e) { } imgRescanTimer = null; }
           try { HDOC.removeEventListener('kami:image-slots-changed', onImgEv); } catch (e) { }
-          try { HDOC.removeEventListener('kami:solve-changed', onImgEv); } catch (e) { }
+          try { HDOC.removeEventListener('kami:solve-changed', onSolveEv); } catch (e) { }
         });
       } catch (e) { }
     }

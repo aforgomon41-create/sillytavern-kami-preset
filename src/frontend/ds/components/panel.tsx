@@ -84,6 +84,32 @@ export function Panel({ title, children, footer, actions, onClose, geometry, onG
 
   const commit = (r: Rect): void => { const c = clampRect(r, vp, minSize); setRect(c); if (onGeometryChange) { onGeometryChange(c); } };
 
+  /* 拖动/缩放期间通过 rAF 直接写 CSS 变量，松手时再提交 React 状态，避免 120Hz 全面板重渲染 */
+  const dragRaf = React.useRef(0);
+  const pendingRect = React.useRef<Rect | null>(null);
+  React.useEffect(() => () => { if (dragRaf.current && win) { win.cancelAnimationFrame(dragRaf.current); dragRaf.current = 0; } }, [win]);
+  const applyLiveRect = (next: Rect): void => {
+    const c = clampRect(next, vp, minSize);
+    pendingRect.current = c;
+    if (dragRaf.current || !win) { return; }
+    dragRaf.current = win.requestAnimationFrame(() => {
+      dragRaf.current = 0;
+      const el = ref.current;
+      const cur = pendingRect.current;
+      if (!el || !cur) { return; }
+      el.style.setProperty('--k-panel-x', cur.x + 'px');
+      el.style.setProperty('--k-panel-y', cur.y + 'px');
+      el.style.setProperty('--k-panel-w', cur.w + 'px');
+      el.style.setProperty('--k-panel-h', cur.h + 'px');
+      el.setAttribute('data-k-width', cur.w >= 900 ? 'wide' : 'narrow');
+    });
+  };
+  const flushLiveRect = (next: Rect): void => {
+    if (dragRaf.current && win) { win.cancelAnimationFrame(dragRaf.current); dragRaf.current = 0; }
+    pendingRect.current = null;
+    commit(next);
+  };
+
   /** 通用拖动：按下记起点，窗口上跟踪移动，超过阈值才开始 */
   const track = (e: React.PointerEvent, onMove: (dx: number, dy: number, dt: number) => void, onEnd: (dx: number, dy: number, v: number) => void): void => {
     if (e.button !== 0 || !win) { return; }
@@ -116,12 +142,12 @@ export function Panel({ title, children, footer, actions, onClose, geometry, onG
       return;
     }
     const start = rect;
-    track(e, (dx, dy) => setRect(clampRect({ ...start, x: start.x + dx, y: start.y + dy }, vp, minSize)), (dx, dy) => commit({ ...start, x: start.x + dx, y: start.y + dy }));
+    track(e, (dx, dy) => applyLiveRect({ ...start, x: start.x + dx, y: start.y + dy }), (dx, dy) => flushLiveRect({ ...start, x: start.x + dx, y: start.y + dy }));
   };
 
   const onResizeDown = (e: React.PointerEvent): void => {
     const start = rect;
-    track(e, (dx, dy) => setRect(clampRect({ ...start, w: start.w + dx, h: start.h + dy }, vp, minSize)), (dx, dy) => commit({ ...start, w: start.w + dx, h: start.h + dy }));
+    track(e, (dx, dy) => applyLiveRect({ ...start, w: start.w + dx, h: start.h + dy }), (dx, dy) => flushLiveRect({ ...start, w: start.w + dx, h: start.h + dy }));
   };
   const onResizeKey = (e: React.KeyboardEvent): void => {
     const step = e.shiftKey ? 48 : 16;

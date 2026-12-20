@@ -267,9 +267,12 @@ export function createKamiImageService(env) {
     onChanged();
     var list = globalSubs.slice();
     for (var i = 0; i < list.length; i++) { try { list[i](); } catch (e) { } }
+  }
+  function notifySlotsChanged(mesId) {
     try {
       if (host && host.document && typeof host.CustomEvent === 'function') {
-        host.document.dispatchEvent(new host.CustomEvent('kami:image-slots-changed', {}));
+        var detail = typeof mesId === 'number' ? { mesId: mesId } : {};
+        host.document.dispatchEvent(new host.CustomEvent('kami:image-slots-changed', { detail: detail }));
       }
     } catch (e) { }
   }
@@ -286,6 +289,7 @@ export function createKamiImageService(env) {
     if (nextSc === keyScope) { return; }
     keyScope = nextSc;
     var localEnv = readLocalStore(keyScope);
+    var prevRenderSig = state.enabled + '|' + state.wrapperEnabled + '|' + state.openDelim + '|' + state.closeDelim;
     if (!dirty && localEnv && localEnv.data && typeof localEnv.data === 'object' && localEnv.ts > loadedTs) {
       var prevConns = state.connections.slice();
       applySavedObject(state, localEnv.data);
@@ -301,6 +305,8 @@ export function createKamiImageService(env) {
     }
     save({ silentDirty: true });
     notifyGlobal();
+    var nextRenderSig = state.enabled + '|' + state.wrapperEnabled + '|' + state.openDelim + '|' + state.closeDelim;
+    if (nextRenderSig !== prevRenderSig) { notifySlotsChanged(); }
   }
 
   function activeConnection() {
@@ -677,6 +683,7 @@ export function createKamiImageService(env) {
 
   function configure(patch) {
     if (!patch || typeof patch !== 'object') { return; }
+    var prevSig = state.enabled + '|' + state.wrapperEnabled + '|' + state.openDelim + '|' + state.closeDelim;
     var keys = ['enabled', 'wrapperEnabled', 'openDelim', 'closeDelim', 'autoGenerateLatest', 'webpStorage', 'vibesEnabled', 'followPresetVibes', 'useWardrobe', 'solveCustomSource', 'concurrencyEnabled', 'maxConcurrency', 'minIntervalMs', 'presetWidth', 'presetHeight', 'allowModelSize', 'lockOpus1Mp', 'activeConnectionId', 'activeArtistPresetId'];
     for (var i = 0; i < keys.length; i++) {
       if (Object.prototype.hasOwnProperty.call(patch, keys[i])) { state[keys[i]] = patch[keys[i]]; }
@@ -688,6 +695,8 @@ export function createKamiImageService(env) {
       state.globalPrompts = Object.assign({}, state.globalPrompts, patch.globalPrompts);
     }
     save(); notifyGlobal(); notifyAllSlots();
+    var nextSig = state.enabled + '|' + state.wrapperEnabled + '|' + state.openDelim + '|' + state.closeDelim;
+    if (nextSig !== prevSig) { notifySlotsChanged(); }
     if (Object.prototype.hasOwnProperty.call(patch, 'activeConnectionId')) {
       var ac = activeConnection();
       if (ac && ac.baseUrl && ac.apiKey && !fetchedModels[ac.id] && !/image\.novelai\.net|api\.novelai\.net/i.test(ac.baseUrl)) {
@@ -851,8 +860,10 @@ export function createKamiImageService(env) {
     return count;
   }
 
+  var slotApiCache = null;
   function slotApi() {
-    return {
+    if (slotApiCache) { return slotApiCache; }
+    slotApiCache = {
       enabled: function () { return !!state.enabled; },
       wrapperConfig: function () { return { enabled: state.enabled && state.wrapperEnabled, openDelim: state.openDelim, closeDelim: state.closeDelim }; },
       stripText: function (text) { return (state.enabled && state.wrapperEnabled) ? stripImageWrapperBlocks(text, state.openDelim, state.closeDelim) : text; },
@@ -930,14 +941,17 @@ export function createKamiImageService(env) {
       saveImageDownload: saveImageDownload,
       sizePresets: NAI_SIZE_PRESETS
     };
+    return slotApiCache;
   }
 
+  var bridgeCache = null;
   function bridge() {
-    var pp = getPostProc();
-    var conn = activeConnection();
-    var ap = activeArtistPreset();
-    return {
+    if (bridgeCache) { return bridgeCache; }
+    bridgeCache = {
       get: function () {
+        var pp = getPostProc();
+        var conn = activeConnection();
+        var ap = activeArtistPreset();
         return {
           enabled: state.enabled, wrapperEnabled: state.wrapperEnabled, openDelim: state.openDelim, closeDelim: state.closeDelim,
           autoGenerateLatest: state.autoGenerateLatest, webpStorage: state.webpStorage,
@@ -1013,6 +1027,7 @@ export function createKamiImageService(env) {
       countOverrides: countSamplingOverrides,
       currentChatId: function () { var c = contextFn(); return (c && c.chatId) || ''; }
     };
+    return bridgeCache;
   }
 
   return {
@@ -1021,6 +1036,7 @@ export function createKamiImageService(env) {
     bridge: bridge,
     slotApi: slotApi,
     notifyGlobal: notifyGlobal,
+    notifySlotsChanged: notifySlotsChanged,
     shutdown: function () {
       disposed = true;
       cancelAll();

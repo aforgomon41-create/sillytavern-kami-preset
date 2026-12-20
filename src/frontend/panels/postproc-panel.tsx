@@ -115,7 +115,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts 
         <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
           <SettingRow
             label="回复完成后自动运行"
-            description="关闭后仍可随时点上方「立即处理」手动调用"
+            description="关闭后仍可随时点预设按钮栏的「🖼 插图」或上方「立即处理」手动调用"
             control={<Switch size="sm" checked={il.autoRun} onCheckedChange={(v) => api.configure({ illustration: { autoRun: v } })} />}
           />
           <SettingRow

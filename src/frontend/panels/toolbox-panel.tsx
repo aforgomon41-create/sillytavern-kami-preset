@@ -855,11 +855,12 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
   const [tab, setTabState] = React.useState(tab0 || 'compress');
   const [imgSub, setImgSub] = usePersistedTab('toolbox:imgSub', 'overview', ['overview', 'artist', 'wardrobe', 'gallery'], imgSub0);
   React.useEffect(() => { if (tab0) { setTabState(tab0); } }, [tab0]);
-  const setTab = (t: string): void => { setTabState(t); if (onTabChange) { onTabChange(t); } };
-  const jumpTab = (t: string, sub?: string): void => {
+  const setTab = React.useCallback((t: string): void => { setTabState(t); if (onTabChange) { onTabChange(t); } }, [onTabChange]);
+  const jumpTab = React.useCallback((t: string, sub?: string): void => {
     if (sub && t === 'image') { setImgSub(sub === 'api' ? 'overview' : sub); }
     setTab(t);
-  };
+  }, [setImgSub, setTab]);
+  const jumpPostProc = React.useCallback((): void => { jumpTab('postproc'); }, [jumpTab]);
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
   const timer = React.useRef(0);
   React.useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -883,7 +884,7 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
           ) : missing },
           { value: 'image', label: tabLabel('image', '生图'), content: toolbox?.imageGen ? (
             <ImagePanel api={toolbox.imageGen} notify={notify} subTab={imgSub} onSubTabChange={setImgSub}
-              onJumpPostProc={() => jumpTab('postproc')} />
+              onJumpPostProc={jumpPostProc} />
           ) : missing },
           { value: 'other', label: tabLabel('wrench', '其他功能'), content: <Other api={other || undefined} notify={notify} /> },
           { value: 'update', label: tabLabel('refresh', '更新'), content: <Update api={update || undefined} /> }
