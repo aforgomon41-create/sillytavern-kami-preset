@@ -68,7 +68,7 @@ export function createKamiPostProcService(env) {
       v2: true,
       illustration: {
         enabled: false,
-        autoRun: true,
+        autoRun: false,
         minChars: 80,
         minCount: 4,
         maxCount: 8,
@@ -271,7 +271,7 @@ export function createKamiPostProcService(env) {
     if (wanted && !hubDef) {
       var reg = {
         name: '🖼 插图',
-        order: 42,
+        order: 90,
         tip: '插图二次处理：点击立即处理最新回复（运行中点击中断）',
         ping: Date.now(),
         active: true,
@@ -428,11 +428,19 @@ export function createKamiPostProcService(env) {
         var c = allC[i];
         charSnap[c.id] = {
           name: (c.narrative && c.narrative.name) || (c.visual && c.visual.name) || c.id,
+          kind: (c.visual && c.visual.kind) || 'oc',
           role: c.narrative ? c.narrative.role : '',
+          activeOutfitId: (c.visual && c.visual.activeOutfitId) || '',
           wardrobe: c.visual ? c.visual.wardrobe : '',
           outfits: c.visual ? Object.keys(c.visual.outfits || {}) : []
         };
       }
+    }
+    var sharedOutfits = {};
+    if (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') {
+      var vo = solve.getVisualOutfits();
+      var voKeys = Object.keys(vo || {});
+      for (var vk = 0; vk < voKeys.length; vk++) { sharedOutfits[voKeys[vk]] = (vo[voKeys[vk]] && vo[voKeys[vk]].name) || voKeys[vk]; }
     }
     var ordered = [];
     ordered.push({ role: 'system', content: DEFAULT_POSTPROC_SYSTEM });
@@ -442,6 +450,7 @@ export function createKamiPostProcService(env) {
       tasks.join('\n'),
       '### 当前任务要求\n' + (state.illustration.prompts.task || DEFAULT_POSTPROC_TASK),
       '### 已有角色库摘要\n' + (Object.keys(charSnap).length ? JSON.stringify(charSnap) : '（暂无）'),
+      '### 可用共享衣柜 ID\n' + (Object.keys(sharedOutfits).length ? JSON.stringify(sharedOutfits) : '（暂无）'),
       '### 当前回复正文\n' + String(mesText || '')
     ].join('\n\n');
     ordered.push({ role: state.illustration.prompts.taskRole === 'system' ? 'user' : state.illustration.prompts.taskRole, content: userBody });

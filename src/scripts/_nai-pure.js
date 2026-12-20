@@ -597,7 +597,90 @@ function matchVisualChar(charEntry, visualChars) {
   return null;
 }
 
-function buildCharPromptWithWardrobe(entry, visualChars, useWardrobe) {
+var NAI_TRAIT_ORDER = ['gender', 'age', 'body', 'hairColor', 'hairStyle', 'eyes', 'face', 'species', 'accessories', 'extra'];
+var NAI_OUTFIT_ORDER = ['dress', 'top', 'bottom', 'outer', 'legwear', 'footwear', 'accessories', 'extra'];
+
+function naiTagsToArray(v) {
+  if (Array.isArray(v)) { return v.map(naiTrim).filter(Boolean); }
+  if (typeof v === 'string') { return v.split(/[,，\n]+/).map(naiTrim).filter(Boolean); }
+  return [];
+}
+function naiNormTagKey(t) {
+  return naiTrim(t).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function naiDedupeJoin() {
+  var out = [], seen = Object.create(null);
+  for (var i = 0; i < arguments.length; i++) {
+    var arr = naiTagsToArray(arguments[i]);
+    for (var j = 0; j < arr.length; j++) {
+      var k = naiNormTagKey(arr[j]);
+      if (!k || seen[k]) { continue; }
+      seen[k] = 1;
+      out.push(arr[j]);
+    }
+  }
+  return out.join(', ');
+}
+function flattenVisualTraits(matched) {
+  if (!matched || !matched.traits || typeof matched.traits !== 'object') {
+    return naiTrim(matched && matched.base || '');
+  }
+  var collected = [];
+  for (var i = 0; i < NAI_TRAIT_ORDER.length; i++) {
+    var arr = naiTagsToArray(matched.traits[NAI_TRAIT_ORDER[i]]);
+    for (var j = 0; j < arr.length; j++) { collected.push(arr[j]); }
+  }
+  return collected.length ? naiDedupeJoin(collected) : naiTrim(matched.base || '');
+}
+function flattenOutfitRecord(rec) {
+  if (!rec) { return { pos: '', uc: '' }; }
+  if (typeof rec === 'string') { return { pos: naiTrim(rec), uc: '' }; }
+  var collected = [];
+  var parts = rec.parts && typeof rec.parts === 'object' ? rec.parts : null;
+  if (parts) {
+    for (var i = 0; i < NAI_OUTFIT_ORDER.length; i++) {
+      var arr = naiTagsToArray(parts[NAI_OUTFIT_ORDER[i]]);
+      for (var j = 0; j < arr.length; j++) { collected.push(arr[j]); }
+    }
+  } else if (rec.tags) {
+    collected = naiTagsToArray(rec.tags);
+  }
+  return { pos: naiDedupeJoin(collected), uc: naiDedupeJoin(rec.uc || []) };
+}
+function resolveSharedOutfit(outfitIdOrName, visualOutfits, matched) {
+  if (!outfitIdOrName) { return null; }
+  if (visualOutfits && visualOutfits[outfitIdOrName]) {
+    return flattenOutfitRecord(visualOutfits[outfitIdOrName]);
+  }
+  if (visualOutfits) {
+    var keys = Object.keys(visualOutfits);
+    var target = naiTrim(outfitIdOrName).toLowerCase();
+    for (var i = 0; i < keys.length; i++) {
+      var o = visualOutfits[keys[i]];
+      if (o && typeof o === 'object' && naiTrim(o.name).toLowerCase() === target) {
+        return flattenOutfitRecord(o);
+      }
+    }
+  }
+  if (matched && matched.outfits && matched.outfits[outfitIdOrName]) {
+    return flattenOutfitRecord(matched.outfits[outfitIdOrName]);
+  }
+  return null;
+}
+function applyOutfitOverride(outfitPos, override) {
+  var base = naiTagsToArray(outfitPos);
+  if (!override || typeof override !== 'object') { return naiDedupeJoin(base); }
+  var removeSet = Object.create(null);
+  var remArr = naiTagsToArray(override.remove);
+  for (var i = 0; i < remArr.length; i++) { removeSet[naiNormTagKey(remArr[i])] = 1; }
+  var filtered = [];
+  for (var j = 0; j < base.length; j++) {
+    if (!removeSet[naiNormTagKey(base[j])]) { filtered.push(base[j]); }
+  }
+  return naiDedupeJoin(filtered, override.add || []);
+}
+
+function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardrobe) {
   var dynPrompt = naiTrim(entry.prompt || entry.pose || '');
   var dynUc = naiTrim(entry.uc || entry.negative || '');
   var matched = useWardrobe ? matchVisualChar(entry, visualChars) : null;
@@ -608,20 +691,40 @@ function buildCharPromptWithWardrobe(entry, visualChars, useWardrobe) {
       center: entry.center && typeof entry.center.x === 'number' ? entry.center : { x: 0.5, y: 0.5 }
     };
   }
-  var outfit = '';
+  var outfitPos = '';
+  var outfitUc = '';
   var mode = entry.clothingMode || 'wardrobe';
+  var isFandom = matched.kind === 'fandom';
+  var explicitOutfit = naiTrim(entry.outfit);
   if (mode === 'wardrobe') {
-    var wName = naiTrim(entry.outfit);
-    if (wName && matched.outfits && matched.outfits[wName]) { outfit = matched.outfits[wName]; }
-    else { outfit = matched.wardrobe || ''; }
+    if (explicitOutfit) {
+      var exp = resolveSharedOutfit(explicitOutfit, visualOutfits, matched);
+      if (exp) { outfitPos = exp.pos; outfitUc = exp.uc; }
+    } else if (!(isFandom && matched.useDefaultOutfit)) {
+      var active = matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched) : null;
+      if (active) {
+        outfitPos = applyOutfitOverride(active.pos, matched.outfitOverride);
+        outfitUc = active.uc;
+      } else {
+        outfitPos = applyOutfitOverride(matched.wardrobe || '', matched.outfitOverride);
+      }
+    }
   } else if (mode === 'modified') {
-    outfit = naiCombine(matched.wardrobe || '', entry.clothing || '');
+    var baseO = explicitOutfit
+      ? resolveSharedOutfit(explicitOutfit, visualOutfits, matched)
+      : (matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched) : null);
+    var basePos = baseO ? applyOutfitOverride(baseO.pos, matched.outfitOverride) : (matched.wardrobe || '');
+    outfitPos = naiCombine(basePos, entry.clothing || '');
+    outfitUc = baseO ? baseO.uc : '';
   } else {
-    outfit = naiTrim(entry.clothing || '');
+    outfitPos = naiTrim(entry.clothing || '');
   }
+  var traitStr = flattenVisualTraits(matched);
+  var headTag = isFandom ? naiDedupeJoin(matched.nameTag || '', matched.copyright || '') : naiTrim(matched.nameTag || '');
+  var defaultUcStr = Array.isArray(matched.defaultUc) ? naiDedupeJoin(matched.defaultUc) : naiTrim(matched.defaultUc || '');
   return {
-    prompt: sanitizeNaiWeightSyntax(naiCombine(matched.nameTag || '', matched.base || '', outfit, dynPrompt)),
-    uc: sanitizeNaiWeightSyntax(naiCombine(matched.defaultUc || '', dynUc)),
+    prompt: sanitizeNaiWeightSyntax(naiDedupeJoin(headTag, traitStr, outfitPos, dynPrompt)),
+    uc: sanitizeNaiWeightSyntax(naiDedupeJoin(defaultUcStr, outfitUc, dynUc)),
     center: entry.center && typeof entry.center.x === 'number' ? entry.center : { x: 0.5, y: 0.5 }
   };
 }
@@ -633,11 +736,12 @@ export function composeNaiPrompt(opts) {
   var ap = opts.artistPreset || {};
   var useWardrobe = opts.useWardrobe !== false;
   var visualChars = opts.visualChars || null;
+  var visualOutfits = opts.visualOutfits || null;
 
   var charCaptions = [];
   var rawChars = Array.isArray(parsed.characters) ? parsed.characters : [];
   for (var i = 0; i < rawChars.length; i++) {
-    var built = buildCharPromptWithWardrobe(rawChars[i], visualChars, useWardrobe);
+    var built = buildCharPromptWithWardrobe(rawChars[i], visualChars, visualOutfits, useWardrobe);
     if (built.prompt) { charCaptions.push(built); }
   }
 

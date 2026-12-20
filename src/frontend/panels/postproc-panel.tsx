@@ -55,7 +55,6 @@ export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts 
   const [conflictOpen, setConflictOpen] = React.useState(false);
 
   const External = ICONS['external-link'];
-  const Play = ICONS['play'];
   const Stop = ICONS['square'];
 
   const llmSnap = illLlm.get();
@@ -88,14 +87,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts 
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
           {rt.running ? (
             <Button size="sm" variant="danger" onClick={() => api.cancel()}>{Stop ? <Stop width={13} height={13} aria-hidden="true" /> : null} 中断处理</Button>
-          ) : (
-            <Button size="sm" variant="primary" onClick={() => {
-              void api.runLatest().then((r) => {
-                const o = r as { ok?: boolean } | null;
-                if (o && o.ok) { notify('插图二次处理已完成'); }
-              });
-            }}>{Play ? <Play width={13} height={13} aria-hidden="true" /> : null} 立即处理</Button>
-          )}
+          ) : null}
           <Button size="sm" variant="ghost" onClick={() => onJump('image', 'overview')}>生图设置 {External ? <External width={13} height={13} aria-hidden="true" /> : null}</Button>
         </div>
       </div>
@@ -115,7 +107,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts 
         <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
           <SettingRow
             label="回复完成后自动运行"
-            description="关闭后仍可随时点预设按钮栏的「🖼 插图」或上方「立即处理」手动调用"
+            description="默认关闭；随时可点击预设按钮栏最右侧的「🖼 插图」手动处理最新回复"
             control={<Switch size="sm" checked={il.autoRun} onCheckedChange={(v) => api.configure({ illustration: { autoRun: v } })} />}
           />
           <SettingRow

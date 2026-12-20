@@ -361,6 +361,7 @@ export function expandPanelGestures(root, code) {
     ['HUB_FIT','_hub-fit.js'],
     ['LOCAL_STORE','_local-store.js'],
     ['LLM_POOL','_llm-pool.js'],
+    ['TAG_CATALOG','_tag-catalog.js'],
     ['NAI_PURE','_nai-pure.js'],
     ['IMAGE_DB','_image-db.js'],
     ['SOLVE_KAMI','_solve-kami.js'],

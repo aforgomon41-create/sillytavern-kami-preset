@@ -10,8 +10,10 @@ import {
   Badge, Button, CollapseCard, Dialog, Empty, Field, IconButton, InfoPopover, Segmented, Select, SettingRow,
   Slider, Switch, Tabs, TextArea, TextField, ICONS, useHostWindow
 } from '../ds';
+import { FandomCharPickerDialog, TagCapsuleInput, TagChipList } from './tag-picker';
 import type {
-  ArtistPreset, CharTemplate, GalleryItem, ImageDbStats, ImageGenBridge, ImageMetaItem, NaiConnection, NaiSampling, NaiVibeItem
+  ArtistPreset, CharTemplate, GalleryItem, ImageDbStats, ImageGenBridge, ImageMetaItem, NaiConnection, NaiSampling, NaiVibeItem,
+  OutfitParts, OutfitRecord, VisualCharData, VisualTraits
 } from './toolbox-types';
 
 const Row = ({ children, nowrap }: { children: React.ReactNode; nowrap?: boolean }): React.JSX.Element => (
@@ -644,109 +646,430 @@ function ArtistTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) =
   );
 }
 
-/* ───────── 子页 3：衣柜 ───────── */
-function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) => void }): React.JSX.Element {
+const TRAIT_FIELDS_FALLBACK = [
+  { key: 'gender', label: '性别与人数', category: 'gender' },
+  { key: 'age', label: '年龄气质', category: 'age' },
+  { key: 'body', label: '体型与肤色', category: 'body' },
+  { key: 'hairColor', label: '发色', category: 'hairColor' },
+  { key: 'hairStyle', label: '发型与刘海', category: 'hairStyle' },
+  { key: 'eyes', label: '瞳色与眼型', category: 'eyes' },
+  { key: 'face', label: '面部特征', category: 'face' },
+  { key: 'species', label: '种族与耳尾', category: 'species' },
+  { key: 'accessories', label: '固定配饰', category: 'accessories' },
+  { key: 'extra', label: '其他外貌', category: 'body' }
+];
+const OUTFIT_FIELDS_FALLBACK = [
+  { key: 'top', label: '上衣', category: 'top' },
+  { key: 'bottom', label: '下装与裙装', category: 'bottom' },
+  { key: 'dress', label: '连衣裙与套装', category: 'dress' },
+  { key: 'outer', label: '外套', category: 'outer' },
+  { key: 'legwear', label: '袜类', category: 'legwear' },
+  { key: 'footwear', label: '鞋履', category: 'footwear' },
+  { key: 'accessories', label: '服饰配饰', category: 'clothAcc' },
+  { key: 'extra', label: '其他服装细节', category: 'clothAcc' }
+];
+
+function toTagArr(v: unknown): string[] {
+  if (Array.isArray(v)) { return v.map((x) => String(x || '').trim()).filter(Boolean); }
+  if (typeof v === 'string') { return v.split(/[,，\n]+/).map((x) => x.trim()).filter(Boolean); }
+  return [];
+}
+function normTraits(raw?: VisualCharData | null): VisualTraits {
+  const out: VisualTraits = {};
+  const src = raw?.traits && typeof raw.traits === 'object' ? raw.traits : {};
+  let hasAny = false;
+  for (const f of TRAIT_FIELDS_FALLBACK) {
+    out[f.key] = toTagArr(src[f.key]);
+    if (out[f.key]!.length) { hasAny = true; }
+  }
+  if (!hasAny && raw?.base) { out['extra'] = toTagArr(raw.base); }
+  return out;
+}
+function flattenTraitsArr(traits: VisualTraits): string[] {
+  const out: string[] = [];
+  for (const f of TRAIT_FIELDS_FALLBACK) {
+    for (const t of traits[f.key] || []) { out.push(t); }
+  }
+  return out;
+}
+function normParts(raw?: OutfitRecord | null): OutfitParts {
+  const out: OutfitParts = {};
+  const src = raw?.parts && typeof raw.parts === 'object' ? raw.parts : {};
+  for (const f of OUTFIT_FIELDS_FALLBACK) {
+    out[f.key] = toTagArr(src[f.key]);
+  }
+  return out;
+}
+function flattenPartsArr(parts: OutfitParts): string[] {
+  const out: string[] = [];
+  for (const f of OUTFIT_FIELDS_FALLBACK) {
+    for (const t of parts[f.key] || []) { out.push(t); }
+  }
+  return out;
+}
+
+/* ───────── 子页 3：角色库（原创 / 同人 + 结构化视觉特征 + 绑定共享衣柜） ───────── */
+function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) => void }): React.JSX.Element {
   const s = api.get();
+  const catalog = api.tagCatalog || null;
+  const traitFields = catalog?.traitFields || TRAIT_FIELDS_FALLBACK;
   const [view, setView] = React.useState<'chat' | 'tpl'>('chat');
-  const [editing, setEditing] = React.useState<{ mode: 'chat' | 'tpl'; id: string; name: string; nameTag: string; base: string; wardrobe: string; defaultUc: string; aliases: string; role: string; appearanceText: string; personality: string } | null>(null);
+  const [fandomOpen, setFandomOpen] = React.useState(false);
+  const [editing, setEditing] = React.useState<{
+    mode: 'chat' | 'tpl'; id: string; builtin: boolean;
+    kind: 'oc' | 'fandom'; name: string; aliases: string; nameTag: string; copyright: string; useDefaultOutfit: boolean;
+    traits: VisualTraits; activeOutfitId: string; addTags: string[]; removeTags: string[];
+    defaultUc: string[]; role: string; appearanceText: string; personality: string;
+  } | null>(null);
+
   const sv = s.solve;
+  const globalOutfits = s.outfitTemplates || [];
+  const chatOutfitsObj = s.solveOutfits || {};
+  const allOutfitOptions: Array<{ value: string; label: string }> = [
+    { value: '', label: '不指定衣服串' },
+    ...Object.values(chatOutfitsObj).map((o) => ({ value: o.id, label: '[聊天] ' + o.name })),
+    ...globalOutfits.filter((o) => !chatOutfitsObj[o.id]).map((o) => ({ value: o.id, label: (o.builtin ? '[内置] ' : '[全局] ') + o.name }))
+  ];
+  const outfitNameOf = (oid?: string): string => {
+    if (!oid) { return '未指定'; }
+    return chatOutfitsObj[oid]?.name || globalOutfits.find((o) => o.id === oid)?.name || oid;
+  };
+  const hasDismissedBuiltin = (s.dismissedBuiltins || []).some((id) => id.startsWith('builtin-faceless'));
+
+  const openNew = (): void => {
+    setEditing({
+      mode: view, id: '', builtin: false, kind: 'oc', name: '', aliases: '', nameTag: '', copyright: '', useDefaultOutfit: false,
+      traits: normTraits(null), activeOutfitId: '', addTags: [], removeTags: [], defaultUc: [], role: '', appearanceText: '', personality: ''
+    });
+  };
+  const openEdit = (mode: 'chat' | 'tpl', id: string, v: VisualCharData, n?: Record<string, unknown> | null): void => {
+    setEditing({
+      mode, id, builtin: !!v.builtin, kind: v.kind === 'fandom' ? 'fandom' : 'oc',
+      name: String((n && n.name) || v.name || id), aliases: (v.aliases || []).join(', '),
+      nameTag: v.nameTag || '', copyright: v.copyright || '', useDefaultOutfit: !!v.useDefaultOutfit,
+      traits: normTraits(v), activeOutfitId: v.activeOutfitId || '',
+      addTags: toTagArr(v.outfitOverride?.add), removeTags: toTagArr(v.outfitOverride?.remove),
+      defaultUc: toTagArr(v.defaultUc),
+      role: String((n && n.role) || v.role || ''), appearanceText: String((n && n.appearanceText) || v.appearanceText || ''),
+      personality: String((n && n.personality) || v.personality || '')
+    });
+  };
 
   return (
     <Stack>
-      <Row>
+      {/* 顶部单行靠边对齐：左切页，右新建 */}
+      <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', gap: 6, minWidth: 0 }}>
         <Segmented size="sm" label="角色库视图" value={view}
           options={[{ value: 'chat', label: '当前聊天（' + s.solveCharacters.length + '）' }, { value: 'tpl', label: '全局模板（' + s.charTemplates.length + '）' }]}
           onValueChange={(v) => setView(v as 'chat' | 'tpl')} />
-        <div style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          {view === 'tpl' && hasDismissedBuiltin && api.restoreBuiltinTemplates ? (
+            <Button size="sm" variant="ghost" onClick={() => { api.restoreBuiltinTemplates?.(); notify('已恢复内置角色与衣服串'); }}>恢复内置</Button>
+          ) : null}
           {view === 'tpl' ? (
             <FilePickButton onFile={async (f) => {
               try { notify('已导入 ' + api.importTspCharacters(await readFileText(f)) + ' 位角色模板'); }
               catch (err) { notify('导入失败：' + (err instanceof Error ? err.message : String(err))); }
-            }}>导入角色</FilePickButton>
+            }}>导入</FilePickButton>
           ) : null}
-          <Button size="sm" variant="primary" onClick={() => setEditing({ mode: view, id: '', name: '', nameTag: '', base: '', wardrobe: '', defaultUc: '', aliases: '', role: '', appearanceText: '', personality: '' })}>新建角色</Button>
+          <Button size="sm" variant="primary" onClick={openNew}>新建角色</Button>
         </div>
-      </Row>
+      </div>
 
       {view === 'chat' ? (
         s.solveCharacters.length ? s.solveCharacters.map((c) => {
           const nm = String((c.narrative && c.narrative.name) || (c.visual && c.visual.name) || c.id);
           const v = c.visual || {};
           const n = c.narrative || {};
+          const traits = normTraits(v);
+          const flat = flattenTraitsArr(traits);
           return (
-            <CollapseCard key={c.id} persist={false} title={nm} meta={v.nameTag || c.id}>
-              <div style={{ display: 'grid', gap: 6 }}>
-                <Note>固定外貌：{v.base || '—'}</Note>
-                <Note>当前衣柜：{v.wardrobe || '—'}</Note>
+            <CollapseCard key={c.id} persist={false} title={nm} meta={(v.kind === 'fandom' ? '同人' : '原创') + (v.useDefaultOutfit ? ' · 原作常服' : (' · ' + outfitNameOf(v.activeOutfitId)))}>
+              <div style={{ display: 'grid', gap: 8 }}>
+                <Row>
+                  <Badge tone={v.kind === 'fandom' ? 'info' : 'neutral'}>{v.kind === 'fandom' ? '同人角色' : '原创角色'}</Badge>
+                  {v.copyright ? <Badge>{v.copyright}</Badge> : null}
+                  {v.nameTag ? <Badge tone="accent">{v.nameTag}</Badge> : null}
+                </Row>
+                {flat.length ? <TagChipList tags={flat} catalog={catalog} max={12} /> : <Note>暂无视觉特征标签</Note>}
+                <Row nowrap>
+                  <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', flexShrink: 0 }}>当前穿搭：</span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <Select size="sm" aria-label={nm + ' 当前穿搭'} options={allOutfitOptions} value={v.activeOutfitId || ''}
+                      onValueChange={(oid) => {
+                        const nextVis = { ...v, activeOutfitId: oid, useDefaultOutfit: false };
+                        void api.solveUpsertChar(c.id, n, nextVis).then(() => notify('已为「' + nm + '」换装：' + outfitNameOf(oid)));
+                      }} />
+                  </span>
+                </Row>
                 {n.appearanceText || n.role ? <Note>叙事设定：{String(n.appearanceText || n.role)}</Note> : null}
                 <Row>
-                  <Button size="sm" onClick={() => setEditing({
-                    mode: 'chat', id: c.id, name: nm, nameTag: v.nameTag || '', base: v.base || '', wardrobe: v.wardrobe || '',
-                    defaultUc: v.defaultUc || '', aliases: (v.aliases || []).join(', '),
-                    role: String(n.role || ''), appearanceText: String(n.appearanceText || ''), personality: String(n.personality || '')
-                  })}>编辑 / 换装</Button>
+                  <Button size="sm" onClick={() => openEdit('chat', c.id, v, n)}>编辑</Button>
                   <Button size="sm" variant="ghost" onClick={() => {
-                    api.upsertCharTemplate({ name: nm, nameTag: v.nameTag || '', base: v.base || '', wardrobe: v.wardrobe || '', defaultUc: v.defaultUc || '', aliases: v.aliases || [], outfits: v.outfits || {} });
-                    notify('已存为全局模板');
-                  }}>存为模板</Button>
+                    api.upsertCharTemplate({ ...v, name: nm, role: String(n.role || ''), appearanceText: String(n.appearanceText || ''), personality: String(n.personality || '') });
+                    notify('已存为全局角色');
+                  }}>存为全局</Button>
                   <Button size="sm" variant="danger" onClick={() => { void api.solveRemoveChar(c.id).then(() => notify('已删除角色')); }}>删除</Button>
                 </Row>
               </div>
             </CollapseCard>
           );
-        }) : <Empty title="当前聊天暂无角色" description="可点击「新建角色」，或在二次处理中开启「维护角色视觉档案与衣柜」。" />
+        }) : <Empty title="当前聊天暂无角色" description="可点击右上角「新建角色」，或从「全局模板」带入预设角色（如无脸男）。" />
       ) : (
-        s.charTemplates.length ? s.charTemplates.map((t: CharTemplate) => (
-          <CollapseCard key={t.id} persist={false} title={t.name} meta={t.nameTag || '模板'}>
-            <div style={{ display: 'grid', gap: 6 }}>
-              <Note>固定外貌：{t.base || '—'}</Note>
-              <Note>默认衣柜：{t.wardrobe || '—'}</Note>
-              <Row>
-                <Button size="sm" variant="primary" disabled={!sv.ready} onClick={() => {
-                  void api.solveUpsertChar(t.name, { name: t.name, role: t.role || '', appearanceText: t.appearanceText || '', personality: t.personality || '' }, { name: t.name, aliases: t.aliases || [], nameTag: t.nameTag || '', base: t.base || '', wardrobe: t.wardrobe || '', outfits: t.outfits || {}, defaultUc: t.defaultUc || '' })
-                    .then(() => notify('已带入当前聊天'));
-                }}>带入当前聊天</Button>
-                <Button size="sm" onClick={() => setEditing({
-                  mode: 'tpl', id: t.id, name: t.name, nameTag: t.nameTag || '', base: t.base || '', wardrobe: t.wardrobe || '',
-                  defaultUc: t.defaultUc || '', aliases: (t.aliases || []).join(', '),
-                  role: t.role || '', appearanceText: t.appearanceText || '', personality: t.personality || ''
-                })}>编辑</Button>
-                <Button size="sm" variant="danger" onClick={() => { api.deleteCharTemplate(t.id); notify('已删除模板'); }}>删除</Button>
-              </Row>
-            </div>
-          </CollapseCard>
-        )) : <Empty title="暂无全局角色模板" description="保存常驻角色或导入角色 JSON，可随时带入任意新聊天。" />
+        s.charTemplates.length ? s.charTemplates.map((t: CharTemplate) => {
+          const traits = normTraits(t);
+          const flat = flattenTraitsArr(traits);
+          return (
+            <CollapseCard key={t.id} persist={false} title={t.name} meta={(t.builtin ? '内置 · ' : '') + (t.kind === 'fandom' ? '同人' : '原创') + ' · ' + outfitNameOf(t.activeOutfitId)}>
+              <div style={{ display: 'grid', gap: 8 }}>
+                <Row>
+                  {t.builtin ? <Badge tone="accent">预设内置</Badge> : null}
+                  <Badge tone={t.kind === 'fandom' ? 'info' : 'neutral'}>{t.kind === 'fandom' ? '同人角色' : '原创角色'}</Badge>
+                  {t.copyright ? <Badge>{t.copyright}</Badge> : null}
+                  {t.nameTag ? <Badge>{t.nameTag}</Badge> : null}
+                </Row>
+                {flat.length ? <TagChipList tags={flat} catalog={catalog} max={14} /> : <Note>暂无视觉特征标签</Note>}
+                <Row nowrap>
+                  <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', flexShrink: 0 }}>默认穿搭：</span>
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <Select size="sm" aria-label={t.name + ' 默认穿搭'} options={allOutfitOptions} value={t.activeOutfitId || ''}
+                      onValueChange={(oid) => { api.upsertCharTemplate({ ...t, activeOutfitId: oid, useDefaultOutfit: false }); notify('已切换默认穿搭：' + outfitNameOf(oid)); }} />
+                  </span>
+                </Row>
+                {t.appearanceText ? <Note>{t.appearanceText}</Note> : null}
+                <Row>
+                  <Button size="sm" variant="primary" disabled={!sv.ready} onClick={() => {
+                    void api.solveUpsertChar(t.id, { name: t.name, role: t.role || '', appearanceText: t.appearanceText || '', personality: t.personality || '' }, { ...t })
+                      .then(() => notify('已带入当前聊天'));
+                  }}>带入当前聊天</Button>
+                  <Button size="sm" onClick={() => openEdit('tpl', t.id, t)}>编辑</Button>
+                  <Button size="sm" variant="danger" onClick={() => { api.deleteCharTemplate(t.id); notify('已删除角色模板'); }}>删除</Button>
+                </Row>
+              </div>
+            </CollapseCard>
+          );
+        }) : <Empty title="暂无全局角色模板" description="保存常驻角色（如无脸男）或点击「恢复内置」重新生成预设自带角色。" />
       )}
 
       {editing ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setEditing(null); } }} title={editing.id ? '编辑角色' : '新建角色'} size="md"
+        <Dialog clean open onOpenChange={(o) => { if (!o) { setEditing(null); } }} title={editing.id ? '编辑角色' : '新建角色'} size="lg"
           footer={<>
             <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>取消</Button>
             <Button size="sm" variant="primary" onClick={() => {
               const nm = editing.name.trim();
               if (!nm) { notify('请填写角色名'); return; }
               const aliases = editing.aliases.split(/[,，]/).map((x) => x.trim()).filter(Boolean);
-              const vis = { name: nm, aliases, nameTag: editing.nameTag.trim(), base: editing.base.trim(), wardrobe: editing.wardrobe.trim(), outfits: {}, defaultUc: editing.defaultUc.trim() };
+              const vis: VisualCharData = {
+                builtin: editing.builtin, kind: editing.kind, name: nm, aliases,
+                nameTag: editing.nameTag.trim(), copyright: editing.copyright.trim(),
+                useDefaultOutfit: editing.useDefaultOutfit,
+                traits: editing.traits, activeOutfitId: editing.activeOutfitId,
+                outfitOverride: { add: editing.addTags, remove: editing.removeTags },
+                defaultUc: editing.defaultUc, base: '', wardrobe: '', outfits: {}
+              };
               const narr = { name: nm, role: editing.role.trim(), appearanceText: editing.appearanceText.trim(), personality: editing.personality.trim() };
               if (editing.mode === 'chat') {
-                void api.solveUpsertChar(editing.id || nm, narr, vis).then(() => { setEditing(null); notify('已保存角色'); }).catch((e) => notify(String(e)));
+                void api.solveUpsertChar(editing.id || nm, narr, vis as Record<string, unknown>).then(() => { setEditing(null); notify('已保存角色'); }).catch((e) => notify(String(e)));
               } else {
                 api.upsertCharTemplate({ ...(editing.id ? { id: editing.id } : {}), ...vis, ...narr });
-                setEditing(null); notify('已保存模板');
+                setEditing(null); notify('已保存全局角色');
               }
             }}>保存</Button>
           </>}>
-          <div style={{ display: 'grid', gap: 8 }}>
+          <div style={{ display: 'grid', gap: 10, maxHeight: '64dvh', overflowY: 'auto', paddingRight: 2 }}>
+            <Row>
+              <Segmented size="sm" label="角色类型" value={editing.kind}
+                options={[{ value: 'oc', label: '原创角色' }, { value: 'fandom', label: '同人角色' }]}
+                onValueChange={(v) => setEditing({ ...editing, kind: v as 'oc' | 'fandom' })} />
+              {editing.kind === 'fandom' && catalog ? (
+                <Button size="sm" variant="primary" onClick={() => setFandomOpen(true)}>从同人角色库检索</Button>
+              ) : null}
+            </Row>
+
             <Grid2>
               <Field label="角色名"><TextField size="sm" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></Field>
               <Field label="别名（逗号分隔）"><TextField size="sm" value={editing.aliases} onChange={(e) => setEditing({ ...editing, aliases: e.target.value })} /></Field>
-              <Field label="角色特征 Tag"><TextField size="sm" value={editing.nameTag} onChange={(e) => setEditing({ ...editing, nameTag: e.target.value })} /></Field>
-              <Field label="剧情定位"><TextField size="sm" value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value })} /></Field>
+              <Field label={editing.kind === 'fandom' ? 'Danbooru 角色 Tag' : '角色触发 Tag（可选）'}>
+                <TextField size="sm" value={editing.nameTag} placeholder={editing.kind === 'fandom' ? '如 furina (genshin impact)' : '留空即可'}
+                  onChange={(e) => setEditing({ ...editing, nameTag: e.target.value })} />
+              </Field>
+              {editing.kind === 'fandom' ? (
+                <Field label="作品 / 系列 Tag"><TextField size="sm" value={editing.copyright} placeholder="如 genshin impact" onChange={(e) => setEditing({ ...editing, copyright: e.target.value })} /></Field>
+              ) : (
+                <Field label="剧情定位"><TextField size="sm" value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value })} /></Field>
+              )}
             </Grid2>
-            <Field label="固定外貌 Tags" hint="发色、瞳色、体型等不变特征，仅用于生图。"><AreaField rows={2} value={editing.base} label="固定外貌 Tags" onCommit={(v) => setEditing({ ...editing, base: v })} /></Field>
-            <Field label="当前衣柜 Tags" hint="换装时修改此处即可。"><AreaField rows={2} value={editing.wardrobe} label="当前衣柜 Tags" onCommit={(v) => setEditing({ ...editing, wardrobe: v })} /></Field>
-            <Field label="默认负面 Tags"><AreaField rows={2} value={editing.defaultUc} label="默认负面 Tags" onCommit={(v) => setEditing({ ...editing, defaultUc: v })} /></Field>
-            <Field label="叙事描述（给主模型）" hint="纯文字外貌与性格锚点，不含生图标签。"><AreaField rows={2} value={editing.appearanceText} label="叙事描述" onCommit={(v) => setEditing({ ...editing, appearanceText: v })} /></Field>
+
+            {/* 穿搭绑定 */}
+            <div style={{ display: 'grid', gap: 6, padding: '8px 10px', borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
+              {editing.kind === 'fandom' ? (
+                <SettingRow label="默认穿原作常服" description="开启时不强行套用衣柜服装，由 NAI 按角色自身形象出图"
+                  control={<Switch size="sm" checked={editing.useDefaultOutfit} onCheckedChange={(v) => setEditing({ ...editing, useDefaultOutfit: v })} />} />
+              ) : null}
+              <Field label="绑定衣柜衣服串" hint="修改「衣柜」页签的衣服串后，所有穿这套衣服的角色会同步生效。">
+                <Select size="sm" aria-label="绑定衣柜衣服串" options={allOutfitOptions} value={editing.activeOutfitId}
+                  onValueChange={(v) => setEditing({ ...editing, activeOutfitId: v })} />
+              </Field>
+              <Grid2>
+                <Field label="穿搭微调·追加"><TagCapsuleInput value={editing.addTags} onChange={(next) => setEditing({ ...editing, addTags: next })} catalog={catalog} category="clothAcc" placeholder="临时追加配件/状态" notify={notify} /></Field>
+                <Field label="穿搭微调·剔除"><TagCapsuleInput value={editing.removeTags} onChange={(next) => setEditing({ ...editing, removeTags: next })} catalog={catalog} category="uc" placeholder="要去掉的衣柜标签" notify={notify} /></Field>
+              </Grid2>
+            </div>
+
+            {/* 结构化视觉特征 */}
+            <div style={{ display: 'grid', gap: 8 }}>
+              <Note>结构化视觉特征（每项均可多选 Tag，点击右侧 + 可打开 Danbooru 标签超市）：</Note>
+              {traitFields.map((f) => (
+                <Field key={f.key} label={f.label}>
+                  <TagCapsuleInput value={editing.traits[f.key] || []}
+                    onChange={(next) => setEditing({ ...editing, traits: { ...editing.traits, [f.key]: next } })}
+                    catalog={catalog} category={f.category} notify={notify} />
+                </Field>
+              ))}
+              <Field label="默认负面 Tags">
+                <TagCapsuleInput value={editing.defaultUc} onChange={(next) => setEditing({ ...editing, defaultUc: next })} catalog={catalog} category="uc" notify={notify} />
+              </Field>
+              <Field label="叙事描述（给主模型，不含生图标签）">
+                <AreaField rows={2} value={editing.appearanceText} label="叙事描述" onCommit={(v) => setEditing({ ...editing, appearanceText: v })} />
+              </Field>
+            </div>
+          </div>
+        </Dialog>
+      ) : null}
+
+      <FandomCharPickerDialog open={fandomOpen} onClose={() => setFandomOpen(false)} catalog={catalog} notify={notify}
+        onPick={(ch) => {
+          if (!editing) { return; }
+          setEditing({
+            ...editing,
+            kind: 'fandom',
+            name: ch.zh || editing.name || ch.tag,
+            aliases: ch.aliases.length ? ch.aliases.join(', ') : editing.aliases,
+            nameTag: ch.tag,
+            copyright: ch.copyright || editing.copyright,
+            appearanceText: editing.appearanceText || ch.notes || ''
+          });
+          notify('已填入同人角色「' + (ch.zh || ch.tag) + '」');
+        }} />
+    </Stack>
+  );
+}
+
+/* ───────── 子页 4：衣柜（独立衣服串库，一套衣服可给多名角色同时穿戴） ───────── */
+function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) => void }): React.JSX.Element {
+  const s = api.get();
+  const catalog = api.tagCatalog || null;
+  const outfitFields = catalog?.outfitFields || OUTFIT_FIELDS_FALLBACK;
+  const [view, setView] = React.useState<'tpl' | 'chat'>('tpl');
+  const [editing, setEditing] = React.useState<{
+    mode: 'tpl' | 'chat'; id: string; builtin: boolean; name: string; parts: OutfitParts; uc: string[];
+  } | null>(null);
+
+  const sv = s.solve;
+  const chatOutfits = Object.values(s.solveOutfits || {});
+  const globalOutfits = s.outfitTemplates || [];
+  const hasDismissedBuiltin = (s.dismissedBuiltins || []).some((id) => id.startsWith('builtin-outfit-'));
+
+  const wearersOf = (outfitId: string): string[] => {
+    const names: string[] = [];
+    for (const c of s.solveCharacters) {
+      if (c.visual?.activeOutfitId === outfitId) { names.push(String((c.narrative && c.narrative.name) || c.visual?.name || c.id)); }
+    }
+    for (const t of s.charTemplates) {
+      if (t.activeOutfitId === outfitId && !names.includes(t.name)) { names.push(t.name + '（全局）'); }
+    }
+    return names;
+  };
+
+  return (
+    <Stack>
+      {/* 顶部单行靠边对齐 */}
+      <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', gap: 6, minWidth: 0 }}>
+        <Segmented size="sm" label="衣柜视图" value={view}
+          options={[{ value: 'tpl', label: '全局模板（' + globalOutfits.length + '）' }, { value: 'chat', label: '当前聊天（' + chatOutfits.length + '）' }]}
+          onValueChange={(v) => setView(v as 'tpl' | 'chat')} />
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+          {view === 'tpl' && hasDismissedBuiltin && api.restoreBuiltinTemplates ? (
+            <Button size="sm" variant="ghost" onClick={() => { api.restoreBuiltinTemplates?.(); notify('已恢复内置衣服串'); }}>恢复内置</Button>
+          ) : null}
+          <Button size="sm" variant="primary" onClick={() => setEditing({ mode: view, id: '', builtin: false, name: '', parts: normParts(null), uc: [] })}>新建衣服</Button>
+        </div>
+      </div>
+
+      {view === 'tpl' ? (
+        globalOutfits.length ? globalOutfits.map((o: OutfitRecord) => {
+          const flat = flattenPartsArr(normParts(o));
+          const wearers = wearersOf(o.id);
+          return (
+            <CollapseCard key={o.id} persist={false} title={o.name} meta={(o.builtin ? '内置 · ' : '') + flat.length + ' 词' + (wearers.length ? (' · ' + wearers.length + ' 人穿着') : '')}>
+              <div style={{ display: 'grid', gap: 8 }}>
+                {wearers.length ? (
+                  <Row><span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>当前穿着：</span>{wearers.map((w) => <Badge key={w} tone="accent">{w}</Badge>)}</Row>
+                ) : null}
+                <TagChipList tags={flat} catalog={catalog} max={18} />
+                {o.uc.length ? <Note>排除负面：{o.uc.join(', ')}</Note> : null}
+                <Row>
+                  <Button size="sm" variant="primary" disabled={!sv.ready || !api.solveUpsertOutfit} onClick={() => {
+                    void api.solveUpsertOutfit?.(o.id, { ...o })?.then(() => notify('已复制到当前聊天衣柜'));
+                  }}>复制到当前聊天</Button>
+                  <Button size="sm" onClick={() => setEditing({ mode: 'tpl', id: o.id, builtin: !!o.builtin, name: o.name, parts: normParts(o), uc: toTagArr(o.uc) })}>编辑</Button>
+                  <Button size="sm" variant="danger" onClick={() => { api.deleteOutfitTemplate?.(o.id); notify('已删除衣服串'); }}>删除</Button>
+                </Row>
+              </div>
+            </CollapseCard>
+          );
+        }) : <Empty title="暂无全局衣服串" description="点击「恢复内置」可恢复全裸与常用服装，或点击「新建衣服」。" />
+      ) : (
+        chatOutfits.length ? chatOutfits.map((o: OutfitRecord) => {
+          const flat = flattenPartsArr(normParts(o));
+          const wearers = wearersOf(o.id);
+          return (
+            <CollapseCard key={o.id} persist={false} title={o.name} meta={flat.length + ' 词' + (wearers.length ? (' · ' + wearers.length + ' 人穿着') : '')}>
+              <div style={{ display: 'grid', gap: 8 }}>
+                {wearers.length ? (
+                  <Row><span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>当前穿着：</span>{wearers.map((w) => <Badge key={w} tone="accent">{w}</Badge>)}</Row>
+                ) : null}
+                <TagChipList tags={flat} catalog={catalog} max={18} />
+                {o.uc.length ? <Note>排除负面：{o.uc.join(', ')}</Note> : null}
+                <Row>
+                  <Button size="sm" onClick={() => setEditing({ mode: 'chat', id: o.id, builtin: false, name: o.name, parts: normParts(o), uc: toTagArr(o.uc) })}>编辑</Button>
+                  <Button size="sm" variant="ghost" onClick={() => { api.upsertOutfitTemplate?.({ ...o, builtin: false }); notify('已存为全局衣服串'); }}>存为全局</Button>
+                  <Button size="sm" variant="danger" onClick={() => { void api.solveRemoveOutfit?.(o.id)?.then(() => notify('已删除衣服串')); }}>删除</Button>
+                </Row>
+              </div>
+            </CollapseCard>
+          );
+        }) : <Empty title="当前聊天暂无专属衣服串" description="全局衣服串可直接给当前聊天角色穿戴，也可新建仅用于本聊天的服装。" />
+      )}
+
+      {editing ? (
+        <Dialog clean open onOpenChange={(o) => { if (!o) { setEditing(null); } }} title={editing.id ? '编辑衣服串' : '新建衣服串'} size="lg"
+          footer={<>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>取消</Button>
+            <Button size="sm" variant="primary" onClick={() => {
+              const nm = editing.name.trim();
+              if (!nm) { notify('请填写衣服名称'); return; }
+              const rec = { ...(editing.id ? { id: editing.id } : {}), builtin: editing.builtin, name: nm, parts: editing.parts, uc: editing.uc };
+              if (editing.mode === 'chat') {
+                void api.solveUpsertOutfit?.(editing.id || nm, rec)?.then(() => { setEditing(null); notify('已保存衣服串'); }).catch((e) => notify(String(e)));
+              } else {
+                api.upsertOutfitTemplate?.(rec);
+                setEditing(null); notify('已保存全局衣服串');
+              }
+            }}>保存</Button>
+          </>}>
+          <div style={{ display: 'grid', gap: 8, maxHeight: '64dvh', overflowY: 'auto', paddingRight: 2 }}>
+            <Field label="衣服名称"><TextField size="sm" value={editing.name} placeholder="如 学院制服、居家睡衣" onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></Field>
+            {outfitFields.map((f) => (
+              <Field key={f.key} label={f.label}>
+                <TagCapsuleInput value={editing.parts[f.key] || []}
+                  onChange={(next) => setEditing({ ...editing, parts: { ...editing.parts, [f.key]: next } })}
+                  catalog={catalog} category={f.category} notify={notify} />
+              </Field>
+            ))}
+            <Field label="服装专属负面 Tags" hint="例如「全裸」可在此排除 clothes / underwear / shoes 等。">
+              <TagCapsuleInput value={editing.uc} onChange={(next) => setEditing({ ...editing, uc: next })} catalog={catalog} category="uc" notify={notify} />
+            </Field>
           </div>
         </Dialog>
       ) : null}
@@ -838,13 +1161,13 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
 
   return (
     <Stack>
-      {/* 顶部控制栏 */}
-      <Row>
+      {/* 顶部第一行靠边对齐：视图切换 + 张数与大小 */}
+      <div style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', gap: 6, minWidth: 0 }}>
         <Segmented size="sm" label="画廊视图" value={view}
           options={[{ value: 'history', label: '全部历史' }, { value: 'albums', label: '画廊相册（' + albums.length + '）' }]}
           onValueChange={(v) => { setView(v as 'history' | 'albums'); setSelected({}); setSelectMode(false); setPreviewIdx(-1); }} />
         {stats ? (
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>
+          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', flexShrink: 0, whiteSpace: 'nowrap' }}>
             <span>{stats.totalCount} 张 · {fmtBytes(stats.totalBytes)}</span>
             <InfoPopover label="存储明细">
               <div style={{ display: 'grid', gap: 4 }}>
@@ -854,10 +1177,27 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
             </InfoPopover>
           </span>
         ) : null}
-        <div style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
+      </div>
+
+      {/* 顶部第二行靠边对齐：左筛选/相册操作，右工具按钮 */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
           {view === 'history' ? (
             <Button size="sm" variant={onlyChat ? 'primary' : 'default'} onClick={() => setOnlyChat(!onlyChat)}>仅当前聊天</Button>
-          ) : null}
+          ) : (
+            <>
+              <Button size="sm" variant="ghost" onClick={() => { setNewAlbName(''); setNewAlbOpen(true); }}>
+                {Plus ? <Plus width={13} height={13} aria-hidden="true" /> : '+'} 新建相册
+              </Button>
+              {activeAlbum ? (
+                <Button size="sm" variant="danger" onClick={() => {
+                  void db.deleteGallery(activeAlbum.id, { deleteUnusedImages: false }).then(() => { setActiveAlbumId(''); notify('已解散相册（原图保留）'); return reload(); });
+                }}>解散相册</Button>
+              ) : null}
+            </>
+          )}
+        </div>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, marginLeft: 'auto' }}>
           <Button size="sm" variant={selectMode ? 'primary' : 'default'} onClick={() => {
             if (selectMode) { setSelectMode(false); setSelected({}); } else { setSelectMode(true); }
           }}>{selectMode ? '退出多选' : '多选'}</Button>
@@ -865,29 +1205,21 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
             if (!armedClear) { setArmedClear(true); return; }
             setArmedClear(false);
             void db.clearCache().then((r) => { notify('已清理 ' + r.deletedCount + ' 张未收藏缓存，跳过保护 ' + r.skippedProtectedCount + ' 张'); return reload(); });
-          }}>{armedClear ? '再点确认清理' : '清理缓存'}</Button>
+          }}>{armedClear ? '再点确认' : '清理缓存'}</Button>
           <IconButton size="sm" variant="ghost" label="刷新图片列表" onClick={() => void reload()}>
             {Refresh ? <Refresh width={14} height={14} /> : '刷'}
           </IconButton>
         </div>
-      </Row>
+      </div>
 
       {/* 相册胶囊条 */}
-      {view === 'albums' ? (
+      {view === 'albums' && albums.length ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, overflowX: 'auto', paddingBottom: 2 }}>
           {albums.map((g) => (
             <Button key={g.id} size="sm" variant={activeAlbumId === g.id ? 'primary' : 'default'} onClick={() => { setActiveAlbumId(g.id); setSelected({}); setPreviewIdx(-1); }}>
               {g.name}（{g.imageIds.length}）
             </Button>
           ))}
-          <Button size="sm" variant="ghost" onClick={() => { setNewAlbName(''); setNewAlbOpen(true); }}>
-            {Plus ? <Plus width={13} height={13} aria-hidden="true" /> : '+'} 新建相册
-          </Button>
-          {activeAlbum ? (
-            <Button size="sm" variant="danger" onClick={() => {
-              void db.deleteGallery(activeAlbum.id, { deleteUnusedImages: false }).then(() => { setActiveAlbumId(''); notify('已解散相册（原图保留）'); return reload(); });
-            }}>解散相册</Button>
-          ) : null}
         </div>
       ) : null}
 
@@ -960,8 +1292,17 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
                       }}>
                       {isSel && Check ? <Check width={14} height={14} /> : null}
                     </button>
-                    <button type="button" aria-label={it.inGallery ? '已收藏，管理相册' : '收藏到相册'}
-                      onClick={() => openPickFor([it.id])}
+                    <button type="button" aria-label={it.inGallery ? (view === 'albums' ? '移出当前相册' : '取消收藏') : '收藏到相册'}
+                      onClick={() => {
+                        if (!it.inGallery) { openPickFor([it.id]); return; }
+                        if (view === 'albums' && activeAlbum) {
+                          void db.removeImagesFromGallery(activeAlbum.id, [it.id]).then(() => { notify('已从「' + activeAlbum.name + '」移出'); return reload(); });
+                        } else if (db.removeImageFromAllGalleries) {
+                          void db.removeImageFromAllGalleries(it.id).then(() => { notify('已取消收藏'); return reload(); });
+                        } else {
+                          openPickFor([it.id]);
+                        }
+                      }}
                       style={{
                         width: 28, height: 28, borderRadius: 6, border: 0,
                         display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0, cursor: 'pointer',
@@ -1075,6 +1416,7 @@ export function ImagePanel({ api, notify, subTab: sub0, onSubTabChange, onJumpPo
     <Tabs label="生图" mode="scroll" value={sub} onValueChange={setSub} items={[
       { value: 'overview', label: '概览', content: <OverviewTab api={api} notify={notify} onJumpPostProc={onJumpPostProc} onSub={setSub} /> },
       { value: 'artist', label: '画师', content: <ArtistTab api={api} notify={notify} /> },
+      { value: 'characters', label: '角色', content: <CharactersTab api={api} notify={notify} /> },
       { value: 'wardrobe', label: '衣柜', content: <WardrobeTab api={api} notify={notify} /> },
       { value: 'gallery', label: '画廊', content: <GalleryTab api={api} notify={notify} /> }
     ]} />

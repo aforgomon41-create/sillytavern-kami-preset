@@ -1,0 +1,1010 @@
+/* Danbooru 中英标签超市、远程同人角色/作品库、结构化视觉角色/共享衣柜规范化与内置常用模板。
+ * 零外部依赖，行首 export，供构建期内联与 Node 离线单测共用。
+ * 数据来源（MIT License）：amenorira/danbooru-tags-data-zh（按需远程拉取 + IndexedDB 离线缓存 + ETag 更新）。 */
+
+export var VISUAL_TRAIT_FIELDS = [
+  { key: 'gender', label: '性别与人数', category: 'gender' },
+  { key: 'age', label: '年龄气质', category: 'age' },
+  { key: 'body', label: '体型与肤色', category: 'body' },
+  { key: 'hairColor', label: '发色', category: 'hairColor' },
+  { key: 'hairStyle', label: '发型与刘海', category: 'hairStyle' },
+  { key: 'eyes', label: '瞳色与眼型', category: 'eyes' },
+  { key: 'face', label: '面部特征', category: 'face' },
+  { key: 'species', label: '种族与耳尾', category: 'species' },
+  { key: 'accessories', label: '固定配饰', category: 'accessories' },
+  { key: 'extra', label: '其他外貌', category: 'body' }
+];
+
+export var OUTFIT_PART_FIELDS = [
+  { key: 'top', label: '上衣', category: 'top' },
+  { key: 'bottom', label: '下装与裙装', category: 'bottom' },
+  { key: 'dress', label: '连衣裙与套装', category: 'dress' },
+  { key: 'outer', label: '外套', category: 'outer' },
+  { key: 'legwear', label: '袜类', category: 'legwear' },
+  { key: 'footwear', label: '鞋履', category: 'footwear' },
+  { key: 'accessories', label: '服饰配饰', category: 'clothAcc' },
+  { key: 'extra', label: '其他服装细节', category: 'clothAcc' }
+];
+
+export var REMOTE_TAG_DICT_SOURCES = {
+  general: [
+    'https://testingcf.jsdelivr.net/gh/amenorira/danbooru-tags-data-zh@main/tags/general.csv',
+    'https://cdn.jsdelivr.net/gh/amenorira/danbooru-tags-data-zh@main/tags/general.csv',
+    'https://raw.githubusercontent.com/amenorira/danbooru-tags-data-zh/main/tags/general.csv'
+  ],
+  character: [
+    'https://testingcf.jsdelivr.net/gh/amenorira/danbooru-tags-data-zh@main/tags/character.csv',
+    'https://cdn.jsdelivr.net/gh/amenorira/danbooru-tags-data-zh@main/tags/character.csv',
+    'https://raw.githubusercontent.com/amenorira/danbooru-tags-data-zh/main/tags/character.csv'
+  ],
+  copyright: [
+    'https://testingcf.jsdelivr.net/gh/amenorira/danbooru-tags-data-zh@main/tags/copyright.csv',
+    'https://cdn.jsdelivr.net/gh/amenorira/danbooru-tags-data-zh@main/tags/copyright.csv',
+    'https://raw.githubusercontent.com/amenorira/danbooru-tags-data-zh/main/tags/copyright.csv'
+  ]
+};
+
+export var BUILTIN_TAG_CATEGORIES = [
+  {
+    id: 'gender', label: '性别/人数', tags: [
+      ['1girl', '一个女孩', '女|少女|女性'], ['1boy', '一个男孩', '男|少年|男性'], ['1other', '无性别/其他', '中性'],
+      ['solo', '单人', '独照'], ['female', '女性'], ['male', '男性'], ['otoko no ko', '伪娘', '男の娘'],
+      ['femboy', '男娘'], ['tomboy', '假小子'], ['crossdressing', '男装/女装'], ['futanari', '扶她'],
+      ['flat chest', '贫乳/无胸'], ['androgynous', '中性气质'], ['bishounen', '美少年'], ['bishoujo', '美少女']
+    ]
+  },
+  {
+    id: 'age', label: '年龄气质', tags: [
+      ['loli', '萝莉', '幼女'], ['shota', '正太'], ['young girl', '小女孩'], ['teenager', '青少年'],
+      ['young woman', '年轻女性'], ['young man', '年轻男性'], ['adult', '成年'], ['mature female', '熟女', '御姐'],
+      ['mature male', '熟男'], ['milf', '人妻/丰腴熟女'], ['onee-san', '大姐姐'], ['ojisan', '大叔', '中年男性'],
+      ['elderly', '年长者'], ['old man', '老人/老爷爷'], ['delinquent', '不良少年/少女'], ['gyaru', '辣妹'],
+      ['ojou-sama', '大小姐'], ['kuudere', '三无/冷美人'], ['tsundere', '傲娇'], ['gentleman', '绅士']
+    ]
+  },
+  {
+    id: 'body', label: '体型/肤色', tags: [
+      ['slender', '纤细'], ['petite', '娇小'], ['slim', '苗条'], ['curvy', '曲线丰满'], ['plump', '丰满微胖'],
+      ['chubby', '微胖'], ['fat', '肥胖'], ['ugly bastard', '丑陋肥宅', '本子胖大叔'], ['muscular', '肌肉发达'],
+      ['muscular male', '肌肉男'], ['toned', '匀称有线条'], ['abs', '腹肌'], ['broad shoulders', '宽肩'],
+      ['athletic', '健美'], ['tall', '高挑'], ['tall male', '高大男性'], ['short', '矮小'], ['wide hips', '宽臀'],
+      ['narrow waist', '细腰'], ['long legs', '大长腿'], ['thick thighs', '肉感大腿'],
+      ['small breasts', '小胸'], ['medium breasts', '中等胸部'], ['large breasts', '巨乳'],
+      ['huge breasts', '爆乳'], ['gigantic breasts', '超巨乳'], ['sagging breasts', '略垂丰胸'],
+      ['collarbone', '锁骨'], ['navel', '肚脐'], ['thigh gap', '大腿缝'],
+      ['pale skin', '白皙皮肤'], ['fair skin', '浅色肌肤'], ['tan', '小麦色/晒黑'], ['dark skin', '深色皮肤'],
+      ['dark-skinned female', '黑皮女性'], ['dark-skinned male', '黑皮男性'], ['tanlines', '晒痕'],
+      ['glossy skin', '光泽肌肤'], ['sweaty', '微汗'], ['hairy', '体毛'], ['chest hair', '胸毛'],
+      ['scar', '疤痕'], ['tattoo', '纹身'], ['body hair', '体毛细节'], ['veins', '青筋']
+    ]
+  },
+  {
+    id: 'hairColor', label: '发色', tags: [
+      ['black hair', '黑发', '黒髪'], ['brown hair', '棕发', '茶发'], ['light brown hair', '浅棕发'],
+      ['dark brown hair', '深棕发'], ['blonde hair', '金发', '黄发'], ['platinum blonde hair', '白金发'],
+      ['white hair', '白发'], ['silver hair', '银发'], ['grey hair', '灰发'],
+      ['red hair', '红发'], ['crimson hair', '绯红发'], ['orange hair', '橙发'], ['auburn hair', '赤褐发'],
+      ['pink hair', '粉发'], ['light pink hair', '浅粉发'], ['purple hair', '紫发'], ['lavender hair', '薰衣草紫发'],
+      ['blue hair', '蓝发'], ['light blue hair', '浅蓝发'], ['dark blue hair', '深蓝发'], ['aqua hair', '水蓝发'],
+      ['green hair', '绿发'], ['mint hair', '薄荷绿发'], ['teal hair', '青绿发'], ['yellow hair', '亮黄发'],
+      ['multicolored hair', '多色发'], ['two-tone hair', '双色发'], ['gradient hair', '渐变发'],
+      ['streaked hair', '挑染发'], ['inner color', '内层挑染'], ['ombre hair', '渐层染发'], ['rainbow hair', '彩虹发']
+    ]
+  },
+  {
+    id: 'hairStyle', label: '发型/刘海', tags: [
+      ['long hair', '长发'], ['very long hair', '超长发'], ['absurdly long hair', '及地长发'],
+      ['medium hair', '中长发'], ['short hair', '短发'], ['very short hair', '超短发'],
+      ['bald', '光头'], ['bob cut', '波波头'], ['hime cut', '姬发式', '公主切'], ['pixie cut', '精灵短发'],
+      ['twintails', '双马尾'], ['low twintails', '低双马尾'], ['short twintails', '短双马尾'],
+      ['ponytail', '马尾'], ['high ponytail', '高马尾'], ['low ponytail', '低马尾'], ['side ponytail', '侧马尾'],
+      ['braid', '麻花辫'], ['twin braids', '双麻花辫'], ['side braid', '侧编发'], ['french braid', '法式辫'],
+      ['hair bun', '丸子头'], ['double bun', '双丸子头'], ['side bun', '侧发髻'], ['drill hair', '双螺旋卷'],
+      ['half updo', '半扎发'], ['wavy hair', '波浪卷发'], ['curly hair', '卷发'], ['straight hair', '直发'],
+      ['messy hair', '凌乱发'], ['spiky hair', '刺猬头'], ['fluffy hair', '蓬松发'], ['wolf cut', '狼尾头'],
+      ['slicked back', '背头'], ['crew cut', '寸头'], ['buzz cut', '平头'], ['bowl cut', '锅盖头'],
+      ['bangs', '刘海'], ['blunt bangs', '齐刘海'], ['swept bangs', '斜刘海'], ['parted bangs', '分刘海'],
+      ['asymmetrical bangs', '不对称刘海'], ['crossed bangs', '交叉刘海'], ['hair between eyes', '眼间垂发'],
+      ['hair over eyes', '刘海遮眼', '遮眼'], ['hair over one eye', '遮单眼'], ['sidelocks', '鬓发'],
+      ['ahoge', '呆毛'], ['floating hair', '飘逸长发'], ['wet hair', '湿发'], ['hair intakes', 'M字刘海']
+    ]
+  },
+  {
+    id: 'eyes', label: '瞳色/眼型', tags: [
+      ['blue eyes', '蓝瞳'], ['light blue eyes', '浅蓝瞳'], ['aqua eyes', '水蓝瞳'], ['red eyes', '红瞳'],
+      ['crimson eyes', '绯红瞳'], ['green eyes', '绿瞳'], ['emerald eyes', '翡翠绿瞳'], ['yellow eyes', '黄瞳'],
+      ['golden eyes', '金瞳'], ['amber eyes', '琥珀瞳'], ['brown eyes', '棕瞳'], ['black eyes', '黑瞳'],
+      ['grey eyes', '灰瞳'], ['purple eyes', '紫瞳'], ['violet eyes', '紫罗兰瞳'], ['pink eyes', '粉瞳'],
+      ['orange eyes', '橙瞳'], ['white eyes', '白瞳'], ['heterochromia', '异色瞳'], ['gradient eyes', '渐变瞳'],
+      ['tsurime', '吊眼角'], ['tareme', '垂眼角'], ['sanpaku', '三白眼'], ['jitome', '半眯眼/死鱼眼'],
+      ['narrowed eyes', '微眯眼'], ['slit pupils', '竖瞳'], ['symbol-shaped pupils', '异形瞳'],
+      ['heart-shaped pupils', '爱心瞳'], ['star-shaped pupils', '星形瞳'], ['glowing eyes', '发光眼'],
+      ['empty eyes', '空洞眼'], ['thick eyelashes', '浓密睫毛'], ['long eyelashes', '长睫毛'],
+      ['sharp eyes', '锐利眼神'], ['eyebags', '眼袋'], ['shaded eyes', '阴影遮眼'], ['no eyes', '无眼']
+    ]
+  },
+  {
+    id: 'face', label: '面部特征', tags: [
+      ['faceless', '无脸', '无五官'], ['faceless male', '无脸男', '本子路人男'], ['faceless female', '无脸女'],
+      ['shadowed face', '面部阴影'], ['hair over eyes', '刘海遮眼'], ['covered face', '遮面'],
+      ['no nose', '无鼻'], ['no mouth', '无口'], ['blank face', '空白面庞'],
+      ['mole', '痣'], ['mole under eye', '泪痣'], ['mole under mouth', '嘴角痣'], ['freckles', '雀斑'],
+      ['blush', '脸红'], ['fang', '虎牙'], ['sharp teeth', '鲨鱼齿'], ['eyeliner', '眼线'],
+      ['lipstick', '口红'], ['makeup', '妆容'], ['red lips', '红唇'], ['dimples', '酒窝'],
+      ['facial hair', '胡须'], ['stubble', '胡茬'], ['beard', '大胡子'], ['mustache', '八字胡'],
+      ['wrinkles', '皱纹'], ['eyebrows', '眉毛'], ['thick eyebrows', '浓眉'], ['bandaid on face', '创可贴']
+    ]
+  },
+  {
+    id: 'species', label: '种族/耳尾', tags: [
+      ['human', '人类'], ['elf', '精灵'], ['pointy ears', '尖耳'], ['dark elf', '暗精灵'],
+      ['cat ears', '猫耳'], ['cat tail', '猫尾'], ['fox ears', '狐耳'], ['fox tail', '狐尾'],
+      ['wolf ears', '狼耳'], ['wolf tail', '狼尾'], ['dog ears', '犬耳'], ['rabbit ears', '兔耳'],
+      ['horse ears', '马耳'], ['cow ears', '牛耳'], ['mouse ears', '鼠耳'], ['animal ears', '兽耳'],
+      ['demon horns', '恶魔角'], ['horns', '角'], ['demon tail', '恶魔尾'], ['dragon horns', '龙角'],
+      ['dragon tail', '龙尾'], ['succubus', '魅魔'], ['vampire', '吸血鬼'], ['angel wings', '天使翼'],
+      ['demon wings', '恶魔翼'], ['bat wings', '蝙蝠翼'], ['fairy wings', '妖精翼'], ['halo', '光环'],
+      ['robot', '机器人'], ['cyborg', '义体人'], ['slime', '史莱姆'], ['ghost', '幽灵']
+    ]
+  },
+  {
+    id: 'accessories', label: '固定配饰', tags: [
+      ['glasses', '眼镜'], ['round eyewear', '圆框眼镜'], ['semi-rimless eyewear', '半框眼镜'],
+      ['sunglasses', '墨镜'], ['eyepatch', '眼罩'], ['earrings', '耳环'], ['stud earrings', '耳钉'],
+      ['hoop earrings', '圆环耳环'], ['piercing', '穿孔耳钉/唇钉'], ['hairpin', '发卡'],
+      ['hairclip', '发夹'], ['hair ribbon', '发带'], ['hair bow', '头顶蝴蝶结'], ['headband', '发箍'],
+      ['scrunchie', '发圈'], ['flower hair ornament', '花朵发饰'], ['necklace', '项链'],
+      ['pendant', '吊坠'], ['choker', '颈圈'], ['ring', '戒指'], ['bracelet', '手链'],
+      ['wristwatch', '手表'], ['mask', '口罩/面具'], ['fox mask', '狐狸面具']
+    ]
+  },
+  {
+    id: 'top', label: '上衣', tags: [
+      ['shirt', '衬衫'], ['white shirt', '白衬衫'], ['collared shirt', '有领衬衫'], ['dress shirt', '正装衬衫'],
+      ['unbuttoned shirt', '解扣衬衫'], ['t-shirt', 'T恤'], ['graphic shirt', '印花T恤'],
+      ['blouse', '女式衬衫'], ['frilled shirt', '荷叶边衬衫'], ['sailor shirt', '水手服上衣'],
+      ['serafuku', '水手服'], ['sweater', '毛衣'], ['turtleneck', '高领毛衣'], ['ribbed sweater', '罗纹毛衣'],
+      ['virgin killer sweater', '露背毛衣'], ['hoodie', '卫衣'], ['crop top', '短款露脐上衣'],
+      ['tank top', '背心'], ['camisole', '吊带背心'], ['tube top', '抹胸'], ['halterneck', '挂脖上衣'],
+      ['polo shirt', 'Polo衫'], ['vest', '马甲'], ['sweater vest', '针织背心'], ['corset', '束腰胸衣'],
+      ['bra', '文胸'], ['lace bra', '蕾丝文胸'], ['sports bra', '运动内衣'], ['bikini top', '比基尼上装'],
+      ['short sleeves', '短袖'], ['long sleeves', '长袖'], ['sleeveless', '无袖'], ['puffy sleeves', '泡泡袖'],
+      ['bare shoulders', '露肩'], ['off shoulder', '一字肩']
+    ]
+  },
+  {
+    id: 'bottom', label: '下装/裙装', tags: [
+      ['skirt', '裙子'], ['miniskirt', '短裙'], ['pleated skirt', '百褶裙'], ['plaid skirt', '格纹裙'],
+      ['pencil skirt', '包臀铅笔裙'], ['long skirt', '长裙'], ['frilled skirt', '荷叶边裙'],
+      ['micro skirt', '超短裙'], ['high-waist skirt', '高腰裙'], ['suspender skirt', '背带裙'],
+      ['shorts', '短裤'], ['denim shorts', '牛仔短裤'], ['dolphin shorts', '运动热裤'],
+      ['pants', '长裤'], ['jeans', '牛仔裤'], ['slacks', '西裤'], ['cargo pants', '工装裤'],
+      ['sweatpants', '运动长裤'], ['leggings', '打底裤'], ['yoga pants', '瑜伽裤'],
+      ['panties', '内裤'], ['white panties', '白内裤'], ['lace panties', '蕾丝内裤'],
+      ['striped panties', '条纹内裤'], ['thong', '丁字裤'], ['bikini bottom', '比基尼下装']
+    ]
+  },
+  {
+    id: 'dress', label: '连衣裙/套装', tags: [
+      ['dress', '连衣裙'], ['sundress', '夏日连衣裙'], ['china dress', '旗袍', 'cheongsam'],
+      ['evening gown', '晚礼服'], ['wedding dress', '婚纱'], ['lolita fashion', '洛丽塔'],
+      ['gothic lolita', '哥特洛丽塔'], ['maid', '女仆装'], ['maid apron', '女仆围裙'],
+      ['school uniform', '校服'], ['sailor uniform', '水手服套装'], ['office lady', 'OL通勤装'],
+      ['business suit', '西装套装'], ['kimono', '和服'], ['yukata', '浴衣'], ['hanfu', '汉服'],
+      ['miko', '巫女服'], ['nun', '修女服'], ['nurse', '护士服'], ['bunny girl', '兔女郎'],
+      ['playboy bunny', '经典兔女郎'], ['leotard', '连体紧身衣'], ['bodysuit', '连体衣'],
+      ['swimsuit', '泳装'], ['one-piece swimsuit', '连体泳衣'], ['school swimsuit', '死库水'],
+      ['bikini', '比基尼'], ['micro bikini', '超小比基尼'], ['sling bikini', '细带比基尼'],
+      ['pajamas', '睡衣'], ['nightgown', '睡裙'], ['babydoll', '蕾丝睡裙'], ['tracksuit', '运动服'],
+      ['apron', '围裙'], ['naked apron', '裸体围裙'], ['nude', '全裸'], ['completely nude', '完全裸体'],
+      ['topless', '上身赤裸'], ['bottomless', '下身赤裸']
+    ]
+  },
+  {
+    id: 'outer', label: '外套', tags: [
+      ['jacket', '夹克'], ['blazer', '西装外套'], ['cardigan', '针织开衫'], ['coat', '大衣'],
+      ['trench coat', '风衣'], ['winter coat', '冬季大衣'], ['cape', '斗篷'], ['cloak', '披风'],
+      ['hooded jacket', '连帽夹克'], ['leather jacket', '皮夹克'], ['denim jacket', '牛仔夹克'],
+      ['lab coat', '白大褂'], ['robe', '长袍'], ['shawl', '披肩'], ['haori', '羽织'], ['open jacket', '敞开外套']
+    ]
+  },
+  {
+    id: 'legwear', label: '袜类', tags: [
+      ['socks', '短袜'], ['white socks', '白袜'], ['ankle socks', '船袜/短袜'], ['loose socks', '泡泡袜'],
+      ['kneehighs', '及膝袜'], ['thighhighs', '大腿袜', '过膝袜'], ['black thighhighs', '黑过膝袜'],
+      ['white thighhighs', '白过膝袜'], ['striped thighhighs', '条纹过膝袜'], ['lace-trimmed thighhighs', '蕾丝边过膝袜'],
+      ['pantyhose', '连裤袜'], ['black pantyhose', '黑丝', '黑色连裤袜'], ['white pantyhose', '白丝'],
+      ['fishnets', '渔网袜'], ['garter straps', '吊袜带'], ['garter belt', '吊袜腰带'], ['zettai ryouiki', '绝对领域'],
+      ['bare legs', '光腿'], ['torn pantyhose', '破洞黑丝']
+    ]
+  },
+  {
+    id: 'footwear', label: '鞋履', tags: [
+      ['shoes', '鞋子'], ['loafers', '乐福鞋'], ['brown loafers', '棕色乐福鞋'], ['mary janes', '玛丽珍鞋'],
+      ['sneakers', '运动鞋'], ['high heels', '高跟鞋'], ['pumps', '浅口高跟鞋'], ['stiletto heels', '细跟高跟'],
+      ['boots', '靴子'], ['ankle boots', '短靴'], ['knee boots', '长靴'], ['thigh boots', '过膝长靴'],
+      ['sandals', '凉鞋'], ['slippers', '拖鞋'], ['flats', '平底鞋'], ['barefoot', '赤脚']
+    ]
+  },
+  {
+    id: 'clothAcc', label: '服饰配饰/材质', tags: [
+      ['necktie', '领带'], ['bow tie', '领结'], ['neckerchief', '领巾'], ['ribbon', '丝带'],
+      ['red ribbon', '红丝带'], ['bow', '蝴蝶结'], ['maid headdress', '女仆头饰'], ['beret', '贝雷帽'],
+      ['cap', '鸭舌帽'], ['straw hat', '草帽'], ['witch hat', '魔女帽'], ['gloves', '手套'],
+      ['white gloves', '白手套'], ['black gloves', '黑手套'], ['elbow gloves', '过肘长手套'],
+      ['fingerless gloves', '露指手套'], ['belt', '腰带'], ['sash', '腰带/绶带'], ['scarf', '围巾'],
+      ['bag', '包包'], ['shoulder bag', '单肩包'], ['backpack', '双肩包'], ['id card', '工牌'],
+      ['lace', '蕾丝'], ['frills', '荷叶边'], ['plaid', '格纹'], ['striped', '条纹'],
+      ['see-through', '透视/薄纱'], ['wet clothes', '湿透衣物'], ['clothes lift', '掀衣'],
+      ['tight', '紧身'], ['oversized', '宽松大码'], ['off-shoulder', '露肩']
+    ]
+  },
+  {
+    id: 'uc', label: '常用排除负面', tags: [
+      ['clothes', '衣服'], ['clothing', '服装'], ['shirt', '衬衫'], ['pants', '长裤'], ['skirt', '裙子'],
+      ['dress', '连衣裙'], ['underwear', '内衣'], ['bra', '文胸'], ['panties', '内裤'], ['socks', '袜子'],
+      ['shoes', '鞋子'], ['swimsuit', '泳装'], ['bikini', '比基尼'], ['uniform', '制服'],
+      ['detailed face', '精细面庞'], ['eyes', '眼睛'], ['nose', '鼻子'], ['mouth', '嘴巴'],
+      ['pupil', '瞳孔'], ['iris', '虹膜'], ['eyebrows', '眉毛'], ['eyelashes', '睫毛'],
+      ['hat', '帽子'], ['glasses', '眼镜'], ['lowres', '低分辨率'], ['blurry', '模糊']
+    ]
+  }
+];
+
+export var BUILTIN_FANDOM_CHARS = [
+  { tag: 'hatsune miku', zh: '初音未来', aliases: ['miku', '初音', '葱娘'], copyright: 'vocaloid', copyrightZh: 'VOCALOID', notes: '双马尾蓝绿发虚拟歌姬' },
+  { tag: 'hakurei reimu', zh: '博丽灵梦', aliases: ['灵梦', '红白'], copyright: 'touhou', copyrightZh: '东方Project', notes: '博丽神社巫女' },
+  { tag: 'kirisame marisa', zh: '雾雨魔理沙', aliases: ['魔理沙'], copyright: 'touhou', copyrightZh: '东方Project', notes: '普通魔法使' },
+  { tag: 'izayoi sakuya', zh: '十六夜咲夜', aliases: ['咲夜', '女仆长'], copyright: 'touhou', copyrightZh: '东方Project', notes: '红魔馆女仆长' },
+  { tag: 'remilia scarlet', zh: '蕾米莉亚·斯卡雷特', aliases: ['大小姐', '蕾咪'], copyright: 'touhou', copyrightZh: '东方Project', notes: '红魔馆主人' },
+  { tag: 'flandre scarlet', zh: '芙兰朵露·斯卡雷特', aliases: ['二小姐', '芙兰'], copyright: 'touhou', copyrightZh: '东方Project', notes: '红魔馆吸血鬼妹妹' },
+  { tag: 'komeiji koishi', zh: '古明地恋', aliases: ['恋恋'], copyright: 'touhou', copyrightZh: '东方Project', notes: '无意识妖怪' },
+  { tag: 'artoria pendragon (fate)', zh: '阿尔托莉雅·潘德拉贡', aliases: ['saber', '呆毛王', '骑士王'], copyright: 'fate (series)', copyrightZh: 'Fate系列', notes: '亚瑟王从者' },
+  { tag: 'tohsaka rin', zh: '远坂凛', aliases: ['凛'], copyright: 'fate (series)', copyrightZh: 'Fate系列', notes: '黑长直双马尾魔术师' },
+  { tag: 'matou sakura', zh: '间桐樱', aliases: ['樱'], copyright: 'fate (series)', copyrightZh: 'Fate系列', notes: '紫发温和少女' },
+  { tag: 'jeanne d\'arc (fate)', zh: '贞德', aliases: ['白贞'], copyright: 'fate (series)', copyrightZh: 'Fate系列', notes: '金发麻花辫圣女' },
+  { tag: 'furina (genshin impact)', zh: '芙宁娜', aliases: ['水神', '芙芙'], copyright: 'genshin impact', copyrightZh: '原神', notes: '枫丹水神' },
+  { tag: 'raiden shogun', zh: '雷电将军', aliases: ['影', '巴尔泽布'], copyright: 'genshin impact', copyrightZh: '原神', notes: '稻妻雷神' },
+  { tag: 'hu tao (genshin impact)', zh: '胡桃', aliases: ['堂主'], copyright: 'genshin impact', copyrightZh: '原神', notes: '往生堂堂主' },
+  { tag: 'ganyu (genshin impact)', zh: '甘雨', aliases: ['椰羊'], copyright: 'genshin impact', copyrightZh: '原神', notes: '半仙秘书' },
+  { tag: 'keqing (genshin impact)', zh: '刻晴', aliases: ['玉衡星'], copyright: 'genshin impact', copyrightZh: '原神', notes: '璃月七星' },
+  { tag: 'nahida (genshin impact)', zh: '纳西妲', aliases: ['草神', '小吉祥草王'], copyright: 'genshin impact', copyrightZh: '原神', notes: '须弥草神' },
+  { tag: 'firefly (honkai: star rail)', zh: '流萤', aliases: ['萨姆'], copyright: 'honkai: star rail', copyrightZh: '崩坏：星穹铁道', notes: '星核猎手' },
+  { tag: 'kafka (honkai: star rail)', zh: '卡芙卡', aliases: ['妈'], copyright: 'honkai: star rail', copyrightZh: '崩坏：星穹铁道', notes: '紫红发御姐' },
+  { tag: 'silver wolf (honkai: star rail)', zh: '银狼', aliases: ['狼宝'], copyright: 'honkai: star rail', copyrightZh: '崩坏：星穹铁道', notes: '天才黑客' },
+  { tag: 'hina (blue archive)', zh: '空崎日奈', aliases: ['日奈', 'hina'], copyright: 'blue archive', copyrightZh: '蔚蓝档案', notes: '歌赫娜风纪委员长' },
+  { tag: 'shiroko (blue archive)', zh: '砂狼白子', aliases: ['白子'], copyright: 'blue archive', copyrightZh: '蔚蓝档案', notes: '阿拜多斯骑行狼耳' },
+  { tag: 'yuuka (blue archive)', zh: '早濑优香', aliases: ['优香', '100kg'], copyright: 'blue archive', copyrightZh: '蔚蓝档案', notes: '千年科学学园会计' },
+  { tag: 'toki (blue archive)', zh: '飞鸟马时', aliases: ['时'], copyright: 'blue archive', copyrightZh: '蔚蓝档案', notes: '女仆特工' },
+  { tag: 'asuna (blue archive)', zh: '一之濑明日奈', aliases: ['明日奈'], copyright: 'blue archive', copyrightZh: '蔚蓝档案', notes: '兔女郎女仆' },
+  { tag: 'mika (blue archive)', zh: '圣园未花', aliases: ['未花'], copyright: 'blue archive', copyrightZh: '蔚蓝档案', notes: '粉发天使翼公主' },
+  { tag: 'amiya (arknights)', zh: '阿米娅', aliases: ['阿米驴'], copyright: 'arknights', copyrightZh: '明日方舟', notes: '罗德岛领袖' },
+  { tag: 'texas (arknights)', zh: '德克萨斯', aliases: ['德狗'], copyright: 'arknights', copyrightZh: '明日方舟', notes: '企鹅物流狼耳' },
+  { tag: 'surtr (arknights)', zh: '史尔特尔', aliases: ['42姐'], copyright: 'arknights', copyrightZh: '明日方舟', notes: '红发炎魔大剑' },
+  { tag: 'rem (re:zero)', zh: '雷姆', aliases: ['蕾姆'], copyright: 're:zero kara hajimeru isekai seikatsu', copyrightZh: 'Re:从零开始的异世界生活', notes: '蓝发遮眼女仆' },
+  { tag: 'emilia (re:zero)', zh: '爱蜜莉雅', aliases: ['EMT'], copyright: 're:zero kara hajimeru isekai seikatsu', copyrightZh: 'Re:从零开始的异世界生活', notes: '银发半精灵' },
+  { tag: 'frieren', zh: '芙莉莲', aliases: ['老太婆'], copyright: 'sousou no frieren', copyrightZh: '葬送的芙莉莲', notes: '银发双马尾精灵法师' },
+  { tag: 'fern (sousou no frieren)', zh: '菲伦', aliases: ['肥伦'], copyright: 'sousou no frieren', copyrightZh: '葬送的芙莉莲', notes: '紫长发年轻法师' },
+  { tag: 'makima (chainsaw man)', zh: '玛奇玛', aliases: ['支配恶魔'], copyright: 'chainsaw man', copyrightZh: '电锯人', notes: '金瞳圈眼红发御姐' },
+  { tag: 'power (chainsaw man)', zh: '帕瓦', aliases: ['血魔'], copyright: 'chainsaw man', copyrightZh: '电锯人', notes: '红角金粉发恶魔' },
+  { tag: 'yor briar', zh: '约尔·福杰', aliases: ['荆棘公主'], copyright: 'spy x family', copyrightZh: '间谍过家家', notes: '黑长发红瞳杀手' },
+  { tag: 'asuka langley', zh: '明日香', aliases: ['香香'], copyright: 'neon genesis evangelion', copyrightZh: '新世纪福音战士', notes: '红发双马尾驾驶员' },
+  { tag: 'ayanami rei', zh: '绫波丽', aliases: ['丽'], copyright: 'neon genesis evangelion', copyrightZh: '新世纪福音战士', notes: '蓝短发红瞳三无少女' },
+  { tag: 'tifa lockhart', zh: '蒂法', aliases: ['tifa'], copyright: 'final fantasy vii', copyrightZh: '最终幻想VII', notes: '黑长发红瞳格斗家' },
+  { tag: '2b (nier:automata)', zh: '2B', aliases: ['寄叶二号B型'], copyright: 'nier:automata', copyrightZh: '尼尔：机械纪元', notes: '银发眼罩黑裙人造人' }
+];
+
+export var BUILTIN_GLOBAL_OUTFITS = [
+  {
+    id: 'builtin-outfit-nude',
+    name: '全裸',
+    builtin: true,
+    parts: {
+      top: [],
+      bottom: [],
+      dress: ['nude', 'completely nude', 'unclothed', 'naked', 'no clothes', 'no underwear'],
+      outer: [],
+      legwear: ['bare legs'],
+      footwear: ['barefoot'],
+      accessories: ['exposed skin'],
+      extra: ['no bra', 'no panties', 'bare shoulders', 'bare breasts', 'nipples', 'navel']
+    },
+    uc: ['clothes', 'clothing', 'dress', 'shirt', 'skirt', 'pants', 'shorts', 'jacket', 'underwear', 'bra', 'panties', 'lingerie', 'swimsuit', 'bikini', 'socks', 'thighhighs', 'pantyhose', 'shoes', 'boots', 'uniform', 'apron', 'towel']
+  },
+  {
+    id: 'builtin-outfit-sailor',
+    name: '水手服（JK制服）',
+    builtin: true,
+    parts: {
+      top: ['sailor shirt', 'white shirt', 'serafuku', 'navy sailor collar', 'short sleeves', 'red neckerchief', 'school emblem'],
+      bottom: ['navy pleated skirt', 'miniskirt', 'high-waist skirt'],
+      dress: ['school uniform', 'sailor uniform'],
+      outer: [],
+      legwear: ['white ankle socks', 'zettai ryouiki'],
+      footwear: ['brown loafers', 'leather shoes'],
+      accessories: ['white ribbon trim'],
+      extra: ['neat collar', 'crisp fabric']
+    },
+    uc: ['blazer', 'tie']
+  },
+  {
+    id: 'builtin-outfit-blazer',
+    name: '学院西装制服',
+    builtin: true,
+    parts: {
+      top: ['white collared shirt', 'dress shirt', 'beige sweater vest', 'red ribbon bow tie'],
+      bottom: ['plaid pleated skirt', 'miniskirt', 'grey plaid'],
+      dress: ['school uniform'],
+      outer: ['navy blazer', 'unbuttoned jacket', 'gold buttons', 'school crest'],
+      legwear: ['black kneehighs', 'socks'],
+      footwear: ['brown loafers'],
+      accessories: ['collared shirt cuffs'],
+      extra: ['layered uniform', 'tailored fit']
+    },
+    uc: ['sailor collar', 'serafuku']
+  },
+  {
+    id: 'builtin-outfit-maid',
+    name: '经典女仆装',
+    builtin: true,
+    parts: {
+      top: ['puffy short sleeves', 'white peter pan collar', 'black ribbon bow'],
+      bottom: ['layered frilled skirt', 'knee-length skirt', 'petticoat'],
+      dress: ['maid', 'black maid dress', 'white maid apron', 'frilled apron', 'waist bow'],
+      outer: [],
+      legwear: ['white thighhighs', 'lace-trimmed thighhighs', 'garter straps'],
+      footwear: ['black mary janes', 'low heels'],
+      accessories: ['maid headdress', 'white frilled headband', 'white wrist cuffs'],
+      extra: ['victorian maid style', 'lace trim']
+    },
+    uc: []
+  },
+  {
+    id: 'builtin-outfit-ol',
+    name: '白衬衫 OL 通勤装',
+    builtin: true,
+    parts: {
+      top: ['white button-up collared shirt', 'fitted blouse', 'long sleeves', 'slightly unbuttoned collar'],
+      bottom: ['black high-waist pencil skirt', 'tight skirt', 'knee-length skirt', 'back slit skirt'],
+      dress: ['office lady'],
+      outer: [],
+      legwear: ['black pantyhose', 'sheer pantyhose', '20 denier'],
+      footwear: ['black stiletto heels', 'pointed pumps'],
+      accessories: ['leather belt', 'id card lanyard', 'silver wristwatch'],
+      extra: ['form-fitting', 'professional attire', 'tucked-in shirt']
+    },
+    uc: ['pleated skirt', 'school uniform']
+  },
+  {
+    id: 'builtin-outfit-casual',
+    name: '清新日常休闲装',
+    builtin: true,
+    parts: {
+      top: ['white fitted t-shirt', 'crew neck', 'short sleeves', 'casual top'],
+      bottom: ['light blue high-waist denim shorts', 'cuffed hem', 'denim texture'],
+      dress: ['casual clothes'],
+      outer: ['beige oversized knitted cardigan', 'open cardigan', 'rolled sleeves'],
+      legwear: ['white ankle socks', 'bare legs'],
+      footwear: ['white canvas sneakers'],
+      accessories: ['thin belt', 'small canvas shoulder bag'],
+      extra: ['relaxed fit', 'everyday outfit']
+    },
+    uc: ['formal', 'suit']
+  },
+  {
+    id: 'builtin-outfit-sleepwear',
+    name: '居家睡衣 / 吊带裙',
+    builtin: true,
+    parts: {
+      top: ['spaghetti straps', 'lace-trimmed neckline', 'ribbon bow at chest'],
+      bottom: [],
+      dress: ['nightgown', 'satin slip dress', 'white silk babydoll', 'short nightdress', 'loose flowy hem'],
+      outer: [],
+      legwear: ['bare legs'],
+      footwear: ['barefoot'],
+      accessories: ['delicate lace', 'slightly sheer fabric'],
+      extra: ['sleepwear', 'soft silky texture', 'bare shoulders']
+    },
+    uc: ['shoes', 'outdoor clothes', 'jacket']
+  },
+  {
+    id: 'builtin-outfit-bikini',
+    name: '比基尼泳装',
+    builtin: true,
+    parts: {
+      top: ['white string bikini top', 'triangle bikini', 'halterneck straps', 'tie front'],
+      bottom: ['side-tie bikini bottom', 'low-waist swimwear'],
+      dress: ['bikini', 'swimsuit', 'two-piece swimsuit'],
+      outer: [],
+      legwear: ['bare legs'],
+      footwear: ['barefoot'],
+      accessories: ['bare shoulders', 'exposed midriff', 'navel', 'collarbone'],
+      extra: ['beachwear', 'minimal coverage']
+    },
+    uc: ['jacket', 'coat', 'sweater', 'pants', 'skirt', 'shoes', 'socks']
+  },
+  {
+    id: 'builtin-outfit-male-casual',
+    name: '男士日常便服',
+    builtin: true,
+    parts: {
+      top: ['grey cotton t-shirt', 'crew neck', 'plain casual tee'],
+      bottom: ['dark blue straight jeans', 'casual denim pants', 'leather belt'],
+      dress: ['casual male clothes'],
+      outer: ['open dark plaid flannel shirt', 'rolled-up sleeves'],
+      legwear: ['dark ankle socks'],
+      footwear: ['black casual sneakers'],
+      accessories: ['simple wristwatch'],
+      extra: ['everyday menswear', 'relaxed silhouette']
+    },
+    uc: ['skirt', 'dress', 'heels', 'bra', 'panties']
+  }
+];
+
+export var BUILTIN_GLOBAL_CHARS = [
+  {
+    id: 'builtin-faceless-male',
+    builtin: true,
+    kind: 'oc',
+    name: '无脸男',
+    aliases: ['无脸路人', '路人男', '男主视角', 'mob', 'faceless', 'protagonist'],
+    nameTag: '',
+    copyright: '',
+    useDefaultOutfit: false,
+    role: '无脸路人 / 默认男性角色',
+    appearanceText: '典型无脸男性路人角色，额前碎发与阴影彻底遮住双眼与上半张脸，身材普通偏结实，存在感克制。',
+    personality: '',
+    traits: {
+      gender: ['1boy', 'male', 'faceless male'],
+      age: ['adult', 'young man'],
+      body: ['average build', 'broad shoulders', 'slightly muscular', 'short neck', 'fair skin', 'veiny hands', 'large hands'],
+      hairColor: ['dark brown hair', 'black hair'],
+      hairStyle: ['short messy hair', 'medium-short bangs', 'hair over eyes', 'heavy bangs covering eyes', 'uncombed hair'],
+      eyes: ['no eyes', 'hidden eyes', 'covered eyes', 'shaded eyes'],
+      face: ['faceless', 'shadowed face', 'dark shadow over upper face', 'no nose', 'blank upper face', 'obscured face', 'plain lower face'],
+      species: ['human'],
+      accessories: [],
+      extra: ['generic anime guy', 'plain appearance', 'hentai protagonist hairstyle', 'face obscured by shadow']
+    },
+    activeOutfitId: 'builtin-outfit-male-casual',
+    outfitOverride: { add: [], remove: [] },
+    defaultUc: ['detailed face', 'handsome face', 'pretty boy', 'bishounen', 'sparkling eyes', 'visible eyes', 'irises', 'pupils', 'expressive eyes', 'eyelashes', 'detailed nose', 'makeup', 'long hair', 'feminine']
+  }
+];
+
+function tcTrim(v) { return String(v === undefined || v === null ? '' : v).trim(); }
+
+export function stripNaiTagWeight(tag) {
+  var s = tcTrim(tag);
+  if (!s) { return ''; }
+  /* 剥离 NAI V4/V5 权重语法 1.2::tag:: 或 1.2::tag :: */
+  var m = /^-?\d+(?:\.\d+)?::([\s\S]*?)\s*::\s*$/.exec(s);
+  if (m) { s = tcTrim(m[1]); }
+  /* 剥离常见括号权重 {tag} / [tag] / (tag:1.2) */
+  s = s.replace(/^[{[(]+/, '').replace(/[}\])]+$/, '');
+  s = s.replace(/:\s*-?\d+(?:\.\d+)?\s*$/, '');
+  return tcTrim(s);
+}
+
+export function normalizeTagKey(tag) {
+  return stripNaiTagWeight(tag).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+export function normalizeTagList(v) {
+  var raw = [];
+  if (Array.isArray(v)) { raw = v; }
+  else if (typeof v === 'string') { raw = v.split(/[,，\n]+/); }
+  var out = [], seen = Object.create(null);
+  for (var i = 0; i < raw.length; i++) {
+    var t = tcTrim(raw[i]).replace(/^,+|,+$/g, '').trim();
+    if (!t) { continue; }
+    var k = normalizeTagKey(t);
+    if (!k || seen[k]) { continue; }
+    seen[k] = 1;
+    out.push(t);
+  }
+  return out;
+}
+
+export function emptyVisualTraits() {
+  var o = {};
+  for (var i = 0; i < VISUAL_TRAIT_FIELDS.length; i++) { o[VISUAL_TRAIT_FIELDS[i].key] = []; }
+  return o;
+}
+
+export function normalizeVisualTraits(raw) {
+  var out = emptyVisualTraits();
+  if (!raw || typeof raw !== 'object') { return out; }
+  for (var i = 0; i < VISUAL_TRAIT_FIELDS.length; i++) {
+    var k = VISUAL_TRAIT_FIELDS[i].key;
+    out[k] = normalizeTagList(raw[k]);
+  }
+  return out;
+}
+
+export function emptyOutfitParts() {
+  var o = {};
+  for (var i = 0; i < OUTFIT_PART_FIELDS.length; i++) { o[OUTFIT_PART_FIELDS[i].key] = []; }
+  return o;
+}
+
+export function normalizeOutfitRecord(raw, fallbackId) {
+  if (!raw || typeof raw !== 'object') { return null; }
+  var id = tcTrim(raw.id || fallbackId || ('outfit-' + Date.now().toString(36)));
+  if (!id) { return null; }
+  var parts = emptyOutfitParts();
+  var srcParts = (raw.parts && typeof raw.parts === 'object') ? raw.parts : {};
+  for (var i = 0; i < OUTFIT_PART_FIELDS.length; i++) {
+    var k = OUTFIT_PART_FIELDS[i].key;
+    parts[k] = normalizeTagList(srcParts[k]);
+  }
+  /* 兼容旧平铺 tags 字符串 */
+  if (raw.tags && !Object.keys(parts).some(function (pk) { return parts[pk].length > 0; })) {
+    parts.extra = normalizeTagList(raw.tags);
+  }
+  return {
+    id: id,
+    name: tcTrim(raw.name) || '未命名衣服',
+    builtin: !!raw.builtin,
+    parts: parts,
+    uc: normalizeTagList(raw.uc)
+  };
+}
+
+export function normalizeVisualChar(raw, fallbackId) {
+  if (!raw || typeof raw !== 'object') { return null; }
+  var traits = normalizeVisualTraits(raw.traits);
+  var hasTraits = Object.keys(traits).some(function (k) { return traits[k].length > 0; });
+  var baseStr = typeof raw.base === 'string' ? tcTrim(raw.base) : '';
+  if (!hasTraits && baseStr) {
+    traits.extra = normalizeTagList(baseStr);
+  }
+  var ovRaw = raw.outfitOverride && typeof raw.outfitOverride === 'object' ? raw.outfitOverride : {};
+  var out = {
+    id: tcTrim(raw.id || fallbackId || ''),
+    builtin: !!raw.builtin,
+    kind: raw.kind === 'fandom' ? 'fandom' : 'oc',
+    name: tcTrim(raw.name || fallbackId || '未命名角色'),
+    aliases: Array.isArray(raw.aliases) ? raw.aliases.map(tcTrim).filter(Boolean)
+      : (typeof raw.aliases === 'string' ? raw.aliases.split(/[,，]/).map(tcTrim).filter(Boolean) : []),
+    nameTag: tcTrim(raw.nameTag || ''),
+    copyright: tcTrim(raw.copyright || ''),
+    useDefaultOutfit: !!raw.useDefaultOutfit,
+    traits: traits,
+    activeOutfitId: tcTrim(raw.activeOutfitId || ''),
+    outfitOverride: {
+      add: normalizeTagList(ovRaw.add),
+      remove: normalizeTagList(ovRaw.remove)
+    },
+    defaultUc: normalizeTagList(raw.defaultUc),
+    base: baseStr,
+    wardrobe: typeof raw.wardrobe === 'string' ? tcTrim(raw.wardrobe) : '',
+    outfits: (raw.outfits && typeof raw.outfits === 'object') ? Object.assign({}, raw.outfits) : {}
+  };
+  if (typeof raw.role === 'string') { out.role = tcTrim(raw.role); }
+  if (typeof raw.appearanceText === 'string') { out.appearanceText = tcTrim(raw.appearanceText); }
+  if (typeof raw.personality === 'string') { out.personality = tcTrim(raw.personality); }
+  return out;
+}
+
+/* RFC-4180 安全 CSV 解析（支持 BOM、引号包裹逗号、双引号转义） */
+export function parseDanbooruCsv(csvText, expectedCategory) {
+  var src = String(csvText === undefined || csvText === null ? '' : csvText);
+  if (src.charCodeAt(0) === 0xFEFF) { src = src.slice(1); }
+  var rows = [];
+  var len = src.length;
+  var i = 0;
+  var isFirst = true;
+  while (i < len) {
+    var fields = [];
+    var cur = '';
+    var inQuote = false;
+    while (i < len) {
+      var ch = src.charAt(i);
+      if (inQuote) {
+        if (ch === '"') {
+          if (i + 1 < len && src.charAt(i + 1) === '"') { cur += '"'; i += 2; continue; }
+          inQuote = false; i++; continue;
+        }
+        cur += ch; i++; continue;
+      }
+      if (ch === '"') { inQuote = true; i++; continue; }
+      if (ch === ',') { fields.push(cur); cur = ''; i++; continue; }
+      if (ch === '\r') { i++; continue; }
+      if (ch === '\n') { i++; break; }
+      cur += ch; i++;
+    }
+    fields.push(cur);
+    if (isFirst) {
+      isFirst = false;
+      if (fields[0] && fields[0].toLowerCase() === 'tag') { continue; }
+    }
+    var rawTag = tcTrim(fields[0]);
+    if (!rawTag) { continue; }
+    var cat = fields[1] !== undefined ? Number(fields[1]) : NaN;
+    if (typeof expectedCategory === 'number' && Number.isFinite(cat) && cat !== expectedCategory) { continue; }
+    var tag = rawTag.replace(/_/g, ' ');
+    var aliases = tcTrim(fields[2]);
+    var zh = tcTrim(fields[3]);
+    var countNum = Number(fields[4]);
+    var notes = tcTrim(fields[5]);
+    /* 紧凑元组存储减少 IndexedDB 体积与序列化开销：[tag, zh, aliases, count, notes] */
+    rows.push([tag, zh, aliases, Number.isFinite(countNum) ? countNum : 0, notes]);
+  }
+  return rows;
+}
+
+export function parseCustomDictText(text, kind) {
+  var s = tcTrim(text);
+  if (s.charCodeAt(0) === 0xFEFF) { s = s.slice(1); }
+  if (!s) { return []; }
+  if (s.charAt(0) === '[' || s.charAt(0) === '{') {
+    var parsed = JSON.parse(s);
+    var arr = Array.isArray(parsed) ? parsed : (parsed.entries || parsed.tags || parsed.data || []);
+    if (Array.isArray(arr)) {
+      return arr.map(function (it) {
+        if (Array.isArray(it)) {
+          return [tcTrim(it[0]).replace(/_/g, ' '), tcTrim(it[1]), tcTrim(it[2]), Number(it[3]) || 0, tcTrim(it[4])];
+        }
+        if (it && typeof it === 'object') {
+          var t = tcTrim(it.tag || it.value || it.en || it.name).replace(/_/g, ' ');
+          var z = tcTrim(it.zh || it.cn || it.translate || it.label);
+          var al = Array.isArray(it.aliases) ? it.aliases.join('|') : tcTrim(it.aliases || '');
+          return t ? [t, z, al, Number(it.count) || 0, tcTrim(it.notes || '')] : null;
+        }
+        return null;
+      }).filter(Boolean);
+    }
+    var out = [];
+    var keys = Object.keys(parsed);
+    for (var i = 0; i < keys.length; i++) {
+      var val = parsed[keys[i]];
+      if (typeof val === 'string') { out.push([keys[i].replace(/_/g, ' '), tcTrim(val), '', 0, '']); }
+    }
+    return out;
+  }
+  var expCat = kind === 'character' ? 4 : (kind === 'copyright' ? 3 : 0);
+  return parseDanbooruCsv(s, expCat);
+}
+
+function extractCopyrightFromCharTag(tag) {
+  var m = /\(([^()]+)\)\s*$/.exec(tag);
+  if (!m) { return ''; }
+  var inner = tcTrim(m[1]);
+  if (/^(cosplay|series)$/i.test(inner)) { return ''; }
+  return inner;
+}
+
+export function createKamiTagCatalogService(env) {
+  env = env || {};
+  var db = env.db || null;
+  var host = env.host || (typeof window !== 'undefined' ? window : globalThis);
+  var fetcher = env.fetcher || function (u, o) { return (host && host.fetch ? host.fetch(u, o) : fetch(u, o)); };
+  var onChanged = typeof env.onChanged === 'function' ? env.onChanged : function () { };
+
+  /* 内存索引：内置精选优先 + 远程缓存覆盖/补充 */
+  var builtinZh = Object.create(null);     // key -> { zh, notes, count, category }
+  var remoteZh = Object.create(null);      // key -> { zh, notes, count }
+  var generalEntries = [];                 // remote general tuples
+  var characterEntries = [];               // remote character tuples
+  var copyrightEntries = [];               // remote copyright tuples
+  var copyrightMap = Object.create(null);  // normKey -> { tag, zh }
+  var metaMap = Object.create(null);       // kind -> { etag, updatedAt, source, count }
+  var syncing = Object.create(null);       // kind -> bool
+  var hydrated = false;
+
+  /* 预填内置精选索引 */
+  for (var ci = 0; ci < BUILTIN_TAG_CATEGORIES.length; ci++) {
+    var cat = BUILTIN_TAG_CATEGORIES[ci];
+    for (var ti = 0; ti < cat.tags.length; ti++) {
+      var tup = cat.tags[ti];
+      var key = normalizeTagKey(tup[0]);
+      if (key && !builtinZh[key]) {
+        builtinZh[key] = { zh: tup[1], aliases: tup[2] || '', notes: '', count: 0, category: cat.id };
+      }
+    }
+  }
+  for (var fi = 0; fi < BUILTIN_FANDOM_CHARS.length; fi++) {
+    var fc = BUILTIN_FANDOM_CHARS[fi];
+    var fk = normalizeTagKey(fc.tag);
+    if (fk && !builtinZh[fk]) { builtinZh[fk] = { zh: fc.zh, aliases: (fc.aliases || []).join('|'), notes: fc.notes || '', count: 0, category: 'character' }; }
+    var ck = normalizeTagKey(fc.copyright);
+    if (ck && !copyrightMap[ck]) { copyrightMap[ck] = { tag: fc.copyright, zh: fc.copyrightZh || '' }; }
+  }
+
+  function rebuildRemoteIndex(kind, entries) {
+    if (kind === 'general') {
+      generalEntries = entries || [];
+      remoteZh = Object.create(null);
+      for (var i = 0; i < generalEntries.length; i++) {
+        var r = generalEntries[i];
+        var k = normalizeTagKey(r[0]);
+        if (k && r[1]) { remoteZh[k] = { zh: r[1], notes: r[4] || '', count: r[3] || 0 }; }
+      }
+    } else if (kind === 'character') {
+      characterEntries = entries || [];
+      for (var j = 0; j < characterEntries.length; j++) {
+        var cr = characterEntries[j];
+        var ck = normalizeTagKey(cr[0]);
+        if (ck && cr[1] && !remoteZh[ck]) { remoteZh[ck] = { zh: cr[1], notes: cr[4] || '', count: cr[3] || 0 }; }
+      }
+    } else if (kind === 'copyright') {
+      copyrightEntries = entries || [];
+      for (var m = 0; m < copyrightEntries.length; m++) {
+        var pr = copyrightEntries[m];
+        var pk = normalizeTagKey(pr[0]);
+        if (pk) { copyrightMap[pk] = { tag: pr[0], zh: pr[1] || '' }; }
+      }
+    }
+  }
+
+  async function hydrate() {
+    if (!db || hydrated) { return; }
+    hydrated = true;
+    try {
+      var metas = await db.listTagDictMeta();
+      for (var i = 0; i < metas.length; i++) {
+        metaMap[metas[i].id] = metas[i];
+      }
+      var kinds = ['general', 'character', 'copyright'];
+      for (var k = 0; k < kinds.length; k++) {
+        var kind = kinds[k];
+        if (!metaMap[kind]) { continue; }
+        var rec = await db.getTagDict(kind);
+        if (rec && Array.isArray(rec.entries)) {
+          rebuildRemoteIndex(kind, rec.entries);
+        }
+      }
+      onChanged();
+    } catch (e) { }
+  }
+  hydrate();
+
+  function lookupZh(tag) {
+    var k = normalizeTagKey(tag);
+    if (!k) { return null; }
+    var b = builtinZh[k];
+    var r = remoteZh[k];
+    if (b && b.zh) {
+      return { zh: b.zh, notes: (r && r.notes) || b.notes || '', count: (r && r.count) || 0 };
+    }
+    if (r && r.zh) {
+      return { zh: r.zh, notes: r.notes || '', count: r.count || 0 };
+    }
+    var cp = copyrightMap[k];
+    if (cp && cp.zh) {
+      return { zh: cp.zh, notes: '', count: 0 };
+    }
+    return null;
+  }
+
+  function matchScore(tag, zh, aliases, count, q) {
+    if (!q) { return 1 + Math.min(count || 0, 1000000) / 10000000; }
+    var lt = tag.toLowerCase();
+    var lz = (zh || '').toLowerCase();
+    var la = (aliases || '').toLowerCase();
+    if (lt === q || lz === q) { return 1000; }
+    if (lt.indexOf(q) === 0 || lz.indexOf(q) === 0) { return 500 + Math.min(count || 0, 1000000) / 10000000; }
+    if (lt.indexOf(q) >= 0 || lz.indexOf(q) >= 0) { return 200 + Math.min(count || 0, 1000000) / 10000000; }
+    if (la && la.indexOf(q) >= 0) { return 100 + Math.min(count || 0, 1000000) / 10000000; }
+    return 0;
+  }
+
+  function searchTags(query, opts) {
+    opts = opts || {};
+    var q = tcTrim(query).toLowerCase().replace(/_/g, ' ');
+    var catId = opts.category || '';
+    var limit = Math.max(1, Math.min(200, Number(opts.limit) || 60));
+    var out = [];
+    var seen = Object.create(null);
+
+    /* 1) 内置分类货架 */
+    for (var i = 0; i < BUILTIN_TAG_CATEGORIES.length; i++) {
+      var cat = BUILTIN_TAG_CATEGORIES[i];
+      if (catId && catId !== 'all' && cat.id !== catId) { continue; }
+      for (var j = 0; j < cat.tags.length; j++) {
+        var tup = cat.tags[j];
+        var key = normalizeTagKey(tup[0]);
+        if (seen[key]) { continue; }
+        var sc = matchScore(tup[0], tup[1], tup[2] || '', 10000, q);
+        if (sc > 0) {
+          seen[key] = 1;
+          var r = remoteZh[key];
+          out.push({ tag: tup[0], zh: tup[1], aliases: tup[2] || '', category: cat.id, notes: (r && r.notes) || '', count: (r && r.count) || 0, score: sc + (catId === cat.id ? 50 : 0), source: 'builtin' });
+        }
+      }
+    }
+
+    /* 2) 有搜索词或选「全部/远程」时补充远程 3 万+ 通用词库 */
+    if (generalEntries.length && (q || catId === 'all' || catId === 'remote')) {
+      for (var g = 0; g < generalEntries.length; g++) {
+        var gr = generalEntries[g];
+        var gk = normalizeTagKey(gr[0]);
+        if (seen[gk]) { continue; }
+        var gsc = matchScore(gr[0], gr[1], gr[2], gr[3], q);
+        if (gsc > 0) {
+          seen[gk] = 1;
+          out.push({ tag: gr[0], zh: gr[1], aliases: gr[2] || '', category: 'remote', notes: gr[4] || '', count: gr[3] || 0, score: gsc, source: 'remote' });
+          if (!q && out.length >= limit * 3) { break; }
+        }
+      }
+    }
+
+    out.sort(function (a, b) { return b.score - a.score || b.count - a.count; });
+    return out.slice(0, limit).map(function (x) {
+      return { tag: x.tag, zh: x.zh, aliases: x.aliases, category: x.category, notes: x.notes, count: x.count, source: x.source };
+    });
+  }
+
+  function searchFandomCharacters(query, opts) {
+    opts = opts || {};
+    var q = tcTrim(query).toLowerCase().replace(/_/g, ' ');
+    var limit = Math.max(1, Math.min(120, Number(opts.limit) || 40));
+    var out = [];
+    var seen = Object.create(null);
+
+    for (var i = 0; i < BUILTIN_FANDOM_CHARS.length; i++) {
+      var bc = BUILTIN_FANDOM_CHARS[i];
+      var bk = normalizeTagKey(bc.tag);
+      var alStr = (bc.aliases || []).join('|');
+      var sc = matchScore(bc.tag, bc.zh, alStr + '|' + bc.copyright + '|' + (bc.copyrightZh || ''), 100000, q);
+      if (sc > 0) {
+        seen[bk] = 1;
+        out.push({ tag: bc.tag, zh: bc.zh, aliases: bc.aliases || [], copyright: bc.copyright, copyrightZh: bc.copyrightZh || '', notes: bc.notes || '', count: 0, score: sc + 20, source: 'builtin' });
+      }
+    }
+
+    if (characterEntries.length) {
+      for (var j = 0; j < characterEntries.length; j++) {
+        var r = characterEntries[j];
+        var rk = normalizeTagKey(r[0]);
+        if (seen[rk]) { continue; }
+        var cpTag = extractCopyrightFromCharTag(r[0]);
+        var cpInfo = cpTag ? copyrightMap[normalizeTagKey(cpTag)] : null;
+        var cpZh = cpInfo ? cpInfo.zh : '';
+        var rsc = matchScore(r[0], r[1], (r[2] || '') + '|' + cpTag + '|' + cpZh, r[3], q);
+        if (rsc > 0) {
+          seen[rk] = 1;
+          out.push({
+            tag: r[0],
+            zh: r[1] || '',
+            aliases: r[2] ? r[2].split('|').filter(Boolean) : [],
+            copyright: cpTag,
+            copyrightZh: cpZh,
+            notes: r[4] || '',
+            count: r[3] || 0,
+            score: rsc,
+            source: 'remote'
+          });
+          if (!q && out.length >= limit * 3) { break; }
+        }
+      }
+    }
+
+    out.sort(function (a, b) { return b.score - a.score || b.count - a.count; });
+    return out.slice(0, limit).map(function (x) {
+      return { tag: x.tag, zh: x.zh, aliases: x.aliases, copyright: x.copyright, copyrightZh: x.copyrightZh, notes: x.notes, count: x.count, source: x.source };
+    });
+  }
+
+  function searchCopyrights(query, opts) {
+    opts = opts || {};
+    var q = tcTrim(query).toLowerCase().replace(/_/g, ' ');
+    var limit = Math.max(1, Math.min(80, Number(opts.limit) || 30));
+    var out = [];
+    var seen = Object.create(null);
+    var keys = Object.keys(copyrightMap);
+    for (var i = 0; i < keys.length; i++) {
+      var item = copyrightMap[keys[i]];
+      if (!item || seen[keys[i]]) { continue; }
+      var sc = matchScore(item.tag, item.zh, '', 0, q);
+      if (sc > 0) {
+        seen[keys[i]] = 1;
+        out.push({ tag: item.tag, zh: item.zh, score: sc });
+      }
+    }
+    out.sort(function (a, b) { return b.score - a.score; });
+    return out.slice(0, limit).map(function (x) { return { tag: x.tag, zh: x.zh }; });
+  }
+
+  async function syncRemoteDict(kind, opts) {
+    opts = opts || {};
+    if (!REMOTE_TAG_DICT_SOURCES[kind]) { return { ok: false, message: '未知词库类型：' + kind }; }
+    if (syncing[kind]) { return { ok: false, message: '正在同步中…' }; }
+    syncing[kind] = true;
+    onChanged();
+    try {
+      var urls = (opts.customUrl && tcTrim(opts.customUrl))
+        ? [tcTrim(opts.customUrl)].concat(REMOTE_TAG_DICT_SOURCES[kind])
+        : REMOTE_TAG_DICT_SOURCES[kind].slice();
+      var cached = metaMap[kind] || null;
+      var lastErr = '';
+      for (var i = 0; i < urls.length; i++) {
+        var u = urls[i];
+        try {
+          if (!opts.force && cached && cached.etag) {
+            try {
+              var headRes = await fetcher(u, { method: 'HEAD' });
+              var headTag = headRes && headRes.ok && headRes.headers && typeof headRes.headers.get === 'function' ? headRes.headers.get('etag') : '';
+              if (headTag && headTag === cached.etag) {
+                return { ok: true, upToDate: true, count: cached.count, etag: headTag, message: '已是最新版本（' + cached.count + ' 条）' };
+              }
+            } catch (he) { }
+          }
+          var res = await fetcher(u, { method: 'GET' });
+          if (!res || !res.ok) { lastErr = 'HTTP ' + (res ? res.status : 0); continue; }
+          var etag = (res.headers && typeof res.headers.get === 'function' && res.headers.get('etag')) || '';
+          if (!opts.force && cached && cached.etag && etag && etag === cached.etag) {
+            return { ok: true, upToDate: true, count: cached.count, etag: etag, message: '已是最新版本（' + cached.count + ' 条）' };
+          }
+          var text = await res.text();
+          var entries = parseCustomDictText(text, kind);
+          if (!entries.length) { lastErr = '词库内容为空或格式无效'; continue; }
+          var rec = { id: kind, etag: etag, updatedAt: Date.now(), source: u, count: entries.length, entries: entries };
+          if (db && typeof db.putTagDict === 'function') { await db.putTagDict(rec); }
+          metaMap[kind] = { id: kind, etag: etag, updatedAt: rec.updatedAt, source: u, count: entries.length };
+          rebuildRemoteIndex(kind, entries);
+          return { ok: true, updated: true, count: entries.length, etag: etag, message: '已更新词库（' + entries.length + ' 条）' };
+        } catch (err) {
+          lastErr = err && err.message ? err.message : String(err);
+        }
+      }
+      return { ok: false, message: '下载失败：' + (lastErr || '网络异常') };
+    } finally {
+      syncing[kind] = false;
+      onChanged();
+    }
+  }
+
+  async function loadCustomDict(kind, text) {
+    if (!REMOTE_TAG_DICT_SOURCES[kind]) { return { ok: false, message: '未知词库类型' }; }
+    try {
+      var entries = parseCustomDictText(text, kind);
+      if (!entries.length) { return { ok: false, message: '未解析到有效词条' }; }
+      var rec = { id: kind, etag: 'local-' + Date.now().toString(36), updatedAt: Date.now(), source: 'local-import', count: entries.length, entries: entries };
+      if (db && typeof db.putTagDict === 'function') { await db.putTagDict(rec); }
+      metaMap[kind] = { id: kind, etag: rec.etag, updatedAt: rec.updatedAt, source: rec.source, count: entries.length };
+      rebuildRemoteIndex(kind, entries);
+      onChanged();
+      return { ok: true, count: entries.length, message: '已导入 ' + entries.length + ' 条词条' };
+    } catch (e) {
+      return { ok: false, message: '解析失败：' + (e && e.message ? e.message : String(e)) };
+    }
+  }
+
+  async function clearDict(kind) {
+    if (db && typeof db.deleteTagDict === 'function') { await db.deleteTagDict(kind); }
+    delete metaMap[kind];
+    rebuildRemoteIndex(kind, []);
+    onChanged();
+    return true;
+  }
+
+  function status() {
+    var builtinCount = Object.keys(builtinZh).length;
+    return {
+      builtinCount: builtinCount,
+      builtinFandomCount: BUILTIN_FANDOM_CHARS.length,
+      dicts: {
+        general: Object.assign({ syncing: !!syncing.general }, metaMap.general || { count: 0, updatedAt: 0, etag: '', source: '' }),
+        character: Object.assign({ syncing: !!syncing.character }, metaMap.character || { count: 0, updatedAt: 0, etag: '', source: '' }),
+        copyright: Object.assign({ syncing: !!syncing.copyright }, metaMap.copyright || { count: 0, updatedAt: 0, etag: '', source: '' })
+      }
+    };
+  }
+
+  return {
+    lookupZh: lookupZh,
+    searchTags: searchTags,
+    searchFandomCharacters: searchFandomCharacters,
+    searchCopyrights: searchCopyrights,
+    syncRemoteDict: syncRemoteDict,
+    loadCustomDict: loadCustomDict,
+    clearDict: clearDict,
+    hydrate: hydrate,
+    status: status,
+    categories: function () { return BUILTIN_TAG_CATEGORIES.map(function (c) { return { id: c.id, label: c.label, count: c.tags.length }; }); },
+    traitFields: VISUAL_TRAIT_FIELDS,
+    outfitFields: OUTFIT_PART_FIELDS
+  };
+}

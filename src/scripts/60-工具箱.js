@@ -402,6 +402,7 @@
   /* @@KAMI_LLM_POOL@@ */
   /* @@KAMI_LLM_SETTINGS@@ */
   /* @@KAMI_SEARCH_MANUAL_UI@@ */
+  /* @@KAMI_TAG_CATALOG@@ */
   /* @@KAMI_NAI_PURE@@ */
   /* @@KAMI_IMAGE_DB@@ */
   /* @@KAMI_SOLVE_KAMI@@ */

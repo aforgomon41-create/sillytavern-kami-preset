@@ -8,6 +8,7 @@ export function createKamiImageService(env) {
   var host = env.host || (typeof window !== 'undefined' ? window : globalThis);
   var db = env.db;
   var solve = env.solve;
+  var tagCatalog = env.tagCatalog || null;
   var presetSync = env.presetSync || null;
   var getPostProc = env.getPostProc || function () { return null; };
   var readVars = env.readVariables || function () { return {}; };
@@ -114,7 +115,9 @@ export function createKamiImageService(env) {
       ],
       activeArtistPresetId: '',
       artistPresets: [],
-      charTemplates: []
+      charTemplates: [],
+      outfitTemplates: [],
+      dismissedBuiltins: []
     };
   }
 
@@ -161,15 +164,49 @@ export function createKamiImageService(env) {
       d.activeArtistPresetId = s.activeArtistPresetId;
     }
     if (Array.isArray(s.charTemplates)) {
-      d.charTemplates = s.charTemplates.filter(function (c) { return c && c.id; });
+      d.charTemplates = s.charTemplates.filter(function (c) { return c && c.id; }).map(function (c) {
+        return typeof normalizeVisualChar === 'function' ? normalizeVisualChar(c, c.id) : c;
+      }).filter(Boolean);
+    }
+    if (Array.isArray(s.outfitTemplates)) {
+      d.outfitTemplates = s.outfitTemplates.filter(function (o) { return o && o.id; }).map(function (o) {
+        return typeof normalizeOutfitRecord === 'function' ? normalizeOutfitRecord(o, o.id) : o;
+      }).filter(Boolean);
+    }
+    if (Array.isArray(s.dismissedBuiltins)) {
+      d.dismissedBuiltins = s.dismissedBuiltins.map(String).filter(Boolean);
     }
     return d;
+  }
+
+  function seedBuiltins(d) {
+    var dismissed = new Set(Array.isArray(d.dismissedBuiltins) ? d.dismissedBuiltins : []);
+    if (typeof BUILTIN_GLOBAL_OUTFITS !== 'undefined' && Array.isArray(BUILTIN_GLOBAL_OUTFITS)) {
+      for (var i = 0; i < BUILTIN_GLOBAL_OUTFITS.length; i++) {
+        var bo = BUILTIN_GLOBAL_OUTFITS[i];
+        if (!bo || dismissed.has(bo.id)) { continue; }
+        if (!d.outfitTemplates.some(function (x) { return x && x.id === bo.id; })) {
+          d.outfitTemplates.push(typeof normalizeOutfitRecord === 'function' ? normalizeOutfitRecord(bo, bo.id) : JSON.parse(JSON.stringify(bo)));
+        }
+      }
+    }
+    if (typeof BUILTIN_GLOBAL_CHARS !== 'undefined' && Array.isArray(BUILTIN_GLOBAL_CHARS)) {
+      for (var j = 0; j < BUILTIN_GLOBAL_CHARS.length; j++) {
+        var bc = BUILTIN_GLOBAL_CHARS[j];
+        if (!bc || dismissed.has(bc.id)) { continue; }
+        if (!d.charTemplates.some(function (x) { return x && x.id === bc.id; })) {
+          d.charTemplates.push(typeof normalizeVisualChar === 'function' ? normalizeVisualChar(bc, bc.id) : JSON.parse(JSON.stringify(bc)));
+        }
+      }
+    }
   }
 
   function mergePreservedCollections(d, primaryObj, secondaryObj) {
     var prevConns = secondaryObj && Array.isArray(secondaryObj.connections) ? secondaryObj.connections : [];
     var prevPresets = secondaryObj && Array.isArray(secondaryObj.artistPresets) ? secondaryObj.artistPresets : [];
     var prevTpls = secondaryObj && Array.isArray(secondaryObj.charTemplates) ? secondaryObj.charTemplates : [];
+    var prevOutfits = secondaryObj && Array.isArray(secondaryObj.outfitTemplates) ? secondaryObj.outfitTemplates : [];
+    var prevDismissed = secondaryObj && Array.isArray(secondaryObj.dismissedBuiltins) ? secondaryObj.dismissedBuiltins : [];
     applySavedObject(d, primaryObj);
     for (var i = 0; i < prevConns.length; i++) {
       if (prevConns[i] && prevConns[i].id && !d.connections.some(function (c) { return c.id === prevConns[i].id; })) {
@@ -181,7 +218,17 @@ export function createKamiImageService(env) {
       if (np && !d.artistPresets.some(function (p) { return p.id === np.id; })) { d.artistPresets.push(np); }
     }
     for (var k = 0; k < prevTpls.length; k++) {
-      if (prevTpls[k] && prevTpls[k].id && !d.charTemplates.some(function (t) { return t.id === prevTpls[k].id; })) { d.charTemplates.push(prevTpls[k]); }
+      if (prevTpls[k] && prevTpls[k].id && !d.charTemplates.some(function (t) { return t.id === prevTpls[k].id; })) {
+        d.charTemplates.push(typeof normalizeVisualChar === 'function' ? normalizeVisualChar(prevTpls[k], prevTpls[k].id) : prevTpls[k]);
+      }
+    }
+    for (var m = 0; m < prevOutfits.length; m++) {
+      if (prevOutfits[m] && prevOutfits[m].id && !d.outfitTemplates.some(function (o) { return o.id === prevOutfits[m].id; })) {
+        d.outfitTemplates.push(typeof normalizeOutfitRecord === 'function' ? normalizeOutfitRecord(prevOutfits[m], prevOutfits[m].id) : prevOutfits[m]);
+      }
+    }
+    for (var q = 0; q < prevDismissed.length; q++) {
+      if (d.dismissedBuiltins.indexOf(prevDismissed[q]) < 0) { d.dismissedBuiltins.push(prevDismissed[q]); }
     }
   }
   function loadState() {
@@ -204,6 +251,7 @@ export function createKamiImageService(env) {
       mergePreservedCollections(d, fromLocal, prevVarsSnap);
       loadedTs = localTs;
     }
+    seedBuiltins(d);
     return d;
   }
 
@@ -250,7 +298,9 @@ export function createKamiImageService(env) {
       globalSampling: state.globalSampling, globalPrompts: state.globalPrompts,
       activeConnectionId: state.activeConnectionId, connections: connSafe,
       activeArtistPresetId: state.activeArtistPresetId, artistPresets: presetsSafe,
-      charTemplates: state.charTemplates
+      charTemplates: state.charTemplates,
+      outfitTemplates: state.outfitTemplates,
+      dismissedBuiltins: state.dismissedBuiltins
     };
     writeLocalStore(payload, ts);
     if (!opts.localOnly) {
@@ -418,12 +468,33 @@ export function createKamiImageService(env) {
       : (ov && ov.artistPresetId) ? artistPresetById(ov.artistPresetId)
       : (parsed && parsed.presetHint) ? (artistPresetByName(parsed.presetHint) || activeArtistPreset())
       : activeArtistPreset();
-    var visualChars = (solve && solve.ready()) ? solve.getVisualCharacters() : null;
+    /* 合并全局模板 + 当前聊天 SOLVE 角色/衣柜（当前聊天优先级高于全局） */
+    var mergedChars = {};
+    for (var tc = 0; tc < state.charTemplates.length; tc++) {
+      var ct = state.charTemplates[tc];
+      if (ct && ct.id) { mergedChars[ct.id] = ct; }
+    }
+    if (solve && solve.ready()) {
+      var svc = solve.getVisualCharacters() || {};
+      var svKeys = Object.keys(svc);
+      for (var si = 0; si < svKeys.length; si++) { mergedChars[svKeys[si]] = svc[svKeys[si]]; }
+    }
+    var mergedOutfits = {};
+    for (var to = 0; to < state.outfitTemplates.length; to++) {
+      var ot = state.outfitTemplates[to];
+      if (ot && ot.id) { mergedOutfits[ot.id] = ot; }
+    }
+    if (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') {
+      var svo = solve.getVisualOutfits() || {};
+      var soKeys = Object.keys(svo);
+      for (var oi = 0; oi < soKeys.length; oi++) { mergedOutfits[soKeys[oi]] = svo[soKeys[oi]]; }
+    }
     var composed = composeNaiPrompt({
       parsed: parsed || { scene: '', negative: '', characters: [] },
       globalPrompts: state.globalPrompts,
       artistPreset: preset || {},
-      visualChars: visualChars,
+      visualChars: Object.keys(mergedChars).length ? mergedChars : null,
+      visualOutfits: Object.keys(mergedOutfits).length ? mergedOutfits : null,
       useWardrobe: state.useWardrobe
     });
     var dims = resolveNaiDimensions({
@@ -835,15 +906,50 @@ export function createKamiImageService(env) {
   function upsertCharTemplate(tpl) {
     if (!tpl) { return null; }
     var id = String(tpl.id || imUid('tpl')).trim();
-    var rec = Object.assign({ id: id, name: '新角色', aliases: [], nameTag: '', base: '', wardrobe: '', outfits: {}, defaultUc: '', role: '', appearanceText: '', personality: '' }, tpl, { id: id });
+    var rec = typeof normalizeVisualChar === 'function'
+      ? normalizeVisualChar(Object.assign({}, tpl, { id: id }), id)
+      : Object.assign({ id: id, name: '新角色', aliases: [], nameTag: '', base: '', wardrobe: '', outfits: {}, defaultUc: [], role: '', appearanceText: '', personality: '' }, tpl, { id: id });
+    if (!rec) { return null; }
     var idx = state.charTemplates.findIndex(function (x) { return x.id === id; });
     if (idx >= 0) { state.charTemplates[idx] = rec; } else { state.charTemplates.push(rec); }
+    state.dismissedBuiltins = state.dismissedBuiltins.filter(function (x) { return x !== id; });
     save(); notifyGlobal();
     return rec;
   }
   function deleteCharTemplate(id) {
+    var target = state.charTemplates.find(function (x) { return x.id === id; });
     state.charTemplates = state.charTemplates.filter(function (x) { return x.id !== id; });
+    if ((target && target.builtin) || String(id).indexOf('builtin-') === 0) {
+      if (state.dismissedBuiltins.indexOf(id) < 0) { state.dismissedBuiltins.push(id); }
+    }
     save(); notifyGlobal();
+  }
+  function upsertOutfitTemplate(outfit) {
+    if (!outfit) { return null; }
+    var id = String(outfit.id || imUid('outfit')).trim();
+    var rec = typeof normalizeOutfitRecord === 'function'
+      ? normalizeOutfitRecord(Object.assign({}, outfit, { id: id }), id)
+      : Object.assign({ id: id, name: '新衣服', parts: {}, uc: [] }, outfit, { id: id });
+    if (!rec) { return null; }
+    var idx = state.outfitTemplates.findIndex(function (x) { return x.id === id; });
+    if (idx >= 0) { state.outfitTemplates[idx] = rec; } else { state.outfitTemplates.push(rec); }
+    state.dismissedBuiltins = state.dismissedBuiltins.filter(function (x) { return x !== id; });
+    save(); notifyGlobal();
+    return rec;
+  }
+  function deleteOutfitTemplate(id) {
+    var target = state.outfitTemplates.find(function (x) { return x.id === id; });
+    state.outfitTemplates = state.outfitTemplates.filter(function (x) { return x.id !== id; });
+    if ((target && target.builtin) || String(id).indexOf('builtin-') === 0) {
+      if (state.dismissedBuiltins.indexOf(id) < 0) { state.dismissedBuiltins.push(id); }
+    }
+    save(); notifyGlobal();
+  }
+  function restoreBuiltinTemplates() {
+    state.dismissedBuiltins = [];
+    seedBuiltins(state);
+    save(); notifyGlobal();
+    return { chars: state.charTemplates.length, outfits: state.outfitTemplates.length };
   }
   function importTspCharacters(jsonText) {
     var parsed = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
@@ -968,10 +1074,13 @@ export function createKamiImageService(env) {
           activeArtistPresetId: state.activeArtistPresetId,
           artistPresets: state.artistPresets.map(function (p) { return Object.assign({}, p, { vibes: (p.vibes || []).slice(), params: Object.assign({}, p.params || {}) }); }),
           charTemplates: state.charTemplates.slice(),
+          outfitTemplates: state.outfitTemplates.slice(),
+          dismissedBuiltins: state.dismissedBuiltins.slice(),
           queue: { active: activeCount, pending: queue.length, limit: queueLimit() },
           linkedPostProc: pp ? pp.isIllustrationLinked() : false,
           solve: solve ? solve.status() : { phase: 'offline', ready: false, mode: 'none', version: '', error: '', characterCount: 0 },
           solveCharacters: (solve && solve.ready()) ? solve.getAllCharacters() : [],
+          solveOutfits: (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') ? solve.getVisualOutfits() : {},
           summary: {
             connName: conn ? conn.name : '未配置',
             model: conn ? conn.model : '',
@@ -998,10 +1107,16 @@ export function createKamiImageService(env) {
       encodeVibeImage: encodeVibeImage,
       upsertCharTemplate: upsertCharTemplate,
       deleteCharTemplate: deleteCharTemplate,
+      upsertOutfitTemplate: upsertOutfitTemplate,
+      deleteOutfitTemplate: deleteOutfitTemplate,
+      restoreBuiltinTemplates: restoreBuiltinTemplates,
       importTspCharacters: importTspCharacters,
       solveConnect: function () { return solve ? solve.connect() : Promise.resolve(false); },
       solveUpsertChar: function (id, narr, vis) { return solve ? solve.upsertCharacter(id, narr, vis).then(function (r) { notifyGlobal(); return r; }) : Promise.reject(new Error('SOLVE 未挂载')); },
       solveRemoveChar: function (id) { return solve ? solve.removeCharacter(id).then(function () { notifyGlobal(); }) : Promise.resolve(); },
+      solveUpsertOutfit: function (id, outfit) { return solve && typeof solve.upsertOutfit === 'function' ? solve.upsertOutfit(id, outfit).then(function (r) { notifyGlobal(); return r; }) : Promise.reject(new Error('SOLVE 未挂载')); },
+      solveRemoveOutfit: function (id) { return solve && typeof solve.removeOutfit === 'function' ? solve.removeOutfit(id).then(function () { notifyGlobal(); }) : Promise.resolve(); },
+      tagCatalog: tagCatalog,
       cancelAll: cancelAll,
       db: db ? {
         stats: db.stats,
@@ -1016,6 +1131,7 @@ export function createKamiImageService(env) {
         updateGallery: function (id, p) { return db.updateGallery(id, p).then(function (g) { notifyGlobal(); return g; }); },
         addImagesToGallery: function (gid, ids) { return db.addImagesToGallery(gid, ids).then(function (r) { notifyGlobal(); return r; }); },
         removeImagesFromGallery: function (gid, ids) { return db.removeImagesFromGallery(gid, ids).then(function (r) { notifyGlobal(); return r; }); },
+        removeImageFromAllGalleries: db.removeImageFromAllGalleries ? function (id) { return db.removeImageFromAllGalleries(id).then(function (r) { notifyGlobal(); return r; }); } : undefined,
         deleteGallery: function (gid, opts) { return db.deleteGallery(gid, opts).then(function (r) { notifyGlobal(); notifyAllSlots(); return r; }); },
         download: saveImageDownload
       } : null,

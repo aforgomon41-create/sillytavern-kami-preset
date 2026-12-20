@@ -25,7 +25,7 @@ export var DEFAULT_POSTPROC_SYSTEM = [
   '- characters（数组，可为空）：本轮新登场或状态/服装发生明显变化的角色增量更新。每项包含：',
   '  - id: 稳定角色 ID（小写字母/数字/下划线或中文短名）',
   '  - narrative: （可选，仅增量填写）{ name, role, tier, ageGender, appearanceText, personality, background, relationships, speech, motivation, nsfwModel, nsfwTraits }',
-  '  - visual: （可选，仅增量填写，仅给生图使用）{ name, aliases, nameTag, base, wardrobe, outfits, defaultUc }'
+  '  - visual: （可选，仅增量填写，仅给生图使用）{ kind("oc"|"fandom"), name, aliases, nameTag, copyright, useDefaultOutfit, traits:{gender,age,body,hairColor,hairStyle,eyes,face,species,accessories,extra}, activeOutfitId, outfitOverride:{add,remove}, defaultUc }'
 ].join('\n');
 
 export var DEFAULT_POSTPROC_TASK = [
@@ -117,7 +117,7 @@ function ppPickFields(src, allowed) {
 }
 
 var PP_NARRATIVE_FIELDS = ['name', 'role', 'tier', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits'];
-var PP_VISUAL_FIELDS = ['name', 'aliases', 'nameTag', 'base', 'wardrobe', 'outfits', 'defaultUc'];
+var PP_VISUAL_FIELDS = ['kind', 'name', 'aliases', 'nameTag', 'copyright', 'useDefaultOutfit', 'traits', 'activeOutfitId', 'outfitOverride', 'base', 'wardrobe', 'outfits', 'defaultUc'];
 
 export function parsePostProcJson(rawText) {
   var cand = ppExtractJsonCandidate(rawText);
@@ -170,11 +170,31 @@ export function buildSolveOpsFromPostProc(opts) {
       if (op.visual) {
         var curV = existingVis[op.id] || {};
         var mergedOutfits = Object.assign({}, curV.outfits || {}, op.visual.outfits || {});
+        var mergedTraits = Object.assign({}, curV.traits || {});
+        if (op.visual.traits && typeof op.visual.traits === 'object') {
+          var tKeys = Object.keys(op.visual.traits);
+          for (var tk = 0; tk < tKeys.length; tk++) {
+            var kName = tKeys[tk];
+            if (Array.isArray(op.visual.traits[kName])) { mergedTraits[kName] = op.visual.traits[kName]; }
+          }
+        }
         var merged = Object.assign({
-          name: op.id, aliases: [], nameTag: '', base: '', wardrobe: '', outfits: {}, defaultUc: ''
+          name: op.id, aliases: [], kind: 'oc', nameTag: '', copyright: '', useDefaultOutfit: false,
+          traits: {}, activeOutfitId: '', outfitOverride: { add: [], remove: [] },
+          base: '', wardrobe: '', outfits: {}, defaultUc: []
         }, curV, op.visual);
         merged.outfits = mergedOutfits;
+        if (Object.keys(mergedTraits).length) { merged.traits = mergedTraits; }
         setMap['visual.characters.' + op.id] = merged;
+      }
+    }
+  }
+  if (opts.includeCharacters && opts.outfitOps && typeof opts.outfitOps === 'object') {
+    var oIds = Object.keys(opts.outfitOps);
+    for (var oi = 0; oi < oIds.length; oi++) {
+      var oid = oIds[oi];
+      if (oid && opts.outfitOps[oid] && typeof opts.outfitOps[oid] === 'object') {
+        setMap['visual.outfits.' + oid] = Object.assign({ id: oid }, opts.outfitOps[oid]);
       }
     }
   }

@@ -99,6 +99,22 @@ eq([cleared.deletedCount, cleared.skippedProtectedCount], [1, 1], '清缓存跳�
 assert.ok(await db.getImage(s2.image.id), '清缓存后相册图片 s2 仍在'); count++;
 eq(await db.getImage(s3.image.id), undefined, '清缓存后临时图片 s3 已删');
 
+/* 从全部相册移出（彻底取消收藏） */
+const gal3 = await db.createGallery({ name: '临时3', imageIds: [s2.image.id] });
+const rmAll = await db.removeImageFromAllGalleries(s2.image.id);
+eq(rmAll.removedFrom, 3, 'removeImageFromAllGalleries 从全部相册移除');
+await db.addImagesToGallery(gal1.id, [s2.image.id]);
+await db.addImagesToGallery(gal2.id, [s2.image.id]);
+await db.deleteGallery(gal3.id, { deleteUnusedImages: false });
+
+/* 词库缓存读写 */
+await db.putTagDict({ id: 'general', etag: 'W/"abc"', updatedAt: 1000, source: 'test', count: 2, entries: [['long hair', '长发', '', 100, '']] });
+const dm = await db.listTagDictMeta();
+eq([dm.length, dm[0].id, dm[0].etag, dm[0].count], [1, 'general', 'W/"abc"', 2], 'listTagDictMeta 只返元数据');
+eq((await db.getTagDict('general')).entries.length, 1);
+await db.deleteTagDict('general');
+eq(await db.getTagDict('general'), null);
+
 /* 解散 gal1 留图，再删 gal2 并清理孤儿图 */
 await db.deleteGallery(gal1.id, { deleteUnusedImages: false });
 assert.ok(await db.getImage(s2.image.id), '解散留图保留原图'); count++;

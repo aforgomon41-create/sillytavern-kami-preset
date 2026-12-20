@@ -853,7 +853,7 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
   useLive(toolbox);
   const compact = useMedia(compactQuery);
   const [tab, setTabState] = React.useState(tab0 || 'compress');
-  const [imgSub, setImgSub] = usePersistedTab('toolbox:imgSub', 'overview', ['overview', 'artist', 'wardrobe', 'gallery'], imgSub0);
+  const [imgSub, setImgSub] = usePersistedTab('toolbox:imgSub', 'overview', ['overview', 'artist', 'characters', 'wardrobe', 'gallery'], imgSub0);
   React.useEffect(() => { if (tab0) { setTabState(tab0); } }, [tab0]);
   const setTab = React.useCallback((t: string): void => { setTabState(t); if (onTabChange) { onTabChange(t); } }, [onTabChange]);
   const jumpTab = React.useCallback((t: string, sub?: string): void => {

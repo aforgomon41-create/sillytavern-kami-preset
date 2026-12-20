@@ -194,10 +194,19 @@ function makeHost(ls, fetchImpl) {
   ok(st2.promptTpls.some(t => t.name === '我的模板'), '新预设恢复插图提示词模板');
   ok(!JSON.stringify(vars).includes('sk-pp-secret'), '脚本变量不含副模型明文密钥');
 
-  /* 预设按钮区「🖼 插图」自动注册与撤下 */
+  /* 默认关闭自动运行二次处理 */
+  const ppDefault = createKamiPostProcService({
+    host: makeHost(makeMemLs()), localStorage: () => makeMemLs(), llmPool: pool,
+    readVariables: () => ({}), writeVariables: () => {},
+    createLocalStore: createKamiLocalStore
+  });
+  eq(ppDefault.getState().illustration.autoRun, false, '默认关闭自动运行二次处理');
+  ppDefault.shutdown();
+
+  /* 预设按钮区「🖼 插图」自动注册与撤下（排在最右侧 order 90） */
   pp2.setIllustrationLink(true);
   const hubBtn = (host.__hubDefs || []).find(d => d && d.name === '🖼 插图');
-  ok(!!hubBtn && hubBtn.order === 42, '开启插图二次处理时在预设按钮区注册「🖼 插图」(order 42)');
+  ok(!!hubBtn && hubBtn.order === 90, '开启插图二次处理时在预设按钮区注册「🖼 插图」(order 90)');
   pp2.setIllustrationLink(false);
   ok(!(host.__hubDefs || []).some(d => d && d.name === '🖼 插图'), '关闭插图二次处理时撤下按钮');
   pp2.setIllustrationLink(true);

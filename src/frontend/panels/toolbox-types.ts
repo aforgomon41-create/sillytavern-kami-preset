@@ -144,14 +144,58 @@ export interface ArtistPreset {
   id: string; name: string; positive: string; positiveSuffix: string; negative: string;
   vibes: NaiVibeItem[]; params: Partial<NaiSampling>;
 }
-export interface CharTemplate {
-  id: string; name: string; aliases: string[]; nameTag: string; base: string; wardrobe: string;
-  outfits: Record<string, string>; defaultUc: string; role?: string; appearanceText?: string; personality?: string;
+export type VisualTraits = Record<string, string[]>;
+export type OutfitParts = Record<string, string[]>;
+export interface OutfitRecord {
+  id: string;
+  name: string;
+  builtin?: boolean;
+  parts: OutfitParts;
+  uc: string[];
+}
+export interface VisualCharData {
+  id?: string;
+  builtin?: boolean;
+  kind?: 'oc' | 'fandom';
+  name?: string;
+  aliases?: string[];
+  nameTag?: string;
+  copyright?: string;
+  useDefaultOutfit?: boolean;
+  traits?: VisualTraits;
+  activeOutfitId?: string;
+  outfitOverride?: { add: string[]; remove: string[] };
+  base?: string;
+  wardrobe?: string;
+  outfits?: Record<string, string>;
+  defaultUc?: string | string[];
+  role?: string;
+  appearanceText?: string;
+  personality?: string;
+}
+export interface CharTemplate extends VisualCharData {
+  id: string; name: string; aliases: string[]; nameTag: string;
 }
 export interface SolveCharEntry {
   id: string;
   narrative: Record<string, unknown> | null;
-  visual: { name?: string; aliases?: string[]; nameTag?: string; base?: string; wardrobe?: string; outfits?: Record<string, string>; defaultUc?: string } | null;
+  visual: VisualCharData | null;
+}
+export interface TagDictMeta { id: string; etag: string; updatedAt: number; source: string; count: number; syncing?: boolean }
+export interface TagSearchResult { tag: string; zh: string; aliases?: string; category: string; notes?: string; count?: number; source?: string }
+export interface FandomCharResult { tag: string; zh: string; aliases: string[]; copyright: string; copyrightZh: string; notes?: string; count?: number; source?: string }
+export interface TagCatalogBridge {
+  lookupZh(tag: string): { zh: string; notes?: string; count?: number } | null;
+  searchTags(query: string, opts?: { category?: string; limit?: number }): TagSearchResult[];
+  searchFandomCharacters(query: string, opts?: { limit?: number }): FandomCharResult[];
+  searchCopyrights(query: string, opts?: { limit?: number }): Array<{ tag: string; zh: string }>;
+  syncRemoteDict(kind: 'general' | 'character' | 'copyright', opts?: { force?: boolean; customUrl?: string }): Promise<{ ok: boolean; upToDate?: boolean; updated?: boolean; count?: number; etag?: string; message: string }>;
+  loadCustomDict(kind: 'general' | 'character' | 'copyright', text: string): Promise<{ ok: boolean; count?: number; message: string }>;
+  clearDict(kind: 'general' | 'character' | 'copyright'): Promise<boolean>;
+  status(): { builtinCount: number; builtinFandomCount: number; dicts: { general: TagDictMeta; character: TagDictMeta; copyright: TagDictMeta } };
+  categories(): Array<{ id: string; label: string; count: number }>;
+  traitFields: Array<{ key: string; label: string; category: string }>;
+  outfitFields: Array<{ key: string; label: string; category: string }>;
 }
 export interface GalleryItem { id: string; name: string; description: string; coverImageId: string; imageIds: string[]; createdAt: number; updatedAt: number }
 export interface ImageMetaItem {
@@ -177,10 +221,13 @@ export interface ImageGenState {
   fetchingModelsConn?: string;
   activeArtistPresetId: string; artistPresets: ArtistPreset[];
   charTemplates: CharTemplate[];
+  outfitTemplates?: OutfitRecord[];
+  dismissedBuiltins?: string[];
   queue: { active: number; pending: number; limit: number };
   linkedPostProc: boolean;
   solve: SolveStatusView;
   solveCharacters: SolveCharEntry[];
+  solveOutfits?: Record<string, OutfitRecord>;
   summary: { connName: string; model: string; family: string; artistName: string };
 }
 export interface ImageDbBridge {
@@ -196,6 +243,7 @@ export interface ImageDbBridge {
   updateGallery(id: string, patch: { name?: string; description?: string; coverImageId?: string }): Promise<GalleryItem | null>;
   addImagesToGallery(gid: string, ids: string[]): Promise<{ gallery: GalleryItem; added: number } | null>;
   removeImagesFromGallery(gid: string, ids: string[]): Promise<GalleryItem | null>;
+  removeImageFromAllGalleries?(id: string): Promise<{ removedFrom: number }>;
   deleteGallery(gid: string, opts?: { deleteUnusedImages?: boolean }): Promise<{ deletedGallery: boolean; deletedUnusedImages: number }>;
   download(id: string): Promise<boolean>;
 }
@@ -219,10 +267,16 @@ export interface ImageGenBridge {
   encodeVibeImage(presetId: string, file: Blob, info?: number): Promise<NaiVibeItem>;
   upsertCharTemplate(tpl: Partial<CharTemplate>): CharTemplate | null;
   deleteCharTemplate(id: string): void;
+  upsertOutfitTemplate?(outfit: Partial<OutfitRecord>): OutfitRecord | null;
+  deleteOutfitTemplate?(id: string): void;
+  restoreBuiltinTemplates?(): { chars: number; outfits: number };
   importTspCharacters(txt: string): number;
   solveConnect(): Promise<boolean>;
   solveUpsertChar(id: string, narrative: Record<string, unknown> | null, visual: Record<string, unknown> | null): Promise<string>;
   solveRemoveChar(id: string): Promise<void>;
+  solveUpsertOutfit?(id: string, outfit: Record<string, unknown>): Promise<string>;
+  solveRemoveOutfit?(id: string): Promise<void>;
+  tagCatalog?: TagCatalogBridge | null;
   cancelAll(): void;
   db: ImageDbBridge | null;
   models: Array<{ id: string; label: string; family: string; medium?: boolean }>;

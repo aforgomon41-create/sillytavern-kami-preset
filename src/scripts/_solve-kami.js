@@ -141,11 +141,26 @@ export function buildKamiSolveDefinition(z) {
   var visualChar = z.object({
     name: z.string().default(''),
     aliases: z.array(z.string()).default([]),
+    kind: z.enum(['oc', 'fandom']).default('oc'),
     nameTag: z.string().default(''),
+    copyright: z.string().default(''),
+    useDefaultOutfit: z.boolean().default(false),
+    traits: z.record(z.string(), z.array(z.string())).default({}),
+    activeOutfitId: z.string().default(''),
+    outfitOverride: z.object({
+      add: z.array(z.string()).default([]),
+      remove: z.array(z.string()).default([])
+    }).passthrough().default({ add: [], remove: [] }),
     base: z.string().default(''),
     wardrobe: z.string().default(''),
     outfits: z.record(z.string(), z.string()).default({}),
-    defaultUc: z.string().default('')
+    defaultUc: z.union([z.string(), z.array(z.string())]).default([])
+  }).passthrough();
+  var visualOutfit = z.object({
+    id: z.string().default(''),
+    name: z.string().default(''),
+    parts: z.record(z.string(), z.array(z.string())).default({}),
+    uc: z.array(z.string()).default([])
   }).passthrough();
   return {
     id: 'kami-state-v1',
@@ -155,8 +170,9 @@ export function buildKamiSolveDefinition(z) {
         characters: z.record(z.string(), narrativeChar).default({})
       }).default({ characters: {} }),
       visual: z.object({
-        characters: z.record(z.string(), visualChar).default({})
-      }).default({ characters: {} }),
+        characters: z.record(z.string(), visualChar).default({}),
+        outfits: z.record(z.string(), visualOutfit).default({})
+      }).default({ characters: {}, outfits: {} }),
       imagetags: z.record(z.string(), z.object({
         items: z.array(z.any()).default([])
       }).passthrough()).default({})
@@ -164,7 +180,7 @@ export function buildKamiSolveDefinition(z) {
     internal: ['visual', 'imagetags'],
     initialData: {
       narrative: { characters: {} },
-      visual: { characters: {} },
+      visual: { characters: {}, outfits: {} },
       imagetags: {}
     }
   };
@@ -357,6 +373,23 @@ export function createKamiSolveBridge(env) {
     var d = getData();
     return (d && d.visual && d.visual.characters) ? d.visual.characters : {};
   }
+  function getVisualOutfits() {
+    var d = getData();
+    return (d && d.visual && d.visual.outfits) ? d.visual.outfits : {};
+  }
+  async function upsertOutfit(outfitId, outfit, targetIndex) {
+    var id = svTrim(outfitId).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
+    if (!id) { throw new Error('衣服 ID 不能为空'); }
+    if (!outfit || typeof outfit !== 'object') { return id; }
+    var payload = {};
+    payload['visual.outfits.' + id] = Object.assign({}, outfit, { id: id });
+    await submitOps({ $set: payload }, targetIndex);
+    return id;
+  }
+  async function removeOutfit(outfitId) {
+    if (!outfitId) { return; }
+    await submitOps({ $unset: ['visual.outfits.' + outfitId] });
+  }
   function getFloorImagetags(floorKey) {
     var d = getData();
     if (!d || !d.imagetags || !d.imagetags[floorKey]) { return []; }
@@ -445,11 +478,14 @@ export function createKamiSolveBridge(env) {
     status: status,
     getNarrativeCharacters: getNarrativeCharacters,
     getVisualCharacters: getVisualCharacters,
+    getVisualOutfits: getVisualOutfits,
     getAllCharacters: getAllCharacters,
     getFloorImagetags: getFloorImagetags,
     setFloorImagetags: setFloorImagetags,
     upsertCharacter: upsertCharacter,
     removeCharacter: removeCharacter,
+    upsertOutfit: upsertOutfit,
+    removeOutfit: removeOutfit,
     submitOps: submitOps,
     formatNarrativeContext: formatNarrativeContext,
     subscribe: subscribe,

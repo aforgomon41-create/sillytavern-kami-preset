@@ -167,9 +167,20 @@ export function openToolbox(key) {
         return pb.toggle(PRESET_TEXT2IMG_ID);
       }
     };
+    var TAG_CATALOG = null;
+    try {
+      if (typeof createKamiTagCatalogService === 'function') {
+        TAG_CATALOG = createKamiTagCatalogService({
+          db: IMAGE_DB,
+          host: HOST,
+          fetcher: function (u, o) { return (HOST && HOST.fetch ? HOST.fetch(u, o) : fetch(u, o)); },
+          onChanged: function () { bridgeNotify(); }
+        });
+      }
+    } catch (e) { log('标签超市初始化失败：' + msgOf(e)); TAG_CATALOG = null; }
     try {
       IMAGE_GEN = createKamiImageService({
-        host: HOST, db: IMAGE_DB, solve: SOLVE_BRIDGE, presetSync: presetSync,
+        host: HOST, db: IMAGE_DB, solve: SOLVE_BRIDGE, tagCatalog: TAG_CATALOG, presetSync: presetSync,
         getPostProc: function () { return POSTPROC; },
         readVariables: readToolVars, writeVariables: writeToolVars,
         context: stCtx, localStorage: hostLocalStorage,
