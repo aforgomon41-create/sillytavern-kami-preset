@@ -7,7 +7,7 @@
  * 每次开关后提示条可撤销（撤销 = 按原来的规则反向操作一次：单选组切回原来那条、模型切回原来的模型）。
  */
 import * as React from 'react';
-import { Badge, Button, ChoiceCard, ChoiceGrid, EmojiIcon, EntryLabel, NavList, Panel, SettingSection, Tabs, Toast, useMedia, type NavItem } from '../ds';
+import { Badge, Button, ChoiceCard, ChoiceGrid, EmojiIcon, EntryLabel, NavList, Panel, SettingSection, Tabs, Toast, useMedia, usePersistedTab, type NavItem } from '../ds';
 import { CustomStyles, GroupCards, ModelPicker, VarFields, info, plain, type Act, type CustomStyle, type Group, type State, type Tab } from './preset-parts';
 import type { Live } from './toolbox-types';
 
@@ -151,7 +151,7 @@ export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-widt
   const compact = useMedia(compactQuery);
   const v = api.view();
   const tabs = v.tabs, st = v.state;
-  const [cur, setCur] = React.useState('overview');
+  const [cur, setCur] = usePersistedTab('preset', 'overview', undefined, undefined, ['merge']);
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
   const timer = React.useRef(0);
   React.useEffect(() => () => window.clearTimeout(timer.current), []);

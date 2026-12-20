@@ -359,6 +359,7 @@ export function expandPanelGestures(root, code) {
     ['NAME_WRAP_PURE','_name-wrap-pure.js'],
     ['SLOP_CLEAN','_slop-clean.js'],
     ['HUB_FIT','_hub-fit.js'],
+    ['LOCAL_STORE','_local-store.js'],
     ['LLM_POOL','_llm-pool.js'],
     ['NAI_PURE','_nai-pure.js'],
     ['IMAGE_DB','_image-db.js'],

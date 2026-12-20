@@ -47,7 +47,7 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
   }
   function applyModelInput(field, value) {
     if (field === '__config') {   // 切换已存配置
-      if (!currentSumConfig() || currentSumConfig().name !== value) {
+      if (cfg.sumModel.current !== value) {
         cfg.sumModel.current = value;
         saveVars();
         renderContent();
@@ -217,7 +217,7 @@ export function createKamiLlmBridge(o){
       if(o.pool){ o.pool.ensureNonEmpty(); }
       else if(!s.sumConfigs.length){s.sumConfigs.push({name:'默认',source:'custom',apiurl:'',key:'',model:''});s.sumModel.current='默认';}
       var list=listConfigs();
-      if(!o.editor.currentConfig()&&list.length){s.sumModel.current=list[0].name;}
+      if((!s.sumModel.current||!o.editor.currentConfig())&&list.length){s.sumModel.current=list[0].name;}
     }
     if(!s.promptTpls.length){var snap=o.editor.snapshot();snap.name='默认';s.promptTpls.push(snap);}
     if(!o.editor.currentTemplate()){s.promptTplCurrent=s.promptTpls[0].name;}

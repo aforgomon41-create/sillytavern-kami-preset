@@ -30,17 +30,21 @@
 [data-k="dialog"][data-k-part="overlay"] { position: fixed; inset: 0; background: var(--k-scrim); }
 [data-k="dialog"][data-k-part="content"] {
   position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  display: flex; flex-direction: column; width: min(calc(100vw - 24px), 560px); max-height: min(calc(100dvh - 24px), 85vh); overflow: hidden;
+  display: flex; flex-direction: column; width: min(calc(100vw - 24px), 560px); max-height: min(calc(100dvh - 32px), 86dvh); overflow: hidden;
 }
 [data-k="dialog"][data-k-part="content"][data-size="sm"] { width: min(calc(100vw - 24px), 400px); }
 [data-k="dialog"][data-k-part="content"][data-size="lg"] { width: min(calc(100vw - 24px), 820px); }
 [data-k="dialog"][data-k-part="content"] > [data-k-part="head"], [data-k="dialog"][data-k-part="content"] > [data-k-part="foot"] { flex: none; }
 [data-k="dialog"][data-k-part="content"] > [data-k-part="body"] { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+[data-k="dialog"][data-k-part="content"][data-clean] > [data-k-part="head"] { padding: var(--k-space-3) var(--k-space-4); }
+[data-k="dialog"][data-k-part="content"][data-clean] > [data-k-part="body"] { padding: var(--k-space-3) var(--k-space-4); }
+[data-k="dialog"][data-k-part="content"][data-clean] > [data-k-part="foot"] { padding: var(--k-space-2) var(--k-space-4); min-height: 0; flex-wrap: nowrap; }
 
 /* 窄屏（与酒馆单栏断点一致）：触控目标不小于 40px */
 @media (max-width: 1000px) {
   [data-k="button"], [data-k="select"][data-k-part="trigger"], [data-k="text-field"] [data-k-part="input"] { min-height: 40px; }
   [data-k="icon-button"] { min-width: 40px; min-height: 40px; }
+  [data-k="msg-image"] > [data-k-part="bar"] [data-k="icon-button"] { width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
 }
 
 /* 动效关闭与系统减少动态效果：停掉循环与过渡 */

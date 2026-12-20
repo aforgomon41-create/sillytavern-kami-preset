@@ -88,18 +88,71 @@ export function createKamiLlmPool(env) {
       configs.push({ name: '默认', source: 'custom', apiurl: '', key: '', model: '' });
     }
   }
+  function poolStoreKey(sc) {
+    return 'kami-llm-pool-v1:' + encodeURIComponent(sc || 'local');
+  }
+  function readLocalList(sc) {
+    var ls = getLs();
+    if (!ls) { return []; }
+    try {
+      var raw = ls.getItem(poolStoreKey(sc));
+      if (!raw && sc !== 'local') { raw = ls.getItem(poolStoreKey('local')); }
+      if (!raw) { return []; }
+      var parsed = JSON.parse(raw);
+      return Array.isArray(parsed && parsed.configs) ? parsed.configs : (Array.isArray(parsed) ? parsed : []);
+    } catch (e) { return []; }
+  }
+  function saveLocalList() {
+    var ls = getLs();
+    if (!ls) { return; }
+    try {
+      var meta = [];
+      for (var i = 0; i < configs.length; i++) {
+        var c = configs[i];
+        if (!c || !c.name) { continue; }
+        meta.push({ name: c.name, source: poolNormSource(c.source), apiurl: poolTrim(c.apiurl), key: '', model: poolTrim(c.model) });
+      }
+      ls.setItem(poolStoreKey(scope), JSON.stringify({ configs: meta }));
+    } catch (e) { }
+  }
+  function mergeIntoConfigs(rawList, preferIncoming) {
+    if (!Array.isArray(rawList)) { return false; }
+    var changed = false;
+    for (var i = 0; i < rawList.length; i++) {
+      var r = rawList[i];
+      if (!r || typeof r !== 'object' || !poolTrim(r.name)) { continue; }
+      var row = poolCloneRow(r);
+      var idx = findIndex(row.name);
+      if (idx >= 0) {
+        var cur = configs[idx];
+        var curEmpty = !cur.apiurl && !cur.model && !cur.key;
+        var rowHas = !!(row.apiurl || row.model || row.key);
+        if (preferIncoming || (curEmpty && rowHas)) {
+          configs[idx] = {
+            name: row.name,
+            source: row.source || cur.source,
+            apiurl: row.apiurl || cur.apiurl,
+            key: row.key || cur.key,
+            model: row.model || cur.model
+          };
+          changed = true;
+        }
+        continue;
+      }
+      configs.push(row);
+      changed = true;
+    }
+    return changed;
+  }
   function load(rawList) {
     configs.length = 0;
-    if (Array.isArray(rawList)) {
-      for (var i = 0; i < rawList.length; i++) {
-        var r = rawList[i];
-        if (!r || typeof r !== 'object' || !poolTrim(r.name)) { continue; }
-        var row = poolCloneRow(r);
-        if (findIndex(row.name) >= 0) { continue; }
-        configs.push(row);
-      }
+    mergeIntoConfigs(rawList, true);
+    var localList = readLocalList(scope);
+    if (localList.length) {
+      mergeIntoConfigs(localList, false);
     }
     syncKeys(false);
+    if (configs.length) { saveLocalList(); }
     return configs.slice();
   }
   function migrateLegacy(entries, legacyArea) {
@@ -134,7 +187,7 @@ export function createKamiLlmPool(env) {
         changed = true;
       }
     }
-    if (changed) { notify(); }
+    if (changed) { saveLocalList(); notify(); }
     return { changed: changed, mapped: mapped };
   }
   function syncKeys(migrateLocal) {
@@ -158,7 +211,10 @@ export function createKamiLlmPool(env) {
     var cleaned = poolTrim(nextScope) || 'local';
     if (cleaned === scope) { return scope; }
     scope = cleaned;
+    var localList = readLocalList(cleaned);
+    if (localList.length) { mergeIntoConfigs(localList, false); }
     syncKeys(true);
+    if (configs.length) { saveLocalList(); }
     notify();
     return scope;
   }
@@ -186,6 +242,7 @@ export function createKamiLlmPool(env) {
       configs.push(row);
     }
     writeKey(row.name, row.key);
+    saveLocalList();
     if (!silent) { onSave(); notify(); }
     return row;
   }
@@ -200,6 +257,7 @@ export function createKamiLlmPool(env) {
     } else {
       return null;
     }
+    saveLocalList();
     onSave();
     notify();
     return row;
@@ -217,6 +275,7 @@ export function createKamiLlmPool(env) {
     if (idx < 0) { return false; }
     configs.splice(idx, 1);
     removeKey(name);
+    saveLocalList();
     onSave();
     notify();
     return true;

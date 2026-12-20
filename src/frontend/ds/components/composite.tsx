@@ -12,7 +12,7 @@ import * as RCollapsible from '@radix-ui/react-collapsible';
 import { k, ornament, part } from '../hooks';
 import { IconCheck, IconChevronDown, IconChevronRight, IconClose } from '../icons';
 import { bindPanelGestures } from '../gestures';
-import { LevelProvider, nextLevel, useLevel, usePortal, useSwipeHost, type SwipeStep } from './context';
+import { LevelProvider, nextLevel, useHostWindow, useLevel, usePortal, useSwipeHost, type SwipeStep } from './context';
 import { IconButton } from './controls';
 
 /* ───────── 页签 ───────── */
@@ -98,15 +98,48 @@ export function Select({ options, value, defaultValue, onValueChange, placeholde
   size?: 'sm' | 'md'; disabled?: boolean; 'aria-label'?: string;
 }): React.JSX.Element {
   const portal = usePortal();
+  const [open, setOpen] = React.useState(false);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+
+  /* 酒馆里 React 跑在脚本 iframe、DOM 在主页面 Shadow DOM：Radix DismissableLayer 的 target instanceof Node
+     跨文档恒为 false，导致点外部或再点触发器都无法收回。自己在宿主文档上用 composedPath() 处理收回。 */
+  React.useEffect(() => {
+    if (!open) { return undefined; }
+    const doc = (portal && portal.ownerDocument) || (typeof document !== 'undefined' ? document : null);
+    if (!doc) { return undefined; }
+    const onDown = (ev: Event): void => {
+      const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+      if (contentRef.current && path.includes(contentRef.current)) { return; }
+      if (triggerRef.current && path.includes(triggerRef.current)) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setOpen(false);
+        return;
+      }
+      setOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key === 'Escape') { setOpen(false); }
+    };
+    doc.addEventListener('pointerdown', onDown, true);
+    doc.addEventListener('keydown', onKey, true);
+    return () => {
+      doc.removeEventListener('pointerdown', onDown, true);
+      doc.removeEventListener('keydown', onKey, true);
+    };
+  }, [open, portal]);
+
   const ctl = { ...(value !== undefined ? { value } : {}), ...(defaultValue !== undefined ? { defaultValue } : {}), ...(onValueChange ? { onValueChange } : {}) };
   return (
-    <RSelect.Root {...ctl} disabled={!!disabled}>
-      <RSelect.Trigger {...k('select', { size })} {...part('trigger')} {...(ariaLabel ? { 'aria-label': ariaLabel } : {})}>
+    <RSelect.Root {...ctl} open={open} onOpenChange={setOpen} disabled={!!disabled}>
+      <RSelect.Trigger ref={triggerRef} {...k('select', { size })} {...part('trigger')} {...(ariaLabel ? { 'aria-label': ariaLabel } : {})}>
         <span {...part('value')}><RSelect.Value placeholder={placeholder} /></span>
         <RSelect.Icon {...part('icon')}><IconChevronDown /></RSelect.Icon>
       </RSelect.Trigger>
       <RSelect.Portal container={portal}>
-        <RSelect.Content {...k('select')} {...part('content')} data-k-level="surface-1" position="popper" sideOffset={4} collisionPadding={8}>
+        <RSelect.Content ref={contentRef} {...k('select')} {...part('content')} data-k-level="surface-1" position="popper" sideOffset={4} collisionPadding={8}
+          onPointerDownOutside={() => setOpen(false)} onEscapeKeyDown={() => setOpen(false)}>
           <LevelProvider level="surface-1">
             <RSelect.Viewport {...part('viewport')}>
               {options.map((o) => (
@@ -169,10 +202,44 @@ export function ChoiceCard({ title, meta, children, selected, onSelect, disabled
   );
 }
 
-/** 折叠卡：头部是开关按钮，正文可收起 */
-export function CollapseCard({ title, meta, children, open, defaultOpen, onOpenChange }: CardBase & { open?: boolean; defaultOpen?: boolean; onOpenChange?: (v: boolean) => void }): React.JSX.Element {
+/** 折叠卡：头部是开关按钮，正文可收起；默认记住展开/折叠状态到 localStorage */
+export function CollapseCard({ title, meta, children, open, defaultOpen, onOpenChange, persistKey, persist = true }: CardBase & {
+  open?: boolean; defaultOpen?: boolean; onOpenChange?: (v: boolean) => void;
+  /** 折叠记忆键（默认按纯文本标题派生；动态列表项可传 persist={false} 关闭记忆） */
+  persistKey?: string;
+  persist?: boolean;
+}): React.JSX.Element {
   const lv = nextLevel(useLevel());
-  const ctl = { ...(open !== undefined ? { open } : {}), ...(defaultOpen !== undefined ? { defaultOpen } : {}), ...(onOpenChange ? { onOpenChange } : {}) };
+  const win = useHostWindow();
+  const storageKey = React.useMemo(() => {
+    if (!persist || open !== undefined) { return ''; }
+    const raw = persistKey || (typeof title === 'string' && title.trim() ? 'title:' + title.trim() : '');
+    return raw ? 'kami.fold.v1:' + raw : '';
+  }, [persist, open, persistKey, title]);
+
+  const [innerOpen, setInnerOpen] = React.useState<boolean>(() => {
+    if (storageKey) {
+      try {
+        const v = win.localStorage.getItem(storageKey);
+        if (v === '1') { return true; }
+        if (v === '0') { return false; }
+      } catch (e) { /* 忽略隐私模式读取异常 */ }
+    }
+    return !!defaultOpen;
+  });
+
+  const handleOpenChange = (next: boolean): void => {
+    setInnerOpen(next);
+    if (storageKey) {
+      try { win.localStorage.setItem(storageKey, next ? '1' : '0'); } catch (e) { /* 忽略 */ }
+    }
+    if (onOpenChange) { onOpenChange(next); }
+  };
+
+  const ctl = open !== undefined
+    ? { open, ...(onOpenChange ? { onOpenChange } : {}) }
+    : { open: innerOpen, onOpenChange: handleOpenChange };
+
   return (
     <RCollapsible.Root {...k('card', { role: 'collapse' })} data-k-level={lv} {...ctl}>
       <LevelProvider level={lv}>
@@ -189,9 +256,11 @@ export function CollapseCard({ title, meta, children, open, defaultOpen, onOpenC
 
 /* ───────── 对话框 ───────── */
 
-export function Dialog({ open, onOpenChange, title, description, children, footer, size, trigger, closeLabel = '关闭' }: {
+export function Dialog({ open, onOpenChange, title, description, children, footer, size, trigger, closeLabel = '关闭', clean = false }: {
   open?: boolean; onOpenChange?: (v: boolean) => void; title: React.ReactNode; description?: React.ReactNode;
   children?: React.ReactNode; footer?: React.ReactNode; size?: 'sm' | 'md' | 'lg'; trigger?: React.ReactNode; closeLabel?: string;
+  /** 干净弹窗：不画皮肤背景装饰图、不给底部留立绘空位（用于大图预览、编辑标签等紧凑弹窗） */
+  clean?: boolean;
 }): React.JSX.Element {
   const portal = usePortal();
   const ctl = { ...(open !== undefined ? { open } : {}), ...(onOpenChange ? { onOpenChange } : {}) };
@@ -202,14 +271,25 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
      跨 document 时改用非模态，遮罩自己画；同一个 document（设计预览）仍是模态。
      焦点陷阱跨 document 本来就不生效（它的 focusin 监听挂在 iframe 上），所以这里没有丢掉什么。 */
   const cross = !!portal && portal.ownerDocument !== (typeof document !== 'undefined' ? document : null);
+  React.useEffect(() => {
+    if (!cross || !open || !portal) { return undefined; }
+    const doc = portal.ownerDocument;
+    const onKey = (ev: KeyboardEvent): void => {
+      if (ev.key === 'Escape' && !ev.defaultPrevented && onOpenChange) { onOpenChange(false); }
+    };
+    doc.addEventListener('keydown', onKey);
+    return () => doc.removeEventListener('keydown', onKey);
+  }, [cross, open, portal, onOpenChange]);
   return (
     <RDialog.Root {...ctl} modal={!cross}>
       {trigger ? <RDialog.Trigger asChild>{trigger}</RDialog.Trigger> : null}
       <RDialog.Portal container={portal}>
-        {cross ? <div {...k('dialog')} {...part('overlay')} data-state="open" aria-hidden="true" /> : <RDialog.Overlay {...k('dialog')} {...part('overlay')} />}
-        <RDialog.Content {...k('dialog', { size })} {...part('content')} data-k-level="surface-1" {...(description ? {} : { 'aria-describedby': undefined })}>
+        {cross
+          ? <div {...k('dialog')} {...part('overlay')} data-state="open" aria-hidden="true" onClick={() => { if (onOpenChange) { onOpenChange(false); } }} />
+          : <RDialog.Overlay {...k('dialog')} {...part('overlay')} />}
+        <RDialog.Content {...k('dialog', { size })} {...part('content')} data-k-level="surface-1" data-clean={clean ? '' : undefined} {...(description ? {} : { 'aria-describedby': undefined })}>
           <LevelProvider level="surface-1">
-            <span {...ornament('surface-backdrop')} />
+            {clean ? null : <span {...ornament('surface-backdrop')} />}
             <div {...part('head')}>
               <RDialog.Title {...part('title')}>{title}</RDialog.Title>
               <RDialog.Close asChild><IconButton label={closeLabel} variant="ghost" {...part('close')}><IconClose /></IconButton></RDialog.Close>
@@ -228,6 +308,50 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
 
 export function TooltipProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   return <RTooltip.Provider delayDuration={300}>{children}</RTooltip.Provider>;
+}
+
+/* ───────── 页签记忆 Hook（localStorage 键 kami.tab.v1:<key>） ───────── */
+
+const TAB_PREFIX = 'kami.tab.v1:';
+function readSavedTab(host: Window | undefined, key: string): string | null {
+  try {
+    const ls = host?.localStorage;
+    if (!ls || typeof ls.getItem !== 'function') { return null; }
+    return ls.getItem(TAB_PREFIX + key);
+  } catch { return null; }
+}
+function writeSavedTab(host: Window | undefined, key: string, value: string): void {
+  try {
+    const ls = host?.localStorage;
+    if (!ls || typeof ls.setItem !== 'function') { return; }
+    ls.setItem(TAB_PREFIX + key, value);
+  } catch { /* 存储不可用时静默忽略 */ }
+}
+
+export function usePersistedTab(
+  key: string,
+  fallback: string,
+  valid?: readonly string[],
+  override?: string,
+  skipSave?: readonly string[],
+): [string, (next: string) => void] {
+  const host = useHostWindow();
+  const [val, setVal] = React.useState<string>(() => {
+    if (override) { return override; }
+    const saved = readSavedTab(host, key);
+    if (saved && (!valid || valid.includes(saved))) { return saved; }
+    return fallback;
+  });
+  React.useEffect(() => {
+    if (override) { setVal(override); }
+  }, [override]);
+  const set = React.useCallback((next: string): void => {
+    setVal(next);
+    if (!skipSave || !skipSave.includes(next)) {
+      writeSavedTab(host, key, next);
+    }
+  }, [host, key, skipSave]);
+  return [val, set];
 }
 
 export function Tooltip({ content, children }: { content: React.ReactNode; children: React.ReactElement }): React.JSX.Element {

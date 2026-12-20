@@ -10,7 +10,7 @@
  */
 import * as React from 'react';
 import {
-  Badge, Button, InfoPopover, Panel, Segmented, SettingRow, SettingSection, Slider, Switch, Tabs, Toast, useMedia
+  Badge, Button, InfoPopover, Panel, Segmented, SettingRow, SettingSection, Slider, Switch, Tabs, Toast, useMedia, usePersistedTab
 } from '../ds';
 
 export interface GuardState {
@@ -274,7 +274,7 @@ export function GuardPanel({ api, onClose, compactQuery = '(max-width: 1000px)',
   const st = api.get();
   const stt = api.status();
   const compact = useMedia(compactQuery);
-  const [tab, setTab] = React.useState('tool');
+  const [tab, setTab] = usePersistedTab('guard', 'tool', ['tool', 'noise', 'obf', 'ctx']);
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
   const timer = React.useRef(0);
   React.useEffect(() => () => window.clearTimeout(timer.current), []);

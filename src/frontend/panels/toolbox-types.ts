@@ -106,19 +106,29 @@ export interface SolveStatusView {
   phase: string; sessionPhase?: string; mode: string; version: string; error: string; chatId?: string; ready: boolean; characterCount: number;
 }
 export interface PostProcState {
-  enabled: boolean;
-  autoRun: boolean;
-  minChars: number;
-  illustration: { enabled: boolean; minCount: number; maxCount: number; allowModelSize: boolean; writeMode: 'solve' | 'rewrite' };
-  character: { enabled: boolean; injectNarrativeToMain: boolean };
+  illustration: {
+    enabled: boolean;
+    autoRun: boolean;
+    minChars: number;
+    minCount: number;
+    maxCount: number;
+    presetLinked: boolean;
+    allowModelSize: boolean;
+    writeMode: 'solve' | 'rewrite';
+    maintainWardrobe: boolean;
+    injectNarrativeToMain: boolean;
+  };
   runtime: { running: boolean; status: string; lastAt: number; lastMs: number; lastError: string; lastSummary: string; floor: number };
   solve: SolveStatusView;
 }
 export interface PostProcBridge {
   get(): PostProcState;
   llm: LlmApi;
+  illustrationLlm?: LlmApi;
   configure(patch: Record<string, unknown>): void;
   setIllustrationLink(on: boolean): void;
+  isPresetText2ImgOn(): boolean;
+  disablePresetText2Img(): { ok?: boolean; msg?: string; alreadyOff?: boolean };
   runLatest(): Promise<unknown>;
   runFloor(idx: number): Promise<unknown>;
   cancel(): void;
@@ -163,6 +173,8 @@ export interface ImageGenState {
   globalSampling: NaiSampling;
   globalPrompts: { prefix: string; suffix: string; negative: string };
   activeConnectionId: string; connections: NaiConnection[];
+  fetchedModels?: Record<string, Array<{ id: string; label: string }>>;
+  fetchingModelsConn?: string;
   activeArtistPresetId: string; artistPresets: ArtistPreset[];
   charTemplates: CharTemplate[];
   queue: { active: number; pending: number; limit: number };
@@ -191,9 +203,12 @@ export interface ImageGenBridge {
   get(): ImageGenState;
   configure(patch: Record<string, unknown>): void;
   setLinkedPostProc(on: boolean): void;
+  isPresetText2ImgOn(): boolean;
+  disablePresetText2Img(): { ok?: boolean; msg?: string; alreadyOff?: boolean };
   upsertConnection(conn: Partial<NaiConnection>): NaiConnection;
   deleteConnection(id: string): boolean;
   testConnection(id: string): Promise<{ ok: boolean; status?: number; encodeVibe?: boolean; message: string }>;
+  fetchConnectionModels?(id: string): Promise<{ ok: boolean; count?: number; official?: boolean; message: string }>;
   upsertArtistPreset(p: Partial<ArtistPreset>): ArtistPreset | null;
   deleteArtistPreset(id: string): void;
   parseArtistPresetsImport(txt: string): ArtistPreset[];

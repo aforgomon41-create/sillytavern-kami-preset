@@ -70,6 +70,8 @@ export interface ChatFrontendOptions {
   parts?: () => Partial<Record<MsgPartId, boolean>>;
   /** 生图脚本槽位接口（可选：HOST.KamiImageGen.slotApi()） */
   imageSlots?: () => ImageSlotApi | null;
+  /** 顶层浮层弹层容器（让消息内生图弹窗高于酒馆输入框/预设按钮区/装饰层） */
+  dialogPortal?: () => HTMLElement | null;
 }
 
 export type MsgPartId = 'body' | 'think' | 'search' | 'options';
@@ -668,7 +670,7 @@ export class ChatFrontend {
               anchor.after(h);
             }
             anchor = h;
-            this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} />);
+            this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} dialogPortal={this.o.dialogPortal ? this.o.dialogPortal() : null} />);
           }
         }
       }
@@ -684,7 +686,7 @@ export class ChatFrontend {
           h.setAttribute('data-kami-nocopy', '');
           text.after(h);
         }
-        this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} />);
+        this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} dialogPortal={this.o.dialogPortal ? this.o.dialogPortal() : null} />);
       }
     }
 
@@ -707,7 +709,7 @@ export class ChatFrontend {
         h.setAttribute('data-kami-nocopy', '');
         if (target) { target.after(h); } else { text.after(h); }
       }
-      this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} />);
+      this.paint(h, 'img|' + sl.slotKey + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} dialogPortal={this.o.dialogPortal ? this.o.dialogPortal() : null} />);
     }
 
     /* 还原已失效的隐藏包裹元素/段落 */

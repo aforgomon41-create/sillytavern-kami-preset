@@ -144,6 +144,7 @@
 
   /* @@KAMI_PRESET_MERGE@@ */
   /* @@KAMI_PRESET_SNAPSHOT@@ */
+  /* @@KAMI_LOCAL_STORE@@ */
 
   /* ───────── 日志 / 提示 ───────── */
 
@@ -212,20 +213,56 @@
   };
   var vars = null;                // 脚本变量 kami-update（内存副本）
 
-  /* ───────── 脚本变量（版本记录存在这里，服务端，云酒馆也认） ───────── */
+  /* ───────── 脚本变量 + 本机镜像（版本记录存在两处；被动跟随共享账号作用域，绝不主动发请求） ───────── */
+
+  function readUpdateScriptVars() {
+    try { return (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {}; }
+    catch (e) { log('读脚本变量失败：' + ((e && e.message) || e)); return {}; }
+  }
+  function writeUpdateScriptVars(all) {
+    if (typeof replaceVariables !== 'function') { return; }
+    replaceVariables(all, { type: 'script' });
+  }
+  function normalizeUpdateVars(v) {
+    var out = (v && typeof v === 'object') ? Object.assign({}, v) : {};
+    if (typeof out.skipped !== 'string') { out.skipped = ''; }
+    if (typeof out.imported !== 'string') { out.imported = ''; }
+    if (typeof out.lastCheckAt !== 'number') { out.lastCheckAt = 0; }
+    return out;
+  }
+  var updateStore = typeof createKamiLocalStore === 'function' ? createKamiLocalStore({
+    host: HOST,
+    namespace: 'update',
+    varKey: VARS_KEY,
+    readVariables: readUpdateScriptVars,
+    writeVariables: writeUpdateScriptVars,
+    onScopeChange: function () {
+      if (disposed) { return; }
+      if (!updateStore.isDirty()) {
+        var local = updateStore.readLocal();
+        if (local && local.data && local.ts > updateStore.getLoadedTs()) {
+          vars = normalizeUpdateVars(local.data);
+          if (typeof replaceVariables === 'function') {
+            updateStore.save(Object.assign({}, vars), { silentDirty: true });
+          }
+        }
+      } else if (vars) {
+        updateStore.save(Object.assign({}, vars), { localOnly: true, silentDirty: true });
+      }
+    }
+  }) : null;
 
   function readVars() {
-    vars = {};
-    try {
-      if (typeof getVariables === 'function') {
-        var all = getVariables({ type: 'script' }) || {};
-        var v = all[VARS_KEY];
-        if (v && typeof v === 'object') { vars = v; }
+    var loaded = updateStore ? updateStore.load() : null;
+    if (loaded && loaded.data && typeof loaded.data === 'object') {
+      vars = normalizeUpdateVars(loaded.data);
+      if (loaded.source === 'local' && typeof replaceVariables === 'function' && !readUpdateScriptVars()[VARS_KEY]) {
+        updateStore.save(Object.assign({}, vars), { silentDirty: true });
       }
-    } catch (e) { log('读脚本变量失败：' + ((e && e.message) || e)); }
-    if (typeof vars.skipped !== 'string') { vars.skipped = ''; }
-    if (typeof vars.imported !== 'string') { vars.imported = ''; }
-    if (typeof vars.lastCheckAt !== 'number') { vars.lastCheckAt = 0; }
+      return vars;
+    }
+    var rawAll = readUpdateScriptVars();
+    vars = normalizeUpdateVars(rawAll && rawAll[VARS_KEY]);
     return vars;
   }
 
@@ -239,10 +276,18 @@
     }
     if (!changed) { return false; }
     try {
-      if (typeof replaceVariables !== 'function') { warn('当前版本没有 replaceVariables，版本记录写不进去（换浏览器会重复弹窗）'); return false; }
-      var all = (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {};
-      all[VARS_KEY] = vars;
-      replaceVariables(all, { type: 'script' });
+      if (typeof replaceVariables !== 'function') {
+        if (updateStore) { updateStore.save(Object.assign({}, vars), { localOnly: true }); }
+        warn('当前版本没有 replaceVariables，版本记录写不进去（换浏览器会重复弹窗）');
+        return false;
+      }
+      if (updateStore) {
+        updateStore.save(Object.assign({}, vars));
+      } else {
+        var all = readUpdateScriptVars();
+        all[VARS_KEY] = vars;
+        replaceVariables(all, { type: 'script' });
+      }
       log('已记下：' + JSON.stringify(patch));
       return true;
     } catch (e) { warn('写脚本变量失败：' + ((e && e.message) || e)); return false; }
@@ -1745,6 +1790,7 @@
   function teardown() {
     if (disposed) { return; }
     disposed = true;
+    if (updateStore) { try { updateStore.dispose(); } catch (e) { } }
     if (stopResolve) { stopResolve(); stopResolve = null; }
     if (calmResolve) { calmResolve(last); calmResolve = null; }
     activeRequests.forEach(function (ctrl) { try { ctrl.abort(); } catch (e) { } }); activeRequests.clear();

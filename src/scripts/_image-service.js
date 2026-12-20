@@ -8,6 +8,7 @@ export function createKamiImageService(env) {
   var host = env.host || (typeof window !== 'undefined' ? window : globalThis);
   var db = env.db;
   var solve = env.solve;
+  var presetSync = env.presetSync || null;
   var getPostProc = env.getPostProc || function () { return null; };
   var readVars = env.readVariables || function () { return {}; };
   var writeVars = env.writeVariables || function () { };
@@ -19,9 +20,45 @@ export function createKamiImageService(env) {
   var STORAGE_KEY = 'kami-image-gen';
   var disposed = false;
   var keyScope = 'local';
+  var loadedTs = 0;
+  var lastWriteTs = 0;
+  var dirty = false;
 
   function imUid(p) { return (p || 'im') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
   function imKeyName(sc, id) { return 'kami-nai-keys-v1:' + encodeURIComponent(sc || 'local') + ':' + encodeURIComponent(id); }
+  function imStoreKey(sc) { return 'kami-nai-store-v1:' + encodeURIComponent(sc || 'local'); }
+  function nextStoreTs() {
+    var ts = Math.max(Date.now(), lastWriteTs + 1, loadedTs + 1);
+    lastWriteTs = ts;
+    return ts;
+  }
+  function parseLocalEnvelope(raw) {
+    if (!raw || typeof raw !== 'string') { return null; }
+    try {
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') { return null; }
+      if (typeof parsed._ts === 'number' && parsed._ts > 0) {
+        return { ts: Math.floor(parsed._ts), data: parsed };
+      }
+      /* 兼容上一版无 _ts 的纯对象镜像 */
+      return { ts: 1, data: parsed };
+    } catch (e) { return null; }
+  }
+  function readLocalStore(sc) {
+    var ls = getLs(); if (!ls) { return null; }
+    try {
+      var raw = ls.getItem(imStoreKey(sc || keyScope));
+      if (!raw && (sc || keyScope) !== 'local') { raw = ls.getItem(imStoreKey('local')); }
+      return parseLocalEnvelope(raw);
+    } catch (e) { return null; }
+  }
+  function writeLocalStore(payload, ts) {
+    var ls = getLs(); if (!ls) { return; }
+    try {
+      var wrapped = Object.assign({}, payload, { _ts: ts || nextStoreTs() });
+      ls.setItem(imStoreKey(keyScope), JSON.stringify(wrapped));
+    } catch (e) { }
+  }
   function readKey(id) {
     var ls = getLs(); if (!ls || !id) { return ''; }
     try {
@@ -81,10 +118,7 @@ export function createKamiImageService(env) {
     };
   }
 
-  function loadState() {
-    var d = defaultState();
-    var all = readVars() || {};
-    var s = all[STORAGE_KEY];
+  function applySavedObject(d, s) {
     if (!s || typeof s !== 'object') { return d; }
     var bools = ['enabled', 'wrapperEnabled', 'autoGenerateLatest', 'webpStorage', 'vibesEnabled', 'followPresetVibes', 'useWardrobe', 'concurrencyEnabled', 'allowModelSize', 'lockOpus1Mp'];
     for (var i = 0; i < bools.length; i++) { if (typeof s[bools[i]] === 'boolean') { d[bools[i]] = s[bools[i]]; } }
@@ -117,7 +151,7 @@ export function createKamiImageService(env) {
     }
     if (typeof s.activeConnectionId === 'string' && d.connections.some(function (c) { return c.id === s.activeConnectionId; })) {
       d.activeConnectionId = s.activeConnectionId;
-    } else {
+    } else if (d.connections.length) {
       d.activeConnectionId = d.connections[0].id;
     }
     if (Array.isArray(s.artistPresets)) {
@@ -128,6 +162,47 @@ export function createKamiImageService(env) {
     }
     if (Array.isArray(s.charTemplates)) {
       d.charTemplates = s.charTemplates.filter(function (c) { return c && c.id; });
+    }
+    return d;
+  }
+
+  function mergePreservedCollections(d, primaryObj, secondaryObj) {
+    var prevConns = secondaryObj && Array.isArray(secondaryObj.connections) ? secondaryObj.connections : [];
+    var prevPresets = secondaryObj && Array.isArray(secondaryObj.artistPresets) ? secondaryObj.artistPresets : [];
+    var prevTpls = secondaryObj && Array.isArray(secondaryObj.charTemplates) ? secondaryObj.charTemplates : [];
+    applySavedObject(d, primaryObj);
+    for (var i = 0; i < prevConns.length; i++) {
+      if (prevConns[i] && prevConns[i].id && !d.connections.some(function (c) { return c.id === prevConns[i].id; })) {
+        d.connections.push(Object.assign({}, prevConns[i], { apiKey: readKey(prevConns[i].id) || String(prevConns[i].apiKey || '').trim() }));
+      }
+    }
+    for (var j = 0; j < prevPresets.length; j++) {
+      var np = normalizeArtistPreset(prevPresets[j], j);
+      if (np && !d.artistPresets.some(function (p) { return p.id === np.id; })) { d.artistPresets.push(np); }
+    }
+    for (var k = 0; k < prevTpls.length; k++) {
+      if (prevTpls[k] && prevTpls[k].id && !d.charTemplates.some(function (t) { return t.id === prevTpls[k].id; })) { d.charTemplates.push(prevTpls[k]); }
+    }
+  }
+  function loadState() {
+    var d = defaultState();
+    var all = readVars() || {};
+    var fromVars = all[STORAGE_KEY];
+    var varTs = Number(all && all._kami_ts ? all._kami_ts[STORAGE_KEY] : 0) || 0;
+    var localEnv = readLocalStore(keyScope);
+    var fromLocal = localEnv && localEnv.data;
+    var localTs = localEnv ? localEnv.ts : 0;
+    /* Last-Write-Wins：脚本变量更新时间严格晚于本机时取变量；否则（含导入新预设空变量）取本机并合并缺失集合 */
+    if (fromVars && typeof fromVars === 'object' && (!fromLocal || varTs > localTs)) {
+      var prevLocalSnap = fromLocal && typeof fromLocal === 'object' ? fromLocal : null;
+      if (prevLocalSnap) { applySavedObject(d, prevLocalSnap); }
+      mergePreservedCollections(d, fromVars, prevLocalSnap);
+      loadedTs = varTs > 0 ? Math.floor(varTs) : Date.now();
+    } else if (fromLocal && typeof fromLocal === 'object') {
+      var prevVarsSnap = fromVars && typeof fromVars === 'object' ? fromVars : null;
+      if (prevVarsSnap) { applySavedObject(d, prevVarsSnap); }
+      mergePreservedCollections(d, fromLocal, prevVarsSnap);
+      loadedTs = localTs;
     }
     return d;
   }
@@ -143,9 +218,15 @@ export function createKamiImageService(env) {
   var activeCount = 0;
   var lastDispatchAt = 0;
   var dispatchTimer = null;
+  var fetchedModels = Object.create(null); // connId -> Array<{ id, label }>
+  var fetchingModelsConn = '';
 
-  function save() {
+  function save(opts) {
     if (disposed) { return; }
+    opts = opts || {};
+    if (!opts.silentDirty) { dirty = true; }
+    var ts = nextStoreTs();
+    loadedTs = ts;
     var connSafe = state.connections.map(function (c) {
       writeKey(c.id, c.apiKey);
       return { id: c.id, name: c.name, baseUrl: c.baseUrl, apiKey: '', model: c.model, useStProxy: !!c.useStProxy };
@@ -159,8 +240,7 @@ export function createKamiImageService(env) {
         })
       };
     });
-    var all = readVars() || {};
-    all[STORAGE_KEY] = {
+    var payload = {
       enabled: state.enabled, wrapperEnabled: state.wrapperEnabled, openDelim: state.openDelim, closeDelim: state.closeDelim,
       autoGenerateLatest: state.autoGenerateLatest, webpStorage: state.webpStorage,
       vibesEnabled: state.vibesEnabled, followPresetVibes: state.followPresetVibes, useWardrobe: state.useWardrobe,
@@ -172,7 +252,15 @@ export function createKamiImageService(env) {
       activeArtistPresetId: state.activeArtistPresetId, artistPresets: presetsSafe,
       charTemplates: state.charTemplates
     };
-    writeVars(all);
+    writeLocalStore(payload, ts);
+    if (!opts.localOnly) {
+      var all = readVars() || {};
+      all[STORAGE_KEY] = payload;
+      var tsMap = (all._kami_ts && typeof all._kami_ts === 'object') ? Object.assign({}, all._kami_ts) : {};
+      tsMap[STORAGE_KEY] = ts;
+      all._kami_ts = tsMap;
+      writeVars(all);
+    }
   }
 
   function notifyGlobal() {
@@ -194,12 +282,24 @@ export function createKamiImageService(env) {
     for (var i = 0; i < keys.length; i++) { notifySlot(keys[i]); }
   }
   function setKeyScope(next) {
-    keyScope = String(next || 'local').trim() || 'local';
+    var nextSc = String(next || 'local').trim() || 'local';
+    if (nextSc === keyScope) { return; }
+    keyScope = nextSc;
+    var localEnv = readLocalStore(keyScope);
+    if (!dirty && localEnv && localEnv.data && typeof localEnv.data === 'object' && localEnv.ts > loadedTs) {
+      var prevConns = state.connections.slice();
+      applySavedObject(state, localEnv.data);
+      for (var j = 0; j < prevConns.length; j++) {
+        if (!state.connections.some(function (c) { return c.id === prevConns[j].id; })) { state.connections.push(prevConns[j]); }
+      }
+      loadedTs = localEnv.ts;
+    }
     for (var i = 0; i < state.connections.length; i++) {
       var k = readKey(state.connections[i].id);
       if (k) { state.connections[i].apiKey = k; }
       else if (state.connections[i].apiKey) { writeKey(state.connections[i].id, state.connections[i].apiKey); }
     }
+    save({ silentDirty: true });
     notifyGlobal();
   }
 
@@ -341,8 +441,8 @@ export function createKamiImageService(env) {
   async function runGenerateJob(slotCtx, signal) {
     var built = resolveSlotBuild(slotCtx);
     var conn = built.conn;
-    if (!conn || !conn.baseUrl) { throw new Error('请先在「生图 → 接口」中配置 NovelAI 连接'); }
-    if (!conn.apiKey) { throw new Error('请先在「生图 → 接口」中填写 API Key / Access Token'); }
+    if (!conn || !conn.baseUrl) { throw new Error('请先在「生图 → 概览」中配置 NovelAI 连接'); }
+    if (!conn.apiKey) { throw new Error('请先在「生图 → 概览」中填写 API Key / Access Token'); }
     var eps = resolveNaiEndpoints(conn.baseUrl, conn.useStProxy);
     var bodyStr = JSON.stringify(built.payload);
     var headers = { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + conn.apiKey };
@@ -546,6 +646,7 @@ export function createKamiImageService(env) {
         return {
           slotKey: chatId + ':' + fk + ':p:' + (it.id || idx),
           mesId: mesId, swipeId: swipeId, source: 'postproc', index: idx,
+          title: it.title || '',
           anchor: it.anchor,
           parsed: {
             scene: it.scene || '', negative: it.negative || '',
@@ -587,6 +688,12 @@ export function createKamiImageService(env) {
       state.globalPrompts = Object.assign({}, state.globalPrompts, patch.globalPrompts);
     }
     save(); notifyGlobal(); notifyAllSlots();
+    if (Object.prototype.hasOwnProperty.call(patch, 'activeConnectionId')) {
+      var ac = activeConnection();
+      if (ac && ac.baseUrl && ac.apiKey && !fetchedModels[ac.id] && !/image\.novelai\.net|api\.novelai\.net/i.test(ac.baseUrl)) {
+        fetchConnectionModels(ac.id, true).catch(function () { });
+      }
+    }
   }
 
   function upsertConnection(conn) {
@@ -613,6 +720,68 @@ export function createKamiImageService(env) {
     save(); notifyGlobal();
     return true;
   }
+  async function fetchConnectionModels(id, silent) {
+    var conn = state.connections.find(function (c) { return c.id === id; }) || activeConnection();
+    if (!conn) { return { ok: false, message: '未找到连接配置' }; }
+    var base = String(conn.baseUrl || NAI_OFFICIAL_BASE).trim().replace(/\/+$/, '');
+    if (/image\.novelai\.net|api\.novelai\.net/i.test(base)) {
+      fetchedModels[conn.id] = NAI_MODELS.map(function (m) { return { id: m.id, label: m.label }; });
+      notifyGlobal();
+      return { ok: true, official: true, count: NAI_MODELS.length, models: fetchedModels[conn.id], message: '官渠已加载内置模型（' + NAI_MODELS.length + ' 个）' };
+    }
+    var rawUrls = /\/v1$/i.test(base)
+      ? [base + '/models']
+      : [base + '/v1/models', base + '/models', base + '/api/models', base + '/api/v1/models'];
+    var urls = rawUrls.map(function (u) { return conn.useStProxy ? ('/proxy/' + encodeURIComponent(u)) : u; });
+    fetchingModelsConn = conn.id;
+    notifyGlobal();
+    var lastErr = '';
+    try {
+      for (var i = 0; i < urls.length; i++) {
+        var ac = typeof host.AbortController === 'function' ? new host.AbortController() : null;
+        var timer = ac ? host.setTimeout(function () { try { ac.abort(); } catch (e) { } }, 15000) : null;
+        try {
+          var headers = { Accept: 'application/json' };
+          if (conn.apiKey) { headers.Authorization = 'Bearer ' + conn.apiKey; }
+          var res = await fetcher(urls[i], Object.assign({ method: 'GET', headers: headers }, ac ? { signal: ac.signal } : {}));
+          if (!res.ok) { lastErr = 'HTTP ' + res.status; continue; }
+          var json = await res.json();
+          var rawArr = Array.isArray(json) ? json
+            : (json && Array.isArray(json.data) ? json.data
+            : (json && Array.isArray(json.models) ? json.models
+            : (json && Array.isArray(json.result) ? json.result : null)));
+          if (!rawArr || !rawArr.length) { lastErr = '返回列表为空'; continue; }
+          var seen = Object.create(null);
+          var list = [];
+          for (var j = 0; j < rawArr.length; j++) {
+            var it = rawArr[j];
+            var mid = String(typeof it === 'string' ? it : (it && (it.id || it.name || it.model)) || '').trim();
+            if (!mid || seen[mid]) { continue; }
+            seen[mid] = 1;
+            list.push({ id: mid, label: mid + '（站点）' });
+          }
+          if (!list.length) { lastErr = '未解析到有效模型 ID'; continue; }
+          for (var k = 0; k < NAI_MODELS.length; k++) {
+            if (!seen[NAI_MODELS[k].id]) { list.push({ id: NAI_MODELS[k].id, label: NAI_MODELS[k].label }); }
+          }
+          fetchedModels[conn.id] = list;
+          notifyGlobal();
+          return { ok: true, count: Object.keys(seen).length, models: list, message: '已拉取 ' + Object.keys(seen).length + ' 个站点模型' };
+        } catch (err) {
+          lastErr = err && err.message ? err.message : String(err);
+        } finally {
+          if (timer !== null) { host.clearTimeout(timer); }
+        }
+      }
+      var failMsg = '未能拉取模型列表：' + (lastErr || '未知错误') + '（可手动填写自定义模型 ID）';
+      if (!silent) { notifyGlobal(); }
+      return { ok: false, message: failMsg };
+    } finally {
+      if (fetchingModelsConn === conn.id) { fetchingModelsConn = ''; }
+      notifyGlobal();
+    }
+  }
+
   async function testConnection(id) {
     var conn = state.connections.find(function (c) { return c.id === id; }) || activeConnection();
     if (!conn || !conn.apiKey) { return { ok: false, message: '请先填写 API Key' }; }
@@ -640,15 +809,16 @@ export function createKamiImageService(env) {
     save(); notifyGlobal();
   }
   function importArtistPresets(items) {
-    var added = 0;
+    var added = 0, firstId = '';
     for (var i = 0; i < (items || []).length; i++) {
       var norm = normalizeArtistPreset(items[i], i);
       if (!norm) { continue; }
       if (state.artistPresets.some(function (x) { return x.id === norm.id; })) { norm.id = imUid('pp'); }
       state.artistPresets.push(norm);
+      if (!firstId) { firstId = norm.id; }
       added++;
     }
-    if (!state.activeArtistPresetId && state.artistPresets[0]) { state.activeArtistPresetId = state.artistPresets[0].id; }
+    if (firstId) { state.activeArtistPresetId = firstId; }
     save(); notifyGlobal();
     return added;
   }
@@ -757,7 +927,8 @@ export function createKamiImageService(env) {
       listGalleries: function () { return db ? db.listGalleries() : Promise.resolve([]); },
       createGallery: function (o) { return db ? db.createGallery(o).then(function (g) { notifyGlobal(); return g; }) : Promise.resolve(null); },
       addImagesToGallery: function (galId, ids) { return db ? db.addImagesToGallery(galId, ids).then(function (r) { notifyGlobal(); return r; }) : Promise.resolve(null); },
-      saveImageDownload: saveImageDownload
+      saveImageDownload: saveImageDownload,
+      sizePresets: NAI_SIZE_PRESETS
     };
   }
 
@@ -778,6 +949,8 @@ export function createKamiImageService(env) {
           globalPrompts: Object.assign({}, state.globalPrompts),
           activeConnectionId: state.activeConnectionId,
           connections: state.connections.map(function (c) { return Object.assign({}, c); }),
+          fetchedModels: Object.assign({}, fetchedModels),
+          fetchingModelsConn: fetchingModelsConn,
           activeArtistPresetId: state.activeArtistPresetId,
           artistPresets: state.artistPresets.map(function (p) { return Object.assign({}, p, { vibes: (p.vibes || []).slice(), params: Object.assign({}, p.params || {}) }); }),
           charTemplates: state.charTemplates.slice(),
@@ -795,9 +968,12 @@ export function createKamiImageService(env) {
       },
       configure: configure,
       setLinkedPostProc: function (on) { var p = getPostProc(); if (p) { p.setIllustrationLink(!!on); notifyGlobal(); } },
+      isPresetText2ImgOn: function () { return presetSync ? !!presetSync.isText2ImgEnabled() : false; },
+      disablePresetText2Img: function () { return presetSync ? presetSync.disableText2Img() : { ok: true }; },
       upsertConnection: upsertConnection,
       deleteConnection: deleteConnection,
       testConnection: testConnection,
+      fetchConnectionModels: fetchConnectionModels,
       upsertArtistPreset: upsertArtistPreset,
       deleteArtistPreset: deleteArtistPreset,
       parseArtistPresetsImport: parseArtistPresetsImport,

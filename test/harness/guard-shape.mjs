@@ -30,7 +30,8 @@ function load() {
   const code = fs.readFileSync(SRC, 'utf8')
     /* 构建期占位符换成真正的模块源码（和构建同一个函数，避免测的和跑的不是一份） */
     .replace('/* @@KAMI_RESPONSE_TRANSPORT@@ */', () => createKamiResponseTransport.toString().replace(/^export function /, 'function '))
-    .replace('/* @@KAMI_RESPONSE_PIPELINE@@ */', () => kamiResponsePipeline.toString().replace(/^export function /, 'function '));
+    .replace('/* @@KAMI_RESPONSE_PIPELINE@@ */', () => kamiResponsePipeline.toString().replace(/^export function /, 'function '))
+    .replace('/* @@KAMI_LOCAL_STORE@@ */', () => fs.readFileSync(path.join(ROOT, 'src/scripts/_local-store.js'), 'utf8').replace(/^export function /gm, 'function '));
   const sandbox = vm.createContext({
     window: { parent: host },
     console: { log() {}, warn() {}, error() {} },

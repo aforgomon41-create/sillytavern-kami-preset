@@ -114,9 +114,60 @@ export function openToolbox(key) {
     } catch (e) { log('SOLVE 桥初始化失败：' + msgOf(e)); SOLVE_BRIDGE = null; }
     var readToolVars = function () { return typeof getVariables === 'function' ? getVariables({ type: 'script' }) || {} : {}; };
     var writeToolVars = function (data) { if (typeof replaceVariables === 'function') { replaceVariables(data, { type: 'script' }); } };
+    var PRESET_TEXT2IMG_ID = 'prompt_1789310982400_v7fihu3';
+    var presetSubOff = null;
+    var getPresetBridge = function () {
+      try {
+        var pb = HOST.KamiPreset && typeof HOST.KamiPreset.presetBridge === 'function' ? HOST.KamiPreset.presetBridge() : null;
+        if (pb && !presetSubOff && typeof pb.subscribe === 'function') {
+          presetSubOff = pb.subscribe(function () { if (!disposed) { bridgeNotify(); } });
+          unsubs.push({ stop: function () { if (presetSubOff) { try { presetSubOff(); } catch (e) { } presetSubOff = null; } } });
+        }
+        return pb;
+      } catch (e) { return null; }
+    };
+    var presetSync = {
+      getImageCountRange: function () {
+        var pb = getPresetBridge();
+        if (!pb) { return null; }
+        var v = pb.view();
+        if (!v || !v.ok || !v.state || !v.state.vars) { return null; }
+        var mn = Number(v.state.vars.image_count_min), mx = Number(v.state.vars.image_count_max);
+        if (!Number.isFinite(mn) && !Number.isFinite(mx)) { return null; }
+        var lo = Number.isFinite(mn) ? Math.max(0, Math.round(mn)) : 4;
+        var hi = Number.isFinite(mx) ? Math.max(lo, Math.round(mx)) : Math.max(lo, 8);
+        return { min: lo, max: hi };
+      },
+      setImageCountRange: function (min, max) {
+        var pb = getPresetBridge();
+        if (!pb) { return false; }
+        var lo = Math.max(0, Math.round(Number(min) || 0));
+        var hi = Math.max(lo, Math.round(Number(max) || lo));
+        try {
+          pb.setVar('image_count_min', lo);
+          pb.setVar('image_count_max', hi);
+          return true;
+        } catch (e) { return false; }
+      },
+      isText2ImgEnabled: function () {
+        var pb = getPresetBridge();
+        if (!pb) { return false; }
+        var v = pb.view();
+        return !!(v && v.ok && v.state && v.state.on && v.state.on[PRESET_TEXT2IMG_ID]);
+      },
+      disableText2Img: function () {
+        var pb = getPresetBridge();
+        if (!pb) { return { ok: false, msg: '预设设置未就绪' }; }
+        var v = pb.view();
+        if (!(v && v.ok && v.state && v.state.on && v.state.on[PRESET_TEXT2IMG_ID])) {
+          return { ok: true, alreadyOff: true };
+        }
+        return pb.toggle(PRESET_TEXT2IMG_ID);
+      }
+    };
     try {
       IMAGE_GEN = createKamiImageService({
-        host: HOST, db: IMAGE_DB, solve: SOLVE_BRIDGE,
+        host: HOST, db: IMAGE_DB, solve: SOLVE_BRIDGE, presetSync: presetSync,
         getPostProc: function () { return POSTPROC; },
         readVariables: readToolVars, writeVariables: writeToolVars,
         context: stCtx, localStorage: hostLocalStorage,
@@ -128,13 +179,13 @@ export function openToolbox(key) {
     } catch (e) { log('生图服务初始化失败：' + msgOf(e)); IMAGE_GEN = null; }
     try {
       POSTPROC = createKamiPostProcService({
-        host: HOST, llmPool: LLM_POOL, solve: SOLVE_BRIDGE,
+        host: HOST, llmPool: LLM_POOL, solve: SOLVE_BRIDGE, presetSync: presetSync,
         getImageDelims: function () {
           var stImg = IMAGE_GEN ? IMAGE_GEN.getState() : null;
           return { openDelim: (stImg && stImg.openDelim) || 'image###', closeDelim: (stImg && stImg.closeDelim) || '###' };
         },
         readVariables: readToolVars, writeVariables: writeToolVars,
-        context: stCtx,
+        context: stCtx, localStorage: hostLocalStorage,
         raw: searchEnv ? searchEnv.raw : async function () { throw new Error('模型调用接口未就绪'); },
         stopRaw: function (id) { if (typeof stopGenerationById === 'function') { stopGenerationById(id); } },
         fetchModels: fetchLlmModelCatalog, profiles: tavernCCProfiles, copy: COPY,

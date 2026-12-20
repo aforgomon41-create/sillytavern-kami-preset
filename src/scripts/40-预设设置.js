@@ -127,6 +127,7 @@
 
   /* 「清八股」纯逻辑（src/scripts/_slop-clean.js）：纯文本禁词 → 替换词列表随机替换（直接修改原始正文，保护标签与非正文区）。 */
   /* @@KAMI_SLOP_CLEAN@@ */
+  /* @@KAMI_LOCAL_STORE@@ */
 
   /* ───────── 宿主窗口 ───────── */
 
@@ -2131,16 +2132,38 @@
   function renderStatus() { toolsNotify(); }
 
 
-  /* ───────── 面板位置持久化（脚本变量 kami-preset；读全量→改一个键→整体写回） ───────── */
+  /* ───────── 面板位置与偏好持久化（脚本变量 kami-preset + 本机镜像；身份/快照字段绝不进本机镜像） ───────── */
 
-  function readVars() {
-    var saved = null;
-    try {
-      if (typeof getVariables === 'function') {
-        var all = getVariables({ type: 'script' });
-        saved = all && all[VARS_KEY];
-      }
-    } catch (e) { log('读脚本变量失败：' + ((e && e.message) || e)); }
+  function readPresetScriptVars() {
+    try { return (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {}; }
+    catch (e) { log('读脚本变量失败：' + ((e && e.message) || e)); return {}; }
+  }
+  function writePresetScriptVars(all) {
+    if (typeof replaceVariables !== 'function') { return; }
+    replaceVariables(all, { type: 'script' });
+  }
+  function pickPresetPrefs(src) {
+    if (!src || typeof src !== 'object') { return null; }
+    var out = {}, hasAny = false;
+    if (src.panel && typeof src.panel === 'object') {
+      out.panel = { x: src.panel.x, y: src.panel.y, w: src.panel.w, h: src.panel.h };
+      hasAny = true;
+    }
+    if (typeof src[TAGFIX_VAR] === 'string') { out[TAGFIX_VAR] = src[TAGFIX_VAR]; hasAny = true; }
+    if (Object.prototype.toString.call(src[TAGFIX_CUSTOM_VAR]) === '[object Array]') {
+      out[TAGFIX_CUSTOM_VAR] = src[TAGFIX_CUSTOM_VAR].slice(); hasAny = true;
+    }
+    if (typeof src[TAGFIX_ALL_VAR] === 'string') { out[TAGFIX_ALL_VAR] = src[TAGFIX_ALL_VAR]; hasAny = true; }
+    if (src.slopClean && typeof src.slopClean === 'object') {
+      out.slopClean = {
+        on: !!src.slopClean.on,
+        rules: Object.prototype.toString.call(src.slopClean.rules) === '[object Array]' ? normalizeSlopRules(src.slopClean.rules) : []
+      };
+      hasAny = true;
+    }
+    return hasAny ? out : null;
+  }
+  function applyPresetPrefs(saved) {
     if (!saved || typeof saved !== 'object') { return; }
     if (saved.panel && typeof saved.panel === 'object') {
       if (typeof saved.panel.x === 'number') { geom.x = saved.panel.x; }
@@ -2148,31 +2171,94 @@
       if (typeof saved.panel.w === 'number') { geom.w = saved.panel.w; }
       if (typeof saved.panel.h === 'number') { geom.h = saved.panel.h; }
     }
-    /* 当前模型（闸门）与面板几何存在同一个键里；没存过就等 refresh 时从数据推断 */
-    if (typeof saved.currentModel === 'string' && saved.currentModel) { currentModel = saved.currentModel; }
-    /* 🧰 其他功能 → 自动标签处理的三档（关闭 / 补全 / 删除）与自定义标签。
-       存在同一个键里，跟着预设走：换聊天、换设备都还是这一套。 */
     if (typeof saved[TAGFIX_VAR] === 'string') { tagFixMode = tagFixModeSpec(saved[TAGFIX_VAR]).id; }
     if (Object.prototype.toString.call(saved[TAGFIX_CUSTOM_VAR]) === '[object Array]') {
       tagFixCustom = parseCustomTags(saved[TAGFIX_CUSTOM_VAR].join(' '));
     }
     if (saved[TAGFIX_ALL_VAR] === '1') { tagFixAll = true; }
-    /* 「这一份继承自哪份旧预设」——跟着预设走（脚本变量就存在预设文件里），
-       用户 2026-09-28 点名要在面板里写明，免得看标题栏的名字时误会。 */
-    if (typeof saved.inheritFrom === 'string' && saved.inheritFrom) { inheritFromName = saved.inheritFrom; }
-    if (typeof saved.inheritAt === 'string' && saved.inheritAt) { inheritAtText = saved.inheritAt; }
-    /* 对话模式的开关快照（跟着预设走） */
-    if (saved.dialogSaved && typeof saved.dialogSaved === 'object' &&
-        saved.dialogSaved.on && typeof saved.dialogSaved.on === 'object') {
-      dialogSaved = { at: String(saved.dialogSaved.at || ''), on: saved.dialogSaved.on };
-    }
-    /* 清八股：自动开关与禁词→替换词列表（跟着预设走） */
+    else if (saved[TAGFIX_ALL_VAR] === '0') { tagFixAll = false; }
     if (saved.slopClean && typeof saved.slopClean === 'object') {
       slopOn = !!saved.slopClean.on;
       if (Object.prototype.toString.call(saved.slopClean.rules) === '[object Array]') {
         slopRules = normalizeSlopRules(saved.slopClean.rules);
       }
     }
+  }
+  function buildPresetPrefSnapshot() {
+    return {
+      panel: { x: geom.x, y: geom.y, w: geom.w, h: geom.h },
+      tagFix: tagFixMode,
+      tagFixCustom: tagFixCustom.slice(),
+      tagFixAll: tagFixAll ? '1' : '0',
+      slopClean: { on: !!slopOn, rules: normalizeSlopRules(slopRules) }
+    };
+  }
+  function buildPresetFullPayload() {
+    return {
+      panel: { x: geom.x, y: geom.y, w: geom.w, h: geom.h },
+      currentModel: currentModel || null,
+      inheritFrom: inheritFromName || null,
+      inheritAt: inheritAtText || null,
+      tagFix: tagFixMode,
+      tagFixCustom: tagFixCustom.slice(),
+      tagFixAll: tagFixAll ? '1' : '0',
+      dialogSaved: dialogSaved,
+      slopClean: { on: !!slopOn, rules: normalizeSlopRules(slopRules) }
+    };
+  }
+  var presetStore = typeof createKamiLocalStore === 'function' ? createKamiLocalStore({
+    host: HOST,
+    namespace: 'preset',
+    varKey: VARS_KEY,
+    readVariables: readPresetScriptVars,
+    writeVariables: writePresetScriptVars,
+    onScopeChange: function () {
+      if (disposed || inheritReloading) { return; }
+      if (!presetStore.isDirty()) {
+        var local = presetStore.readLocal();
+        if (local && local.data && local.ts > presetStore.getLoadedTs()) {
+          applyPresetPrefs(local.data);
+          presetStore.save(buildPresetPrefSnapshot(), {
+            silentDirty: true,
+            applyToVars: function (all) { all[VARS_KEY] = buildPresetFullPayload(); }
+          });
+          toolsNotify();
+        }
+      } else {
+        presetStore.save(buildPresetPrefSnapshot(), { localOnly: true, silentDirty: true });
+      }
+    }
+  }) : null;
+
+  function readVars() {
+    var all = readPresetScriptVars();
+    var saved = all && all[VARS_KEY];
+    if (saved && typeof saved === 'object') {
+      /* 单份预设自身字段（只认脚本变量，绝不从本机跨预设串入） */
+      if (typeof saved.currentModel === 'string' && saved.currentModel) { currentModel = saved.currentModel; }
+      if (typeof saved.inheritFrom === 'string' && saved.inheritFrom) { inheritFromName = saved.inheritFrom; }
+      if (typeof saved.inheritAt === 'string' && saved.inheritAt) { inheritAtText = saved.inheritAt; }
+      if (saved.dialogSaved && typeof saved.dialogSaved === 'object' &&
+          saved.dialogSaved.on && typeof saved.dialogSaved.on === 'object') {
+        dialogSaved = { at: String(saved.dialogSaved.at || ''), on: saved.dialogSaved.on };
+      }
+    }
+    if (presetStore) {
+      var loaded = presetStore.load({
+        pickFromVars: function (varsObj) { return pickPresetPrefs(varsObj && varsObj[VARS_KEY]); }
+      });
+      if (loaded && loaded.data) {
+        applyPresetPrefs(loaded.data);
+        if (loaded.source === 'local' && !pickPresetPrefs(saved)) {
+          presetStore.save(buildPresetPrefSnapshot(), {
+            silentDirty: true,
+            applyToVars: function (varsObj) { varsObj[VARS_KEY] = buildPresetFullPayload(); }
+          });
+        }
+      }
+      return;
+    }
+    applyPresetPrefs(saved);
   }
   function saveVars() {
     if (saveTimer) { try { clearTimeout(saveTimer); } catch (e) { } }
@@ -2181,21 +2267,17 @@
       saveTimer = null;
       if (disposed || inheritReloading) { return; }
       try {
+        var prefSnap = buildPresetPrefSnapshot();
+        var fullPayload = buildPresetFullPayload();
+        if (presetStore) {
+          presetStore.save(prefSnap, {
+            applyToVars: function (all) { all[VARS_KEY] = fullPayload; }
+          });
+          return;
+        }
         if (typeof replaceVariables !== 'function') { return; }
-        var all = (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {};
-        /* ① 位置与大小一起存（键名与皮肤管理面板一致：x/y/w/h）；
-           当前模型（🤖 模型 tab 的闸门）与它们放同一个键里，换页面也记得 */
-        all[VARS_KEY] = {
-          panel: { x: geom.x, y: geom.y, w: geom.w, h: geom.h },
-          currentModel: currentModel || null,
-          inheritFrom: inheritFromName || null,
-          inheritAt: inheritAtText || null,
-          tagFix: tagFixMode,
-          tagFixCustom: tagFixCustom.slice(),
-          tagFixAll: tagFixAll ? '1' : '0',
-          dialogSaved: dialogSaved,
-          slopClean: { on: !!slopOn, rules: normalizeSlopRules(slopRules) }
-        };
+        var all = readPresetScriptVars();
+        all[VARS_KEY] = fullPayload;
         replaceVariables(all, { type: 'script' });
       } catch (e) { log('写脚本变量失败：' + ((e && e.message) || e)); }
     }, 250);
@@ -2380,6 +2462,7 @@
     if (disposed) { return; }
     continuationEnvelope = null;
     disposed = true;
+    if (presetStore) { try { presetStore.dispose(); } catch (e) { } }
     if (tagReferenceRelease) { tagReferenceRelease(); tagReferenceRelease = null; }
     unbindChatFloorWatch();
     tagFixCurFloor = -1; tagFixSelection = null;
@@ -2459,6 +2542,7 @@
     try { if (HOST[API_NAME] && typeof HOST[API_NAME].shutdown === 'function') { HOST[API_NAME].shutdown(); } } catch (e) { }
     log('启动 v' + VERSION + '（解析器、兜底皮肤、标签处理逻辑已内联）');
     readVars();
+    if (presetStore) { presetStore.resolveScope(); }
     syncTagReferenceResponse();
     refresh(true);
     log('读活设置：' + (liveData.ok

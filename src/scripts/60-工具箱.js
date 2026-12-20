@@ -397,6 +397,7 @@
   /* @@KAMI_RESPONSE_TRANSPORT@@ */
   /* @@KAMI_SEARCH_NATIVE_PROBE@@ */
   /* @@KAMI_USER_SCOPE@@ */
+  /* @@KAMI_LOCAL_STORE@@ */
   /* @@KAMI_SEARCH_SERVICE@@ */
   /* @@KAMI_LLM_POOL@@ */
   /* @@KAMI_LLM_SETTINGS@@ */
@@ -584,15 +585,25 @@
     if (llmKeyScopePromise) { return llmKeyScopePromise; }
     llmKeyScopePromise = (async function () {
       try {
-        var fetcher = HOST && HOST.fetch ? HOST.fetch.bind(HOST) : fetch;
-        var headers = await modelListHeaders(fetcher);
-        var h = await kamiUserHandle(fetcher, headers);
+        var h = await kamiResolveSharedScope(HOST, kamiUserHandle, function (fetcher) { return modelListHeaders(fetcher); });
         if (h && typeof h === 'string') {
           llmKeyScope = h;
+          if (compressStore) {
+            var prevCs = compressStore.setScope(h);
+            if (prevCs !== compressStore.getScope() && !compressStore.isDirty()) {
+              var localCs = compressStore.readLocal();
+              if (localCs && localCs.data && localCs.ts > compressStore.getLoadedTs()) {
+                applyCompressSaved(localCs.data);
+                flushVarsNow(true, true);
+              }
+            }
+          }
           LLM_POOL.setScope(h);
           if (IMAGE_GEN) { IMAGE_GEN.setKeyScope(h); }
+          if (POSTPROC && typeof POSTPROC.setScope === 'function') { POSTPROC.setScope(h); }
+          if (SEARCH && typeof SEARCH.setScope === 'function') { SEARCH.setScope(h); }
           syncCompressKeys(true);
-          if (!disposed) { renderContent(); }
+          if (!disposed) { renderContent(); bridgeNotify(); }
         }
       } catch (e) { llmKeyScopePromise = null; }
       return llmKeyScope;
@@ -662,16 +673,48 @@
      每次摘要先试走通的那条，失败自动换边再试（见 summarizeChunk）。 */
   var schemaMode = 'on';
 
-  /* ───────── 脚本变量（面板几何 + 超限压缩参数） ───────── */
+  /* ───────── 脚本变量 + 本机镜像（面板几何 + 超限压缩参数 + 页签；绝不含明文密钥） ───────── */
 
-  function readVars() {
-    var saved = null;
-    try {
-      if (typeof getVariables === 'function') {
-        var all = getVariables({ type: 'script' });
-        saved = all && all[VARS_KEY];
+  function readCompressScriptVars() {
+    try { return typeof getVariables === 'function' ? (getVariables({ type: 'script' }) || {}) : {}; }
+    catch (e) { log('读脚本变量失败：' + msgOf(e)); return {}; }
+  }
+  function writeCompressScriptVars(all) {
+    if (typeof replaceVariables !== 'function') { return; }
+    replaceVariables(all, { type: 'script' });
+  }
+  function pickCompressPrefs(raw) {
+    if (!raw || typeof raw !== 'object') { return null; }
+    var out = {}, hasAny = false;
+    if (raw.panel && typeof raw.panel === 'object') { out.panel = raw.panel; hasAny = true; }
+    if (raw.cfg && typeof raw.cfg === 'object') { out.cfg = raw.cfg; hasAny = true; }
+    if (typeof raw.toolboxTab === 'string' && VALID_TABS.indexOf(raw.toolboxTab) >= 0) { out.toolboxTab = raw.toolboxTab; hasAny = true; }
+    return hasAny ? out : null;
+  }
+  function buildCompressPrefSnapshot() {
+    return {
+      toolboxTab: toolboxTab,
+      panel: { x: geom.x, y: geom.y, w: geom.w, h: geom.h },
+      cfg: {
+        grandOn: cfg.grandOn, threshold: cfg.threshold, keep: cfg.keep, chunk: cfg.chunk,
+        sumModel: { mode: cfg.sumModel.mode, current: cfg.sumModel.current, tavernPick: cfg.sumModel.tavernPick },
+        sumConfigs: [],
+        prompts: { head: cfg.prompts.head, taskRole: cfg.prompts.taskRole, task: cfg.prompts.task, tail: cfg.prompts.tail },
+        promptTpls: cfg.promptTpls,
+        promptTplCurrent: cfg.promptTplCurrent
       }
-    } catch (e) { log('读脚本变量失败：' + msgOf(e)); }
+    };
+  }
+  var compressStore = typeof createKamiLocalStore === 'function' ? createKamiLocalStore({
+    host: HOST,
+    localStorage: hostLocalStorage,
+    namespace: 'compress',
+    varKey: VARS_KEY,
+    readVariables: readCompressScriptVars,
+    writeVariables: writeCompressScriptVars
+  }) : null;
+
+  function applyCompressSaved(saved) {
     if (!saved || typeof saved !== 'object') { return; }
     if (saved.panel && typeof saved.panel === 'object') {
       if (typeof saved.panel.x === 'number') { geom.x = saved.panel.x; }
@@ -730,10 +773,7 @@
         if (typeof pp.task === 'string') { cfg.prompts.task = pp.task; }
         if (['system', 'user', 'assistant'].indexOf(pp.taskRole) >= 0) { cfg.prompts.taskRole = pp.taskRole; }
       }
-      /* 摘要提示词模板（v1.1 新增）。
-         迁移：老用户只存了一套 prompts —— 把刚 adopt 出来的这一套原样包成第一条模板，
-         数据一点不丢；从没改过提示词的用户也有一条可用的「默认」。
-         存盘时 prompts 与 promptTpls **都写**：旧版本脚本回退时仍然读得到那一套。 */
+      /* 摘要提示词模板（v1.1 新增）。 */
       if (Array.isArray(saved.cfg.promptTpls)) {
         cfg.promptTpls.length = 0;
         var adoptTplList = function (src, dst) {
@@ -764,10 +804,27 @@
       }
       if (!currentTpl()) { cfg.promptTplCurrent = cfg.promptTpls[0].name; }
     }
-    if (Array.isArray(saved.llmPool)) {
-      LLM_POOL.load(saved.llmPool);
-    }
     if (saved && VALID_TABS.indexOf(saved.toolboxTab) >= 0) { toolboxTab = saved.toolboxTab; }
+  }
+
+  function readVars() {
+    var all = readCompressScriptVars();
+    var rawVar = all && all[VARS_KEY];
+    if (compressStore) {
+      var loaded = compressStore.load({
+        pickFromVars: function (varsObj) { return pickCompressPrefs(varsObj && varsObj[VARS_KEY]); }
+      });
+      if (loaded && loaded.data) {
+        applyCompressSaved(loaded.data);
+        if (loaded.source === 'local' && !pickCompressPrefs(rawVar)) {
+          flushVarsNow(true, true);
+        }
+      }
+    } else {
+      applyCompressSaved(rawVar);
+    }
+    /* 无论脚本变量是否为空，都必须调 LLM_POOL.load(...) 以便从本机恢复集中化副模型池与密钥 */
+    LLM_POOL.load(Array.isArray(rawVar && rawVar.llmPool) ? rawVar.llmPool : []);
     if (cfg.sumConfigs.length) {
       var hadLegacyComp = syncCompressKeys(false);
       var migComp = LLM_POOL.migrateLegacy(cfg.sumConfigs, 'compress');
@@ -788,24 +845,23 @@
     }
     return out;
   }
-  function flushVarsNow(force) {
+  function flushVarsNow(force, silentDirty) {
     if (disposed && !force) { return; }
     try {
+      var pref = buildCompressPrefSnapshot();
+      var poolSnap = LLM_POOL.serializeForVars();
+      if (compressStore) {
+        compressStore.save(pref, {
+          silentDirty: !!silentDirty,
+          applyToVars: function (all, p) {
+            all[VARS_KEY] = Object.assign({ llmPool: poolSnap }, p);
+          }
+        });
+        return;
+      }
       if (typeof replaceVariables !== 'function') { return; }
-      var all = (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {};
-      all[VARS_KEY] = {
-        toolboxTab: toolboxTab,
-        llmPool: LLM_POOL.serializeForVars(),
-        panel: { x: geom.x, y: geom.y, w: geom.w, h: geom.h },
-        cfg: {
-          grandOn: cfg.grandOn, threshold: cfg.threshold, keep: cfg.keep, chunk: cfg.chunk,
-          sumModel: { mode: cfg.sumModel.mode, current: cfg.sumModel.current, tavernPick: cfg.sumModel.tavernPick },
-          sumConfigs: [],
-          prompts: { head: cfg.prompts.head, taskRole: cfg.prompts.taskRole, task: cfg.prompts.task, tail: cfg.prompts.tail },
-          promptTpls: cfg.promptTpls,
-          promptTplCurrent: cfg.promptTplCurrent
-        }
-      };
+      var all = readCompressScriptVars();
+      all[VARS_KEY] = Object.assign({ llmPool: poolSnap }, pref);
       replaceVariables(all, { type: 'script' });
     } catch (e) { log('写脚本变量失败：' + msgOf(e)); }
   }
@@ -2303,6 +2359,7 @@
       flushVarsNow(true);
     }
     disposed = true;
+    if (compressStore) { try { compressStore.dispose(); } catch (e) { } }
     disposeToolboxServices();
     modelFetchSeq++;
     if (modelFetchAbort) { modelFetchAbort.abort(); modelFetchAbort = null; }
@@ -2328,7 +2385,6 @@
     try { if (HOST[API_NAME] && typeof HOST[API_NAME].shutdown === 'function') { HOST[API_NAME].shutdown(); } } catch (e) { }
     log('启动 v' + VERSION + '（手势与兜底皮肤已内联）');
     readVars();
-    ensureCompressKeyScope();
     loadChatState().then(function () { renderStatus(); }).catch(function (e) { if (!e.chatCancelled) { log(msgOf(e)); } });
     installMeasureHook();
 
@@ -2347,6 +2403,7 @@
 
     expose();
     initToolboxServices();
+    ensureCompressKeyScope();
     pingTimer = setInterval(function () { if (!disposed) { if (SEARCH) { SEARCH.syncTask(); } if (MANUAL_SEARCH_UI) { MANUAL_SEARCH_UI.ping(); } } }, 2500);
     hideHandler = function (ev) { if (ev && ev.persisted) { return; } try { teardown('脚本关闭'); } catch (e) { } };
     try { window.addEventListener('pagehide', hideHandler); } catch (e) { }

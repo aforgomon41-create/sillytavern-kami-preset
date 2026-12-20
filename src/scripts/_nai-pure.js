@@ -246,14 +246,34 @@ export function normalizeArtistPreset(raw, idx) {
   };
 }
 
-/* 导入兼容三种格式：纯数组 / { presets: [...] } / 单个预设对象；同时支持 RBQ 与 TSP 别名 */
+/* 导入兼容三种格式：纯数组 / { presets|promptPresets|data|items: [...] } / 单个预设对象；兼容 RBQ/TSP 别名、UTF-8 BOM 与轻微尾逗号 */
 export function parseArtistPresetsImport(jsonText) {
-  var parsed = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
+  var cleaned = typeof jsonText === 'string' ? jsonText.replace(/^\uFEFF/, '').trim() : jsonText;
+  var parsed;
+  if (typeof cleaned === 'string') {
+    try {
+      parsed = JSON.parse(cleaned);
+    } catch (e1) {
+      var repaired = cleaned
+        .replace(/,\s*([}\]])/g, '$1')
+        .replace(/[\u201C\u201D]/g, '"')
+        .replace(/[\u2018\u2019]/g, "'");
+      parsed = JSON.parse(repaired);
+    }
+  } else {
+    parsed = cleaned;
+  }
   var rawList;
   if (Array.isArray(parsed)) {
     rawList = parsed;
   } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.presets)) {
     rawList = parsed.presets;
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.promptPresets)) {
+    rawList = parsed.promptPresets;
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.data)) {
+    rawList = parsed.data;
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
+    rawList = parsed.items;
   } else if (parsed && typeof parsed === 'object' && ['name', 'positive', 'positiveSuffix', 'negative', 'positivePrompt', 'positiveSuffixPrompt', 'negativePrompt', 'vibes'].some(function (k) { return Object.prototype.hasOwnProperty.call(parsed, k); })) {
     rawList = [parsed];
   } else {
@@ -263,7 +283,7 @@ export function parseArtistPresetsImport(jsonText) {
   for (var i = 0; i < rawList.length; i++) {
     var row = rawList[i];
     if (!row || typeof row !== 'object') { continue; }
-    var hasData = row.name || row.positive || row.positiveSuffix || row.negative || row.positivePrompt || row.positiveSuffixPrompt || (Array.isArray(row.vibes) && row.vibes.length);
+    var hasData = row.name || row.positive || row.positiveSuffix || row.negative || row.positivePrompt || row.positiveSuffixPrompt || row.negativePrompt || (Array.isArray(row.vibes) && row.vibes.length);
     if (!hasData) { continue; }
     var norm = normalizeArtistPreset(row, i);
     if (norm) { items.push(norm); }

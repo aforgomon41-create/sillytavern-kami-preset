@@ -27,13 +27,46 @@ export function Segmented({ options, value, onValueChange, label, size, disabled
 
 export function InfoPopover({ label = '说明', children, trigger }: { label?: string; children: React.ReactNode; trigger?: React.ReactNode }): React.JSX.Element {
   const portal = usePortal();
+  const [open, setOpen] = React.useState(false);
+  const triggerRef = React.useRef<HTMLButtonElement>(null);
+  const triggerWrapRef = React.useRef<HTMLSpanElement>(null);
+  const contentRef = React.useRef<HTMLDivElement>(null);
+
+  React.useEffect(() => {
+    if (!open) { return undefined; }
+    const doc = (portal && portal.ownerDocument) || (typeof document !== 'undefined' ? document : null);
+    if (!doc) { return undefined; }
+    const onDown = (ev: Event): void => {
+      const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+      if (contentRef.current && path.includes(contentRef.current)) { return; }
+      const hitTrigger = (triggerRef.current && path.includes(triggerRef.current)) || (triggerWrapRef.current && path.includes(triggerWrapRef.current));
+      if (hitTrigger) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        setOpen(false);
+        return;
+      }
+      setOpen(false);
+    };
+    const onKey = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') { setOpen(false); } };
+    doc.addEventListener('pointerdown', onDown, true);
+    doc.addEventListener('keydown', onKey, true);
+    return () => {
+      doc.removeEventListener('pointerdown', onDown, true);
+      doc.removeEventListener('keydown', onKey, true);
+    };
+  }, [open, portal]);
+
   return (
-    <RPopover.Root>
+    <RPopover.Root open={open} onOpenChange={setOpen}>
       <RPopover.Trigger asChild>
-        {trigger ?? <button type="button" {...k('info-button')} aria-label={label} title={label}>i</button>}
+        {trigger
+          ? <span ref={triggerWrapRef} style={{ display: 'inline-flex' }}>{trigger}</span>
+          : <button ref={triggerRef} type="button" {...k('info-button')} aria-label={label} title={label}>i</button>}
       </RPopover.Trigger>
       <RPopover.Portal container={portal}>
-        <RPopover.Content {...k('popover')} {...part('content')} data-k-level="surface-1" sideOffset={6} collisionPadding={10}>
+        <RPopover.Content ref={contentRef} {...k('popover')} {...part('content')} data-k-level="surface-1" sideOffset={6} collisionPadding={10}
+          onPointerDownOutside={() => setOpen(false)} onEscapeKeyDown={() => setOpen(false)}>
           <LevelProvider level="surface-1">{children}</LevelProvider>
         </RPopover.Content>
       </RPopover.Portal>

@@ -1,10 +1,10 @@
-/* 二次处理服务（副模型后处理中心）：
+/* 二次处理服务（副模型后处理中心，按用途独立开关与提示词）：
  * - 共用集中化副模型配置池 env.llmPool
- * - 内置两个可独立开关的用途模块：
- *   1) 智能插图（illustration）：默认无痕写入 SOLVE Kernel 'kami' 楼层 imagetags，可选兜底改写原文包裹符号；
- *      illustration.enabled 为「生图」页签与「二次处理」页签双向联动的唯一真相。
- *   2) 角色档案与衣柜维护（character）：增量维护 SOLVE 双域角色档案（narrative + visual），
- *      并支持将干净的 narrative 域按开关注入主模型（零生图 tags）。
+ * - 无全局总控，各用途独立开关与子页签；目前首个用途为「插图（illustration）」，
+ *   插图 LLM 同时负责智能插图与角色视觉域/衣柜维护：
+ *   - 默认外挂变量写入 SOLVE Kernel 'kami'（不改原文）；可选修改原文模式；
+ *   - illustration.enabled 为「生图」与「二次处理」双向联动的唯一真相；
+ *   - minCount / maxCount 与预设变量 image_count_min / image_count_max 联动。
  * 零外部依赖，行首 export，供构建期内联。 */
 
 export function createKamiPostProcService(env) {
@@ -12,6 +12,7 @@ export function createKamiPostProcService(env) {
   var host = env.host || (typeof window !== 'undefined' ? window : globalThis);
   var pool = env.llmPool;
   var solve = env.solve;
+  var presetSync = env.presetSync || null;
   var getImageDelims = env.getImageDelims || function () { return { openDelim: 'image###', closeDelim: '###' }; };
   var onChanged = env.onChanged || function () { };
   var onFloorImagetags = env.onFloorImagetags || function () { };
@@ -26,38 +27,59 @@ export function createKamiPostProcService(env) {
   var writeMessages = env.writeMessages || null;
   var StorageKey = 'kami-postproc';
   var disposed = false;
+  var mkStore = env.createLocalStore || (typeof createKamiLocalStore === 'function' ? createKamiLocalStore : null);
+  var ppStore = mkStore ? mkStore({
+    host: host,
+    localStorage: env.localStorage,
+    namespace: 'postproc',
+    varKey: StorageKey,
+    readVariables: readVars,
+    writeVariables: writeVars,
+    onScopeChange: function () { if (!disposed) { syncFromScope(); } }
+  }) : null;
 
   var copy = {
     model: Object.assign({}, (env.copy && env.copy.model) || {}, {
-      section: '二次处理副模型',
-      note: '与压缩、手动搜索共用同一个副模型配置池：在任一处保存的 API 和密钥，此处可直接选择。',
+      section: '副模型',
+      note: '与压缩、手动搜索共用同一个副模型配置池。',
       customHint: '自定义接口请填写完整地址、密钥和模型。',
       nameMissing: '请先输入配置名称', saveDone: '已保存配置「{name}」', delLast: '至少保留一个配置', delDone: '已删除配置「{name}」'
     }),
     prompts: Object.assign({}, (env.copy && env.copy.prompts) || {}, {
-      section: '二次处理提示词模板',
+      section: '插图提示词',
       task: '任务正文',
-      hint: '高级项：一般保持默认即可。',
+      hint: '每个用途独立保存提示词与模板。',
       tplDefaultName: '默认', tplNameMissing: '请先输入模板名', tplSaved: '已保存模板「{name}」', tplDelLast: '至少保留一个模板', tplDeleted: '已删除模板「{name}」'
     }),
     toasts: (env.copy && env.copy.toasts) || { tooMany: '最多 {n} 条' }
   };
 
-  function defaultState() {
+  function defaultPromptState() {
     return {
-      enabled: false,
-      autoRun: true,
-      minChars: 80,
+      prompts: { head: [], taskRole: 'system', task: DEFAULT_POSTPROC_TASK, tail: [] },
+      promptTpls: [{ name: '默认', head: [], taskRole: 'system', task: DEFAULT_POSTPROC_TASK, tail: [] }],
+      promptTplCurrent: '默认'
+    };
+  }
+
+  function defaultState() {
+    var dp = defaultPromptState();
+    return {
+      v2: true,
       illustration: {
-        enabled: true,
-        minCount: 1,
-        maxCount: 3,
+        enabled: false,
+        autoRun: true,
+        minChars: 80,
+        minCount: 4,
+        maxCount: 8,
         allowModelSize: true,
-        writeMode: 'solve' // 'solve' | 'rewrite'
-      },
-      character: {
-        enabled: true,
-        injectNarrativeToMain: true
+        writeMode: 'solve', // 'solve' | 'rewrite'
+        maintainWardrobe: true,
+        injectNarrativeToMain: false,
+        sumModel: { mode: 'tavern', current: '', tavernPick: '' },
+        prompts: dp.prompts,
+        promptTpls: dp.promptTpls,
+        promptTplCurrent: dp.promptTplCurrent
       },
       llm: {
         sumModel: { mode: 'tavern', current: '', tavernPick: '' },
@@ -69,75 +91,153 @@ export function createKamiPostProcService(env) {
     };
   }
 
+  function loadPromptSlice(src, target) {
+    if (!src || typeof src !== 'object') { return; }
+    if (src.prompts && typeof src.prompts === 'object') {
+      target.prompts = {
+        head: Array.isArray(src.prompts.head) ? src.prompts.head.slice(0, 6) : [],
+        taskRole: ['system', 'user', 'assistant'].indexOf(src.prompts.taskRole) >= 0 ? src.prompts.taskRole : 'system',
+        task: typeof src.prompts.task === 'string' ? src.prompts.task : DEFAULT_POSTPROC_TASK,
+        tail: Array.isArray(src.prompts.tail) ? src.prompts.tail.slice(0, 6) : []
+      };
+    }
+    if (Array.isArray(src.promptTpls) && src.promptTpls.length) {
+      target.promptTpls = src.promptTpls;
+      target.promptTplCurrent = typeof src.promptTplCurrent === 'string' && src.promptTplCurrent ? src.promptTplCurrent : src.promptTpls[0].name;
+    }
+  }
+
   function loadState() {
     var d = defaultState();
     var all = readVars() || {};
-    var saved = all[StorageKey];
+    var rawVar = all[StorageKey];
+    var saved = ppStore ? (ppStore.load().data) : rawVar;
     if (!saved || typeof saved !== 'object') { return d; }
-    if (typeof saved.enabled === 'boolean') { d.enabled = saved.enabled; }
-    if (typeof saved.autoRun === 'boolean') { d.autoRun = saved.autoRun; }
-    if (typeof saved.minChars === 'number' && saved.minChars >= 0) { d.minChars = Math.floor(saved.minChars); }
+
+    var isV2 = !!saved.v2;
+    if (saved.llm && typeof saved.llm === 'object' && saved.llm.sumModel && typeof saved.llm.sumModel === 'object') {
+      d.llm.sumModel = {
+        mode: saved.llm.sumModel.mode === 'custom' ? 'custom' : 'tavern',
+        current: String(saved.llm.sumModel.current || ''),
+        tavernPick: String(saved.llm.sumModel.tavernPick || '')
+      };
+    }
     if (saved.illustration && typeof saved.illustration === 'object') {
       var il = saved.illustration;
       if (typeof il.enabled === 'boolean') { d.illustration.enabled = il.enabled; }
-      if (typeof il.minCount === 'number' && il.minCount >= 1) { d.illustration.minCount = Math.min(8, Math.floor(il.minCount)); }
-      if (typeof il.maxCount === 'number' && il.maxCount >= 1) { d.illustration.maxCount = Math.min(12, Math.floor(il.maxCount)); }
+      if (typeof il.autoRun === 'boolean') { d.illustration.autoRun = il.autoRun; }
+      else if (typeof saved.autoRun === 'boolean') { d.illustration.autoRun = saved.autoRun; }
+      if (typeof il.minChars === 'number' && il.minChars >= 0) { d.illustration.minChars = Math.floor(il.minChars); }
+      else if (typeof saved.minChars === 'number' && saved.minChars >= 0) { d.illustration.minChars = Math.floor(saved.minChars); }
+      if (typeof il.minCount === 'number' && il.minCount >= 0) { d.illustration.minCount = Math.min(20, Math.floor(il.minCount)); }
+      if (typeof il.maxCount === 'number' && il.maxCount >= 0) { d.illustration.maxCount = Math.min(30, Math.floor(il.maxCount)); }
       if (d.illustration.maxCount < d.illustration.minCount) { d.illustration.maxCount = d.illustration.minCount; }
       if (typeof il.allowModelSize === 'boolean') { d.illustration.allowModelSize = il.allowModelSize; }
       if (il.writeMode === 'solve' || il.writeMode === 'rewrite') { d.illustration.writeMode = il.writeMode; }
-    }
-    if (saved.character && typeof saved.character === 'object') {
-      var ch = saved.character;
-      if (typeof ch.enabled === 'boolean') { d.character.enabled = ch.enabled; }
-      if (typeof ch.injectNarrativeToMain === 'boolean') { d.character.injectNarrativeToMain = ch.injectNarrativeToMain; }
-    }
-    if (saved.llm && typeof saved.llm === 'object') {
-      var l = saved.llm;
-      if (l.sumModel && typeof l.sumModel === 'object') {
-        d.llm.sumModel = {
-          mode: l.sumModel.mode === 'custom' ? 'custom' : 'tavern',
-          current: String(l.sumModel.current || ''),
-          tavernPick: String(l.sumModel.tavernPick || '')
+      if (typeof il.maintainWardrobe === 'boolean') { d.illustration.maintainWardrobe = il.maintainWardrobe; }
+      else if (saved.character && typeof saved.character.enabled === 'boolean') { d.illustration.maintainWardrobe = saved.character.enabled; }
+      if (typeof il.injectNarrativeToMain === 'boolean') { d.illustration.injectNarrativeToMain = il.injectNarrativeToMain; }
+      else if (saved.character && typeof saved.character.injectNarrativeToMain === 'boolean') { d.illustration.injectNarrativeToMain = saved.character.injectNarrativeToMain; }
+      if (il.sumModel && typeof il.sumModel === 'object') {
+        d.illustration.sumModel = {
+          mode: il.sumModel.mode === 'custom' ? 'custom' : 'tavern',
+          current: String(il.sumModel.current || ''),
+          tavernPick: String(il.sumModel.tavernPick || '')
         };
+      } else {
+        d.illustration.sumModel = Object.assign({}, d.llm.sumModel);
       }
-      if (l.prompts && typeof l.prompts === 'object') {
-        d.llm.prompts = {
-          head: Array.isArray(l.prompts.head) ? l.prompts.head.slice(0, 6) : [],
-          taskRole: ['system', 'user', 'assistant'].indexOf(l.prompts.taskRole) >= 0 ? l.prompts.taskRole : 'system',
-          task: typeof l.prompts.task === 'string' ? l.prompts.task : DEFAULT_POSTPROC_TASK,
-          tail: Array.isArray(l.prompts.tail) ? l.prompts.tail.slice(0, 6) : []
-        };
-      }
-      if (Array.isArray(l.promptTpls) && l.promptTpls.length) {
-        d.llm.promptTpls = l.promptTpls;
-        d.llm.promptTplCurrent = typeof l.promptTplCurrent === 'string' && l.promptTplCurrent ? l.promptTplCurrent : l.promptTpls[0].name;
-      }
+      loadPromptSlice(il, d.illustration);
+    } else {
+      d.illustration.sumModel = Object.assign({}, d.llm.sumModel);
     }
+    if (!isV2) {
+      /* 迁移旧版总控：旧版总开关关着时，迁移后用途默认保持关闭，避免升级后突然自动触发 */
+      if (saved.enabled === false) {
+        d.illustration.enabled = false;
+        d.illustration.maintainWardrobe = false;
+      }
+      if (saved.llm) { loadPromptSlice(saved.llm, d.illustration); }
+    }
+    /* 让 llm 镜像插图用途的模型与提示词，兼容旧桥调用 */
+    d.llm.sumModel = d.illustration.sumModel;
+    d.llm.prompts = d.illustration.prompts;
+    d.llm.promptTpls = d.illustration.promptTpls;
+    d.llm.promptTplCurrent = d.illustration.promptTplCurrent;
     return d;
   }
 
   var state = loadState();
   var runtime = { running: false, status: '就绪', lastAt: 0, lastMs: 0, lastError: '', lastSummary: '', genId: '', floor: -1 };
   var fetchState = 'idle', fetchSeq = 0, fetchAbort = null, fetchTimer = null, modelCache = Object.create(null);
-  var runSeq = 0, llmEditor = null, llmBridgeCache = null;
+  var runSeq = 0, llmEditor = null, llmBridgeCache = null, illPromptEditor = null, illLlmBridgeCache = null;
 
-  function save() {
-    if (disposed) { return; }
-    var all = readVars() || {};
-    all[StorageKey] = {
-      enabled: state.enabled,
-      autoRun: state.autoRun,
-      minChars: state.minChars,
-      illustration: Object.assign({}, state.illustration),
-      character: Object.assign({}, state.character),
-      llm: {
-        sumModel: Object.assign({}, state.llm.sumModel),
-        prompts: state.llm.prompts,
-        promptTpls: state.llm.promptTpls,
-        promptTplCurrent: state.llm.promptTplCurrent
+  function effectiveCountRange() {
+    var linked = presetSync ? presetSync.getImageCountRange() : null;
+    if (linked) { return { min: linked.min, max: linked.max, linked: true }; }
+    return { min: state.illustration.minCount, max: state.illustration.maxCount, linked: false };
+  }
+
+  function buildPayload() {
+    return {
+      v2: true,
+      illustration: {
+        enabled: state.illustration.enabled,
+        autoRun: state.illustration.autoRun,
+        minChars: state.illustration.minChars,
+        minCount: state.illustration.minCount,
+        maxCount: state.illustration.maxCount,
+        allowModelSize: state.illustration.allowModelSize,
+        writeMode: state.illustration.writeMode,
+        maintainWardrobe: state.illustration.maintainWardrobe,
+        injectNarrativeToMain: state.illustration.injectNarrativeToMain,
+        sumModel: Object.assign({}, state.illustration.sumModel),
+        prompts: state.illustration.prompts,
+        promptTpls: state.illustration.promptTpls,
+        promptTplCurrent: state.illustration.promptTplCurrent
       }
     };
+  }
+  function save(opts) {
+    if (disposed) { return; }
+    state.llm.prompts = state.illustration.prompts;
+    state.llm.promptTpls = state.illustration.promptTpls;
+    state.llm.promptTplCurrent = state.illustration.promptTplCurrent;
+    var payload = buildPayload();
+    if (ppStore) {
+      ppStore.save(payload, opts);
+      return;
+    }
+    var all = readVars() || {};
+    all[StorageKey] = payload;
     writeVars(all);
+  }
+  function syncFromScope() {
+    if (!ppStore || disposed) { return; }
+    if (!ppStore.isDirty()) {
+      var local = ppStore.readLocal();
+      if (local && local.data && typeof local.data === 'object' && local.ts > ppStore.getLoadedTs()) {
+        var next = loadState();
+        Object.assign(state.illustration, next.illustration);
+        state.llm.sumModel = state.illustration.sumModel;
+        state.llm.prompts = state.illustration.prompts;
+        state.llm.promptTpls = state.illustration.promptTpls;
+        state.llm.promptTplCurrent = state.illustration.promptTplCurrent;
+        save({ silentDirty: true });
+        notify();
+      }
+    } else {
+      save({ localOnly: true, silentDirty: true });
+    }
+  }
+  function setScope(nextScope) {
+    if (!ppStore) { return; }
+    var prev = ppStore.setScope(nextScope);
+    if (prev !== ppStore.getScope()) { syncFromScope(); }
+  }
+  /* 启动时若是从本机镜像恢复且脚本变量尚未写入，静默补写一份（保持 _kami_ts 一致） */
+  if (ppStore && !((readVars() || {})[StorageKey]) && ppStore.getLoadedTs() > 0) {
+    save({ silentDirty: true });
   }
   function notify() { onChanged(); }
   function configKey(cur) { return JSON.stringify([cur.source, cur.apiurl, cur.key]); }
@@ -162,9 +262,32 @@ export function createKamiPostProcService(env) {
     }
     return llmEditor;
   }
+  function illPromptTarget() {
+    return {
+      get sumModel() { return state.illustration.sumModel; },
+      set sumModel(v) { state.illustration.sumModel = v; },
+      get sumConfigs() { return state.llm.sumConfigs; },
+      get prompts() { return state.illustration.prompts; },
+      set prompts(v) { state.illustration.prompts = v; },
+      get promptTpls() { return state.illustration.promptTpls; },
+      set promptTpls(v) { state.illustration.promptTpls = v; },
+      get promptTplCurrent() { return state.illustration.promptTplCurrent; },
+      set promptTplCurrent(v) { state.illustration.promptTplCurrent = v; }
+    };
+  }
+  var illTarget = illPromptTarget();
+  function illustrationEditor() {
+    if (!illPromptEditor) {
+      illPromptEditor = createKamiLlmSettingsController({
+        state: illTarget, pool: pool, copy: copy, defaultTask: DEFAULT_POSTPROC_TASK,
+        save: save, render: notify, toast: toast, invalidate: invalidateModels
+      });
+    }
+    return illPromptEditor;
+  }
   async function fetchModels() {
     if (disposed || fetchState === 'busy' || !fetchModelsFn) { return; }
-    var cur = editor().currentConfig();
+    var cur = illustrationEditor().currentConfig();
     if (!cur) { toast('warning', '请先选择自定义接口配置'); return; }
     var cfgCopy = Object.assign({}, cur), key = configKey(cfgCopy), seq = ++fetchSeq;
     fetchState = 'busy'; fetchAbort = new host.AbortController(); notify();
@@ -201,12 +324,21 @@ export function createKamiPostProcService(env) {
     }
     return llmBridgeCache;
   }
+  function illustrationLlmBridge() {
+    if (!illLlmBridgeCache) {
+      illLlmBridgeCache = createKamiLlmBridge({
+        state: illTarget, pool: pool, editor: illustrationEditor(), models: cachedModels,
+        fetch: fetchModels, busy: function () { return fetchState === 'busy'; }, profiles: profilesFn
+      });
+    }
+    return illLlmBridgeCache;
+  }
 
   function resolveSelection() {
-    var sm = state.llm.sumModel;
+    var sm = state.illustration.sumModel;
     if (sm.mode === 'custom') {
-      var cur = editor().currentConfig();
-      if (!cur || !cur.key || !cur.model) { throw new Error('二次处理自定义副模型配置不完整'); }
+      var cur = illustrationEditor().currentConfig();
+      if (!cur || !cur.key || !cur.model) { throw new Error('插图副模型自定义接口配置不完整'); }
       return 'config:' + cur.name;
     }
     return sm.tavernPick ? ('profile:' + sm.tavernPick) : '';
@@ -218,14 +350,11 @@ export function createKamiPostProcService(env) {
   }
 
   function buildPromptMessages(mesText) {
+    var range = effectiveCountRange();
     var tasks = [];
-    if (state.illustration.enabled) {
-      tasks.push('【任务 1：智能插图 imagetags】请生成 ' + state.illustration.minCount + '~' + state.illustration.maxCount + ' 组插图（anchor 紧扣正文段落；' + (state.illustration.allowModelSize ? '可按构图自选 portrait/landscape/square；' : '不要输出 size 字段；') + '已有角色尽量填 ref 并沿用衣柜 clothingMode）。');
-    } else {
-      tasks.push('【任务 1：智能插图】本次关闭，imagetags 返回 []。');
-    }
-    if (state.character.enabled) {
-      tasks.push('【任务 2：角色档案与衣柜 characters】仅在出现新角色、或已有角色设定/当前服装发生明显变动时输出增量更新；无变化返回 []。visual 域仅写英文标签，narrative 域仅写中文剧情锚点（禁止生图 tags）。');
+    tasks.push('【任务 1：智能插图 imagetags】请生成 ' + range.min + '~' + range.max + ' 组插图（每项带 4~12 字简短 title；anchor 紧扣正文段落；' + (state.illustration.allowModelSize ? '可按构图自选 portrait/landscape/square；' : '不要输出 size 字段；') + '已有角色尽量填 ref 并沿用衣柜 clothingMode）。');
+    if (state.illustration.maintainWardrobe) {
+      tasks.push('【任务 2：角色视觉档案与衣柜 characters】仅在出现新角色、或已有角色设定/当前服装发生明显变动时输出增量更新；无变化返回 []。visual 域仅写英文标签，narrative 域仅写中文剧情锚点（禁止生图 tags）。');
     } else {
       tasks.push('【任务 2：角色档案】本次关闭，characters 返回 []。');
     }
@@ -244,16 +373,16 @@ export function createKamiPostProcService(env) {
     }
     var ordered = [];
     ordered.push({ role: 'system', content: DEFAULT_POSTPROC_SYSTEM });
-    var head = state.llm.prompts.head || [];
+    var head = state.illustration.prompts.head || [];
     for (var h = 0; h < head.length; h++) { if (head[h] && head[h].content) { ordered.push({ role: head[h].role, content: head[h].content }); } }
     var userBody = [
       tasks.join('\n'),
-      '### 当前任务要求\n' + (state.llm.prompts.task || DEFAULT_POSTPROC_TASK),
+      '### 当前任务要求\n' + (state.illustration.prompts.task || DEFAULT_POSTPROC_TASK),
       '### 已有角色库摘要\n' + (Object.keys(charSnap).length ? JSON.stringify(charSnap) : '（暂无）'),
       '### 当前回复正文\n' + String(mesText || '')
     ].join('\n\n');
-    ordered.push({ role: state.llm.prompts.taskRole === 'system' ? 'user' : state.llm.prompts.taskRole, content: userBody });
-    var tail = state.llm.prompts.tail || [];
+    ordered.push({ role: state.illustration.prompts.taskRole === 'system' ? 'user' : state.illustration.prompts.taskRole, content: userBody });
+    var tail = state.illustration.prompts.tail || [];
     for (var t = 0; t < tail.length; t++) { if (tail[t] && tail[t].content) { ordered.push({ role: tail[t].role, content: tail[t].content }); } }
     return ordered;
   }
@@ -270,9 +399,8 @@ export function createKamiPostProcService(env) {
 
   async function runForFloor(mesIndex, trigger) {
     if (disposed) { return { ok: false, error: '已注销' }; }
-    if (!state.illustration.enabled && !state.character.enabled) {
-      if (trigger === 'manual') { toast('warning', '请至少开启「智能插图」或「角色档案」之一'); }
-      return { ok: false, error: '没有启用的用途模块' };
+    if (!state.illustration.enabled && trigger === 'auto') {
+      return { ok: false, skipped: true };
     }
     var ctx = contextFn();
     if (!ctx || !Array.isArray(ctx.chat) || !ctx.chat.length) { return { ok: false, error: '当前没有聊天消息' }; }
@@ -281,13 +409,13 @@ export function createKamiPostProcService(env) {
     if (idx < 0) { return { ok: false, error: '未找到可处理的 AI 回复' }; }
     var msg = ctx.chat[idx];
     var rawText = String(msg.mes || '');
-    if (trigger === 'auto' && rawText.replace(/\s/g, '').length < state.minChars) {
+    if (trigger === 'auto' && rawText.replace(/\s/g, '').length < state.illustration.minChars) {
       runtime.status = '回复过短，已跳过';
       notify();
       return { ok: false, skipped: true };
     }
     if (runtime.running) {
-      if (trigger === 'manual') { toast('warning', '二次处理正在进行中'); }
+      if (trigger === 'manual') { toast('warning', '正在处理中'); }
       return { ok: false, error: '运行中' };
     }
 
@@ -296,7 +424,7 @@ export function createKamiPostProcService(env) {
     var chatId = ctx.chatId || '';
     var fk = floorKeyOf(msg, idx);
     runtime.running = true; runtime.genId = genId; runtime.floor = idx;
-    runtime.status = '正在调用副模型处理第 ' + (idx + 1) + ' 楼…'; runtime.lastError = '';
+    runtime.status = '处理第 ' + (idx + 1) + ' 楼…'; runtime.lastError = '';
     notify();
 
     try {
@@ -311,15 +439,15 @@ export function createKamiPostProcService(env) {
       var parsed = parsePostProcJson(typeof resp === 'string' ? resp : String(resp || ''));
       var summaryParts = [];
 
-      if (state.illustration.enabled && state.illustration.writeMode === 'rewrite' && parsed.imagetags.length && writeMessages) {
+      if (state.illustration.writeMode === 'rewrite' && parsed.imagetags.length && writeMessages) {
         var delims = getImageDelims();
         var nextText = insertImagetagsIntoText(rawText, parsed.imagetags, delims.openDelim, delims.closeDelim);
         await writeMessages([{ message_id: idx, message: nextText }]);
-        summaryParts.push('写入原文插图 ' + parsed.imagetags.length + ' 处');
+        summaryParts.push('写入原文 ' + parsed.imagetags.length + ' 处');
       }
 
-      var useSolveForImg = state.illustration.enabled && state.illustration.writeMode === 'solve';
-      var useSolveForChar = state.character.enabled && parsed.characterOps.length > 0;
+      var useSolveForImg = state.illustration.writeMode === 'solve';
+      var useSolveForChar = state.illustration.maintainWardrobe && parsed.characterOps.length > 0;
       if (useSolveForImg || useSolveForChar) {
         if (solve && !solve.ready()) { await solve.connect(); }
         if (solve && solve.ready()) {
@@ -335,7 +463,7 @@ export function createKamiPostProcService(env) {
           if (ops.length) {
             await solve.submitOps(ops, idx);
             if (useSolveForImg) {
-              summaryParts.push('挂接插图 ' + parsed.imagetags.length + ' 组');
+              summaryParts.push('挂接 ' + parsed.imagetags.length + ' 组');
               onFloorImagetags(idx, fk, parsed.imagetags, trigger === 'auto');
             }
             if (useSolveForChar) { summaryParts.push('更新角色 ' + parsed.characterOps.length + ' 位'); }
@@ -343,21 +471,21 @@ export function createKamiPostProcService(env) {
         } else if (useSolveForImg && parsed.imagetags.length && writeMessages) {
           var d2 = getImageDelims();
           await writeMessages([{ message_id: idx, message: insertImagetagsIntoText(rawText, parsed.imagetags, d2.openDelim, d2.closeDelim) }]);
-          summaryParts.push('SOLVE 离线，已兜底写入原文插图 ' + parsed.imagetags.length + ' 处');
+          summaryParts.push('回退原文 ' + parsed.imagetags.length + ' 处');
         }
       }
 
       runtime.lastAt = Date.now();
       runtime.lastMs = runtime.lastAt - startAt;
       runtime.lastSummary = summaryParts.length ? summaryParts.join(' · ') : '无需更新';
-      runtime.status = '已完成：' + runtime.lastSummary;
-      if (trigger === 'manual') { toast('success', runtime.status); }
+      runtime.status = runtime.lastSummary;
+      if (trigger === 'manual') { toast('success', '已完成：' + runtime.lastSummary); }
       return { ok: true, parsed: parsed };
     } catch (err) {
       var msgText = err && err.message ? err.message : String(err);
       runtime.lastError = msgText;
       runtime.status = '失败：' + msgText;
-      if (trigger === 'manual') { toast('error', '二次处理失败：' + msgText); }
+      if (trigger === 'manual') { toast('error', '处理失败：' + msgText); }
       return { ok: false, error: msgText };
     } finally {
       if (seq === runSeq) { runtime.running = false; runtime.genId = ''; notify(); }
@@ -366,42 +494,43 @@ export function createKamiPostProcService(env) {
 
   function configure(patch) {
     if (!patch || typeof patch !== 'object') { return; }
-    if (typeof patch.enabled === 'boolean') { state.enabled = patch.enabled; }
-    if (typeof patch.autoRun === 'boolean') { state.autoRun = patch.autoRun; }
-    if (typeof patch.minChars === 'number' && Number.isFinite(patch.minChars) && patch.minChars >= 0) { state.minChars = Math.floor(patch.minChars); }
     if (patch.illustration && typeof patch.illustration === 'object') {
       var il = patch.illustration;
       if (typeof il.enabled === 'boolean') { state.illustration.enabled = il.enabled; }
-      if (typeof il.minCount === 'number' && il.minCount >= 1) { state.illustration.minCount = Math.min(8, Math.floor(il.minCount)); }
-      if (typeof il.maxCount === 'number' && il.maxCount >= 1) { state.illustration.maxCount = Math.min(12, Math.floor(il.maxCount)); }
-      if (state.illustration.maxCount < state.illustration.minCount) { state.illustration.maxCount = state.illustration.minCount; }
+      if (typeof il.autoRun === 'boolean') { state.illustration.autoRun = il.autoRun; }
+      if (typeof il.minChars === 'number' && Number.isFinite(il.minChars) && il.minChars >= 0) { state.illustration.minChars = Math.floor(il.minChars); }
+      var nextMin = state.illustration.minCount, nextMax = state.illustration.maxCount, rangeChanged = false;
+      if (typeof il.minCount === 'number' && Number.isFinite(il.minCount) && il.minCount >= 0) { nextMin = Math.min(20, Math.floor(il.minCount)); rangeChanged = true; }
+      if (typeof il.maxCount === 'number' && Number.isFinite(il.maxCount) && il.maxCount >= 0) { nextMax = Math.min(30, Math.floor(il.maxCount)); rangeChanged = true; }
+      if (rangeChanged) {
+        if (nextMax < nextMin) { nextMax = nextMin; }
+        state.illustration.minCount = nextMin;
+        state.illustration.maxCount = nextMax;
+        if (presetSync) { presetSync.setImageCountRange(nextMin, nextMax); }
+      }
       if (typeof il.allowModelSize === 'boolean') { state.illustration.allowModelSize = il.allowModelSize; }
       if (il.writeMode === 'solve' || il.writeMode === 'rewrite') { state.illustration.writeMode = il.writeMode; }
-    }
-    if (patch.character && typeof patch.character === 'object') {
-      var ch = patch.character;
-      if (typeof ch.enabled === 'boolean') { state.character.enabled = ch.enabled; }
-      if (typeof ch.injectNarrativeToMain === 'boolean') { state.character.injectNarrativeToMain = ch.injectNarrativeToMain; }
+      if (typeof il.maintainWardrobe === 'boolean') { state.illustration.maintainWardrobe = il.maintainWardrobe; }
+      if (typeof il.injectNarrativeToMain === 'boolean') { state.illustration.injectNarrativeToMain = il.injectNarrativeToMain; }
     }
     save(); notify();
   }
 
   function setIllustrationLink(on) {
     state.illustration.enabled = !!on;
-    if (on && !state.enabled) { state.enabled = true; }
     save(); notify();
   }
 
   function getNarrativeInjection() {
-    if (!state.enabled || !state.character.enabled || !state.character.injectNarrativeToMain) { return ''; }
+    if (!state.illustration.enabled || !state.illustration.maintainWardrobe || !state.illustration.injectNarrativeToMain) { return ''; }
     if (!solve || !solve.ready()) { return ''; }
     return solve.formatNarrativeContext();
   }
 
   function onGenerationEnded() {
-    if (disposed || !state.enabled || !state.autoRun) { return; }
+    if (disposed || !state.illustration.enabled || !state.illustration.autoRun) { return; }
     host.setTimeout(function () {
-      if (disposed || !state.enabled || !state.autoRun || runtime.running) { return; }
+      if (disposed || !state.illustration.enabled || !state.illustration.autoRun || runtime.running) { return; }
       runForFloor(-1, 'auto');
     }, 350);
   }
@@ -410,19 +539,30 @@ export function createKamiPostProcService(env) {
     return {
       get: function () {
         var sv = solve ? solve.status() : { phase: 'offline', ready: false, characterCount: 0, mode: 'none', version: '', error: 'SOLVE 桥未挂载' };
+        var range = effectiveCountRange();
         return {
-          enabled: state.enabled,
-          autoRun: state.autoRun,
-          minChars: state.minChars,
-          illustration: Object.assign({}, state.illustration),
-          character: Object.assign({}, state.character),
+          illustration: {
+            enabled: state.illustration.enabled,
+            autoRun: state.illustration.autoRun,
+            minChars: state.illustration.minChars,
+            minCount: range.min,
+            maxCount: range.max,
+            presetLinked: range.linked,
+            allowModelSize: state.illustration.allowModelSize,
+            writeMode: state.illustration.writeMode,
+            maintainWardrobe: state.illustration.maintainWardrobe,
+            injectNarrativeToMain: state.illustration.injectNarrativeToMain
+          },
           runtime: Object.assign({}, runtime),
           solve: sv
         };
       },
-      llm: llmBridge(),
+      llm: illustrationLlmBridge(),
+      illustrationLlm: illustrationLlmBridge(),
       configure: configure,
       setIllustrationLink: setIllustrationLink,
+      isPresetText2ImgOn: function () { return presetSync ? !!presetSync.isText2ImgEnabled() : false; },
+      disablePresetText2Img: function () { return presetSync ? presetSync.disableText2Img() : { ok: true }; },
       runLatest: function () { return runForFloor(-1, 'manual'); },
       runFloor: function (idx) { return runForFloor(idx, 'manual'); },
       cancel: cancel
@@ -431,7 +571,8 @@ export function createKamiPostProcService(env) {
 
   return {
     getState: function () { return state; },
-    isIllustrationLinked: function () { return state.enabled && state.illustration.enabled; },
+    setScope: setScope,
+    isIllustrationLinked: function () { return !!state.illustration.enabled; },
     setIllustrationLink: setIllustrationLink,
     getNarrativeInjection: getNarrativeInjection,
     onGenerationEnded: onGenerationEnded,
@@ -440,6 +581,7 @@ export function createKamiPostProcService(env) {
     bridge: bridge,
     shutdown: function () {
       disposed = true;
+      if (ppStore) { try { ppStore.dispose(); } catch (e) { } }
       cancel();
       invalidateModels('');
     }

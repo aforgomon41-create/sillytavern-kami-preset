@@ -90,6 +90,15 @@ export class SkinManager {
 
   private effectiveScheme(): string { return this.state.perSkin[this.state.skin]?.scheme ?? 'auto'; }
 
+  /** 从底层 store 重新加载设置并立即套用（账号作用域就绪后同步最新本机镜像） */
+  reload(): void {
+    const first = Array.from(this.skins.keys())[0] ?? 'fallback';
+    this.state = sanitizeStored(this.store.load(), first);
+    if (!this.skins.has(this.state.skin)) { this.state.skin = first; }
+    this.apply();
+    for (const l of this.listeners) { l(this.state); }
+  }
+
   /** 合成当前设置交给运行库 */
   apply(): void {
     const e = this.current;

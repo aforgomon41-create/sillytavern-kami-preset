@@ -55,4 +55,12 @@ eq(stateB.prompts.task, 'B');
 /* 切换 scope 同步并隔离密钥 */
 pool.setScope('bob');
 eq(pool.get('二次专用').key, 'sk-secret-b', '本地回退读出密钥并迁移');
+
+/* 模拟导入新预设：脚本变量为空时仍能从本机 localStorage 恢复配置与密钥 */
+const rawLocalMeta = ls.getItem('kami-llm-pool-v1:bob');
+assert.ok(rawLocalMeta && !rawLocalMeta.includes('sk-secret-b'), 'localStorage 元数据镜像不含明文密钥'); count++;
+pool.load([]);
+assert.ok(pool.list().some(c => c.name === '二次专用'), '新预设空变量下从本机恢复配置列表'); count++;
+eq(pool.get('二次专用').key, 'sk-secret-b', '新预设空变量下恢复对应密钥');
+eq(pool.get('二次专用').model, 'claude-sonnet', '新预设空变量下恢复对应模型');
 console.log('✓ 集中化副模型池：' + count + ' 项通过');

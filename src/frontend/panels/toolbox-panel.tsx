@@ -10,7 +10,7 @@ import * as React from 'react';
 import CC from '../../../design/copy/compress-copy.polished.json';
 import {
   Badge, Button, ChoiceCard, ChoiceGrid, CollapseCard, Dialog, Field, InfoPopover, Panel, Progress, Segmented, Select, SettingRow, SettingSection,
-  Slider, Steps, Switch, Tabs, TextArea, TextField, Toast, ICONS, useMedia
+  Slider, Steps, Switch, Tabs, TextArea, TextField, Toast, ICONS, useMedia, usePersistedTab
 } from '../ds';
 import { ImagePanel } from './image-panel';
 import { PostProcPanel } from './postproc-panel';
@@ -168,14 +168,14 @@ function PromptList({ api, list, title }: { api: LlmApi; list: 'head' | 'tail'; 
     </div>
   );
 }
-function PromptEditor({ api, title, hint, taskLabel }: { api: LlmApi; title?: string; hint?: string; taskLabel?: string }): React.JSX.Element {
+function PromptEditor({ api, title, hint, taskLabel, persistKey }: { api: LlmApi; title?: string; hint?: string; taskLabel?: string; persistKey?: string }): React.JSX.Element {
   const C = React.useContext(CopyCtx);
   const s = api.get();
   const [name, setName] = React.useState('');
   const roles = [{ value: 'system', label: C.prompts.roleSystem }, { value: 'user', label: C.prompts.roleUser }, { value: 'assistant', label: C.prompts.roleChar }];
   const task = taskLabel || C.prompts.task;
   return (
-    <CollapseCard title={title || C.prompts.section} meta="高级">
+    <CollapseCard title={title || C.prompts.section} meta="高级" {...(persistKey ? { persistKey } : {})}>
       <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
         <Note>{hint || C.prompts.hint}</Note>
         <Field label={C.prompts.tplLabel} hint={C.prompts.tplHint}>
@@ -272,7 +272,7 @@ function Compress({ bridge }: { bridge: ToolboxBridge }): React.JSX.Element {
         {s.orphans ? <div><Button size="sm" onClick={() => swallow(api.repairOrphans())}>{C.blocks.orphanBtn}</Button></div> : null}
         {s.pending.length ? <Row>{s.pending.map((p, i) => <Badge key={i} tone="warning">{C.blocks.pendingTag + ' · ' + p.from + '–' + p.to + ' 楼'}</Badge>)}</Row> : null}
         {s.blocks.map((b, i) => (
-          <CollapseCard key={i + ':' + b.from} title={C.blocks.blockTag + ' #' + (i + 1) + ' · ' + b.from + '–' + b.to + ' 楼'}
+          <CollapseCard key={i + ':' + b.from} persist={false} title={C.blocks.blockTag + ' #' + (i + 1) + ' · ' + b.from + '–' + b.to + ' 楼'}
             meta={(b.depth !== null ? C.blocks.depthTag + ' ' + b.depth : '') + (b.suspect ? ' · ⚠ ' + C.blocks.suspectTag : '')}>
             <p style={{ whiteSpace: 'pre-wrap' }}>{b.text}</p>
           </CollapseCard>
@@ -280,7 +280,7 @@ function Compress({ bridge }: { bridge: ToolboxBridge }): React.JSX.Element {
         {!s.blocks.length && !s.pending.length && !s.error ? <Note>{C.blocks.empty}</Note> : null}
       </SettingSection>
 
-      <PromptEditor api={bridge.llm} />
+      <PromptEditor api={bridge.llm} persistKey="compress:prompts" />
 
       <SettingSection title={C.entry.section} {...(s.entry.ok ? { badge: <Badge tone={s.entry.enabled ? 'success' : 'warning'}>{s.entry.enabled ? '已开启' : '已关闭'}</Badge> } : {})}>
         {s.entry.ok ? (
@@ -396,7 +396,7 @@ function Search({ bridge, openManual }: { bridge: ToolboxBridge; openManual: () 
         </>
       ) : null}
       {s.enabled ? (
-        <CollapseCard title="网络搜索头部任务" meta="高级">
+        <CollapseCard title="网络搜索头部任务" meta="高级" persistKey="search:head-task">
           <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
             <Note>与预设“🌐 网络搜索”的开关和完整内容双向同步；手动助手的模型与提示词在手动搜索设置中单独配置。</Note>
             <Field label="头部任务内容"><CommitText multiline rows={6} label="搜索系统提示词" value={s.system} onCommit={(v) => api.configure({ system: v })} /></Field>
@@ -411,13 +411,13 @@ function Search({ bridge, openManual }: { bridge: ToolboxBridge; openManual: () 
 function ManualSettings({ manual, search }: { manual: ManualApi; search: SearchApi }): React.JSX.Element {
   const s = search.get();
   return (
-    <CollapseCard title="手动搜索设置" meta="高级">
+    <CollapseCard title="手动搜索设置" meta="高级" persistKey="search:manual-settings">
       <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
         <Note>以下设置仅用于手动搜索。自动搜索仍跟随剧情连接；这些修改不会改变压缩设置。</Note>
         <SettingRow label="显示消息栏上方按钮" description="在按钮栏放一颗「🔎 手动搜索」" control={<Switch checked={s.shortcut} onCheckedChange={(v) => manual.setShortcut(v)} aria-label="显示消息栏上方手动搜索按钮" />} />
         <Limits api={search} manual title="手动搜索限额" />
         <ModelConfig api={manual.llm} title="手动搜索模型" note="此模型仅用于手动搜索。自动搜索跟随剧情连接，压缩模型独立保存。" hint="自定义接口请填写完整地址、密钥和模型后再搜索。" />
-        <PromptEditor api={manual.llm} title="手动搜索提示词" taskLabel="任务正文（结合本次查询要求）" hint="仅手动查询使用。头部、任务正文和尾部的编辑方式与摘要提示词一致；不修改网络搜索头部任务。" />
+        <PromptEditor api={manual.llm} persistKey="manual:prompts" title="手动搜索提示词" taskLabel="任务正文（结合本次查询要求）" hint="仅手动查询使用。头部、任务正文和尾部的编辑方式与摘要提示词一致；不修改网络搜索头部任务。" />
         <Note>完成后只新增资料楼层。查询数、来源数、详细资料数和保存预算以上方手动搜索限额为准。</Note>
       </div>
     </CollapseCard>
@@ -482,8 +482,7 @@ export function ManualSearchDialog({ manual, onClose }: { manual: ManualApi; onC
 }
 
 /* ───────── 其他功能 ───────── */
-/* 四个互不相干的小工具：各自一张可折叠卡片，标题旁显示当前状态；展开哪几张在本次打开期间记住（切页签不丢） */
-let OTHER_OPEN: Set<string> = new Set();
+/* 四个互不相干的小工具：各自一张可折叠卡片，标题旁显示当前状态；展开/折叠状态自动持久化到 localStorage */
 const CardStack = ({ children }: { children: React.ReactNode }): React.JSX.Element => <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-item)' }}>{children}</div>;
 
 interface SlopDraft { id: string; enabled: boolean; target: string; repsText: string }
@@ -503,9 +502,9 @@ const toRules = (drafts: SlopDraft[]): SlopRule[] => drafts.map((d) => ({
 })).filter((r) => r.target.length > 0);
 let SLOP_DRAFT_SEQ = 1;
 
-function SlopSection({ api, rules, stat, on, fold, notify }: {
+function SlopSection({ api, rules, stat, on, persistKey, notify }: {
   api: OtherApi; rules: SlopRule[]; stat: string; on: boolean;
-  fold: { open: boolean; onOpenChange: (v: boolean) => void }; notify: Notify;
+  persistKey: string; notify: Notify;
 }): React.JSX.Element {
   const S = api.copy.slop || {};
   const [drafts, setDraftsState] = React.useState<SlopDraft[]>(() => toDrafts(rules));
@@ -551,7 +550,7 @@ function SlopSection({ api, rules, stat, on, fold, notify }: {
 
   return (
     <>
-      <CollapseCard title={title} meta={(on ? '已开启' : '未开启') + ' · ' + rules.length + ' 条'} {...fold}>
+      <CollapseCard title={title} meta={(on ? '已开启' : '未开启') + ' · ' + rules.length + ' 条'} persistKey={persistKey} defaultOpen={false}>
         <CardStack>
           <SettingRow label={S['autoLabel'] || '自动清洗新回复'} description={S['autoHint']} info={info(title, S['note'] || '')}
             control={<Switch checked={on} aria-label={title + (S['autoLabel'] || '自动清洗新回复')} onCheckedChange={(v) => api.setSlopOn?.(v)} />} />
@@ -624,16 +623,14 @@ function Other({ api, notify }: { api: OtherApi | undefined; notify: Notify }): 
   const [to, setTo] = React.useState('');
   const [scope, setScope] = React.useState('all');
   const [exp, setExp] = React.useState<{ busy: boolean; text: string; ok: boolean }>({ busy: false, text: '', ok: true });
-  const [folds, setFolds] = React.useState<Set<string>>(OTHER_OPEN);
   if (!api) { return <Missing what="「🌟 预设设置」脚本（标签处理、清八股、常驻附加指令、导出都由它管）" />; }
   const s = api.get();
   const T = api.copy.tag, G = api.copy.god, E = api.copy.exp;
   const slop = s.slop || { on: false, rules: [], stat: '还没有清洗过', api: false };
   const off = s.tag.mode === 'off';
-  const fold = (id: string): { open: boolean; onOpenChange: (v: boolean) => void } => ({ open: folds.has(id), onOpenChange: (v) => { setFolds((cur) => { const n = new Set(cur); if (v) { n.add(id); } else { n.delete(id); } OTHER_OPEN = n; return n; }); } });
   return (
     <Stack>
-      <CollapseCard title={T['title']!} meta={(api.copy.modes.find((m) => m.id === s.tag.mode)?.label || '') + (s.tag.all ? ' · ' + T['allChip'] : '')} {...fold('tag')}>
+      <CollapseCard title={T['title']!} meta={(api.copy.modes.find((m) => m.id === s.tag.mode)?.label || '') + (s.tag.all ? ' · ' + T['allChip'] : '')} persistKey="other:tag" defaultOpen={false}>
         <CardStack>
         <SettingRow label={T['modeLabel']!} description={T['modeHint']} info={info(T['title']!, T['note']!)}
           control={<Segmented label={T['modeLabel']!} size="sm" options={api.copy.modes.map((m) => ({ value: m.id, label: m.label }))} value={s.tag.mode} onValueChange={(v) => api.setTagMode(v)} />} />
@@ -661,9 +658,9 @@ function Other({ api, notify }: { api: OtherApi | undefined; notify: Notify }): 
         ) : null}
       </Dialog>
 
-      <SlopSection api={api} rules={slop.rules} stat={slop.stat} on={slop.on} fold={fold('slop')} notify={notify} />
+      <SlopSection api={api} rules={slop.rules} stat={slop.stat} on={slop.on} persistKey="other:slop" notify={notify} />
 
-      <CollapseCard title={G['title']!} meta={s.god.on ? '已开启' : '未开启'} {...fold('god')}>
+      <CollapseCard title={G['title']!} meta={s.god.on ? '已开启' : '未开启'} persistKey="other:god" defaultOpen={false}>
         <CardStack>
         <SettingRow label={G['switchLabel']!} description={s.god.on ? G['modeOn'] : G['modeOff']} info={info(G['title']!, G['note']!)}
           control={<Switch checked={s.god.on} aria-label={G['title']! + G['switchLabel']} onCheckedChange={(v) => { api.setGod(v); }} />} />
@@ -673,7 +670,7 @@ function Other({ api, notify }: { api: OtherApi | undefined; notify: Notify }): 
         </CardStack>
       </CollapseCard>
 
-      <CollapseCard title={E['title']!} meta={exp.busy ? '处理中' : '导出 txt'} {...fold('exp')}>
+      <CollapseCard title={E['title']!} meta={exp.busy ? '处理中' : '导出 txt'} persistKey="other:exp" defaultOpen={false}>
         <CardStack>
         <SettingRow label={E['rangeLabel']!} description="留空表示全部" info={info(E['title']!, E['note'] + '\n' + E['goodPath'])} control={
           <Row>
@@ -856,12 +853,11 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
   useLive(toolbox);
   const compact = useMedia(compactQuery);
   const [tab, setTabState] = React.useState(tab0 || 'compress');
-  const [imgSub, setImgSub] = React.useState(imgSub0 || 'overview');
+  const [imgSub, setImgSub] = usePersistedTab('toolbox:imgSub', 'overview', ['overview', 'artist', 'wardrobe', 'gallery'], imgSub0);
   React.useEffect(() => { if (tab0) { setTabState(tab0); } }, [tab0]);
-  React.useEffect(() => { if (imgSub0) { setImgSub(imgSub0); } }, [imgSub0]);
   const setTab = (t: string): void => { setTabState(t); if (onTabChange) { onTabChange(t); } };
   const jumpTab = (t: string, sub?: string): void => {
-    if (sub && t === 'image') { setImgSub(sub); }
+    if (sub && t === 'image') { setImgSub(sub === 'api' ? 'overview' : sub); }
     setTab(t);
   };
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
@@ -883,7 +879,7 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
           { value: 'postproc', label: tabLabel('wand', '二次处理'), content: toolbox?.postproc ? (
             <PostProcPanel api={toolbox.postproc} notify={notify} onJump={jumpTab}
               renderModel={(api, title, note) => <ModelConfig api={api} title={title} note={note} />}
-              renderPrompts={(api, title, hint) => <PromptEditor api={api} title={title} hint={hint} />} />
+              renderPrompts={(api, title, hint) => <PromptEditor api={api} title={title} hint={hint} persistKey="postproc:illustration:prompts" />} />
           ) : missing },
           { value: 'image', label: tabLabel('image', '生图'), content: toolbox?.imageGen ? (
             <ImagePanel api={toolbox.imageGen} notify={notify} subTab={imgSub} onSubTabChange={setImgSub}

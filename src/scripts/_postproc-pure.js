@@ -8,6 +8,7 @@ export var DEFAULT_POSTPROC_SYSTEM = [
   '输出字段说明：',
   '- imagetags（数组，可为空）：需要插入的插图分镜。每项包含：',
   '  - id: 简短唯一字符串（如 "img1"）',
+  '  - title: 可选画面简名（4~12字中文）',
   '  - anchor: { p: 段落序号(从1开始), quote: 锚点原文短句(10~25字) }',
   '  - scene: 英文 Danbooru 标签（环境、光线、景别、镜头、氛围；不含画师串）',
   '  - negative: 英文负面标签（可空）',
@@ -88,6 +89,7 @@ function ppNormImagetag(it, idx) {
   var pNum = Number(anch.p);
   return {
     id: ppTrim(it.id) || ('img' + (idx + 1)),
+    title: ppTrim(it.title || it.caption || it.name || ''),
     anchor: {
       p: Number.isFinite(pNum) && pNum >= 1 ? Math.floor(pNum) : (idx + 1),
       quote: ppTrim(anch.quote || anch.text || '')

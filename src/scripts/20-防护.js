@@ -117,14 +117,57 @@
      迁完删掉旧键，以后只认新键。 */
   const LEGACY_VARS_KEY = 'anti-truncation';
 
+  function readGuardVars() {
+    try { return typeof getVariables === 'function' ? (getVariables({ type: 'script' }) || {}) : {}; }
+    catch (err) { return {}; }
+  }
+  function writeGuardVars(next) {
+    if (typeof replaceVariables !== 'function') return;
+    replaceVariables(next, { type: 'script' });
+  }
+  const guardStore = typeof createKamiLocalStore === 'function' ? createKamiLocalStore({
+    host: HOST,
+    namespace: 'guard',
+    varKey: VARS_KEY,
+    readVariables: readGuardVars,
+    writeVariables: writeGuardVars,
+    onScopeChange: function () {
+      if (disposed) return;
+      if (!guardStore.isDirty()) {
+        const local = guardStore.readLocal();
+        if (local && local.data && local.ts > guardStore.getLoadedTs()) {
+          Object.assign(state, sanitize(local.data));
+          relay.active = !!state.tool;
+          guardStore.save(Object.assign({}, state), { silentDirty: true });
+          emit();
+        }
+      } else {
+        guardStore.save(Object.assign({}, state), { localOnly: true, silentDirty: true });
+      }
+    }
+  }) : null;
+
   function readSaved() {
     try {
-      const all = typeof getVariables === 'function' ? getVariables({ type: 'script' }) : null;
+      const all = readGuardVars();
       const saved = all && all[VARS_KEY];
-      Object.assign(state, sanitize(saved));
       const legacy = all && all[LEGACY_VARS_KEY];
+      if (guardStore) {
+        const loaded = guardStore.load();
+        if (loaded && loaded.data) {
+          Object.assign(state, sanitize(loaded.data));
+          if (loaded.source === 'local' && saved === undefined) {
+            guardStore.save(Object.assign({}, state), { silentDirty: true });
+          }
+        } else {
+          Object.assign(state, sanitize(saved));
+        }
+      } else {
+        Object.assign(state, sanitize(saved));
+      }
       if (legacy !== undefined) {
-        if (saved === undefined && legacy && typeof legacy === 'object' && legacy.enabled === true) state.tool = true;
+        const hasAnyNew = saved !== undefined || (guardStore && guardStore.readLocal());
+        if (!hasAnyNew && legacy && typeof legacy === 'object' && legacy.enabled === true) state.tool = true;
         persist(LEGACY_VARS_KEY);
         log('已把旧版「反截断」的开关迁过来：工具调用反截断 ' + (state.tool ? '开' : '关'));
       }
@@ -136,11 +179,21 @@
 
   function persist(dropKey) {
     try {
+      const snap = Object.assign({}, state);
+      if (guardStore) {
+        guardStore.save(snap, {
+          applyToVars: function (all, d) {
+            if (dropKey) delete all[dropKey];
+            all[VARS_KEY] = d;
+          }
+        });
+        return;
+      }
       if (typeof getVariables !== 'function' || typeof replaceVariables !== 'function') return;
       const all = getVariables({ type: 'script' }) || {};
       const next = Object.assign({}, all);
       if (dropKey) delete next[dropKey];
-      next[VARS_KEY] = Object.assign({}, state);
+      next[VARS_KEY] = snap;
       replaceVariables(next, { type: 'script' });
     } catch (err) {
       console.warn('[防护] 写脚本变量失败，开关只在本次会话有效', err);
@@ -1122,6 +1175,7 @@
 
   /* @@KAMI_RESPONSE_TRANSPORT@@ */
   /* @@KAMI_RESPONSE_PIPELINE@@ */
+  /* @@KAMI_LOCAL_STORE@@ */
   const transport = createKamiResponseTransport();
   const peek=transport.peek, shapeOf=transport.shapeOf, restream=transport.restream;
   const jsonResponse=transport.jsonResponse, sseRelay=transport.sseRelay, arrayToSse=transport.arrayToSse;
@@ -1715,6 +1769,7 @@
   function shutdown() {
     if (disposed) return;
     disposed = true;
+    if (guardStore) { try { guardStore.dispose(); } catch (err) { /* 忽略 */ } }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
     try { closePanel(); } catch (err) { /* 忽略 */ }
@@ -1800,6 +1855,7 @@
   try {
     try { if (HOST[API_NAME] && typeof HOST[API_NAME].shutdown === 'function') HOST[API_NAME].shutdown(); } catch (err) { /* 忽略 */ }
     readSaved();
+    if (guardStore) { guardStore.resolveScope(); }
     relay.active = !!state.tool;
     publishApi();
     installHook();

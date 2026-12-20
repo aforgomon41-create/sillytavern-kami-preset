@@ -10,6 +10,7 @@
  */
 (function () {
   /* @@KAMI_SKINS_NEXT@@ */
+  /* @@KAMI_LOCAL_STORE@@ */
   var VERSION = '0.1';
   var HUB_NAME = '🎨 显示';
   var HUB_ORDER = 20;
@@ -41,16 +42,50 @@
   var disposed = false, rt = null, mgr = null, ownDef = null, timer = null, isOpen = false, pingTimer = null, hideHandler = null, readyHandler = null;
   function log(msg) { try { console.log('[显示] ' + msg); } catch (e) { } }
 
-  /* 设置存脚本变量（getVariables / replaceVariables，type: 'script'，和 70 号远程更新同一套） */
+  /* 设置同时存本机 localStorage（按账号隔离）与脚本变量（带 _kami_ts，导入新预设后自动保留） */
+  function readDisplayVars() {
+    try { return (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {}; } catch (e) { return {}; }
+  }
+  function writeDisplayVars(all) {
+    try { if (typeof replaceVariables === 'function') { replaceVariables(all, { type: 'script' }); } } catch (e) { log('⚠ 保存设置失败：' + e.message); }
+  }
+  var displayStore = typeof createKamiLocalStore === 'function' ? createKamiLocalStore({
+    host: HOST,
+    namespace: 'display',
+    varKey: VAR_KEY,
+    readVariables: readDisplayVars,
+    writeVariables: writeDisplayVars,
+    onScopeChange: function () {
+      if (disposed || !mgr) { return; }
+      if (!displayStore.isDirty()) {
+        var local = displayStore.readLocal();
+        if (local && local.data && local.ts > displayStore.getLoadedTs()) {
+          mgr.reload();
+          displayStore.save(JSON.parse(JSON.stringify(mgr.settings)), { silentDirty: true });
+        }
+      } else {
+        displayStore.save(JSON.parse(JSON.stringify(mgr.settings)), { localOnly: true, silentDirty: true });
+      }
+    }
+  }) : null;
   var store = {
     load: function () {
-      try { var all = (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {}; return all[VAR_KEY] || null; } catch (e) { return null; }
+      if (displayStore) {
+        var loaded = displayStore.load();
+        if (loaded && loaded.source === 'local' && loaded.data && !readDisplayVars()[VAR_KEY]) {
+          displayStore.save(JSON.parse(JSON.stringify(loaded.data)), { silentDirty: true });
+        }
+        return loaded ? loaded.data : null;
+      }
+      try { var all = readDisplayVars(); return all[VAR_KEY] || null; } catch (e) { return null; }
     },
     save: function (s) {
       try {
-        if (typeof getVariables !== 'function' || typeof replaceVariables !== 'function') { return; }
-        var all = getVariables({ type: 'script' }) || {};
-        all[VAR_KEY] = JSON.parse(JSON.stringify(s));
+        var clean = JSON.parse(JSON.stringify(s));
+        if (displayStore) { displayStore.save(clean); return; }
+        if (typeof replaceVariables !== 'function') { return; }
+        var all = readDisplayVars();
+        all[VAR_KEY] = clean;
         replaceVariables(all, { type: 'script' });
       } catch (e) { log('⚠ 保存设置失败：' + e.message); }
     }
@@ -164,6 +199,7 @@
       mgr.apply();
     } catch (e) { log('⚠ 皮肤管理器启动失败：' + e.message); mgr = null; return; }
     try { HOST.KamiDisplay = { version: VERSION, alive: function () { return !disposed; }, open: open, close: close, toggle: toggle, manager: mgr, shutdown: shutdown }; } catch (e) { }
+    if (displayStore) { displayStore.resolveScope(); }
     registerButton();
     /* 心跳：按钮中转站超过 3 分钟没收到 ping 就当登记方已死、撤下按钮（之前漏了这一条，按钮用一会儿就掉） */
     pingTimer = setInterval(function () { if (ownDef && !disposed) { ownDef.ping = Date.now(); } }, 2500);
@@ -193,6 +229,7 @@
     } catch (e) { }
     ownDef = null;
     if (mgr) { try { mgr.dispose(); } catch (e) { } mgr = null; }
+    if (displayStore) { try { displayStore.dispose(); } catch (e) { } }
     try { if (HOST.KamiDisplay && HOST.KamiDisplay.shutdown === shutdown) { delete HOST.KamiDisplay; } } catch (e) { }
     try { if (hideHandler) { window.removeEventListener('pagehide', hideHandler); hideHandler = null; } } catch (e) { }
     try { if (readyHandler && HOST.document) { HOST.document.removeEventListener('kami-runtime-ready', readyHandler); readyHandler = null; } } catch (e) { }

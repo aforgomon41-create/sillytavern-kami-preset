@@ -165,7 +165,7 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
     },
     chatFrontend(o) {
       const doc = o.doc || doc0;
-      const cf = wrapMount(new ChatFrontend({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot, icons: skinStrings }));
+      const cf = wrapMount(new ChatFrontend({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot, icons: skinStrings, dialogPortal: () => rt.layer(doc).portal }));
       mounts.add(cf);
       return cf;
     },

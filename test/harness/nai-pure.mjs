@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
 import { deflateRawSync } from 'node:zlib';
+import * as naiPure from '../../src/scripts/_nai-pure.js';
+import { createKamiImageService } from '../../src/scripts/_image-service.js';
 import {
   inferNaiModelFamily, sanitizeNaiWeightSyntax, resolveNaiDimensions, mergeSamplingParams,
   parseArtistPresetsImport, exportArtistPresets, parseNaiv4VibeFile, exportNaiv4VibeFile,
@@ -136,5 +138,96 @@ const zipBuf = makeZip('image.png', Buffer.from(pngMagic));
 const exZip = await extractImageBytesFromResponse(new Uint8Array(zipBuf), 'application/zip');
 eq(exZip.mime, 'image/png');
 eq(Array.from(exZip.bytes), Array.from(pngMagic), '零依赖 ZIP 解包字节完全一致');
+
+/* 零依赖 ZIP 解包与用户实测 RBQ 导入回归 */
+const userRbqSample = JSON.stringify([
+  {
+    id: 'pp-mxq1lbxgp63d',
+    name: '测试3',
+    positivePrompt: '<artist> 1.2::artist:shion(mirudakemann)::, 1.1::artist:matsuura kento:: </artist>, <style> year 2026, top aesthetic </style>,',
+    positiveSuffix: '',
+    negativePrompt: 'lowres, bad hands, 3::anatomical nonsense::,',
+    sequence: 0,
+    referenceImage: null,
+    thumbnail: null,
+    vibes: []
+  }
+]);
+const rbqNormal = parseArtistPresetsImport(userRbqSample);
+eq(rbqNormal.length, 1, '解析用户 RBQ 画师串样本');
+eq(rbqNormal[0].name, '测试3');
+ok(rbqNormal[0].positive.includes('<artist>'), '保留 <artist> 标签块');
+const rbqBom = parseArtistPresetsImport('\uFEFF' + userRbqSample);
+eq(rbqBom.length, 1, '兼容带 UTF-8 BOM 的 RBQ 导出文件');
+eq(rbqBom[0].negative, 'lowres, bad hands, 3::anatomical nonsense::,');
+const rbqNegOnly = parseArtistPresetsImport(JSON.stringify([{ negativePrompt: 'lowres' }]));
+eq(rbqNegOnly.length, 1, '仅含 negativePrompt 的条目也视为有效');
+
+/* 包裹键 promptPresets 与尾逗号 / 中文弯引号容错修复 */
+const rbqWrapped = parseArtistPresetsImport('{ "promptPresets": [ { "name": "包装测试", "positivePrompt": "artist:x", }, ], }');
+eq(rbqWrapped.length, 1, '支持 { promptPresets } 包装与尾逗号修复');
+eq(rbqWrapped[0].name, '包装测试');
+const rbqCurly = parseArtistPresetsImport('[{\u201cname\u201d: \u201c弯引号\u201d, \u201cpositivePrompt\u201d: \u201c1girl\u201d,}]');
+eq(rbqCurly.length, 1, '支持中文弯引号容错修复');
+eq(rbqCurly[0].positive, '1girl');
+
+/* createKamiImageService：本机持久化恢复 + 模型拉取 */
+Object.assign(globalThis, naiPure);
+const memLs = new Map();
+const fakeLs = {
+  getItem: k => memLs.has(k) ? memLs.get(k) : null,
+  setItem: (k, v) => memLs.set(k, String(v)),
+  removeItem: k => memLs.delete(k)
+};
+let scriptVars = {};
+const fakeFetch = async (url) => {
+  if (String(url).includes('/v1/models')) {
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({ data: [{ id: 'relay-nai-v5' }, { id: 'relay-anime-xl' }, { id: 'nai-diffusion-4-5-full' }] })
+    };
+  }
+  return { ok: false, status: 404, json: async () => ({}) };
+};
+const svc1 = createKamiImageService({
+  host: { localStorage: fakeLs, setTimeout, clearTimeout, fetch: fakeFetch },
+  localStorage: () => fakeLs,
+  readVariables: () => ({ ...scriptVars }),
+  writeVariables: next => { scriptVars = next; },
+  fetcher: fakeFetch
+});
+const br1 = svc1.bridge();
+const relay = br1.upsertConnection({ id: 'relay-1', name: '测试中转', baseUrl: 'https://relay.example.com', apiKey: 'sk-relay-secret', model: 'relay-nai-v5', useStProxy: false });
+br1.configure({ activeConnectionId: 'relay-1' });
+br1.importArtistPresets([{ name: '持久画师', positive: 'artist:keep' }]);
+ok(!JSON.stringify(scriptVars).includes('sk-relay-secret'), '脚本变量不含明文 API Key');
+const storedMeta = fakeLs.getItem('kami-nai-store-v1:local') || '';
+ok(storedMeta && !storedMeta.includes('sk-relay-secret'), 'localStorage 元数据镜像不含明文 Key');
+
+/* 模拟导入新预设（readVariables 返回空对象）后重建服务实例 */
+const svc2 = createKamiImageService({
+  host: { localStorage: fakeLs, setTimeout, clearTimeout, fetch: fakeFetch },
+  localStorage: () => fakeLs,
+  readVariables: () => ({}),
+  writeVariables: () => {},
+  fetcher: fakeFetch
+});
+const br2 = svc2.bridge();
+const st2 = br2.get();
+ok(st2.connections.some(c => c.id === relay.id && c.apiKey === 'sk-relay-secret'), '空脚本变量下恢复中转 API 与 Key');
+eq(st2.activeConnectionId, 'relay-1', '恢复当前激活连接');
+ok(st2.artistPresets.some(p => p.name === '持久画师'), '恢复画师串预设');
+
+/* 拉取模型：官渠内置目录 + 中转站点 /v1/models 自动合并 */
+const offModels = await br2.fetchConnectionModels('official-nai', true);
+ok(offModels.ok && offModels.official && offModels.count === naiPure.NAI_MODELS.length, '官渠返回内置模型列表');
+const relayModels = await br2.fetchConnectionModels('relay-1', true);
+ok(relayModels.ok && relayModels.count === 3, '中转站点解析 /v1/models 去重计数');
+ok(relayModels.models.some(m => m.id === 'relay-anime-xl' && m.label.includes('站点')), '中转站点模型带站点标识');
+ok(relayModels.models.some(m => m.id === 'nai-diffusion-4-5-full'), '保留合并内置模型');
+
+svc1.shutdown();
+svc2.shutdown();
 
 console.log('✓ NAI 纯引擎与解析器：' + count + ' 项通过');

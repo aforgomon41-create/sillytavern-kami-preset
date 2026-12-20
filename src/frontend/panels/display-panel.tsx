@@ -18,7 +18,7 @@ import type { SkinManager, StoredSettings } from '../skin-engine/manager';
 import type { ParamDef, SkinManifest } from '../skin-engine/package';
 import type { OptionMode } from '../message/view';
 import {
-  Badge, Button, Card, ChoiceCard, DS_CSS, LevelProvider, useMedia, ChoiceGrid, InfoPopover, Panel, Segmented, Select, SettingRow, SettingSection, Slider, Switch, Tabs, TextField, Toast
+  Badge, Button, Card, ChoiceCard, DS_CSS, LevelProvider, useMedia, usePersistedTab, ChoiceGrid, InfoPopover, Panel, Segmented, Select, SettingRow, SettingSection, Slider, Switch, Tabs, TextField, Toast
 } from '../ds';
 
 /** 非皮肤的显示设置：每项一对读写函数，set 返回 false 表示写不进去（面板提示、不改显示） */
@@ -376,7 +376,7 @@ export function DisplayPanel({ manager: mgr, prefs = {}, onClose, compactQuery =
     timer.current = window.setTimeout(() => setToast(null), 5000);
   }, []);
   const ctx: Ctx = { mgr, st, m, notify };
-  const [tab, setTab] = React.useState('skins');
+  const [tab, setTab] = usePersistedTab('display', 'skins', ['skins', 'look', 'msg', 'fx']);
   const cols = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-section)', alignContent: 'start' } as const;
   return (
     <Panel title="显示" actions={<QuickPick mgr={mgr} st={st} notify={notify} />} onClose={onClose} defaultSize={defaultSize}>

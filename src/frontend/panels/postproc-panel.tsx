@@ -1,28 +1,28 @@
 /**
- * 二次处理中心（工具箱独立页签）：副模型后处理总控。
- * 复用共享副模型配置池（ModelConfig / PromptEditor），提供两个可独立开关的用途模块：
- *   1) 智能插图：联动开关与「生图」页签双向同步，支持一键互跳；默认无痕写 SOLVE 楼层变量，提供兜底改原文开关。
- *   2) 角色档案与衣柜维护：增量维护双域角色（narrative / visual），可选将干净叙事域注入主模型。
+ * 二次处理中心（工具箱页签）：
+ * - 无总控开关，每个用途自带独立子页签、开关、副模型选择（共用同一 API/密钥池）与提示词。
+ * - 目前首个用途「插图」同时负责插图生成与角色视觉域/衣柜维护；插图数与预设变量联动。
+ * - 开启「插图」时若预设「文生图」仍开启，弹出互斥提醒并支持一键关闭文生图（已有标签块仍正常渲染）。
  */
 import * as React from 'react';
-import { Badge, Button, Field, InfoPopover, Segmented, SettingRow, SettingSection, Switch, TextField, ICONS } from '../ds';
+import {
+  Badge, Button, CollapseCard, Dialog, InfoPopover, Segmented, SettingRow, Switch, Tabs, TextField, ICONS
+} from '../ds';
 import type { LlmApi, PostProcBridge } from './toolbox-types';
 
 const Row = ({ children }: { children: React.ReactNode }): React.JSX.Element => (
   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>{children}</div>
 );
 const Stack = ({ children }: { children: React.ReactNode }): React.JSX.Element => (
-  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-section)' }}>{children}</div>
-);
-const Grid2 = ({ children }: { children: React.ReactNode }): React.JSX.Element => (
-  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 'var(--k-gap-group)' }}>{children}</div>
+  <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-group)' }}>{children}</div>
 );
 const Note = ({ children, tone }: { children: React.ReactNode; tone?: 'danger' | 'warning' }): React.JSX.Element => (
-  <p style={{ color: tone ? 'var(--k-' + tone + ')' : 'var(--k-on-muted)', fontSize: 'var(--k-fs-sm)', margin: 0 }}>{children}</p>
+  <p style={{ color: tone ? 'var(--k-' + tone + ')' : 'var(--k-on-muted)', fontSize: 'var(--k-fs-xs)', margin: 0 }}>{children}</p>
 );
-const info = (label: string, text: string): React.JSX.Element => <InfoPopover label={'关于「' + label + '」'}><p>{text}</p></InfoPopover>;
 
-function MiniNum({ value, label, min, max, onCommit }: { value: number; label: string; min: number; max: number; onCommit: (n: number) => void }): React.JSX.Element {
+function MiniNum({ value, label, min, max, width = 76, onCommit }: {
+  value: number; label: string; min: number; max: number; width?: number; onCommit: (n: number) => void;
+}): React.JSX.Element {
   const [draft, setDraft] = React.useState(String(value));
   React.useEffect(() => { setDraft(String(value)); }, [value]);
   const commit = (): void => {
@@ -31,7 +31,7 @@ function MiniNum({ value, label, min, max, onCommit }: { value: number; label: s
     else { setDraft(String(value)); }
   };
   return (
-    <span style={{ display: 'block', width: 96 }}>
+    <span style={{ display: 'block', width }}>
       <TextField type="number" inputMode="numeric" size="sm" aria-label={label} value={draft} min={min} max={max}
         onChange={(e) => setDraft(e.target.value)} onBlur={commit} onKeyDown={(e) => { if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); } }} />
     </span>
@@ -48,82 +48,157 @@ export interface PostProcPanelProps {
 
 export function PostProcPanel({ api, notify, onJump, renderModel, renderPrompts }: PostProcPanelProps): React.JSX.Element {
   const s = api.get();
+  const il = s.illustration;
   const rt = s.runtime;
-  const sv = s.solve;
+  const illLlm = api.illustrationLlm || api.llm;
+  const [purpose, setPurpose] = React.useState('illustration');
+  const [conflictOpen, setConflictOpen] = React.useState(false);
+
   const External = ICONS['external-link'];
   const Play = ICONS['play'];
   const Stop = ICONS['square'];
-  const solveTone: 'success' | 'warning' | 'neutral' = sv.ready ? 'success' : sv.phase === 'offline' ? 'warning' : 'neutral';
-  const solveText = sv.ready
-    ? ('SOLVE 已连接（' + (sv.mode === 'reused-native' ? '复用完整版' : sv.mode === 'reused-shared' ? '复用共享内核' : sv.mode === 'cached' ? '离线缓存' : '远程加载') + ' · ' + sv.characterCount + ' 位角色）')
-    : sv.phase === 'loading' ? 'SOLVE 连接中…' : ('SOLVE 离线（' + (sv.error || '将自动回退') + '）');
 
-  return (
+  const llmSnap = illLlm.get();
+  const modelMeta = llmSnap.mode === 'custom'
+    ? (llmSnap.current?.model || llmSnap.current?.name || '自定义接口')
+    : (llmSnap.pick || '当前酒馆连接');
+
+  const toggleIllustration = (next: boolean): void => {
+    if (next && api.isPresetText2ImgOn()) {
+      setConflictOpen(true);
+      return;
+    }
+    api.setIllustrationLink(next);
+  };
+
+  const confirmDisableText2Img = (): void => {
+    api.disablePresetText2Img();
+    api.setIllustrationLink(true);
+    setConflictOpen(false);
+    notify('已关闭预设「文生图」并开启二次处理插图');
+  };
+
+  const illustrationTab = (
     <Stack>
-      {/* 总览与运行状态卡 */}
-      <SettingSection title="二次处理总控" aside={info('二次处理', '在 AI 回复完成后再调用一次副模型，自动完成「智能插图标签生成」或「角色档案/衣柜维护」，不拖慢主对话生成。')}
-        badge={<Badge tone={rt.running ? 'accent' : s.enabled ? 'success' : 'neutral'}>{rt.running ? '处理中' : s.enabled ? '已启用' : '未启用'}</Badge>}>
-        <SettingRow label="启用二次处理" description="总开关：关闭后不会自动或后台触发副模型"
-          control={<Switch checked={s.enabled} onCheckedChange={(v) => api.configure({ enabled: v })} />} />
-        <SettingRow label="AI 回复完成后自动触发" description="关闭后仍可随时点下方按钮手动处理"
-          control={<Switch checked={s.autoRun} disabled={!s.enabled} onCheckedChange={(v) => api.configure({ autoRun: v })} />} />
-        <SettingRow label="跳过过短回复（字数下限）" description="避免对简短过渡句浪费副模型调用"
-          control={<MiniNum value={s.minChars} label="跳过字数下限" min={0} max={2000} onCommit={(n) => api.configure({ minChars: n })} />} />
-        <Row>
+      {/* 用途独立控制条 */}
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 'var(--k-r-md)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
+        <Switch size="sm" aria-label="启用插图二次处理" checked={il.enabled} onCheckedChange={toggleIllustration} />
+        <strong style={{ fontSize: 'var(--k-fs-sm)' }}>插图二次处理</strong>
+        <Badge tone={rt.running ? 'accent' : il.enabled ? 'success' : 'neutral'}>{rt.running ? '运行中' : il.enabled ? '已开启' : '已关闭'}</Badge>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, marginLeft: 'auto' }}>
           {rt.running ? (
-            <Button variant="danger" onClick={() => api.cancel()}>{Stop ? <Stop width={14} height={14} aria-hidden="true" /> : null} 中断处理</Button>
+            <Button size="sm" variant="danger" onClick={() => api.cancel()}>{Stop ? <Stop width={13} height={13} aria-hidden="true" /> : null} 中断处理</Button>
           ) : (
-            <Button variant="primary" onClick={() => { void api.runLatest().then((r) => { const o = r as { ok?: boolean } | null; if (o && o.ok) { notify('二次处理已完成'); } }); }}>
-              {Play ? <Play width={14} height={14} aria-hidden="true" /> : null} 立即处理最新楼层
-            </Button>
+            <Button size="sm" variant="primary" onClick={() => {
+              void api.runLatest().then((r) => {
+                const o = r as { ok?: boolean } | null;
+                if (o && o.ok) { notify('插图二次处理已完成'); }
+              });
+            }}>{Play ? <Play width={13} height={13} aria-hidden="true" /> : null} 立即处理</Button>
           )}
-          <Badge tone={solveTone}>{solveText}</Badge>
-        </Row>
+          <Button size="sm" variant="ghost" onClick={() => onJump('image', 'overview')}>生图设置 {External ? <External width={13} height={13} aria-hidden="true" /> : null}</Button>
+        </div>
+      </div>
+      {rt.status !== '就绪' || rt.lastError ? (
         <Note {...(rt.lastError ? { tone: 'danger' as const } : {})}>
           {rt.status}{rt.lastMs > 0 && !rt.running ? ('（耗时 ' + (rt.lastMs / 1000).toFixed(1) + 's）') : ''}
         </Note>
-      </SettingSection>
+      ) : null}
 
-      {/* 用途模块 1：智能插图（与生图页签双向联动） */}
-      <SettingSection title="用途 · 智能插图"
-        badge={<Badge tone={s.illustration.enabled ? 'accent' : 'neutral'}>{s.illustration.enabled ? '已联动生图' : '已关闭'}</Badge>}
-        aside={<Button size="sm" variant="ghost" onClick={() => onJump('image', 'overview')}>前往生图设置 {External ? <External width={13} height={13} aria-hidden="true" /> : null}</Button>}>
-        <SettingRow label="联动生图（智能插图）" description="与「生图 → 概览」中的联动开关实时同步"
-          control={<Switch checked={s.illustration.enabled} onCheckedChange={(v) => api.setIllustrationLink(v)} />} />
-        {s.illustration.enabled ? (
-          <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
-            <Grid2>
-              <Field label="最少插图数"><MiniNum value={s.illustration.minCount} label="最少插图数" min={1} max={8} onCommit={(n) => api.configure({ illustration: { minCount: n } })} /></Field>
-              <Field label="最多插图数"><MiniNum value={s.illustration.maxCount} label="最多插图数" min={1} max={12} onCommit={(n) => api.configure({ illustration: { maxCount: n } })} /></Field>
-            </Grid2>
-            <SettingRow label="允许模型自选画幅" description="根据竖/横/方构图自动输出 size 提示（受生图页 1MP 护栏保护）"
-              control={<Switch checked={s.illustration.allowModelSize} onCheckedChange={(v) => api.configure({ illustration: { allowModelSize: v } })} />} />
-            <Field label="插图标签写入方式" hint="推荐使用 SOLVE 无痕变量，不改聊天原文；若内核离线会自动回退到写入原文。">
-              <Segmented label="插图标签写入方式" value={s.illustration.writeMode}
-                options={[{ value: 'solve', label: '无痕挂 SOLVE（推荐）' }, { value: 'rewrite', label: '兜底改写原文' }]}
+      {/* 本用途独立选择的副模型（API/Key 仍来自共享池） */}
+      <CollapseCard title="插图副模型" persistKey="postproc:illustration:model" meta={modelMeta} defaultOpen={false}>
+        {renderModel(illLlm, '插图副模型', '每个用途可独立选用不同模型；所有自定义接口与本机密钥仍与压缩、手动搜索共用同一配置池。')}
+      </CollapseCard>
+
+      {/* 插图设置（可折叠 + 清晰说明） */}
+      <CollapseCard title="插图设置" persistKey="postproc:illustration:settings" meta={il.writeMode === 'solve' ? '外挂变量' : '修改原文'} defaultOpen>
+        <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
+          <SettingRow
+            label="回复完成后自动运行"
+            description="关闭后仍可随时点上方「立即处理」手动调用"
+            control={<Switch size="sm" checked={il.autoRun} onCheckedChange={(v) => api.configure({ illustration: { autoRun: v } })} />}
+          />
+          <SettingRow
+            label="触发最短字数"
+            description="回复正文字数低于此值时自动跳过，避免浪费副模型调用"
+            control={<MiniNum value={il.minChars} label="触发最短字数" min={0} max={2000} onCommit={(n) => api.configure({ illustration: { minChars: n } })} />}
+          />
+          <SettingRow
+            label="插图数量范围"
+            description="与预设变量联动，修改会同步写回预设"
+            info={<InfoPopover label="插图数量范围说明"><p>此范围与预设变量 <code>image_count_min</code> / <code>image_count_max</code> 实时同步，用于告诉插图副模型每轮建议生成的插图数量。</p></InfoPopover>}
+            control={
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <MiniNum width={64} value={il.minCount} label="最少插图数" min={0} max={20} onCommit={(n) => api.configure({ illustration: { minCount: n } })} />
+                <span style={{ color: 'var(--k-on-muted)', fontSize: 'var(--k-fs-sm)' }}>~</span>
+                <MiniNum width={64} value={il.maxCount} label="最多插图数" min={0} max={30} onCommit={(n) => api.configure({ illustration: { maxCount: n } })} />
+              </div>
+            }
+          />
+          <SettingRow
+            label="允许模型自选尺寸"
+            description="根据画面构图自动输出竖图、横图或方图建议（仍受 1MP 保护）"
+            control={<Switch size="sm" checked={il.allowModelSize} onCheckedChange={(v) => api.configure({ illustration: { allowModelSize: v } })} />}
+          />
+          <SettingRow
+            label="插图方式"
+            description={il.writeMode === 'solve' ? '不改动消息原文，挂载于 SOLVE 变量中' : '直接将包裹符号块写入消息原文'}
+            info={
+              <InfoPopover label="插图方式说明">
+                <div style={{ display: 'grid', gap: 6 }}>
+                  <p style={{ margin: 0 }}><strong>外挂变量（推荐）</strong>：插图信息保存在 SOLVE 楼层变量里，不污染聊天原文与提示词上下文；内核离线时会自动回退到修改原文。</p>
+                  <p style={{ margin: 0 }}><strong>修改原文</strong>：直接把包裹符号块插回消息正文，方便与其他生图插件通用。</p>
+                </div>
+              </InfoPopover>
+            }
+            control={
+              <Segmented size="sm" label="插图方式" value={il.writeMode}
+                options={[{ value: 'solve', label: '外挂变量' }, { value: 'rewrite', label: '修改原文' }]}
                 onValueChange={(v) => api.configure({ illustration: { writeMode: v as 'solve' | 'rewrite' } })} />
-            </Field>
-          </div>
-        ) : null}
-      </SettingSection>
+            }
+          />
+          <SettingRow
+            label="维护角色视觉档案与衣柜"
+            description="由插图副模型在出图时一并增量更新角色外貌与服装"
+            control={
+              <Row>
+                <Button size="sm" variant="ghost" onClick={() => onJump('image', 'wardrobe')}>前往衣柜 {External ? <External width={13} height={13} aria-hidden="true" /> : null}</Button>
+                <Switch size="sm" checked={il.maintainWardrobe} onCheckedChange={(v) => api.configure({ illustration: { maintainWardrobe: v } })} />
+              </Row>
+            }
+          />
+          {il.maintainWardrobe ? (
+            <SettingRow
+              label="叙事档案注入主模型"
+              description="发送给主模型时仅附加性格、关系等叙事设定，不含生图标签"
+              control={<Switch size="sm" checked={il.injectNarrativeToMain} onCheckedChange={(v) => api.configure({ illustration: { injectNarrativeToMain: v } })} />}
+            />
+          ) : null}
+        </div>
+      </CollapseCard>
 
-      {/* 用途模块 2：角色档案与衣柜维护 */}
-      <SettingSection title="用途 · 角色档案与衣柜维护"
-        badge={<Badge tone={s.character.enabled ? 'success' : 'neutral'}>{sv.characterCount} 位角色</Badge>}
-        aside={<Button size="sm" variant="ghost" onClick={() => onJump('image', 'wardrobe')}>前往衣柜管理 {External ? <External width={13} height={13} aria-hidden="true" /> : null}</Button>}>
-        <SettingRow label="自动提取与更新角色档案" description="双域 JSON 存于 SOLVE：narrative 给主模型记忆，visual（外貌/衣柜）仅供生图与二次处理"
-          control={<Switch checked={s.character.enabled} onCheckedChange={(v) => api.configure({ character: { enabled: v } })} />} />
-        {s.character.enabled ? (
-          <SettingRow label="将叙事域注入主模型" description="发送前仅注入角色性格/关系/背景等 narrative 字段，绝对不含生图 tags"
-            control={<Switch checked={s.character.injectNarrativeToMain} onCheckedChange={(v) => api.configure({ character: { injectNarrativeToMain: v } })} />} />
-        ) : null}
-      </SettingSection>
+      {/* 本用途独立提示词 */}
+      {renderPrompts(illLlm, '插图提示词', '仅作用于「插图」用途，后续新增的其他二次处理用途各自独立。')}
+    </Stack>
+  );
 
-      {/* 共享副模型池 */}
-      {renderModel(api.llm, '二次处理副模型（共享池）', '压缩、手动搜索与二次处理共用同一个自定义接口与本机密钥池：在任何一处保存的 API/Key 在其他地方都可直接选用。')}
+  return (
+    <Stack>
+      <Tabs label="二次处理用途" mode="scroll" value={purpose} onValueChange={setPurpose} items={[
+        { value: 'illustration', label: '插图', content: illustrationTab }
+      ]} />
 
-      {/* 高级提示词模板 */}
-      {renderPrompts(api.llm, '二次处理提示词模板', '高级项：默认已内置结构化 JSON 契约，通常无需改动。')}
+      {conflictOpen ? (
+        <Dialog clean open onOpenChange={(o) => { if (!o) { setConflictOpen(false); } }} title="与「文生图」互斥" size="sm"
+          footer={<>
+            <Button size="sm" variant="ghost" onClick={() => setConflictOpen(false)}>取消</Button>
+            <Button size="sm" variant="primary" onClick={confirmDisableText2Img}>关闭文生图并开启</Button>
+          </>}>
+          <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)', lineHeight: 1.6 }}>
+            预设中的「🎨 文生图」目前处于开启状态。开启「二次处理插图」将自动关闭它（避免重复插图）；正文里已有的标签块仍会正常渲染。
+          </p>
+        </Dialog>
+      ) : null}
     </Stack>
   );
 }

@@ -8,9 +8,10 @@ const eq = (a, b, label) => { assert.deepEqual(a, b, label); count++; };
 const ok = (v, label) => { assert.ok(v, label); count++; };
 
 /* 容错解析 ```json 围栏 + 尾逗号 + 中文引号 */
-const raw = '好的，结果如下：\n```json\n{"imagetags":[{"id":"i1","anchor":{"p":2,"quote":"雨夜推开木门"},"scene":"rain, tavern, night","size":"landscape","characters":[{"ref":"alice","name":"Alice","center":"b3","clothingMode":"wardrobe","prompt":"smiling, waving",}],}],"characters":[{"id":"alice","narrative":{"name":"爱丽丝","role":"核心","personality":"冷静"},"visual":{"name":"Alice","base":"silver hair","wardrobe":"blue cloak","outfits":{"casual":"white shirt"}}}],}\n```';
+const raw = '好的，结果如下：\n```json\n{"imagetags":[{"id":"i1","title":"雨夜推门","anchor":{"p":2,"quote":"雨夜推开木门"},"scene":"rain, tavern, night","size":"landscape","characters":[{"ref":"alice","name":"Alice","center":"b3","clothingMode":"wardrobe","prompt":"smiling, waving",}],}],"characters":[{"id":"alice","narrative":{"name":"爱丽丝","role":"核心","personality":"冷静"},"visual":{"name":"Alice","base":"silver hair","wardrobe":"blue cloak","outfits":{"casual":"white shirt"}}}],}\n```';
 const parsed = parsePostProcJson(raw);
 eq(parsed.imagetags.length, 1);
+eq(parsed.imagetags[0].title, '雨夜推门', '提取二次处理插图简名');
 eq(parsed.imagetags[0].anchor, { p: 2, quote: '雨夜推开木门' });
 eq(parsed.imagetags[0].characters[0].center, { x: 0.3, y: 0.5 });
 eq(parsed.characterOps.length, 1);
