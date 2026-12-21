@@ -168,6 +168,7 @@ export function createKamiSearchService(env) {
       var prev = searchStore.setScope(cleaned);
       if (prev !== searchStore.getScope()) { syncSearchFromScope(); }
     }
+    if (cleanGhostManualSelection()) { save({ silentDirty: true }); }
     if (cleaned !== 'local') { syncManualLlmKeys(true); }
   }
   var cleanedGhostManual = cleanGhostManualSelection();
@@ -431,6 +432,22 @@ export function createKamiSearchService(env) {
     if (response && typeof response.content === 'string' && response.content.trim()) { return response.content; }
     return env.responseText(response);
   }
+  function resolveManualCustomConfig(llm) {
+    var curName = llm && llm.sumModel ? String(llm.sumModel.current || '') : '';
+    if (pool) {
+      var picked = curName ? pool.get(curName) : null;
+      if (!picked) {
+        var poolList = pool.list();
+        if (poolList.length) { picked = poolList[0]; }
+      }
+      return picked || null;
+    }
+    var list = llm && Array.isArray(llm.sumConfigs) ? llm.sumConfigs : [];
+    for (var i = 0; i < list.length; i++) {
+      if (list[i] && list[i].name === curName) { return list[i]; }
+    }
+    return null;
+  }
   async function raw(job, prompts, suffix) {
     check(job);
     var id = job.id + '-' + suffix; job.rawIds.push(id);
@@ -441,8 +458,8 @@ export function createKamiSearchService(env) {
       prefix = prefix.concat(p.head, [{ role: p.taskRole, content: p.task }]);
       prompts = prompts.slice(0, -1).concat(p.tail, prompts.slice(-1));
       if (settings.sumModel.mode === 'custom') {
-        var defUrls = { openai: 'https://api.openai.com/v1', claude: 'https://api.anthropic.com/v1', makersuite: 'https://generativelanguage.googleapis.com', deepseek: 'https://api.deepseek.com', xai: 'https://api.x.ai/v1', openrouter: 'https://openrouter.ai/api/v1' };
-        var custom = settings.sumConfigs.find(function (row) { return row.name === settings.sumModel.current; });
+        var defUrls = { openai: 'https://api.openai.com/v1', claude: 'https://api.anthropic.com/v1', makersuite: 'https://generativelanguage.googleapis.com', deepseek: 'https://api.deepseek.com/v1', xai: 'https://api.x.ai/v1', openrouter: 'https://openrouter.ai/api/v1' };
+        var custom = resolveManualCustomConfig(settings);
         var customUrl = custom ? (custom.apiurl || defUrls[custom.source] || '') : '';
         if (!custom || !customUrl || !custom.key || !custom.model) { throw new Error('请在手动搜索模型中填写完整的接口地址、密钥和模型'); }
         selection = { custom_api: { apiurl: customUrl, key: custom.key, model: custom.model, source: custom.source } };

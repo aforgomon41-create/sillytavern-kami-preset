@@ -108,5 +108,79 @@ eq(pool.get('二次专用').model, 'claude-sonnet', '新预设空变量下恢复
   }));
   p2.setScope('alice');
   assert.ok(!p2.names().includes('默认(manual)-4'), '切换 scope 后自动清理该账号的空白幽灵项'); count++;
+
+  /* 回归（v0.94-3 用户实报）：v0.94-1 已把 shared:默认 密钥抄进 默认(manual)(-N)（source:'custom', apiurl:'', model:''），
+     syncKeys 会先填满 key，必须按形状清理并删除幽灵密钥，绝不误伤 默认 本身与它的密钥 */
+  const mem3 = new Map();
+  const ls3 = {
+    getItem: k => mem3.has(k) ? mem3.get(k) : null,
+    setItem: (k, v) => mem3.set(k, String(v)),
+    removeItem: k => mem3.delete(k)
+  };
+  const sharedKey = (sc, n) => 'kami-llm-keys-v1:' + encodeURIComponent(sc) + ':shared:' + encodeURIComponent(n);
+  ls3.setItem(sharedKey('local', '默认'), 'sk-real-default');
+  ls3.setItem(sharedKey('local', '默认(manual)'), 'sk-real-default');
+  ls3.setItem(sharedKey('local', '默认(manual)-2'), 'sk-real-default');
+  ls3.setItem(sharedKey('local', '默认(manual)-3'), 'sk-real-default');
+  ls3.setItem('kami-llm-pool-v1:local', JSON.stringify({
+    configs: [
+      { name: '默认', source: 'openai', apiurl: 'https://real.relay/v1', key: '', model: 'gpt-4.1' },
+      { name: '默认(manual)', source: 'custom', apiurl: '', key: '', model: '' },
+      { name: '默认(manual)-2', source: 'custom', apiurl: '', key: '', model: '' },
+      { name: '默认(manual)-3', source: 'custom', apiurl: '', key: '', model: '' },
+      { name: '临时配置', source: 'openai', apiurl: 'https://tmp.relay/v1', key: '', model: 'tmp-model' }
+    ]
+  }));
+  const p3 = createKamiLlmPool({ localStorage: () => ls3, onSave: () => {}, scope: 'local' });
+  p3.load([]);
+  eq(p3.names(), ['默认', '临时配置'], '含窃取密钥但无地址无模型的 默认(manual)(-N) 全部自动清理');
+  eq(ls3.getItem(sharedKey('local', '默认')), 'sk-real-default', '清理幽灵后 默认 的密钥完好保留');
+  eq(p3.get('默认').key, 'sk-real-default', '内存中 默认 的密钥完好保留');
+  assert.equal(ls3.getItem(sharedKey('local', '默认(manual)')), null, '已删幽灵 默认(manual) 的密钥同步清除'); count++;
+  assert.equal(ls3.getItem(sharedKey('local', '默认(manual)-2')), null, '已删幽灵 默认(manual)-2 的密钥同步清除'); count++;
+  assert.equal(ls3.getItem(sharedKey('local', '默认(manual)-3')), null, '已删幽灵 默认(manual)-3 的密钥同步清除'); count++;
+
+  /* 空白旧条目若自带窃取密钥（source:'custom', apiurl:'', model:''），migrateLegacy 也绝不生成 默认(manual) */
+  const migStolen = p3.migrateLegacy([{ name: '默认', source: 'custom', apiurl: '', key: 'sk-real-default', model: '' }], 'manual');
+  eq(migStolen.changed, false, '含窃取密钥但无地址无模型的旧 默认 不触发写入');
+  eq(migStolen.mapped['默认'], '默认', '含窃取密钥的旧 默认 映射到已有 默认');
+  eq(p3.names(), ['默认', '临时配置'], 'migrateLegacy 不再衍生 默认(manual)');
+
+  /* 用户 scope 下清理含窃取密钥幽灵、去重同端点 默认(manual)-2、保留唯一已填 默认(manual)-3，并同步从 local 剥离 */
+  ls3.setItem(sharedKey('alice', '默认'), 'sk-alice-def');
+  ls3.setItem(sharedKey('alice', '默认(manual)'), 'sk-alice-def');
+  ls3.setItem(sharedKey('alice', '默认(manual)-2'), 'sk-alice-def');
+  ls3.setItem(sharedKey('alice', '默认(manual)-3'), 'sk-alice-uniq');
+  ls3.setItem('kami-llm-pool-v1:local', JSON.stringify({
+    configs: [
+      { name: '默认', source: 'openai', apiurl: 'https://real.relay/v1', key: '', model: 'gpt-4.1' },
+      { name: '默认(manual)', source: 'custom', apiurl: '', key: '', model: '' },
+      { name: '默认(manual)-2', source: 'openai', apiurl: 'https://real.relay/v1', key: '', model: 'gpt-4.1' },
+      { name: '默认(manual)-3', source: 'deepseek', apiurl: 'https://uniq.ds/v1', key: '', model: 'deepseek-chat' },
+      { name: '临时配置', source: 'openai', apiurl: 'https://tmp.relay/v1', key: '', model: 'tmp-model' }
+    ]
+  }));
+  ls3.setItem('kami-llm-pool-v1:alice', JSON.stringify({
+    configs: [
+      { name: '默认', source: 'openai', apiurl: 'https://real.relay/v1', key: '', model: 'gpt-4.1' },
+      { name: '默认(manual)', source: 'custom', apiurl: '', key: '', model: '' },
+      { name: '默认(manual)-2', source: 'openai', apiurl: 'https://real.relay/v1', key: '', model: 'gpt-4.1' },
+      { name: '默认(manual)-3', source: 'deepseek', apiurl: 'https://uniq.ds/v1', key: '', model: 'deepseek-chat' },
+      { name: '临时配置', source: 'openai', apiurl: 'https://tmp.relay/v1', key: '', model: 'tmp-model' }
+    ]
+  }));
+  p3.load([]);
+  p3.setScope('alice');
+  eq(p3.names(), ['默认', '默认(manual)-3', '临时配置'], 'alice scope 下清理窃取密钥幽灵与同端点重复项，保留唯一已填 默认(manual)-3');
+  const localAfterPrune = JSON.parse(ls3.getItem('kami-llm-pool-v1:local')).configs.map(c => c.name);
+  eq(localAfterPrune, ['默认', '默认(manual)-3', '临时配置'], 'alice scope 清理的幽灵同步从 local 键剥离');
+
+  /* alice scope 下删除配置 → 同步从 local 键剥离，下次刷新（先 local 后 alice）绝不复活 */
+  eq(p3.remove('临时配置'), true, 'alice scope 删除临时配置成功');
+  const varsAfterDel = p3.serializeForVars();
+  const pReload = createKamiLlmPool({ localStorage: () => ls3, onSave: () => {}, scope: 'local' });
+  pReload.load(varsAfterDel);
+  pReload.setScope('alice');
+  eq(pReload.names(), ['默认', '默认(manual)-3'], '刷新重载后已删除的临时配置不再从 local 复活');
 }
 console.log('✓ 集中化副模型池：' + count + ' 项通过');

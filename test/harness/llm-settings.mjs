@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {createKamiLlmSettingsController} from '../../src/scripts/_llm-settings.js';
+import {createKamiLlmPool} from '../../src/scripts/_llm-pool.js';
 import {normalizeWebSearchManualSettings} from '../../src/scripts/_search-pure.js';
 const script=fs.readFileSync(new URL('../../src/scripts/60-工具箱.js',import.meta.url),'utf8');
 const copy=JSON.parse(script.slice(script.indexOf('  var COPY = ')+13,script.indexOf('\n  };',script.indexOf('  var COPY = '))+4));
@@ -20,4 +21,16 @@ let deletedKey='',renders=0;const trimmed=createKamiLlmSettingsController({state
 trimmed.modelInput('key','  sk-trimmed  ');trimmed.modelInput('apiurl','  https://api.example.com  ');eq(trimmed.currentConfig().key,'sk-trimmed','输入密钥首尾空白自动裁剪');eq(trimmed.currentConfig().apiurl,'https://api.example.com','输入地址首尾空白自动裁剪');
 const rendersBeforeModel=renders;trimmed.modelInput('model','gpt-4.1');eq(renders,rendersBeforeModel+1,'选择模型后立即触发刷新');eq(trimmed.currentConfig().model,'gpt-4.1');
 trimmed.saveConfig('临时');trimmed.deleteConfig();eq(deletedKey,'临时','删除配置时通知清理本机密钥');
+{
+  const poolMem = new Map();
+  const poolLs = { getItem: k => poolMem.has(k) ? poolMem.get(k) : null, setItem: (k, v) => poolMem.set(k, String(v)), removeItem: k => poolMem.delete(k) };
+  const p = createKamiLlmPool({ localStorage: () => poolLs, onSave() {}, scope: 'local' });
+  p.load([{ name: '主副模型', source: 'openai', apiurl: 'https://p.example/v1', key: 'sk-p', model: 'gpt-4o-mini' }]);
+  const st = { sumModel: { mode: 'tavern', current: '', tavernPick: '' }, sumConfigs: [], prompts: { head: [], taskRole: 'system', task: '默认', tail: [] }, promptTpls: [], promptTplCurrent: '' };
+  let savedCurrent = '__UNSAVED__';
+  const ctrl = createKamiLlmSettingsController({ state: st, pool: p, copy, defaultTask: '默认', save() { savedCurrent = st.sumModel.current; }, render() {}, toast() {} });
+  ctrl.mode('custom');
+  eq(savedCurrent, '主副模型', '切到自定义模式调用 save() 前已写入有效 current');
+  eq(st.sumModel.current, '主副模型', '切到自定义模式后内存 current 已回填首项');
+}
 console.log('共用模型与提示词设置：'+count+' 项通过');

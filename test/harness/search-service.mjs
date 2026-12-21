@@ -1,4 +1,5 @@
 import { kamiUserHandle } from '../../src/scripts/_user-scope.js';
+import { createKamiLlmPool } from '../../src/scripts/_llm-pool.js';
 import assert from 'node:assert/strict';
 import { createKamiSearchService } from '../../src/scripts/_search-service.js';
 import * as pure from '../../src/scripts/_search-pure.js';
@@ -608,5 +609,86 @@ for(const stop of ['GENERATION_STOPPED','CHAT_CHANGED']){
   equal(envSvc.manualSettings().llm.sumConfigs[0].key, 'LEGACY_SECRET_123', '内存配置保留解密后的可用密钥');
   equal(localMap.get('kami-llm-keys-v1:local:manual:%E9%BB%98%E8%AE%A4'), 'LEGACY_SECRET_123', '密钥已迁入本机 localStorage');
   envSvc.shutdown();
+}
+
+/* ── 回归（v0.94-3）：手动搜索接入共享副模型池 llmPool 时必须读取 pool 配置 ── */
+{
+  const mkPoolSvc = (poolRows, sumModel, rawFn) => {
+    const lsMap = new Map();
+    const ls = { getItem: k => lsMap.has(k) ? lsMap.get(k) : null, setItem: (k, v) => lsMap.set(k, String(v)), removeItem: k => lsMap.delete(k) };
+    let vars = {
+      'kami-web-search': {
+        enabled: true, mode: 'service', provider: 'firecrawl-keyless',
+        manual: { shortcut: false, llm: { sumModel, sumConfigs: [] } }
+      }
+    };
+    const pool = createKamiLlmPool({ localStorage: () => ls, onSave: () => { vars.llmPool = pool.serializeForVars(); }, scope: 'local' });
+    pool.load(poolRows);
+    const selections = [];
+    const svc = createKamiSearchService({
+      pure, taskDefinition: null, llmPool: pool,
+      providers: { list: providerModule.webSearchProviders, get: providerModule.webSearchProvider, endpoint: providerModule.webSearchEndpoint, request: providerModule.webSearchRequest, rows: providerModule.webSearchRows },
+      host: { localStorage: ls, fetch: async () => ({ ok: true, json: async () => ({}) }) },
+      document: null, context: () => ({ chatId: 'p1', chat: [{ is_user: true, mes: 'hi' }], chatCompletionSettings: {} }),
+      headers: async () => ({}), stamp: () => ({ id: 'p1' }), validStamp: () => true,
+      on() { return { stop() {} }; }, events, canRun: () => true, count: async t => t.length,
+      readVariables: () => structuredClone(vars), writeVariables: next => { vars = structuredClone(next); },
+      connections: () => [], fetchUserHandle: kamiUserHandle, responseText: r => (r && r.content) || '',
+      toast() {}, saveNotice() {}, stopRaw() {},
+      raw: async (req, sel) => {
+        selections.push(sel);
+        if (rawFn) { return rawFn(req, sel); }
+        return JSON.stringify({ needed: false, world: '测试', scope: '', queries: [] });
+      },
+      createMessages: async () => {}, writeMessages: async () => {}, legacyConfigs: () => [], profiles: () => []
+    });
+    return { svc, pool, selections };
+  };
+
+  /* (a) 选中 pool 中已命名的「我的副模型」（sumConfigs 为空） */
+  const a = mkPoolSvc(
+    [
+      { name: '默认', source: 'custom', apiurl: '', key: '', model: '' },
+      { name: '我的副模型', source: 'openai', apiurl: 'https://relay.example/v1', key: 'sk-pool-ok', model: 'gpt-4.1-mini' }
+    ],
+    { mode: 'custom', current: '我的副模型', tavernPick: '' }
+  );
+  equal(a.svc.manualSettings().llm.sumConfigs, [], '使用 llmPool 时 manualSettings.llm.sumConfigs 保持为空');
+  await a.svc.search('测试话题');
+  equal(a.selections, [{ custom_api: { apiurl: 'https://relay.example/v1', key: 'sk-pool-ok', model: 'gpt-4.1-mini', source: 'openai' } }], '手动搜索正确读取共享池中已选中的配置');
+  a.svc.shutdown();
+
+  /* (b) source:'deepseek' 且 apiurl 为空时，默认地址补齐为 https://api.deepseek.com/v1 */
+  const b = mkPoolSvc(
+    [{ name: 'DS官方', source: 'deepseek', apiurl: '', key: 'sk-ds', model: 'deepseek-chat' }],
+    { mode: 'custom', current: 'DS官方', tavernPick: '' }
+  );
+  await b.svc.search('DS默认地址');
+  equal(b.selections, [{ custom_api: { apiurl: 'https://api.deepseek.com/v1', key: 'sk-ds', model: 'deepseek-chat', source: 'deepseek' } }], 'deepseek 空地址默认补齐为 /v1');
+  b.svc.shutdown();
+
+  /* (c) sumModel.current 为空或指向已删除名称时，回退至 pool.list()[0]（与界面一致） */
+  for (const missingCur of ['', '已删除的配置']) {
+    const c = mkPoolSvc(
+      [{ name: '首项配置', source: 'openai', apiurl: 'https://first.example/v1', key: 'sk-first', model: 'gpt-4o-mini' }],
+      { mode: 'custom', current: missingCur, tavernPick: '' }
+    );
+    await c.svc.search('回退首项');
+    equal(c.selections, [{ custom_api: { apiurl: 'https://first.example/v1', key: 'sk-first', model: 'gpt-4o-mini', source: 'openai' } }], 'current=' + JSON.stringify(missingCur) + ' 时回退读取共享池首项');
+    c.svc.shutdown();
+  }
+
+  /* (d) 选中的 pool 配置缺 key 或 model 时，必须明确报错，绝不静默切换到其他配置 */
+  const d = mkPoolSvc(
+    [
+      { name: '完整配置', source: 'openai', apiurl: 'https://full.example/v1', key: 'sk-full', model: 'gpt-4o-mini' },
+      { name: '残缺配置', source: 'openai', apiurl: 'https://bad.example/v1', key: '', model: 'gpt-4o-mini' }
+    ],
+    { mode: 'custom', current: '残缺配置', tavernPick: '' }
+  );
+  await assert.rejects(() => d.svc.search('残缺拦截'), /请在手动搜索模型中填写完整的接口地址、密钥和模型/, '残缺配置不得静默切换，必须按预期报错');
+  count++;
+  equal(d.selections.length, 0, '残缺配置未发起模型请求');
+  d.svc.shutdown();
 }
 console.log('网络搜索结构、单楼生成与取消：' + count + ' 项通过');
