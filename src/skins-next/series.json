@@ -49,6 +49,19 @@
         "ai-grok",
         "ai-qwen"
       ]
+    },
+    {
+      "id": "styles",
+      "name": "风格",
+      "skins": [
+        "horizon",
+        "swiss",
+        "folio",
+        "glass",
+        "clay",
+        "bauhaus",
+        "brutal"
+      ]
     }
   ]
 }

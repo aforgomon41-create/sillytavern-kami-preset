@@ -36,7 +36,7 @@ export function auditInPage(scopeSel) {
   const visible = (el) => { const cs = getComputedStyle(el); const r = el.getBoundingClientRect(); return cs.visibility !== 'hidden' && cs.display !== 'none' && r.width > 0 && r.height > 0; };
   /* scopeSel === '@mounts'：审计聊天区里所有消息挂载点（每个都是独立的 Shadow DOM） */
   const scope = scopeSel === '@mounts'
-    ? [...document.querySelectorAll('[data-kami-mount]')].map((m) => m.shadowRoot).filter(Boolean)
+    ? [...document.querySelectorAll('[data-kami-mount], [data-kami-msg-host], [data-kami-msg-body]')].map((m) => m.shadowRoot).filter(Boolean)
     : (() => { const sr = document.querySelector('kami-layer').shadowRoot; return scopeSel ? sr.querySelectorAll(scopeSel) : [sr]; })();
   const failures = []; let checked = 0;
   const check = (el, fgColor, min, what) => {

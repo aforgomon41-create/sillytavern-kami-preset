@@ -220,18 +220,18 @@ export function TagSupermarketDialog({ open, onClose, catalog, defaultCategory, 
   const [query, setQuery] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [statusMsg, setStatusMsg] = React.useState('');
-  const [, bump] = React.useReducer((x: number) => x + 1, 0);
+  const [revision, bump] = React.useReducer((x: number) => x + 1, 0);
 
   React.useEffect(() => {
     if (open) { setCat(defaultCategory || 'all'); setQuery(''); setStatusMsg(''); }
   }, [open, defaultCategory]);
 
+  const results = React.useMemo(() => open && catalog ? catalog.searchTags(query, { category: cat, limit: 80 }) : [], [open, catalog, query, cat, revision]);
   if (!open || !catalog) { return null; }
   const cats = catalog.categories();
   const st = catalog.status();
   const genMeta = st.dicts.general;
   const selSet = new Set(selected.map(normKey));
-  const results = catalog.searchTags(query, { category: cat, limit: 80 });
   const Refresh = ICONS['refresh'];
   const Download = ICONS['download'];
 
@@ -309,15 +309,15 @@ export function FandomCharPickerDialog({ open, onClose, catalog, onPick, notify 
   const [query, setQuery] = React.useState('');
   const [busy, setBusy] = React.useState(false);
   const [statusMsg, setStatusMsg] = React.useState('');
-  const [, bump] = React.useReducer((x: number) => x + 1, 0);
+  const [revision, bump] = React.useReducer((x: number) => x + 1, 0);
 
   React.useEffect(() => { if (open) { setQuery(''); setStatusMsg(''); } }, [open]);
+  const hits = React.useMemo(() => open && catalog ? catalog.searchFandomCharacters(query, { limit: 48 }) : [], [open, catalog, query, revision]);
   if (!open || !catalog) { return null; }
 
   const st = catalog.status();
   const charMeta = st.dicts.character;
   const copyMeta = st.dicts.copyright;
-  const hits = catalog.searchFandomCharacters(query, { limit: 48 });
   const Download = ICONS['download'];
   const Refresh = ICONS['refresh'];
 

@@ -8,6 +8,7 @@
  *   ④ 角色库与共享衣柜注入（联动全局文件夹筛选）
  * - 支持一键「预览 Prompt」查看实际拼装消息与预估 Token。
  */
+import { switchIllustration } from './illustration-switch';
 import * as React from 'react';
 import {
   Badge, Button, CollapseCard, Dialog, InfoPopover, Segmented, Select, SettingRow, Switch, Tabs, TextArea, TextField, ICONS
@@ -172,10 +173,9 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
   };
 
   const confirmDisableText2Img = (): void => {
-    api.disablePresetText2Img();
-    api.setIllustrationLink(true);
     setConflictOpen(false);
-    notify('已关闭预设「文生图」并开启二次处理插图');
+    notify(switchIllustration('预设「文生图」', '二次处理插图',
+      () => api.disablePresetText2Img(), () => api.setIllustrationLink(true)));
   };
 
   const openPreview = (): void => {
@@ -222,12 +222,12 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
         <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
           <SettingRow
             label="回复完成后自动运行"
-            description="默认关闭；随时可点击预设按钮栏最右侧的「🖼 插图」手动处理最新回复"
+            description="会自动调用副模型" help="默认关闭；随时可点击预设按钮栏最右侧的「🖼 插图」手动处理最新回复"
             control={<Switch size="sm" checked={il.autoRun} onCheckedChange={(v) => api.configure({ illustration: { autoRun: v } })} />}
           />
           <SettingRow
             label="触发最短字数"
-            description="回复正文字数低于此值时自动跳过，避免浪费副模型调用"
+            help="回复正文字数低于此值时自动跳过，避免浪费副模型调用"
             control={<MiniNum value={il.minChars} label="触发最短字数" min={0} max={2000} onCommit={(n) => api.configure({ illustration: { minChars: n } })} />}
           />
           <SettingRow
@@ -244,7 +244,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
           />
           <SettingRow
             label="允许模型自选画幅"
-            description="与「生图 → 概览」同一开关；开启后才会向提示词注入画幅自选规则与 size 字段"
+            help="与「生图 → 概览」同一开关；开启后才会向提示词注入画幅自选规则与 size 字段"
             control={<Switch size="sm" checked={il.allowModelSize} onCheckedChange={(v) => api.configure({ illustration: { allowModelSize: v } })} />}
           />
           <SettingRow
@@ -266,7 +266,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
           />
           <SettingRow
             label="维护角色视觉档案与衣柜"
-            description="开启后向副模型开放 SOLVE 原生算子（$set / $push / $pull / $unset），自动维护角色外貌与衣服串"
+            description="自动更新角色档案" help="开启后向副模型开放 SOLVE 原生算子（$set / $push / $pull / $unset），自动维护角色外貌与衣服串"
             control={
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'nowrap' }}>
                 <Button size="sm" variant="ghost" onClick={() => onJump('image', 'wardrobe')}>前往衣柜 {External ? <External width={13} height={13} aria-hidden="true" /> : null}</Button>
@@ -277,7 +277,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
           {il.maintainWardrobe ? (
             <SettingRow
               label="强制注入叙事档案"
-              description="预设开启「👥 角色存档」时已自动在对话历史后注入 <kami_characters>（仅叙事域，零生图标签）；此处可在关闭角色存档时强制注入"
+              help="预设开启「👥 角色存档」时已自动在对话历史后注入 <kami_characters>（仅叙事域，零生图标签）；此处可在关闭角色存档时强制注入"
               control={<Switch size="sm" checked={il.injectNarrativeToMain} onCheckedChange={(v) => api.configure({ illustration: { injectNarrativeToMain: v } })} />}
             />
           ) : null}
@@ -330,11 +330,11 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
                 }
               />
               {resolvedAdapter === 'gemini' ? (
-                <SettingRow label="Gemini 卡原生思维链" description="在末尾附带禁用冗长思考标记，显著提速防超时"
+                <SettingRow label="Gemini 卡原生思维链" help="在末尾附带禁用冗长思考标记，显著提速防超时"
                   control={<Switch size="sm" checked={pc.geminiBlockCot} onCheckedChange={(v) => patchPc({ geminiBlockCot: v })} />} />
               ) : null}
               {resolvedAdapter === 'claude' ? (
-                <SettingRow label="Claude 预填 {" description="末尾加 assistant 预填左花括号提升 JSON 稳定率（不兼容中转请关闭）"
+                <SettingRow label="Claude 预填 {" help="末尾加 assistant 预填左花括号提升 JSON 稳定率（不兼容中转请关闭）"
                   control={<Switch size="sm" checked={pc.claudePrefill} onCheckedChange={(v) => patchPc({ claudePrefill: v })} />} />
               ) : null}
               <div style={{ display: 'grid', gap: 4 }}>
@@ -432,14 +432,14 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
           {/* 模块 ④：聊天参考 */}
           <CollapseCard title="④ 聊天参考" persistKey="postproc:illustration:m-history" meta={pc.historyEnabled ? ('最近 ' + pc.historyCount + ' 楼') : '已关闭'} defaultOpen={false}>
             <div style={{ display: 'grid', gap: 8 }}>
-              <SettingRow label="注入聊天历史参考" description="仅帮助副模型理解指代、场景连续性与换装脉络，严禁为历史楼层出图"
+              <SettingRow label="注入聊天历史参考" description="仅作参考，不为历史楼层出图" help="仅帮助副模型理解指代、场景连续性与换装脉络，严禁为历史楼层出图"
                 control={<Switch size="sm" checked={pc.historyEnabled} onCheckedChange={(v) => patchPc({ historyEnabled: v })} />} />
               {pc.historyEnabled ? (
                 <>
                   <SettingRow label="参考楼层数" description="默认 6 楼（0~20）"
                     control={<MiniNum width={68} value={pc.historyCount} label="参考楼层数" min={0} max={20} onCommit={(n) => patchPc({ historyCount: n })} />} />
                   <SettingRow label="包含 AI 正文" control={<Switch size="sm" checked={pc.historyIncludeAi} onCheckedChange={(v) => patchPc({ historyIncludeAi: v })} />} />
-                  <SettingRow label="包含用户回复" description="换装、转场、动作指令常出现在用户楼层"
+                  <SettingRow label="包含用户回复" help="换装、转场、动作指令常出现在用户楼层"
                     control={<Switch size="sm" checked={pc.historyIncludeUser} onCheckedChange={(v) => patchPc({ historyIncludeUser: v })} />} />
                   <SettingRow label="历史裁剪模式" description={pc.historyTrimMode === 'smart' ? '最近 2 楼全正文，更早优先摘要或截断' : '全部参考楼层保留清洗后完整正文'}
                     control={
@@ -457,9 +457,9 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
                     } />
                 </>
               ) : null}
-              <SettingRow label="附带角色卡/用户人设外貌" description="解决开局前 1~2 楼正文无外貌描写导致无法建档的问题"
+              <SettingRow label="附带角色卡/用户人设外貌" help="解决开局前 1~2 楼正文无外貌描写导致无法建档的问题"
                 control={<Switch size="sm" checked={pc.includeCardRef} onCheckedChange={(v) => patchPc({ includeCardRef: v })} />} />
-              <SettingRow label="附带上一楼分镜简表" description="帮助副模型主动错开相邻楼层的景别与构图"
+              <SettingRow label="附带上一楼分镜简表" help="帮助副模型主动错开相邻楼层的景别与构图"
                 control={<Switch size="sm" checked={pc.includePrevFloor} onCheckedChange={(v) => patchPc({ includePrevFloor: v })} />} />
             </div>
           </CollapseCard>
@@ -468,13 +468,13 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
           <CollapseCard title="⑤ 角色库与共享衣柜注入" persistKey="postproc:illustration:m-library" meta={((pc.includeGlobalChars ? 1 : 0) + (pc.includeGlobalOutfits ? 1 : 0)) + '/2 全局索引'} defaultOpen={false}>
             <div style={{ display: 'grid', gap: 8 }}>
               <Note>当前聊天角色与当前聊天衣柜始终自动注入。下方控制只读全局模板索引是否注入及参与的文件夹：</Note>
-              <SettingRow label="注入全局角色索引" description="如内置「无脸男」，让副模型直接填 ref 复用"
+              <SettingRow label="注入全局角色索引" help="如内置「无脸男」，让副模型直接填 ref 复用"
                 control={<Switch size="sm" checked={pc.includeGlobalChars} onCheckedChange={(v) => patchPc({ includeGlobalChars: v })} />} />
               {pc.includeGlobalChars ? (
                 <FolderToggleChips folders={il.availableGlobalCharFolders || []} selected={pc.globalCharFolders}
                   onChange={(next) => patchPc({ globalCharFolders: next })} />
               ) : null}
-              <SettingRow label="注入全局衣柜索引" description="如内置「全裸」「水手服」，供直接填 activeOutfitId 复用"
+              <SettingRow label="注入全局衣柜索引" help="如内置「全裸」「水手服」，供直接填 activeOutfitId 复用"
                 control={<Switch size="sm" checked={pc.includeGlobalOutfits} onCheckedChange={(v) => patchPc({ includeGlobalOutfits: v })} />} />
               {pc.includeGlobalOutfits ? (
                 <FolderToggleChips folders={il.availableGlobalOutfitFolders || []} selected={pc.globalOutfitFolders}

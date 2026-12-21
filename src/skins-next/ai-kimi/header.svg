@@ -1,0 +1,49 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 88" stroke-linecap="round" stroke-linejoin="round">
+  <g fill="#808080">
+  <path fill="none" stroke="#808080" stroke-width="1.2" opacity="0.8"  d="M8 25Q97 10 149 33T226 38"/>
+  <path fill="none" stroke="#808080" stroke-width="1.2" opacity="0.8"  d="M8 30Q97 15 149 38T226 43"/>
+  <path fill="none" stroke="#808080" stroke-width="1.2" opacity="0.8"  d="M8 35Q97 20 149 43T226 48"/>
+  <path fill="none" stroke="#808080" stroke-width="1.2" opacity="0.8"  d="M8 40Q97 25 149 48T226 53"/>
+  <path fill="none" stroke="#808080" stroke-width="1.2" opacity="0.8"  d="M8 45Q97 30 149 53T226 58"/>
+  <g transform="translate(73 38) rotate(-8) scale(0.91)" opacity="1">
+  <path opacity="1" d="M0 0V-24L19-28V-4H16V-22L3-19V0Z"/>
+  <g transform="translate(-3 1) rotate(-20) scale(1)" opacity="1">
+  <ellipse cx="0" cy="0" rx="7" ry="4.5" opacity="1"/>
+  </g>
+  <g transform="translate(13 -3) rotate(-20) scale(1)" opacity="1">
+  <ellipse cx="0" cy="0" rx="7" ry="4.5" opacity="1"/>
+  </g>
+  </g>
+  <g transform="translate(153 53) rotate(13) scale(0.78)" opacity="1">
+  <path opacity="1" d="M0 0V-24L19-28V-4H16V-22L3-19V0Z"/>
+  <g transform="translate(-3 1) rotate(-20) scale(1)" opacity="1">
+  <ellipse cx="0" cy="0" rx="7" ry="4.5" opacity="1"/>
+  </g>
+  <g transform="translate(13 -3) rotate(-20) scale(1)" opacity="1">
+  <ellipse cx="0" cy="0" rx="7" ry="4.5" opacity="1"/>
+  </g>
+  </g>
+  <path fill="none" stroke="#808080" stroke-width="2.4" opacity="1"  d="M172 49H223L264 44M202 77L242 8 282 77Z"/>
+  <path opacity="0.24" d="M216 68L242 20 237 65Z"/>
+  <path fill="#f15c61" d="M262 44L469 3v11Z"/>
+  <path fill="#f89642" d="M262 44L469 15v11Z"/>
+  <path fill="#f3c742" d="M262 44L469 27v11Z"/>
+  <path fill="#53c482" d="M262 44L469 39v11Z"/>
+  <path fill="#469fe6" d="M262 44L469 51v11Z"/>
+  <path fill="#9973dc" d="M262 44L469 63v11Z"/>
+  <g transform="translate(388 68) rotate(-9) scale(0.84)" opacity="1">
+  <path opacity="1" d="M0 0V-24L19-28V-4H16V-22L3-19V0Z"/>
+  <g transform="translate(-3 1) rotate(-20) scale(1)" opacity="1">
+  <ellipse cx="0" cy="0" rx="7" ry="4.5" opacity="1"/>
+  </g>
+  <g transform="translate(13 -3) rotate(-20) scale(1)" opacity="1">
+  <ellipse cx="0" cy="0" rx="7" ry="4.5" opacity="1"/>
+  </g>
+  </g>
+  </g>
+  <g transform="translate(18 56) skewY(5)" opacity=".74">
+    <rect width="112" height="17" fill="#fff" stroke="#737373"/>
+    <path stroke="#777" d="M8 0v17M16 0v17M24 0v17M32 0v17M40 0v17M48 0v17M56 0v17M64 0v17M72 0v17M80 0v17M88 0v17M96 0v17M104 0v17"/>
+    <path stroke="#222" stroke-width="4" stroke-linecap="butt" d="M8 0v10M16 0v10M32 0v10M40 0v10M48 0v10M64 0v10M72 0v10M88 0v10M96 0v10M104 0v10"/>
+  </g>
+</svg>

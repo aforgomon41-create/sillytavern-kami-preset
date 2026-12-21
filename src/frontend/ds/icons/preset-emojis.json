@@ -37,7 +37,7 @@
  },
  {
   "emoji": "🧩",
-  "count": 7,
+  "count": 8,
   "examples": [
    "🧩 设置变量🔻",
    "🧩 清空变量",
@@ -45,21 +45,21 @@
   ]
  },
  {
-  "emoji": "🐱",
-  "count": 7,
-  "examples": [
-   "🐱 Gemini随机数",
-   "🐱 Gemini抗输入审(非必要不开)",
-   "🐱 听话！Gemini(非必要不开)"
-  ]
- },
- {
   "emoji": "📌",
-  "count": 6,
+  "count": 8,
   "examples": [
    "📌 任务设置🔻",
    "📌 模型任务",
-   "📌 身份权限"
+   "📌 创作准则"
+  ]
+ },
+ {
+  "emoji": "🎯",
+  "count": 6,
+  "examples": [
+   "🎯 [叙事焦点] 选一",
+   "🎯 主角独奏",
+   "🎯 主配角平衡"
   ]
  },
  {
@@ -81,6 +81,24 @@
   ]
  },
  {
+  "emoji": "💤",
+  "count": 5,
+  "examples": [
+   "🐋 DS/GLM 💤",
+   "💤 GLM中文语言锚",
+   " 🐋 DS/GLM底部破限 💤"
+  ]
+ },
+ {
+  "emoji": "🐱",
+  "count": 5,
+  "examples": [
+   "🐱 Gemini",
+   "🐱 Gemini糖糖",
+   "🐱 Gemini卡思维链"
+  ]
+ },
+ {
   "emoji": "🗣️",
   "count": 5,
   "examples": [
@@ -99,15 +117,6 @@
   ]
  },
  {
-  "emoji": "🎯",
-  "count": 5,
-  "examples": [
-   "🎯 [叙事焦点] 选一",
-   "🎯 主角独奏",
-   "🎯 主配角平衡"
-  ]
- },
- {
   "emoji": "💬",
   "count": 5,
   "examples": [
@@ -117,12 +126,12 @@
   ]
  },
  {
-  "emoji": "💤",
+  "emoji": "🐋",
   "count": 4,
   "examples": [
    "🐋 DS/GLM 💤",
-   "💤 GLM中文语言锚",
-   " 🐋 DS/GLM底部破限 💤"
+   " 🐋 DS/GLM底部破限 💤",
+   "🐋 DeepSeek强强"
   ]
  },
  {
@@ -180,15 +189,6 @@
   ]
  },
  {
-  "emoji": "🐋",
-  "count": 3,
-  "examples": [
-   "🐋 DS/GLM 💤",
-   " 🐋 DS/GLM底部破限 💤",
-   "🐋 DeepSeek强强"
-  ]
- },
- {
   "emoji": "💕",
   "count": 3,
   "examples": [
@@ -213,6 +213,15 @@
    "🎛 运行模式🔻",
    "🎛 [运行模式] 选一",
    "🎛 运行模式🔺"
+  ]
+ },
+ {
+  "emoji": "🟠",
+  "count": 3,
+  "examples": [
+   "🟠 Claude",
+   "🟠 Claude结构推演",
+   "🟠 Claude语感适配"
   ]
  },
  {
@@ -248,11 +257,27 @@
   ]
  },
  {
+  "emoji": "🌊",
+  "count": 2,
+  "examples": [
+   "🌊 流畅行文",
+   "🌊 顺势回应"
+  ]
+ },
+ {
   "emoji": "🌐",
   "count": 2,
   "examples": [
    "🌐 通用网文",
    "🌐 网络搜索"
+  ]
+ },
+ {
+  "emoji": "🎬",
+  "count": 2,
+  "examples": [
+   "🎬 电影化叙事",
+   "🎬 [剧情主动性] 选一"
   ]
  },
  {
@@ -285,6 +310,14 @@
   "examples": [
    "🔧 [推理工具] 任选",
    "🔧 [特殊底部] 任选"
+  ]
+ },
+ {
+  "emoji": "⏳",
+  "count": 2,
+  "examples": [
+   "⏳ 暗线时钟",
+   "⏳ 暗线推演"
   ]
  },
  {
@@ -337,13 +370,6 @@
   ]
  },
  {
-  "emoji": "🌊",
-  "count": 1,
-  "examples": [
-   "🌊 流畅行文"
-  ]
- },
- {
   "emoji": "😄",
   "count": 1,
   "examples": [
@@ -355,13 +381,6 @@
   "count": 1,
   "examples": [
    "🎆 细腻网文"
-  ]
- },
- {
-  "emoji": "🎬",
-  "count": 1,
-  "examples": [
-   "🎬 电影化叙事"
   ]
  },
  {
@@ -614,6 +633,20 @@
   "count": 1,
   "examples": [
    "🎲 剧情游玩"
+  ]
+ },
+ {
+  "emoji": "🎙️",
+  "count": 1,
+  "examples": [
+   "🎙️ [模型适配] 选一"
+  ]
+ },
+ {
+  "emoji": "⚡",
+  "count": 1,
+  "examples": [
+   "⚡ 强导演驱动"
   ]
  }
 ]

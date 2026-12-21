@@ -56,6 +56,7 @@
 /* 开关 = 皮带：轨道内圈一道缝线，滑块是黄铜扣 */
 [data-k="switch"] { outline: 1px dashed color-mix(in srgb, var(--k-quest-ink) 70%, transparent); outline-offset: -4px; }
 [data-k="switch"] [data-k-part="thumb"] { background: radial-gradient(circle at 35% 30%, #fbe3a0, #c8902e 55%, #7a5418); box-shadow: 0 1px 2px rgba(0, 0, 0, .4); }
+[data-k-surface][data-k-scheme="dark"] [data-k="switch"][data-state="checked"] [data-k-part="thumb"] { box-shadow: 0 0 0 1.5px #59330d, inset 0 1px 1px #ffe4a6; }
 /* 进度 = 路线：走过的是实线，没走的是虚线 */
 [data-k="progress"] { height: 8px; border-radius: 0; background: repeating-linear-gradient(90deg, var(--k-quest-ink) 0 6px, transparent 6px 11px) 0 50% / 100% 2px no-repeat; box-shadow: none; }
 [data-k="progress"] > [data-k-part="indicator"] { border-radius: 0; background: linear-gradient(var(--k-accent), var(--k-accent)) 0 50% / 100% 3px no-repeat; }
@@ -93,3 +94,24 @@
 [data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"] > [data-k-part="item-head"] > [data-k-part="type"] > [data-k="badge"] { background: color-mix(in srgb, var(--k-opt, var(--k-accent)) 16%, transparent); color: color-mix(in srgb, var(--k-opt, var(--k-accent)) 42%, var(--k-on)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-opt, var(--k-accent)) 45%, transparent); }
 /* 图标：按风格调线条 */
 [data-k-icon] svg { stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 山脊、松林与罗盘 */
+[data-k-surface] {
+  --k-art-ink: #ae783e; --k-art-strength: 0.94;
+  --k-summary-radius: 3px;
+  --k-summary-edge: inset 0 0 0 1px color-mix(in srgb, var(--k-art-ink) 45%, transparent);
+  --k-nav-shadow: inset 3px 0 var(--k-accent), inset 0 0 0 1px var(--k-art-ink);
+}
+
+/* 航迹 */
+[data-k-surface] {
+  --k-section-mark: repeating-linear-gradient(90deg,var(--k-accent) 0 7px,transparent 7px 11px,var(--k-art-ink, var(--k-accent)) 11px 13px,transparent 13px 17px);
+  --k-mark-size: 48px 3px;
+  --k-field-radius: 3px;
+  --k-field-shadow: inset 3px 0 var(--k-art-ink, var(--k-accent)), inset 0 2px 3px color-mix(in srgb, var(--k-accent) 18%, transparent);
+}
+
+[data-k-surface] {
+  --k-group-fill: linear-gradient(90deg,color-mix(in srgb,var(--k-art-ink) 6%,transparent),transparent 70%), var(--k-surface-1);
+  --k-group-edge: inset 3px 0 color-mix(in srgb,var(--k-art-ink) 70%,transparent), inset 0 0 0 1px var(--k-border-surface-1);
+}

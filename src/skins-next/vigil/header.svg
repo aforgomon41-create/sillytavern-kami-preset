@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 88" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(240 45) rotate(0) scale(1)" opacity="1">
+  <circle cx="0" cy="0" r="36" opacity="1" fill="none" stroke="#000" stroke-width="1"/>
+  <circle cx="0" cy="0" r="32" opacity="0.85" fill="none" stroke="#000" stroke-width="2"/>
+  <g transform="translate(0 0) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(30) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(60) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(90) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(120) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(150) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(180) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(210) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(240) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(270) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(300) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(330) scale(1)" opacity="1">
+  <path opacity="0.48" d="M0-8Q-15-19 0-31Q15-19 0-8Z"/>
+  <path fill="none" stroke="#000" stroke-width="1" opacity="0.7"  d="M0-8L-8-23 0-32 8-23Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(0) scale(1)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  </g>
+  <g transform="translate(84 81) rotate(0) scale(0.55)" opacity="1">
+  <path fill="none" stroke="#000" stroke-width="2" opacity="0.7"  d="M-12 0V-34Q-12-46 0-57Q12-46 12-34V0M0-45V-8M-8-27H8"/>
+  <path opacity="0.24" d="M0-41Q16-27 0-17Q-16-27 0-41"/>
+  </g>
+  <g transform="translate(117 81) rotate(0) scale(0.70)" opacity="1">
+  <path fill="none" stroke="#000" stroke-width="2" opacity="0.7"  d="M-12 0V-34Q-12-46 0-57Q12-46 12-34V0M0-45V-8M-8-27H8"/>
+  <path opacity="0.24" d="M0-41Q16-27 0-17Q-16-27 0-41"/>
+  </g>
+  <g transform="translate(150 81) rotate(0) scale(0.85)" opacity="1">
+  <path fill="none" stroke="#000" stroke-width="2" opacity="0.7"  d="M-12 0V-34Q-12-46 0-57Q12-46 12-34V0M0-45V-8M-8-27H8"/>
+  <path opacity="0.24" d="M0-41Q16-27 0-17Q-16-27 0-41"/>
+  </g>
+  <g transform="translate(183 81) rotate(0) scale(1)" opacity="1">
+  <path fill="none" stroke="#000" stroke-width="2" opacity="0.7"  d="M-12 0V-34Q-12-46 0-57Q12-46 12-34V0M0-45V-8M-8-27H8"/>
+  <path opacity="0.24" d="M0-41Q16-27 0-17Q-16-27 0-41"/>
+  </g>
+  <g transform="translate(297 81) rotate(0) scale(1)" opacity="1">
+  <path fill="none" stroke="#000" stroke-width="2" opacity="0.7"  d="M-12 0V-34Q-12-46 0-57Q12-46 12-34V0M0-45V-8M-8-27H8"/>
+  <path opacity="0.24" d="M0-41Q16-27 0-17Q-16-27 0-41"/>
+  </g>
+  <g transform="translate(330 81) rotate(0) scale(0.85)" opacity="1">
+  <path fill="none" stroke="#000" stroke-width="2" opacity="0.7"  d="M-12 0V-34Q-12-46 0-57Q12-46 12-34V0M0-45V-8M-8-27H8"/>
+  <path opacity="0.24" d="M0-41Q16-27 0-17Q-16-27 0-41"/>
+  </g>
+  <g transform="translate(363 81) rotate(0) scale(0.70)" opacity="1">
+  <path fill="none" stroke="#000" stroke-width="2" opacity="0.7"  d="M-12 0V-34Q-12-46 0-57Q12-46 12-34V0M0-45V-8M-8-27H8"/>
+  <path opacity="0.24" d="M0-41Q16-27 0-17Q-16-27 0-41"/>
+  </g>
+  <g transform="translate(396 81) rotate(0) scale(0.55)" opacity="1">
+  <path fill="none" stroke="#000" stroke-width="2" opacity="0.7"  d="M-12 0V-34Q-12-46 0-57Q12-46 12-34V0M0-45V-8M-8-27H8"/>
+  <path opacity="0.24" d="M0-41Q16-27 0-17Q-16-27 0-41"/>
+  </g>
+</svg>

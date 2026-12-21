@@ -1,0 +1,29 @@
+/* 软陶 · 左上受光，选中和按下状态翻转阴影。 */
+[data-k-surface][data-k-scheme="light"] { --k-msg-dialogue: #883824; --k-msg-thought: #785242; --k-cream: #fff4e5; --k-tint: #ffdfc2; --k-hi: #fffefa; --k-lo: #89503438; }
+[data-k-surface][data-k-scheme="dark"] { --k-msg-dialogue: #ffb595; --k-msg-thought: #d5b6a7; --k-cream: #30221f; --k-tint: #583326; --k-hi: #ffffff1f; --k-lo: #07030180; }
+[data-k-surface] {
+  --k-panel-wash: linear-gradient(132deg,var(--k-cream),var(--k-tint));
+  --k-summary-radius: 16px; --k-field-radius: 12px;
+  --k-section-mark: radial-gradient(ellipse at left,var(--k-accent),transparent 72%);
+  --k-inset: inset 2px 3px 5px var(--k-lo), inset -2px -2px 4px var(--k-hi);
+  --k-field-shadow: var(--k-inset);
+  --k-nav-shadow: var(--k-inset), inset 0 0 0 1px var(--k-accent);
+}
+[data-k-surface][data-k-effects~="finish"] { --k-raised: inset 1px 2px 2px var(--k-hi), 2px 4px 7px var(--k-lo), -2px -3px 5px var(--k-hi); }
+[data-k="panel"] { background-image: linear-gradient(125deg,var(--k-cream),transparent); }
+[data-k="card"], [data-k="button"]:not([data-variant="ghost"]) { border-radius: 17px; box-shadow: var(--k-raised,none); border: 1px solid var(--k-divider); }
+[data-k="card"][data-role="choice"][data-state="selected"], [data-k="card"][data-role="choice"]:active,
+[data-k="button"]:not([data-variant="ghost"]):active { box-shadow: var(--k-inset); border: 1px solid var(--k-accent); }
+[data-k="switch"] { box-shadow: var(--k-inset); }
+[data-k="switch"] [data-k-part="thumb"] { box-shadow: inset 1px 1px 3px var(--k-hi), 1px 2px 4px var(--k-lo); }
+[data-k="msg-view"] { border-radius: 18px; box-shadow: var(--k-raised,none); }
+[data-k-content] [data-k-part="dialogue"] { font-weight: 650; }
+[data-k-icon] svg { stroke-linecap: round; stroke-width: 2.15; }
+[data-k-ornament="panel-art"] { --k-art-mask: none; --k-art-mobile: var(--k-panel-art); --k-art-fill: var(--k-panel-art) center / contain no-repeat; }
+[data-k="tabs"][data-sticky]:not([data-sidebar]) > [data-k-part="list"] { border-radius: 0 0 12px 12px; background-image: linear-gradient(110deg,var(--k-cream),transparent); }
+
+[data-k-surface] {
+  --k-group-radius: 20px;
+  --k-group-fill: radial-gradient(ellipse at left top,color-mix(in srgb,var(--k-tint) 8%,transparent),transparent 66%), var(--k-surface-1);
+  --k-group-edge: inset 1px 2px 3px var(--k-lo), inset -2px -2px 4px var(--k-hi);
+}

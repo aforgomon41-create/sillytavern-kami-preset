@@ -1418,7 +1418,7 @@ export function createKamiPostProcService(env) {
       resetPromptConfig: resetPromptConfig,
       setIllustrationLink: setIllustrationLink,
       isPresetText2ImgOn: function () { return presetSync ? !!presetSync.isText2ImgEnabled() : false; },
-      disablePresetText2Img: function () { return presetSync ? presetSync.disableText2Img() : { ok: true }; },
+      disablePresetText2Img: function () { return presetSync ? presetSync.disableText2Img() : { ok: false, msg: '预设设置未就绪' }; },
       runLatest: function () { return triggerFloorManual(-1); },
       runFloor: function (idx) { return triggerFloorManual(idx); },
       cancel: cancel

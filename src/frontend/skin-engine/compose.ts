@@ -98,6 +98,7 @@ export function composeSkin(m: SkinManifest, settings: SkinSettings, opts: Compo
     scheme, mode, css, corrections: colors.corrections, tokens: colors.tokens as Record<string, string>,
     attrs: {
       'data-k-skin': m.id, 'data-k-scheme': scheme, 'data-k-mode': mode, 'data-k-density': settings.density, 'data-k-motion': settings.motion,
+      'data-k-settings-layout': skinVars['--k-skin-settings-layout'] === 'grouped' ? 'grouped' : 'list',
       'data-k-effects': effects.filter((x) => known.has(x)).join(' ')
     }
   };

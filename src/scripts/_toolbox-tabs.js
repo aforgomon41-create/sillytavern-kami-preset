@@ -195,7 +195,8 @@ export function openToolbox(key) {
         var pb = getPresetBridge();
         if (!pb) { return { ok: false, msg: '预设设置未就绪' }; }
         var v = pb.view();
-        if (!(v && v.ok && v.state && v.state.on && v.state.on[PRESET_TEXT2IMG_ID])) {
+        if (!v || !v.ok || !v.state || !v.state.on) { return { ok: false, msg: '无法读取预设状态' }; }
+        if (!v.state.on[PRESET_TEXT2IMG_ID]) {
           return { ok: true, alreadyOff: true };
         }
         return pb.toggle(PRESET_TEXT2IMG_ID);

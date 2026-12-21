@@ -1,0 +1,84 @@
+{
+  "id": "horizon",
+  "name": "透境·无界",
+  "description": "近无色的透明玻璃，透出酒馆背景。可调透光度和模糊程度。",
+  "version": "0.3.0",
+  "contract": "1.0",
+  "author": "卡密预设",
+  "credits": "预览水滴由项目自绘。面板直接使用酒馆背景的透光效果，采用系统字体。",
+  "defaultScheme": "dark",
+  "schemes": {
+    "light": {
+      "seeds": {
+        "neutral": "#f4f5f7",
+        "accent": "#384f66",
+        "radius": 10,
+        "elevation": "flat",
+        "font": {
+          "heading": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif",
+          "body": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif"
+        }
+      }
+    },
+    "dark": {
+      "seeds": {
+        "neutral": "#1b1d20",
+        "accent": "#cfdeea",
+        "radius": 10,
+        "elevation": "flat",
+        "font": {
+          "heading": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif",
+          "body": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif"
+        }
+      }
+    }
+  },
+  "effects": [
+    {
+      "id": "glass",
+      "name": "透明液态玻璃",
+      "description": "透出并柔化酒馆背景。关闭后使用实色面板。",
+      "group": "质感",
+      "default": true
+    }
+  ],
+  "flavor": {
+    "think.done": "{name} · 思绪",
+    "think.live": "{name} · 思考中",
+    "options.title": "下一步"
+  },
+  "assets": {
+    "light": {
+      "file": "assets/light.webp"
+    },
+    "dark": {
+      "file": "assets/dark.webp"
+    }
+  },
+  "params": [
+    {
+      "id": "transmission",
+      "name": "背景透光度",
+      "type": "number",
+      "default": 28,
+      "min": 10,
+      "max": 36,
+      "step": 1,
+      "unit": "%",
+      "bind": "var:--k-skin-transmission",
+      "group": "质感"
+    },
+    {
+      "id": "blur",
+      "name": "背景模糊",
+      "type": "number",
+      "default": 20,
+      "min": 10,
+      "max": 32,
+      "step": 1,
+      "unit": "px",
+      "bind": "var:--k-skin-blur",
+      "group": "质感"
+    }
+  ]
+}

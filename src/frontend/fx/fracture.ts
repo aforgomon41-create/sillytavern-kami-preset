@@ -76,6 +76,19 @@ export class Fracture {
        每楼消息都有一层，酒馆流式时每个片段都整页重排，手机上滑动不跟手（用户 2026-11-15 报） */
     const ls = this.layer.style;
     ls.position = 'fixed'; ls.inset = '0'; ls.pointerEvents = 'none'; ls.overflow = 'hidden'; ls.contain = 'strict'; ls.zIndex = '2147483000'; ls.display = 'none';
+    root.appendChild(this.layer);
+    root.addEventListener('pointerdown', this.onDown, { capture: true, passive: true } as AddEventListenerOptions);
+    root.addEventListener('pointerup', this.onUp, { capture: true, passive: true } as AddEventListenerOptions);
+    root.addEventListener('pointercancel', this.onCancel, { capture: true, passive: true } as AddEventListenerOptions);
+    root.addEventListener('keydown', this.onKey, true);
+    this.mo = new win.MutationObserver(this.onMutations);
+    this.mo.observe(root, { subtree: true, attributes: true, attributeFilter: ['data-state'], attributeOldValue: true, childList: true });
+  }
+
+  /** 聊天每楼都有自己的渲染面。首次真正播放时再分配碎块与光条。 */
+  private ensurePool(): void {
+    if (this.pool.length) { return; }
+    const doc = this.root.ownerDocument;
     for (let i = 0; i < POOL; i++) {
       const d = doc.createElement('i');
       const s = d.style;
@@ -90,13 +103,6 @@ export class Fracture {
     }
     this.free = this.pool.slice();
     this.freeGlows = this.glows.slice();
-    root.appendChild(this.layer);
-    root.addEventListener('pointerdown', this.onDown, { capture: true, passive: true } as AddEventListenerOptions);
-    root.addEventListener('pointerup', this.onUp, { capture: true, passive: true } as AddEventListenerOptions);
-    root.addEventListener('pointercancel', this.onCancel, { capture: true, passive: true } as AddEventListenerOptions);
-    root.addEventListener('keydown', this.onKey, true);
-    this.mo = new win.MutationObserver(this.onMutations);
-    this.mo.observe(root, { subtree: true, attributes: true, attributeFilter: ['data-state'], attributeOldValue: true, childList: true });
   }
 
   /* 触屏：按下时只记下来，抬起时才判定。手指移动超过 TAP_SLOP、按太久、或浏览器判定为滚动（pointercancel）都不算点击——
@@ -144,7 +150,9 @@ export class Fracture {
   };
 
   private readonly onMutations = (list: MutationRecord[]): void => {
+    if (this.disposed || this.reduce || !this.o.enabled() || this.o.motion() === 'off') { return; }
     for (const m of list) {
+      if (m.target === this.layer) { continue; }
       if (m.type === 'attributes') {
         const el = m.target as Element;
         const now = el.getAttribute('data-state');
@@ -177,6 +185,7 @@ export class Fracture {
     if (r.width < 4) { return; }
     const cs = this.win.getComputedStyle(el);
     const glow = cs.getPropertyValue('--k-fx-glow').trim() || cs.getPropertyValue('--k-accent').trim() || '#7aa2f7';
+    this.ensurePool();
     const g = this.freeGlows.pop();
     if (!g) { return; }
     const b: Burst = { done: 0 };
@@ -223,6 +232,7 @@ export class Fracture {
     const finish = (): void => { b.done++; if (b.done >= total) { this.active = this.active.filter((q) => q !== b); this.rest(); } };
 
     /* 光：2px 宽的竖线，从头部往下长（展开）/ 往上缩（收起），最后淡去 */
+    this.ensurePool();
     const g = this.freeGlows.pop() as HTMLElement;
     const gs = g.style;
     gs.display = 'block'; gs.width = '2px'; gs.height = len + 'px'; gs.borderRadius = '2px'; gs.background = glow;
@@ -290,6 +300,7 @@ export class Fracture {
     };
 
     /* 溢光：一个与元素同形的发光框，淡入后淡出（只动 opacity / transform） */
+    this.ensurePool();
     const g = this.freeGlows.pop() as HTMLElement;
     const gs = g.style;
     gs.background = ''; gs.transformOrigin = '';

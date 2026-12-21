@@ -130,6 +130,7 @@ export function validateManifest(m: unknown): string[] {
     if (!BIND.test(p.bind || '')) { e.push('参数 ' + p.id + ' 的 bind 不合法：' + p.bind); }
     if (p.type === 'color' && !HEX.test(p.default)) { e.push('参数 ' + p.id + ' 的默认值必须是十六进制颜色'); }
     if (p.type === 'number' && !(p.min <= p.default && p.default <= p.max)) { e.push('参数 ' + p.id + ' 的默认值不在范围内'); }
+    if (p.type === 'enum' && (p.options || []).some((x) => typeof x.name !== 'string' || !x.name.trim())) { e.push('参数 ' + p.id + ' 的选项缺少显示名称'); }
     if (p.type === 'enum' && !(p.options || []).some((x) => x.value === p.default)) { e.push('参数 ' + p.id + ' 的默认值不在选项里'); }
   }
   for (const [k, a] of Object.entries(o.assets || {})) {

@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 88" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(80 33) rotate(17) scale(1)" opacity="1">
+  <g transform="translate(0 0) rotate(24) scale(0.76)" opacity="0.45">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(14 5.31) rotate(20.33) scale(0.76)" opacity="0.51">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(28 9.00) rotate(10.45) scale(0.76)" opacity="0.57">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(42 9.94) rotate(-2.61) scale(0.76)" opacity="0.63">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(56 7.84) rotate(-14.88) scale(0.76)" opacity="0.69">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(70 3.34) rotate(-22.61) scale(0.76)" opacity="0.75">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(84 -2.16) rotate(-23.42) scale(0.76)" opacity="0.81">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(98 -7.02) rotate(-17.08) scale(0.76)" opacity="0.87">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(112 -9.73) rotate(-5.52) scale(0.76)" opacity="0.92">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.8"  d="M-14-7Q6 7 36 10T120-10"/>
+  </g>
+  <g transform="translate(400 33) rotate(163) scale(1)" opacity="1">
+  <g transform="translate(0 0) rotate(24) scale(0.76)" opacity="0.45">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(14 5.31) rotate(20.33) scale(0.76)" opacity="0.51">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(28 9.00) rotate(10.45) scale(0.76)" opacity="0.57">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(42 9.94) rotate(-2.61) scale(0.76)" opacity="0.63">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(56 7.84) rotate(-14.88) scale(0.76)" opacity="0.69">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(70 3.34) rotate(-22.61) scale(0.76)" opacity="0.75">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(84 -2.16) rotate(-23.42) scale(0.76)" opacity="0.81">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(98 -7.02) rotate(-17.08) scale(0.76)" opacity="0.87">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <g transform="translate(112 -9.73) rotate(-5.52) scale(0.76)" opacity="0.92">
+  <path opacity="1" d="M0 0Q-3-17-19-20Q-15-5 0 0M1 1Q-15-3-20 14Q-5 13 1 1"/>
+  </g>
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.8"  d="M-14-7Q6 7 36 10T120-10"/>
+  </g>
+  <path opacity="0.92" d="M204 33L240 10 276 33ZM205 37H275V41H205ZM201 74H279V78H201ZM197 81H283V84H197Z"/>
+  <g transform="translate(210 43) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.7" d="M-4 0H4L3 28H-3Z"/>
+  </g>
+  <g transform="translate(222 43) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.7" d="M-4 0H4L3 28H-3Z"/>
+  </g>
+  <g transform="translate(234 43) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.7" d="M-4 0H4L3 28H-3Z"/>
+  </g>
+  <g transform="translate(246 43) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.7" d="M-4 0H4L3 28H-3Z"/>
+  </g>
+  <g transform="translate(258 43) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.7" d="M-4 0H4L3 28H-3Z"/>
+  </g>
+  <g transform="translate(270 43) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.7" d="M-4 0H4L3 28H-3Z"/>
+  </g>
+  <g transform="translate(240 26) rotate(0) scale(0.43)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+</svg>

@@ -68,3 +68,32 @@ test('清单不合法的皮肤登记时报错', () => {
   const { m } = setup();
   assert.throws(() => m.register({ manifest: { ...mk('gamma'), contract: '9' } }));
 });
+
+test('试看确认只渲染一次，撤销后恢复之前的皮肤和独立配色', () => {
+  const { m, applied, saved } = setup({ skin: 'alpha', perSkin: { beta: { scheme: 'dark' } } });
+  const n = applied.length;
+  const undo = m.applyPreview('beta', 'light');
+  assert.ok(undo);
+  assert.equal(applied.length, n + 1);
+  assert.equal(saved()?.skin, 'beta');
+  assert.equal(saved()?.perSkin.beta?.scheme, 'light');
+  undo();
+  assert.equal(saved()?.skin, 'alpha');
+  assert.equal(saved()?.perSkin.beta?.scheme, 'dark');
+  assert.equal(applied.length, n + 2);
+});
+
+test('预览不写入无效配色，过期撤销不会覆盖之后的设置', () => {
+  const { m, applied } = setup();
+  const n = applied.length;
+  assert.equal(m.applyPreview('beta', 'missing'), undefined);
+  assert.equal(m.applyPreview('missing', 'auto'), undefined);
+  assert.equal(m.applyPreview('alpha', 'auto'), undefined);
+  assert.equal(applied.length, n);
+  const undo = m.applyPreview('beta', 'light');
+  assert.ok(undo);
+  m.setScheme('dark');
+  undo();
+  assert.equal(m.settings.skin, 'beta');
+  assert.equal(m.settings.perSkin.beta?.scheme, 'dark');
+});

@@ -49,9 +49,8 @@
 /* 名字 / 关键词与首字下沉的颜色、首字下沉开关都走变量（内容规则不能带配色 / 特效条件，契约 6.8） */
 [data-k-surface] { --k-vigil-ink-red: #8b1e2d; }
 [data-k-surface][data-k-scheme="dark"] { --k-vigil-ink-red: #e07a84; }
-[data-k-surface][data-k-effects~="dropcap"] { --k-vigil-cap: 2; --k-vigil-cap-color: var(--k-vigil-ink-red); --k-vigil-cap-indent: 0; }
+[data-k-surface][data-k-effects~="dropcap"] { --k-vigil-cap: 2; --k-vigil-cap-color: var(--k-vigil-ink-red); }
 [data-k-content] [data-k-part="name"], [data-k-content] [data-k-part="keyword"] { color: var(--k-vigil-ink-red); }
-[data-k-content="body"] > p:first-of-type { text-indent: var(--k-vigil-cap-indent, 2em); }
 [data-k-content="body"] > p:first-of-type::first-letter { -webkit-initial-letter: var(--k-vigil-cap, normal); initial-letter: var(--k-vigil-cap, normal); margin-right: .12em; font-weight: 900; color: var(--k-vigil-cap-color, inherit); }
 [data-k-content="body"] > [data-k-part="scene-break"] { width: 12px; height: 12px; border: 0; background: var(--k-vigil-gold); opacity: .7;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 16'%3E%3Cpath d='M5 0h2v4h4v2H7v10H5V6H1V4h4z'/%3E%3C/svg%3E") center / contain no-repeat;
@@ -100,3 +99,24 @@
 [data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"] > [data-k-part="item-head"] > [data-k-part="type"] > [data-k="badge"] { background: color-mix(in srgb, var(--k-opt, var(--k-accent)) 16%, transparent); color: color-mix(in srgb, var(--k-opt, var(--k-accent)) 42%, var(--k-on)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-opt, var(--k-accent)) 45%, transparent); }
 /* 图标：按风格调线条 */
 [data-k-icon] svg { stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 尖拱与玫瑰窗 */
+[data-k-surface] {
+  --k-art-ink: #ba904f; --k-art-strength: 0.9;
+  --k-summary-radius: 12px 12px 2px 2px;
+  --k-summary-edge: inset 0 0 0 1px color-mix(in srgb, var(--k-art-ink) 45%, transparent);
+}
+
+/* 拱窗 */
+[data-k-surface] {
+  --k-section-mark: linear-gradient(90deg,transparent 0 9px,var(--k-accent) 9px 11px,transparent 11px 14px,var(--k-art-ink, var(--k-accent)) 14px 26px,transparent 26px 29px,var(--k-accent) 29px 31px,transparent 31px);
+  --k-mark-size: 48px 3px;
+  --k-field-radius: 12px 12px 2px 2px;
+  --k-field-shadow: inset 0 2px 4px color-mix(in srgb, var(--k-accent) 18%, transparent), inset 0 -1px var(--k-art-ink, var(--k-accent));
+}
+
+[data-k-surface] {
+  --k-group-radius: 22px 22px 4px 4px;
+  --k-group-fill: radial-gradient(ellipse at center top,color-mix(in srgb,var(--k-art-ink) 9%,transparent),transparent 66%), var(--k-surface-1);
+  --k-group-edge: inset 0 0 0 1px color-mix(in srgb,var(--k-art-ink) 34%,transparent);
+}

@@ -986,7 +986,7 @@ console.log('--- 合并③：两边都改过 → 原生弹窗兜底一键裁决�
   ok(/合并报告/.test(logs) && /用新版|保留我的/.test(logs), '日志里有「合并报告」的数字');
 }
 
-console.log('--- 合并④：面板路径（HOST.KamiPreset.openMergeReview 主路径） ---');
+console.log('--- 合并④：面板路径（HOST.KamiUpdateUi.review 主路径） ---');
 {
   const nextText = miniPreset(97, [prompt('a', '新版也改了 a'), prompt('c')],
     [{ identifier: 'a', enabled: true }, { identifier: 'c', enabled: true }]);
@@ -1002,8 +1002,9 @@ console.log('--- 合并④：面板路径（HOST.KamiPreset.openMergeReview 主�
   st.prompts = [prompt('a', '用户改过的 a'), prompt('c')];
   await settle();
   const seenPlans = [], appliedByMe = [];
-  env.W.KamiPreset = {
-    openMergeReview: (plan, onApply) => {
+  env.W.KamiUpdateUi = {
+    alive: () => true,
+    review: (plan, onApply) => {
       seenPlans.push(JSON.parse(JSON.stringify(plan)));
       /* 模拟用户在面板上：逐项选「保留我的」并点「应用并完成更新」 */
       plan.conflicts.forEach(c => { c.choice = 'mine'; });
@@ -1023,7 +1024,7 @@ console.log('--- 合并④：面板路径（HOST.KamiPreset.openMergeReview 主�
   ok(env.slashCalls.length === 1, '面板路径不再弹合并弹窗（只有最初的更新询问）',
     env.slashCalls.length);
   const logs = env.api().status().logs.join('\n');
-  ok(logs.indexOf('更新合并') > 0, '日志写明走了面板的「更新合并」页');
+  ok(logs.indexOf('裁决完成（新界面）') > 0, '日志写明新版面板已完成裁决');
   /* 用户放弃（onApply(null)）→ 不写盘、不记 imported */
   const env2 = makeEnv({
     code: CODE_NO_RETRY_DELAY, vars: REPO_VARS, popupResults: ['1'],
@@ -1035,8 +1036,9 @@ console.log('--- 合并④：面板路径（HOST.KamiPreset.openMergeReview 主�
   });
   const st2 = env2.W.SillyTavern.getContext().chatCompletionSettings;
   st2.prompts = [prompt('a', '用户改过的 a'), prompt('c')];
-  env2.W.KamiPreset = {
-    openMergeReview: (plan, onApply) => { onApply(null); return true; }   /* 用户关掉面板 = 放弃 */
+  env2.W.KamiUpdateUi = {
+    alive: () => true,
+    review: (plan, onApply) => { onApply(null); return true; }   /* 用户关掉面板 = 放弃 */
   };
   await settle();
   const r2 = await env2.api().check(false);

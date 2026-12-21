@@ -12,13 +12,14 @@
  * 电脑：左边皮肤列表、右边外观 / 消息 / 特效；手机（≤1000px）：皮肤 / 外观 / 消息 / 特效与参数四个页签，左右滑动切换。
  */
 import * as React from 'react';
+import { Maximize2 } from 'lucide-react';
 import { createPortal } from 'react-dom';
 import { composeSkin, DEFAULT_SETTINGS } from '../skin-engine/compose';
 import type { SkinManager, StoredSettings } from '../skin-engine/manager';
 import type { ParamDef, SkinManifest } from '../skin-engine/package';
 import type { OptionMode } from '../message/view';
 import {
-  Badge, Button, Card, ChoiceCard, DS_CSS, LevelProvider, useMedia, usePersistedTab, ChoiceGrid, InfoPopover, Panel, Segmented, Select, SettingRow, SettingSection, Slider, Switch, Tabs, TextField, Toast
+  Badge, Button, Card, ChoiceCard, Dialog, IconButton, DS_CSS, LevelProvider, ornament, usePanelLayout, useMedia, usePersistedTab, ChoiceGrid, InfoPopover, Panel, Segmented, Select, SettingGroups, SettingRow, SettingSection, useGroupedSettings, Slider, Switch, Tabs, TextField, Toast
 } from '../ds';
 
 /** 非皮肤的显示设置：每项一对读写函数，set 返回 false 表示写不进去（面板提示、不改显示） */
@@ -42,10 +43,10 @@ export interface DisplayPrefs {
 export type ChatPartId = 'body' | 'think' | 'search' | 'options';
 /* 分块开关的文案：关掉后各自回到什么样 */
 const CHAT_PARTS: Array<{ id: ChatPartId; label: string; off: string }> = [
-  { id: 'body', label: '正文', off: '关：正文回到酒馆原样（看板娘行也一起收起）。' },
-  { id: 'think', label: '思维链', off: '关：显示酒馆自带的思维链块。' },
-  { id: 'search', label: '搜索资料', off: '关：显示酒馆助手渲染的旧版搜索资料。' },
-  { id: 'options', label: '行动选项', off: '关：显示酒馆助手渲染的旧版行动选项。' }
+  { id: 'body', label: '正文', off: '恢复酒馆排版，收起看板娘。' },
+  { id: 'think', label: '思维链', off: '使用酒馆自带的思维链。' },
+  { id: 'search', label: '搜索资料', off: '使用酒馆助手的旧版搜索资料。' },
+  { id: 'options', label: '行动选项', off: '使用酒馆助手的旧版行动选项。' }
 ];
 
 export interface DisplayPanelProps {
@@ -64,7 +65,6 @@ const schemeName = (m: SkinManifest, id: string): string => (id === 'light' ? '�
 /** 配色排序：浅色、深色在前，额外配色按清单顺序 */
 const schemeIds = (m: SkinManifest): string[] => ['light', 'dark', ...Object.keys(m.schemes).filter((s) => s !== 'light' && s !== 'dark')].filter((s) => m.schemes[s]);
 
-const useMatch = (q: string): boolean => useMedia(q);   /* 按酒馆主页面的宽度算（见 ds useMedia） */
 
 function useManager(mgr: SkinManager): StoredSettings {
   const [, force] = React.useReducer((x: number) => x + 1, 0);
@@ -75,10 +75,9 @@ function useManager(mgr: SkinManager): StoredSettings {
 /* ───────── 实时预览：用这套皮肤**真正的样式**渲染一小块真实界面 ─────────
  * 用户 2026-10-29：之前按令牌画的色条「没有把皮肤的样子展示出来」——看不到字体、纸纹、印章、圆角、阴影。
  * 现在每张皮肤卡里挂一个独立的 Shadow DOM：设计系统静态表（整个文档共用一份）+ 这套皮肤自己合成的样式表
- * （composeSkin，和真正套上时同一条路，含皮肤 CSS 与素材），里面用真组件摆一张卡片、一段文字、按钮、开关、徽章。
+ * （composeSkin，和真正套上时同一条路，含皮肤 CSS 与素材），里面用真组件摆标题、正文、按钮、开关和配色。
  * 预览只看不点：宿主 inert + aria-hidden + 不接收指针，点击落到外面的选择卡上。 */
 
-const PREVIEW_W = 280;
 const dsSheets = new WeakMap<Document, CSSStyleSheet | null>();
 function dsSheetFor(doc: Document): CSSStyleSheet | null {
   if (dsSheets.has(doc)) { return dsSheets.get(doc)!; }
@@ -88,15 +87,19 @@ function dsSheetFor(doc: Document): CSSStyleSheet | null {
   return sheet;
 }
 
-const SkinPreview = React.memo(function SkinPreview({ mgr, st, m }: { mgr: SkinManager; st: StoredSettings; m: SkinManifest }): React.JSX.Element {
+function SkinPreview({ mgr, st, m, trial }: {
+  mgr: SkinManager; st: StoredSettings; m: SkinManifest; trial?: string;
+}): React.JSX.Element {
   const host = React.useRef<HTMLSpanElement>(null);
   const [visible, setVisible] = React.useState(false);
+  const expanded = trial !== undefined;
   const [mount, setMount] = React.useState<{ root: HTMLElement; setCss: (css: string) => void } | null>(null);
-  const deferredGlobal = React.useDeferredValue(st.global);
-  const per = st.perSkin[m.id] || {};
-  const deferredPer = React.useDeferredValue(per);
+  // 管理器在原对象上更新配色。仅在可见预览的实际参数有变化时才重算样式。
+  const global = React.useDeferredValue(st.global);
+  const { scheme, effects, params } = st.perSkin[m.id] ?? {};
+  const deferredParams = React.useDeferredValue(params);
 
-  /* 进入视口附近才创建 Shadow DOM 并编译皮肤样式，避免打开面板一次性编译 31 套皮肤 */
+  /* 进入视口附近才创建 Shadow DOM 并编译皮肤样式，避免打开面板一次性编译全部皮肤 */
   React.useEffect(() => {
     const h = host.current;
     if (!h || visible) { return undefined; }
@@ -129,58 +132,83 @@ const SkinPreview = React.memo(function SkinPreview({ mgr, st, m }: { mgr: SkinM
     const root = doc.createElement('div');
     root.setAttribute('data-k-surface', 'preview');
     root.setAttribute('data-k-level', 'bg');
-    root.style.padding = '10px';
-    /* 预览按固定 280px 宽排版，再按卡片实际宽度整体等比缩放（手机两张并排时卡片只有 160px 左右，直接排会把按钮挤成一列） */
-    root.style.width = PREVIEW_W + 'px';
-    root.style.transformOrigin = '0 0';
-    root.style.borderRadius = '6px';
+    root.setAttribute('data-k-panorama', expanded ? 'expanded' : 'tile');
     sr.appendChild(root);
     setMount({ root, setCss });
-    const fit = (): void => {
-      const w = h.clientWidth;
-      const k = w > 0 ? Math.min(1, w / PREVIEW_W) : 1;
-      root.style.transform = k < 1 ? 'scale(' + k + ')' : '';
-      root.style.width = (k < 1 ? PREVIEW_W : w) + 'px';
-      h.style.height = Math.ceil(root.offsetHeight * k) + 'px';
-    };
-    const W = doc.defaultView as Window & typeof globalThis;
-    const ro = typeof W.ResizeObserver === 'function' ? new W.ResizeObserver(fit) : null;
-    if (ro) { ro.observe(h); ro.observe(root); } else { fit(); }
-    return () => { if (ro) { ro.disconnect(); } sr.textContent = ''; setMount(null); };
-  }, [visible]);
+    return () => { root.remove(); setMount(null); };
+  }, [visible, expanded]);
 
   const dark = useMedia('(prefers-color-scheme: dark)');
-  const key = JSON.stringify([m.id, m.version, deferredPer, deferredGlobal, dark]);
   React.useLayoutEffect(() => {
     if (!mount) { return; }
     const e = mgr.entry(m.id);
     try {
-      const c = composeSkin(m, { ...DEFAULT_SETTINGS, ...deferredGlobal, scheme: deferredPer.scheme ?? 'auto', ...(deferredPer.effects ? { effects: deferredPer.effects } : {}), ...(deferredPer.params ? { params: deferredPer.params } : {}) },
+      const c = composeSkin(m, { ...DEFAULT_SETTINGS, ...global, scheme: trial ?? scheme ?? 'auto',
+        ...(effects ? { effects } : {}), ...(deferredParams ? { params: deferredParams } : {}) },
         { systemDark: dark, ...(e?.css ? { skinCss: e.css } : {}), ...(e?.assetUrls ? { assetUrls: e.assetUrls } : {}) });
       mount.setCss(c.css);
       for (const [n, v] of Object.entries(c.attrs)) { mount.root.setAttribute(n, v); }
     } catch (err) { mount.setCss(''); }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mount, key]);
+  }, [mount, global, scheme, effects, deferredParams, dark, m, mgr, trial]);
   return (
-    <span ref={host} aria-hidden="true" {...{ inert: '' }} style={{ display: 'block', marginTop: 8, pointerEvents: 'none', overflow: 'hidden', ...(visible ? {} : { minHeight: 84, borderRadius: 6, background: 'var(--k-sunken)' }) }}>
+    <span ref={host} aria-hidden="true" {...{ inert: '' }} data-k-preview="panorama"
+      style={{ display: 'block', pointerEvents: 'none', overflow: 'hidden',
+        ...(visible ? {} : { minHeight: 174, borderRadius: 6, background: 'var(--k-sunken)' }) }}>
       {mount ? createPortal(
         <LevelProvider level="bg">
-          <Card title="示例卡片" meta="预览">
-            <span style={{ display: 'grid', gap: 8 }}>
-              <span style={{ display: 'block' }}>「静时如纸，动时碎光。」她合上书页，抬眼看你。</span>
-              <span style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-                <Button variant="primary" size="sm">确定</Button>
-                <Button size="sm">取消</Button>
-                <Switch checked aria-label="示例开关" />
-                <Badge tone="accent">标签</Badge>
-              </span>
-            </span>
-          </Card>
+          <PanoramaSample m={m} expanded={expanded} />
         </LevelProvider>, mount.root) : null}
     </span>
   );
-});
+}
+
+/** 用实际皮肤的字体、配色和控件，标题和色样都画在同一个预览面上。 */
+function PanoramaSample({ m, expanded }: { m: SkinManifest; expanded: boolean }): React.JSX.Element {
+  return <>
+    <span data-k-sample=""><span {...ornament('panel-art')} /></span>
+    {!expanded && <strong data-k-sample-name="">{m.name}</strong>}
+    <span data-k-sample-text="">「风停了。」她合上书页，抬眼看你。</span>
+    {expanded && <span data-k-sample-text="">窗边的光落在纸面上。她把书推近了些，指尖停在那行小字旁。</span>}
+    {!expanded && <span data-k-sample-controls="">
+      <Button variant="primary" size="sm">确定</Button><Button size="sm">取消</Button>
+      <Switch checked aria-label="示例开关" />
+      <SchemeSwatches m={m} />
+    </span>}
+  </>;
+}
+
+function SchemeSwatches({ m }: { m: SkinManifest }): React.JSX.Element {
+  return <span data-k-swatches="">
+    {schemeIds(m).map((id) => <span key={id}>
+      <i aria-hidden="true" style={{ backgroundColor: m.schemes[id]?.seeds.accent }} />{schemeName(m, id)}
+    </span>)}
+  </span>;
+}
+
+/** 试看的配色仅保存在弹窗内，离开时丢弃。 */
+function PreviewDialog({ mgr, st, m, notify }: Ctx): React.JSX.Element {
+  const [open, setOpen] = React.useState(false);
+  const [scheme, setScheme] = React.useState('auto');
+  const toggle = (next: boolean): void => {
+    if (next) { setScheme(st.perSkin[m.id]?.scheme ?? 'auto'); }
+    setOpen(next);
+  };
+  return <Dialog open={open} onOpenChange={toggle} clean size="md" title={m.name}
+    trigger={<IconButton label={'放大预览「' + m.name + '」'} size="sm"><Maximize2 width={16} height={16} /></IconButton>}
+    footer={<Button variant="primary" onClick={() => {
+      const undo = mgr.applyPreview(m.id, scheme);
+      setOpen(false);
+      if (undo) { notify('已应用「' + m.name + '」', undo); }
+    }}>应用皮肤和配色</Button>}>
+    <div data-k-expanded-preview="">
+      <SkinPreview mgr={mgr} st={st} m={m} trial={scheme} />
+      <Segmented label="试看配色" size="sm" value={scheme} onValueChange={setScheme}
+        options={[{ value: 'auto', label: '跟随系统' }, ...schemeIds(m).map((id) => ({ value: id, label: schemeName(m, id) }))]} />
+      {m.description ? <p>{m.description}</p> : null}
+      {m.author ? <small>作者：{m.author} · v{m.version}</small> : null}
+    </div>
+  </Dialog>;
+}
 
 /* ───────── 小工具 ───────── */
 
@@ -216,24 +244,32 @@ function ParamSlider({ p, value, onApply }: { p: Extract<ParamDef, { type: 'numb
 
 interface Ctx { mgr: SkinManager; st: StoredSettings; m: SkinManifest; notify: (msg: string, undo?: () => void) => void }
 
-function SkinList({ mgr, st, notify, compact }: Ctx & { compact: boolean }): React.JSX.Element {
+function SkinList({ mgr, st, notify }: Ctx): React.JSX.Element {
   const list = mgr.list();
+  const [series, setSeries] = React.useState('');
   /* 按系列分组（构建按 src/skins-next/series.json 写入 manifest.series）；不属于任何系列的（默认皮肤）排最前 */
   const groups: Array<{ key: string; title: string; items: SkinManifest[] }> = [];
   for (const m of list) {
     const key = m.series ? m.series.id : '';
     let g = groups.find((x) => x.key === key);
-    if (!g) { g = { key, title: m.series ? m.series.name + '系列' : '皮肤', items: [] }; groups.push(g); }
+    if (!g) { g = { key, title: m.series?.name || '皮肤', items: [] }; groups.push(g); }
     g.items.push(m);
   }
+  const filters = groups.filter((g) => g.key).map((g) => ({ value: g.key, label: g.title }));
+  const active = filters.some((f) => f.value === series) ? series : '';
   return (
-    <>{groups.map((g, gi) => (
-    <SettingSection key={g.key || '_'} title={g.title} badge={<Badge>{gi === 0 && groups.length > 1 ? '共 ' + list.length + ' 套' : g.items.length + ' 套'}</Badge>}>
-      <ChoiceGrid min={compact ? 140 : 220}>
+    <>
+    {filters.length > 0 && <div data-k-series-filter="" data-k-swipe="off">
+      <Segmented label="皮肤系列" size="sm" value={active || '*'} onValueChange={(v) => setSeries(v === '*' ? '' : v)}
+        options={[{ value: '*', label: '全部' }, ...filters]} />
+    </div>}
+    {groups.filter((g) => !active || g.key === active).map((g) => (
+    <SettingSection key={g.key || '_'} title={g.key ? g.title + '系列' : g.title} badge={<Badge>{!g.key && groups.length > 1 ? '共 ' + list.length + ' 套' : g.items.length + ' 套'}</Badge>}>
+      <ChoiceGrid min={260}>
         {g.items.map((m) => {
           return (
             <ChoiceCard key={m.id} selected={st.skin === m.id}
-              title={m.name} meta={'v' + m.version}
+              title={m.name}
               onSelect={() => {
                 if (st.skin === m.id) { return; }
                 const prev = st.skin;
@@ -241,12 +277,8 @@ function SkinList({ mgr, st, notify, compact }: Ctx & { compact: boolean }): Rea
                 mgr.select(m.id);
                 notify('已换成「' + m.name + '」', () => { mgr.select(prev); notify('已换回「' + prevName + '」'); });
               }}
-              info={m.description || m.author ? info(m.name, <>
-                {m.description ? <p>{m.description}</p> : null}
-                {m.author ? <p style={{ color: 'var(--k-on-muted)' }}>作者：{m.author}</p> : null}
-              </>) : undefined}>
+              info={<PreviewDialog mgr={mgr} st={st} m={m} notify={notify} />}>
               <SkinPreview mgr={mgr} st={st} m={m} />
-              <span style={{ display: 'block', marginTop: 6, fontSize: 'var(--k-fs-sm)', color: 'inherit', opacity: 1 }}>{schemeIds(m).map((id) => schemeName(m, id)).join(' · ')}</span>
             </ChoiceCard>
           );
         })}
@@ -267,11 +299,11 @@ function Appearance({ mgr, st, m }: Ctx): React.JSX.Element {
         <Segmented label="配色" options={opts} value={scheme} onValueChange={(v) => mgr.setScheme(v)} />
       </SettingSection>
       <SettingSection title="显示" badge={<Badge>所有皮肤</Badge>}>
-        <SettingRow label="动效" description="「平静」只保留淡入淡出与光，「关闭」不播任何动画（系统要求减少动态效果时也会自动关闭）"
+        <SettingRow label="动效" help="「平静」只保留淡入淡出与光，「关闭」不播任何动画（系统要求减少动态效果时也会自动关闭）"
           control={<Segmented label="动效" size="sm" options={MOTION} value={st.global.motion} onValueChange={(v) => mgr.setGlobal({ motion: v as 'full' })} />} />
-        <SettingRow label="密度" description="控件高度与间距"
+        <SettingRow label="密度" help="控件高度与间距"
           control={<Segmented label="密度" size="sm" options={DENSITY} value={st.global.density} onValueChange={(v) => mgr.setGlobal({ density: v as 'cozy' })} />} />
-        <SettingRow label="字号" description="面板与消息里的文字一起缩放"
+        <SettingRow label="字号" help="面板与消息里的文字一起缩放"
           control={<span style={{ display: 'block', width: 240, maxWidth: '100%' }}><Slider value={fs} min={0.8} max={1.4} step={0.05} aria-label="字号"
             format={(v) => Math.round(v * 100) + '%'} onValueChange={setFs} onValueCommit={(v) => mgr.setGlobal({ fontScale: v })} /></span>} />
       </SettingSection>
@@ -304,7 +336,7 @@ function Effects({ mgr, st, m, notify }: Ctx): React.JSX.Element {
       ], '其他').map(([g, list]) => (
         <SettingSection key={g} title={g}>
           {list.map((x) => x.e ? (
-            <SettingRow key={'e-' + x.e.id} label={x.e.name} description={x.e.description}
+            <SettingRow key={'e-' + x.e.id} label={x.e.name} help={x.e.description}
               control={<Switch checked={onSet.has(x.e.id)} onCheckedChange={(v) => mgr.setEffect(x.e!.id, v)} aria-label={x.e.name} />} />
           ) : x.p ? <ParamRow key={'p-' + x.p.id} p={x.p} value={pv(x.p)} set={(v) => mgr.setParam(x.p!.id, v)} /> : null)}
         </SettingSection>
@@ -340,30 +372,53 @@ function MessagePrefs({ prefs, notify }: { prefs: DisplayPrefs; notify: Ctx['not
   const feOn = fe ? fe.get() : false;
   const parts = cp ? cp.get() : {};
   const cur = nw ? nw.modes.find((m) => m.id === nw.get()) : undefined;
-  return (
-    <SettingSection title="消息" badge={<Badge>所有皮肤</Badge>}>
-      <SettingRow label="消息前端" description="用新前端排版回复：正文、思维链、搜索资料、行动选项。Markdown、公式、HTML 美化、其他插件插进正文的按钮都照常。关掉后交回酒馆原样渲染。"
+  const grouped = useGroupedSettings();
+  const rendering = (
+    <>
+      <SettingRow label="消息前端" help={[
+        '开启后用皮肤排版回复，关闭后交给酒馆和原有插件显示。Markdown、公式和其他插件的按钮仍可用。',
+        ...(cp ? CHAT_PARTS.map((x) => '关闭' + x.label + '后，' + x.off) : [])
+      ].join('\n')}
         control={fe ? <Switch checked={feOn} aria-label="消息前端" onCheckedChange={(v) => write(fe.set(v))} /> : off} />
-      {cp ? (
-        /* 分块开关：总开关下面一组，缩进；总开关关着时整组不可用 */
+      {cp && (feOn || !grouped) ? (
+        /* 只收起子项，不改子项的保存值。 */
         <div data-msg-parts="" role="group" aria-label="消息前端分块开关" style={{ paddingInlineStart: 'var(--k-space-4)', borderInlineStart: '2px solid var(--k-divider)', opacity: feOn ? 1 : 0.6 }}>
           {CHAT_PARTS.map((x) => (
-            <SettingRow key={x.id} label={x.label} description={x.off}
+            <SettingRow key={x.id} label={x.label} description={feOn && parts[x.id] === false ? x.off : undefined}
               control={<Switch checked={feOn && parts[x.id] !== false} disabled={!feOn} aria-label={'消息前端 · ' + x.label} onCheckedChange={(v) => write(cp.set(x.id, v))} />} />
           ))}
         </div>
       ) : null}
-      <SettingRow label="皮肤字体颜色" description="开：消息用皮肤自己的字体颜色与底色（覆盖酒馆的字体颜色设置）。关：跟酒馆的字体颜色设置，皮肤的底色也让出来。"
+    </>
+  );
+  const appearance = (
+    <>
+      <SettingRow label="皮肤字体颜色" help="开：消息用皮肤自己的字体颜色与底色（覆盖酒馆的字体颜色设置）。关：跟酒馆的字体颜色设置，皮肤的底色也让出来。"
         control={sc ? <Switch checked={sc.get()} aria-label="皮肤字体颜色" onCheckedChange={(v) => write(sc.set(v))} /> : off} />
-      <SettingRow label="角色名样式" description={NAME_WRAP_NOTE + (cur ? '（现在：' + cur.demo + '）' : '')}
+      <SettingRow label="角色名样式" description={cur ? '现在：' + cur.demo : undefined} help={NAME_WRAP_NOTE}
         control={nw ? <Segmented label="角色名样式" size="sm" options={nw.modes.map((m) => ({ value: m.id, label: m.label }))} value={nw.get()} onValueChange={(v) => write(nw.set(v))} /> : off} />
-      <SettingRow label="行动选项默认" description="行动选项在消息里的默认状态。选项头部随时可以单独展开或收起。"
+    </>
+  );
+  const actions = (
+    <>
+      <SettingRow label="行动选项默认" help="行动选项在消息里的默认状态。选项头部随时可以单独展开或收起。"
         control={of ? <Segmented label="行动选项默认" size="sm" options={[{ value: 'open', label: '展开' }, { value: 'folded', label: '收起' }]} value={of.get() ? 'folded' : 'open'} onValueChange={(v) => write(of.set(v === 'folded'))} /> : off} />
-      <SettingRow label="点选项时" description="填入：接在输入框后面；发送：直接发出；组合：多选按序拼接并可附言一句再发。消息里的切换按钮改的是同一个设置。"
+      <SettingRow label="点选项时" description={om?.get() === 'send' && oc?.get() === false ? '点按后立即发送' : undefined} help="填入：接在输入框后面；发送：直接发出；组合：多选按序拼接并可附言一句再发。消息里的切换按钮改的是同一个设置。"
         control={om ? <Segmented label="点选项时" size="sm" options={[{ value: 'fill', label: '填入' }, { value: 'send', label: '发送' }, { value: 'pick', label: '组合' }]} value={om.get()} onValueChange={(v) => write(om.set(v as OptionMode))} /> : off} />
-      <SettingRow label="发送前二次确认" description="发送模式下先轻点确认，再点一次才发出去，防止手机滑动误触；组合模式天然不会误发。"
+      <SettingRow label="发送前二次确认" help="发送模式下先轻点确认，再点一次才发出去，防止手机滑动误触；组合模式天然不会误发。"
         control={oc ? <Switch checked={oc.get()} aria-label="发送前二次确认" onCheckedChange={(v) => write(oc.set(v))} /> : off} />
-    </SettingSection>
+    </>
+  );
+  const scope = <Badge>所有皮肤</Badge>;
+  if (!grouped) {
+    return <SettingSection title="消息" badge={scope}>{rendering}{appearance}{actions}</SettingSection>;
+  }
+  return (
+    <SettingGroups layout="message">
+      <SettingSection title="消息渲染" icon="dialogue" badge={scope}>{rendering}</SettingSection>
+      <SettingSection title="外观表现" icon="palette">{appearance}</SettingSection>
+      <SettingSection title="行动选项" icon="list">{actions}</SettingSection>
+    </SettingGroups>
   );
 }
 
@@ -384,7 +439,7 @@ function QuickPick({ mgr, st, notify }: { mgr: SkinManager; st: StoredSettings; 
 
 export function DisplayPanel({ manager: mgr, prefs = {}, onClose, compactQuery = '(max-width: 1000px)', defaultSize = { w: 960, h: 760 } }: DisplayPanelProps): React.JSX.Element {
   const st = useManager(mgr);
-  const compact = useMatch(compactQuery);
+  const [compact, setNarrow] = usePanelLayout(compactQuery, defaultSize.w);
   const m = mgr.current.manifest;
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
   const timer = React.useRef(0);
@@ -398,27 +453,20 @@ export function DisplayPanel({ manager: mgr, prefs = {}, onClose, compactQuery =
   const [tab, setTab] = usePersistedTab('display', 'skins', ['skins', 'look', 'msg', 'fx']);
   const cols = { display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-section)', alignContent: 'start' } as const;
   return (
-    <Panel title="显示" actions={<QuickPick mgr={mgr} st={st} notify={notify} />} onClose={onClose} defaultSize={defaultSize}>
-      {compact ? (
-        <Tabs label="显示设置" swipe sticky value={tab} onValueChange={setTab} items={[
-          { value: 'skins', label: '皮肤', content: <div style={cols}><SkinList {...ctx} compact /></div> },
-          { value: 'look', label: '外观', content: <div style={cols}><Appearance {...ctx} /></div> },
-          { value: 'msg', label: '消息', content: <div style={cols}><MessagePrefs prefs={prefs} notify={notify} /></div> },
-          { value: 'fx', label: '特效与参数', content: <div style={cols}><Effects {...ctx} /></div> }
-        ]} />
-      ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'minmax(260px, 340px) minmax(0, 1fr)', gap: 'var(--k-gap-section)', alignItems: 'start' }}>
-          <div style={cols}><SkinList {...ctx} compact={false} /></div>
-          <div style={cols}><Appearance {...ctx} /><MessagePrefs prefs={prefs} notify={notify} /><Effects {...ctx} /></div>
-        </div>
-      )}
+    <Panel onNarrowChange={setNarrow} title="显示" actions={<QuickPick mgr={mgr} st={st} notify={notify} />} onClose={onClose} defaultSize={defaultSize}>
+      <Tabs label="显示设置" sidebar={compact ? undefined : 'tabs'} swipe={compact} sticky value={tab} onValueChange={setTab} items={[
+        { value: 'skins', label: '皮肤', content: <div style={cols}><SkinList {...ctx} /></div> },
+        { value: 'look', label: '外观', content: <div style={cols}><Appearance {...ctx} /></div> },
+        { value: 'msg', label: '消息', content: <div style={cols}><MessagePrefs prefs={prefs} notify={notify} /></div> },
+        { value: 'fx', label: '特效与参数', content: <div style={cols}><Effects {...ctx} /></div> }
+      ]} />
       {toast ? <Toast key={toast.n} message={toast.msg} {...(toast.undo ? { action: '撤销', onAction: () => { const u = toast.undo!; setToast(null); u(); } } : {})} onClose={() => setToast(null)} /> : null}
     </Panel>
   );
 }
 
 /** 只有皮肤列表（引导的「选皮肤」一步用）：同一套卡片与缩略图，改动同样交给管理器、立即套用 */
-export function SkinChoices({ manager, compact = false, notify = () => undefined }: { manager: SkinManager; compact?: boolean; notify?: (msg: string, undo?: () => void) => void }): React.JSX.Element {
+export function SkinChoices({ manager, notify = () => undefined }: { manager: SkinManager; notify?: (msg: string, undo?: () => void) => void }): React.JSX.Element {
   const st = useManager(manager);
-  return <SkinList mgr={manager} st={st} m={manager.current.manifest} notify={notify} compact={compact} />;
+  return <SkinList mgr={manager} st={st} m={manager.current.manifest} notify={notify} />;
 }

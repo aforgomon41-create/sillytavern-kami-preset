@@ -1,0 +1,38 @@
+/* 重墨 · 按下时纸面向右下角贴近印影，关闭动效时只换阴影。 */
+[data-k-surface][data-k-scheme="light"] { --k-msg-dialogue: #141414; --k-msg-thought: #5e4940; --k-ink: #181818; --k-print: #181818; --k-paper: #fffdf8; }
+[data-k-surface][data-k-scheme="dark"] { --k-msg-dialogue: #ffe474; --k-msg-thought: #c5c5c5; --k-ink: #eeeeec; --k-print: #060606; --k-paper: #272727; }
+[data-k-surface] {
+  --k-panel-wash: none; --k-art-strength: 1;
+  --k-section-mark: repeating-linear-gradient(115deg,var(--k-ink) 0 6px,transparent 6px 9px); --k-mark-size: 56px 5px;
+  --k-summary-radius: 1px; --k-summary-ink: var(--k-ink); --k-summary-bg: var(--k-paper);
+  --k-summary-edge: inset 0 0 0 1px var(--k-ink);
+  --k-field-radius: 0; --k-field-shadow: 2px 2px var(--k-print);
+  --k-nav-shadow: inset 5px 0 var(--k-ink); --k-nav-line: var(--k-ink);
+}
+[data-k-surface][data-k-effects~="finish"] { --k-offset: 3px 3px 0 var(--k-print); }
+[data-k="panel"] { border: 2px solid var(--k-ink); }
+[data-k="panel"] > [data-k-part="head"] { color: #111; background-color: #ffda43; border-bottom: 2px solid #151515; }
+[data-k="panel"] > [data-k-part="head"] > [data-k="icon-button"]:not(:hover) { color: #111; }
+[data-k="panel"] > [data-k-part="head"] [data-k="badge"] { background: #151515; color: #ffda43; }
+[data-k="card"], [data-k="button"]:not([data-variant="ghost"]), [data-k="switch"] {
+  border: 2px solid var(--k-ink); box-shadow: var(--k-offset,none); border-radius: 2px;
+}
+[data-k="card"][data-role="choice"][data-state="selected"], [data-k="button"][data-variant="primary"] {
+  border: 2px solid #131313; background: #ffda43; color: #111; --k-on-selected: #111;
+}
+[data-k="card"][data-role="choice"]:active, [data-k="button"]:active { box-shadow: none; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-k-surface][data-k-motion="full"][data-k-effects~="finish"] { --k-press-offset: 2px; }
+  [data-k="card"][data-role="choice"]:active, [data-k="button"]:not([data-variant="ghost"]):active {
+    translate: var(--k-press-offset, 0) var(--k-press-offset, 0);
+  }
+}
+[data-k="switch"] [data-k-part="thumb"] { border-radius: 1px; }
+[data-k="msg-view"] { border: 2px solid var(--k-ink); border-radius: 2px; }
+[data-k-content] [data-k-part="dialogue"] { font-weight: 750; }
+[data-k-icon] svg { stroke-width: 2.4; }
+[data-k-ornament="panel-art"] { --k-art-mask: none; --k-art-mobile: var(--k-panel-art); --k-art-fill: var(--k-panel-art) center / contain no-repeat; }
+
+[data-k-surface] {
+  --k-group-edge: inset 0 0 0 2px var(--k-ink), 3px 3px var(--k-print);
+}

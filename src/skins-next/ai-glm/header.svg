@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 88" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(240 45) rotate(0) scale(1)" opacity="1">
+  <circle cx="0" cy="0" r="36" opacity="0.55" fill="none" stroke="#000" stroke-width="2"/>
+  <circle cx="0" cy="0" r="32" opacity="0.65" fill="none" stroke="#000" stroke-width="1"/>
+  <path opacity="0.27" d="M-26-26L-7-15H7L26-26L21-4L25 6L0 28-25 6-21-4Z"/>
+  <path fill="none" stroke="#000" stroke-width="2" opacity="1"  d="M-26-26L-7-15H7L26-26L21-4L25 6L0 28-25 6-21-4ZM-16-3L-7 4M16-3L7 4M0 28V18"/>
+  <circle cx="0" cy="13" r="3" opacity="1"/>
+  </g>
+  <g transform="translate(63 42) rotate(0) scale(1)" opacity="0.74">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(88 42) rotate(0) scale(1)" opacity="0.58">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(113 42) rotate(0) scale(1)" opacity="0.9">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(138 42) rotate(0) scale(1)" opacity="0.74">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(163 42) rotate(0) scale(1)" opacity="0.58">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(188 42) rotate(0) scale(1)" opacity="0.9">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(291 42) rotate(0) scale(1)" opacity="0.74">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(316 42) rotate(0) scale(1)" opacity="0.58">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(341 42) rotate(0) scale(1)" opacity="0.9">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(366 42) rotate(0) scale(1)" opacity="0.74">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(391 42) rotate(0) scale(1)" opacity="0.58">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+  <g transform="translate(416 42) rotate(0) scale(1)" opacity="0.9">
+  <path fill="none" stroke="#000" stroke-width="1.5" opacity="0.65"  d="M0-10L11 0 0 10-11 0Z"/>
+  <circle cx="0" cy="0" r="2" opacity="1"/>
+  </g>
+</svg>

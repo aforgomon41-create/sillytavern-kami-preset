@@ -10,6 +10,7 @@
  * 压缩走 60 号的读写桥，防截断走 20 号的 AntiTruncation。缺哪个就那一项显示降级说明。
  * 电脑：左侧步骤列表（走过的步骤可以点回去）；手机：顶部进度条。文案唯一真相 design/copy/guide-copy.json。
  */
+import { switchIllustration } from './illustration-switch';
 import * as React from 'react';
 import G0 from '../../../design/copy/guide-copy.json';
 import { Markdown } from '../message/markdown';
@@ -20,7 +21,7 @@ import { EntryLabel } from '../ds';
 import { GroupCards, ModelPicker, VarFields, info, plain, type Act, type Group, type Item, type State, type Tab } from './preset-parts';
 import type { PresetApi } from './preset-panel';
 import type { Live } from './toolbox-types';
-import { Badge, Button, Checkbox, ChoiceCard, ChoiceGrid, Dialog, NavList, Panel, SettingRow, SettingSection, Switch, Toast, useMedia } from '../ds';
+import { Badge, Button, Checkbox, ChoiceCard, ChoiceGrid, Dialog, NavList, Panel, SettingRow, SettingSection, Switch, Toast, usePanelLayout } from '../ds';
 
 export type GuideCopy = typeof G0;
 export interface GuideLong {
@@ -137,7 +138,7 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
   const G = React.useMemo(() => ({ ...G0, ...(copy || {}) }) as GuideCopy, [copy]);
   const sources = React.useMemo(() => [...(preset ? [preset] : []), ...live], [preset, live]);
   useLives(sources);
-  const compact = useMedia(compactQuery);
+  const [compact, setNarrow] = usePanelLayout(compactQuery, 960);
   const [confirmed, setConfirmed] = React.useState(accepted);
   const [agree, setAgree] = React.useState(accepted);
   const [i, setI] = React.useState(confirmed ? Math.max(0, initialStep) : 0);
@@ -194,7 +195,7 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
       }
       fail(preset.toggle(item.id, g ? g.name : null));
     },
-    setVar: (k, x) => { if (preset) { fail(preset.setVar(k, x)); } },
+    setVar: (k, x) => preset?.setVar(k, x) ?? { ok: false, msg: '预设未就绪' },
     setModel: (m) => { if (preset && m.name !== st.model) { fail(preset.selectModel(m.name)); } }
   };
   const comp = long.compress ? long.compress.get() : null;
@@ -250,7 +251,7 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
       body: () => (
         <Stack>
           <Intro>{G.skinPageIntro}</Intro>
-          {skins ? <SkinChoices manager={skins} compact={compact} notify={notify} /> : <Intro>{G.skinDegrade}</Intro>}
+          {skins ? <SkinChoices manager={skins} notify={notify} /> : <Intro>{G.skinDegrade}</Intro>}
           <OpenBtn label={G.openDisplay} onClick={open.display} />
         </Stack>
       )
@@ -399,7 +400,7 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
     </div>
   );
   return (
-    <Panel title={G.wizardTitle} actions={compact ? undefined : <Badge>{counter}</Badge>} onClose={() => close(false)} closable={confirmed} footer={footer} defaultSize={{ w: 960, h: 780 }}>
+    <Panel onNarrowChange={setNarrow} title={G.wizardTitle} actions={compact ? undefined : <Badge>{counter}</Badge>} onClose={() => close(false)} closable={confirmed} footer={footer} defaultSize={{ w: 960, h: 780 }}>
       <div ref={body} data-guide-step={step.id} data-guide-locked={confirmed ? undefined : ''} style={compact ? undefined : { display: 'grid', gridTemplateColumns: '180px minmax(0, 1fr)', gap: 'var(--k-gap-section)', alignItems: 'start' }}>
         {compact ? (
           <div role="progressbar" aria-label={fill(G.progressAria, { n: i + 1, total: STEPS.length })} aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={i + 1}
@@ -429,9 +430,9 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
             <Button size="sm" variant="primary" onClick={() => {
               const target = t2iConflict;
               setT2iConflict(null);
-              if (preset.disablePostProcIllustration) { fail(preset.disablePostProcIllustration()); }
-              fail(preset.toggle(target.item.id, target.gname));
-              notify('已关闭二次处理插图并开启「文生图」');
+              notify(switchIllustration('二次处理插图', '「文生图」',
+                () => preset.disablePostProcIllustration?.(),
+                () => preset.toggle(target.item.id, target.gname)));
             }}>关闭二次处理并开启</Button>
           </>}>
           <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)', lineHeight: 1.6 }}>

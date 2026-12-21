@@ -1,28 +1,28 @@
-/* Kimi —— Kimi 娘：月夜音乐厅。深藏青星空、银色月牙与一道棱镜彩虹、五线谱；按下时彩虹棱光掠过，背景飘着音符。
+/* Kimi 娘：黑白放映厅。胶片齿孔、五线谱与音符，三棱镜把一线白光分成彩虹。
    AI 娘系列（docs/AI娘系列方案.md）。素材在 assets/（build/frontend/ai-chan-assets.mjs 从 .cache/ai-chan/raw/ 生成）。 */
 
 /* ───────── 动效与环境层参数 ───────── */
-:host, [data-k-surface] { --k-fx-glyphs: "♪ ♫ ♩ ♬"; --k-fx-drift: up; --k-fx-size: 10px; --k-fx-glow: #c8a0ff; --k-fx-alt: #8fd8ff; --k-amb: glyph; --k-amb-glyphs: "♪ ♫ ♩"; --k-amb-dir: right; --k-amb-count: 7; --k-amb-speed: 20; --k-amb-size: 9; --k-amb-color: var(--k-accent); --k-amb-alpha: .22; }
+:host, [data-k-surface] { --k-fx-glyphs: "♪ ♫ ♩ ♬"; --k-fx-drift: up; --k-fx-size: 10px; --k-fx-glow: #e6e6e6; --k-fx-alt: #999999; --k-amb: glyph; --k-amb-glyphs: "♪ ♫ ♩"; --k-amb-dir: right; --k-amb-count: 7; --k-amb-speed: 20; --k-amb-size: 9; --k-amb-color: var(--k-accent); --k-amb-alpha: .22; }
 
 /* ───────── 消息颜色（契约 6.8：每个配色都要写，对消息底色 ≥ 4.5 : 1） ───────── */
-[data-k-surface][data-k-scheme="light"] { --k-msg-dialogue: #2f3f9a; --k-msg-thought: #6a5aa0; }
-[data-k-surface][data-k-scheme="dark"] { --k-msg-dialogue: #b8c6ff; --k-msg-thought: #d0b8f0; }
+[data-k-surface][data-k-scheme="light"] { --k-msg-dialogue: #161616; --k-msg-thought: #585858; }
+[data-k-surface][data-k-scheme="dark"] { --k-msg-dialogue: #fafafa; --k-msg-thought: #cccccc; }
 
-/* 音乐厅：卡片是深藏青天鹅绒（浅色时是乐谱纸），左上角一道细细的彩虹 */
-[data-k-surface] { --k-km-silver: #b8c0d8; --k-km-rainbow: linear-gradient(90deg, #ff6b6b, #ffb36b, #ffe46b, #6bdf8f, #6bb8ff, #a07bff); --k-km-star: rgba(50, 62, 134, .16); }
-[data-k-surface][data-k-scheme="dark"] { --k-km-silver: #5a6390; --k-km-star: rgba(220, 228, 255, .35); }
+/* 音乐厅：卡片是黑色天鹅绒（浅色时是乐谱纸），左上角一道细细的彩虹 */
+[data-k-surface] { --k-km-silver: #adadad; --k-km-rainbow: linear-gradient(90deg, #ff6b6b, #ffb36b, #ffe46b, #6bdf8f, #6bb8ff, #a07bff); --k-km-star: rgba(32, 32, 32, .06); }
+[data-k-surface][data-k-scheme="dark"] { --k-km-silver: #646464; --k-km-star: rgba(235, 235, 235, .1); }
 [data-k="card"] { border: 1px solid color-mix(in srgb, var(--k-km-silver) 60%, transparent); }
 [data-k="card"][data-role="container"]::before { content: ''; position: absolute; left: 14px; top: -1px; width: 44px; height: 2px; background: var(--k-km-rainbow); border-radius: 2px; opacity: .85; pointer-events: none; }
 [data-k="card"][data-role="choice"][data-state="selected"] { box-shadow: 0 0 0 1.5px var(--k-accent), 0 4px 16px color-mix(in srgb, var(--k-accent) 25%, transparent); }
 [data-k="panel"] > [data-k-part="head"] > [data-k-part="title"], [data-k="dialog"][data-k-part="content"] > [data-k-part="head"] > [data-k-part="title"] { font-family: var(--k-font-heading); letter-spacing: .04em; }
 [data-k="button"] { border-radius: 10px; font-family: var(--k-font-heading); }
-/* 开关 = 棱镜：打开时轨道里一道彩虹，滑块是银色月牙 */
-[data-k="switch"][data-state="checked"] { background: linear-gradient(var(--k-accent), var(--k-accent)) 0 0 / 100% 100%, var(--k-km-rainbow); box-shadow: inset 0 -3px 0 -1px rgba(255, 255, 255, .0); background-blend-mode: normal; }
-[data-k="switch"][data-state="checked"] [data-k-part="thumb"] { box-shadow: 0 0 0 2px transparent, -6px 0 8px -2px rgba(255, 220, 120, .6); }
-[data-k="switch"] [data-k-part="thumb"] { background: linear-gradient(135deg, #ffffff, #c8d0ea); }
+/* 银色滑块，开启时反相，底边留一线分光。 */
+[data-k="switch"] [data-k-part="thumb"] { background: linear-gradient(135deg, #ffffff, #cecece); box-shadow: 0 0 0 1px #777; }
+[data-k="switch"][data-state="checked"] { background: var(--k-km-rainbow) bottom / 100% 2px no-repeat var(--k-accent); }
+[data-k="switch"][data-state="checked"] [data-k-part="thumb"] { background: var(--k-on-accent); box-shadow: inset -3px 0 0 var(--k-km-silver); }
 /* 进度 = 五线谱上的一串音 */
 [data-k="progress"] { height: 10px; background: repeating-linear-gradient(180deg, transparent 0 1.5px, color-mix(in srgb, var(--k-km-silver) 45%, transparent) 1.5px 2px), transparent; }
-[data-k="progress"] > [data-k-part="indicator"] { background: var(--k-km-rainbow); opacity: .9; }
+[data-k="progress"] > [data-k-part="indicator"] { background: var(--k-accent); opacity: .9; }
 [data-k="slider"] > [data-k-part="track"] > [data-k-part="thumb"] { background: #fff; box-shadow: 0 0 0 2px var(--k-accent), 0 0 12px color-mix(in srgb, var(--k-accent) 40%, transparent); }
 [data-k="badge"] { border-radius: var(--k-r-pill); box-shadow: inset 0 0 0 1px var(--k-km-silver); }
 [data-k="tabs"] [data-k-part="tab"] { font-family: var(--k-font-heading); }
@@ -39,90 +39,43 @@
 [data-k-content] [data-k-part="keyword"] { background: linear-gradient(transparent 60%, color-mix(in srgb, var(--k-accent) 18%, transparent) 60%); }
 [data-k-content="body"] > [data-k-part="scene-break"] { width: 120px; height: 14px; border: 0; background: currentColor; opacity: .4; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 14'%3E%3Cpath d='M0 1h40M0 4h40M0 7h40M0 10h40M0 13h40' stroke='%23000' stroke-width='.8'/%3E%3Cellipse cx='14' cy='8.5' rx='2' ry='1.5'/%3E%3Cpath d='M15.9 8.5V1' stroke='%23000' stroke-width='.8'/%3E%3Cellipse cx='28' cy='5.5' rx='2' ry='1.5'/%3E%3Cpath d='M29.9 5.5V-1' stroke='%23000' stroke-width='.8'/%3E%3C/svg%3E") 50% 50% / 40px 14px repeat-x; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 14'%3E%3Cpath d='M0 1h40M0 4h40M0 7h40M0 10h40M0 13h40' stroke='%23000' stroke-width='.8'/%3E%3Cellipse cx='14' cy='8.5' rx='2' ry='1.5'/%3E%3Cpath d='M15.9 8.5V1' stroke='%23000' stroke-width='.8'/%3E%3Cellipse cx='28' cy='5.5' rx='2' ry='1.5'/%3E%3Cpath d='M29.9 5.5V-1' stroke='%23000' stroke-width='.8'/%3E%3C/svg%3E") 50% 50% / 40px 14px repeat-x; }
 
-/* ═══════════ 角色素材（立绘 / Q 版 / 场景 / 表情 / 道具），见 design/ai-chan/生图提示词.md ═══════════ */
-/* 面板背景右下角：半身立绘，左侧与上方渐隐进底色；卡片本身有底色，立绘只在卡片之间的空隙里露出来，不压字 */
-[data-k-surface][data-k-effects~="portrait"] [data-k="panel"] > [data-k-ornament="surface-backdrop"] { display: block; }
-[data-k-surface][data-k-effects~="portrait"] [data-k="panel"] > [data-k-ornament="surface-backdrop"]::after { content: ''; position: absolute; right: -6px; bottom: 0; width: min(46%, 380px); aspect-ratio: 2 / 3; background: var(--k-asset-portrait) right bottom / contain no-repeat; opacity: var(--k-ai-portrait-alpha, .34); -webkit-mask: linear-gradient(90deg, transparent, #000 38%), linear-gradient(0deg, #000 70%, transparent); -webkit-mask-composite: source-in; mask: linear-gradient(90deg, transparent, #000 38%) intersect, linear-gradient(0deg, #000 70%, transparent); }
-[data-k-surface][data-k-scheme="dark"] { --k-ai-portrait-alpha: .26; }
-/* 手机：面板窄，立绘换成右下角一只 Q 版 */
-@media (max-width: 1000px) {
-  [data-k-surface][data-k-effects~="portrait"] [data-k="panel"] > [data-k-ornament="surface-backdrop"]::after { width: 120px; aspect-ratio: 1; background-image: var(--k-asset-chibi); opacity: .32; -webkit-mask: none; mask: none; }
-}
-/* 对话框右下角一只小 Q 版 */
-[data-k-surface][data-k-effects~="portrait"] [data-k="dialog"][data-k-part="content"] > [data-k-ornament="surface-backdrop"]::after { content: ''; position: absolute; right: 6px; bottom: 6px; width: 84px; height: 84px; background: var(--k-asset-chibi) center / contain no-repeat; opacity: .5; }
-/* 空状态的插图 */
-[data-k="empty"] > [data-k-ornament="empty-art"] { display: block; position: relative; left: auto; translate: none; width: 96px; height: 96px; margin: 0 auto 6px; background: var(--k-asset-chibi) center / contain no-repeat; }
-[data-k-surface][data-k-motion="full"] [data-k="empty"] > [data-k-ornament="empty-art"] { animation: k-ai-breathe 3.2s ease-in-out infinite; }
-@keyframes k-ai-breathe { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-3px); } }
-/* 场景：对话框与消息正文背景铺一层很淡的场景（从右上角渐隐），盖一层底色保证文字对比度 */
-[data-k-surface][data-k-effects~="scene"] [data-k="dialog"][data-k-part="content"] > [data-k-ornament="surface-backdrop"], [data-k-surface][data-k-effects~="scene"] [data-k="msg-view"] > [data-k-ornament="surface-backdrop"] { display: block; background: var(--k-asset-scene) right top / cover no-repeat; opacity: var(--k-ai-scene-alpha, .16); -webkit-mask: radial-gradient(130% 110% at 100% 0, #000, transparent 75%); mask: radial-gradient(130% 110% at 100% 0, #000, transparent 75%); }
-[data-k-surface][data-k-scheme="dark"] { --k-ai-scene-alpha: .12; }
-/* 思维链 / 搜索资料标题前：Q 版表情头像（生成中 / 完成 / 查资料 / 没找到资料），换掉原来的图标 */
-[data-k-surface][data-k-effects~="faces"] [data-k="msg-think"] > [data-k-part="head"] > [data-k-part="toggle"] > [data-k-ornament="state-face"][data-k-face="think"] { display: inline-block; background-image: var(--k-asset-face-think); }
-[data-k-surface][data-k-effects~="faces"] [data-k="msg-think"] > [data-k-part="head"] > [data-k-part="toggle"] > [data-k-ornament="state-face"][data-k-face="done"] { display: inline-block; background-image: var(--k-asset-face-done); }
-[data-k-surface][data-k-effects~="faces"] [data-k="msg-search"] > [data-k-part="head"] > [data-k-part="toggle"] > [data-k-ornament="state-face"][data-k-face="search"] { display: inline-block; background-image: var(--k-asset-face-search); }
-[data-k-surface][data-k-effects~="faces"] [data-k="msg-search"] > [data-k-part="head"] > [data-k-part="toggle"] > [data-k-ornament="state-face"][data-k-face="oops"] { display: inline-block; background-image: var(--k-asset-face-oops); }
-[data-k-surface][data-k-effects~="faces"] [data-k="msg-think"] > [data-k-part="head"] > [data-k-part="toggle"] > [data-k-part="icon"], [data-k-surface][data-k-effects~="faces"] [data-k="msg-search"] > [data-k-part="head"] > [data-k-part="toggle"] > [data-k-part="icon"] { opacity: 0; width: 0; min-width: 0; margin: 0 -4px 0 0; }
-/* 头像放大到约 36px，垫一个强调色圆底（白发 / 浅色角色在浅色底上也立得住），用负外边距不撑高标题行 */
-[data-k-surface][data-k-effects~="faces"] :is([data-k="msg-think"] > [data-k-part="head"] > [data-k-part="toggle"], [data-k="msg-search"] > [data-k-part="head"] > [data-k-part="toggle"]) > [data-k-ornament="state-face"] { width: 2.3em; height: 2.3em; margin-block: -.55em; border-radius: 50%; background-size: 108%; background-position: 50% 30%; background-color: color-mix(in srgb, var(--k-accent) var(--k-ai-plate, 14%), transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-accent) 30%, transparent); }
-[data-k-surface][data-k-effects~="faces"][data-k-motion="full"] [data-k="msg-think"] > [data-k-part="head"] > [data-k-part="toggle"] > [data-k-ornament="state-face"][data-k-face="think"] { animation: k-ai-bob 1.4s ease-in-out infinite; }
-@keyframes k-ai-bob { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg) translateY(-1px); } }
-/* 卡片右下角：标志道具小图（容器卡：单数 item-1、双数 item-2；选择卡：选中时出现 item-1）。特效开关「道具」控制 */
-[data-k-surface][data-k-effects~="items"] [data-k="card"][data-role="container"] > [data-k-ornament="card-corner"] { display: block; right: 8px; bottom: 6px; width: 30px; height: 30px; background: var(--k-asset-item-1) center / contain no-repeat; opacity: .75; }
-[data-k-surface][data-k-effects~="items"] [data-k="card"][data-role="choice"][data-state="selected"] > [data-k-ornament="card-corner"] { display: block; right: 6px; bottom: 4px; width: 24px; height: 24px; background: var(--k-asset-item-1) center / contain no-repeat; opacity: .9; }
-/* 卡片右侧有说明文字（「默认」「已开启」）时不放，免得压字 */
-[data-k-surface][data-k-effects~="items"] [data-k="card"][data-role="choice"][data-state="selected"]:has(> [data-k-part="select"] [data-k-part="meta"]) > [data-k-ornament="card-corner"] { display: none; }
-[data-k-surface][data-k-effects~="items"] [data-k="card"][data-role="container"]:nth-child(even) > [data-k-ornament="card-corner"] { background-image: var(--k-asset-item-2); }
+[data-k-surface] { --k-opt-action: #595959; --k-opt-persona: #737373; --k-opt-plot: #858585; --k-opt-info: #666; --k-opt-fun: #999; --k-opt-nsfw: #555; --k-opt-other: #808080; }
 
-/* 行动选项：7 种类型各一色（左边色条 + 类型标签；标签字色与正文色混合保证对比度） */
-[data-k-surface] { --k-opt-action: #3a4fb0; --k-opt-persona: #8a5ac0; --k-opt-plot: #2f8a72; --k-opt-info: #2f7fb8; --k-opt-fun: #c0861a; --k-opt-nsfw: #c03a5a; --k-opt-other: #7a80a0; }
-[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"][data-k-type="action"] { --k-opt: var(--k-opt-action); }
-[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"][data-k-type="persona"] { --k-opt: var(--k-opt-persona); }
-[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"][data-k-type="plot"] { --k-opt: var(--k-opt-plot); }
-[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"][data-k-type="info"] { --k-opt: var(--k-opt-info); }
-[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"][data-k-type="fun"] { --k-opt: var(--k-opt-fun); }
-[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"][data-k-type="nsfw"] { --k-opt: var(--k-opt-nsfw); }
-[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"][data-k-type="other"] { --k-opt: var(--k-opt-other); }
-[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"] { box-shadow: inset 3px 0 0 var(--k-opt, transparent); }
-[data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"] > [data-k-part="item-head"] > [data-k-part="type"] > [data-k="badge"] { background: color-mix(in srgb, var(--k-opt, var(--k-accent)) 16%, transparent); color: color-mix(in srgb, var(--k-opt, var(--k-accent)) 42%, var(--k-on)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-opt, var(--k-accent)) 45%, transparent); }
+/* 胶片与分光乐谱 */
+[data-k-surface] {
+  --k-art-strength: 1;
+  --k-summary-radius: 3px;
+}
 
-/* ═══════════ 存在感：角色栏 / 看板娘 / 场景横幅 / 表情与道具（docs/AI娘系列方案.md 四之二） ═══════════ */
-/* 电脑：面板够宽（≥ 900px）时右侧空出一栏，立绘实心站在里面，文字不进这一栏；拖窄了退回淡水印 */
-@media (min-width: 1001px) {
-  [data-k-surface][data-k-effects~="stage"] [data-k="panel"][data-k-width="wide"] > [data-k-part="body"], [data-k-surface][data-k-effects~="stage"] [data-k="panel"][data-k-width="wide"] > [data-k-part="foot"] { padding-right: 252px; }
-  [data-k-surface][data-k-effects~="stage"] [data-k="panel"][data-k-width="wide"] > [data-k-ornament="surface-backdrop"] { background: linear-gradient(var(--k-divider), var(--k-divider)) calc(100% - 252px) 76px / 1px calc(100% - 112px) no-repeat; }
-  [data-k-surface][data-k-effects~="stage"] [data-k="panel"][data-k-width="wide"] > [data-k-ornament="surface-backdrop"]::after { right: 4px; bottom: 0; width: 244px; height: calc(100% - 64px); aspect-ratio: auto; background: var(--k-asset-portrait) center bottom / contain no-repeat; opacity: 1; -webkit-mask: linear-gradient(0deg, transparent, #000 56px); mask: linear-gradient(0deg, transparent, #000 56px); }
+/* 片头的黑白齿孔与谱线。保留分光光谱，角色图按黑白电影显示。 */
+[data-k-surface] {
+  --k-film: color-mix(in srgb, var(--k-on) 31%, transparent);
+  --k-panel-wash:
+    repeating-linear-gradient(90deg, transparent 0 6px, var(--k-film) 6px 12px) 0 2px / 100% 3px no-repeat,
+    repeating-linear-gradient(90deg, transparent 0 6px, var(--k-film) 6px 12px) 0 calc(100% - 2px) / 100% 3px no-repeat,
+    linear-gradient(90deg, var(--k-here), var(--k-control), var(--k-here));
+  --k-stage-position: 84% 38%; --k-stage-filter: grayscale(1) contrast(1.09);
 }
-/* 手机：Q 版从抽屉标题栏右侧探出半身；内容区底下的淡水印收掉 */
-@media (max-width: 1000px) {
-  [data-k-surface][data-k-effects~="stage"] [data-k="panel"] [data-k-ornament="panel-head-end"] { display: inline-block; flex: none; width: 52px; height: 52px; margin-block: -14px -10px; background: var(--k-asset-chibi) 50% 6% / 170% auto no-repeat; -webkit-mask: none; mask: none; }
-  [data-k-surface][data-k-effects~="stage"] [data-k="panel"] > [data-k-ornament="surface-backdrop"]::after { opacity: 0; }
+[data-k-ornament="panel-art"] { --k-art-mask: none; --k-art-mobile: var(--k-panel-art); --k-art-fill: var(--k-panel-art) center / contain no-repeat; }
+[data-k-ornament="surface-backdrop"], [data-k-ornament="panel-head-start"],
+[data-k-ornament="panel-head-end"], [data-k-ornament="state-face"], [data-k-ornament="card-corner"],
+[data-k="spinner"], [data-k-content="body"] > [data-k-part="scene-break"],
+[data-k-ornament="empty-art"], [data-k-ornament="msg-sign"], [data-k-ornament="toast-face"] { filter: grayscale(1); }
+[data-k-surface][data-k-effects~="stage"] [data-k-ornament="panel-scene"]::before {
+  content: ''; position: absolute; inset: 0 9px 0 auto; width: 8px;
+  background: repeating-linear-gradient(180deg, #fff 0 7px, transparent 7px 16px); opacity: .58;
 }
-/* 对话框：Q 版实心站在左下角，按钮栏给它让出位置 */
-[data-k-surface][data-k-effects~="portrait"] [data-k="dialog"][data-k-part="content"] > [data-k-ornament="surface-backdrop"]::after { left: 8px; right: auto; bottom: 4px; width: 92px; height: 92px; opacity: 1; }
-[data-k-surface][data-k-effects~="portrait"] [data-k="dialog"][data-k-part="content"] > [data-k-part="foot"] { padding-left: 96px; min-height: 72px; }
-/* 面板标题前：圆形表情头像（换掉矢量图标） */
-[data-k-surface][data-k-effects~="faces"] [data-k-ornament="panel-head-start"] { width: 30px; height: 30px; margin-block: -6px; border-radius: 50%; background: var(--k-asset-face-done) 50% 28% / 112% no-repeat, color-mix(in srgb, var(--k-accent) 16%, transparent); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-accent) 35%, transparent); -webkit-mask: none; mask: none; animation: none; }
-/* 提示条：按语气换表情 */
-[data-k-surface][data-k-effects~="faces"] [data-k="toast"] > [data-k-ornament="toast-face"] { display: inline-block; background-image: var(--k-asset-face-done); }
-[data-k-surface][data-k-effects~="faces"] [data-k="toast"][data-k-tone="danger"] > [data-k-ornament="toast-face"] { background-image: var(--k-asset-face-oops); }
-/* 加载转圈：换成「思考中」表情上下轻晃 */
-[data-k-surface][data-k-effects~="faces"] [data-k="spinner"] { width: 1.7em; height: 1.7em; border: 0; border-radius: 0; background: var(--k-asset-face-think) center / contain no-repeat; -webkit-mask: none; mask: none; animation: k-ai-bob 1.2s ease-in-out infinite; }
-/* 看板娘：最新一条回复末尾单独一行，实心 Q 版 + 一句台词；生成中换「思考中」、搜索没找到换「出错」 */
-[data-k-surface][data-k-effects~="sign"] [data-k-ornament="msg-sign"] { display: flex; padding: 2px 6px 0; }
-[data-k-surface][data-k-effects~="sign"] [data-k-ornament="msg-sign"] > [data-k-part="face"] { width: 84px; height: 84px; background-image: var(--k-asset-chibi); }
-[data-k-surface][data-k-effects~="sign"] [data-k-ornament="msg-sign"][data-k-face="think"] > [data-k-part="face"] { background-image: var(--k-asset-face-think); }
-[data-k-surface][data-k-effects~="sign"] [data-k-ornament="msg-sign"][data-k-face="oops"] > [data-k-part="face"] { background-image: var(--k-asset-face-oops); }
-[data-k-surface][data-k-effects~="sign"][data-k-motion="full"] [data-k-ornament="msg-sign"][data-k-face="think"] > [data-k-part="face"] { animation: k-ai-bob 1.4s ease-in-out infinite; }
-[data-k-surface][data-k-effects~="sign"][data-k-motion="full"] [data-k-ornament="msg-sign"][data-k-face="done"] > [data-k-part="face"] { animation: k-ai-breathe 3.2s ease-in-out infinite; }
-[data-k-surface][data-k-effects~="sign"] [data-k-ornament="msg-sign"] > [data-k-part="line"] { margin-bottom: 18px; padding: 6px 14px; border-radius: 4px 16px 16px 16px; background: color-mix(in srgb, var(--k-accent) 10%, var(--k-sunken)); border: var(--k-border-w) solid color-mix(in srgb, var(--k-accent) 32%, transparent); color: var(--k-on); font-family: var(--k-font-heading); }
-@media (max-width: 1000px) { [data-k-surface][data-k-effects~="sign"] [data-k-ornament="msg-sign"] > [data-k-part="face"] { width: 60px; height: 60px; } }
-/* 场景横幅：正文那块顶部一条，往下渐隐到 0，正文底下保持干净 */
-[data-k-surface][data-k-effects~="scene"] [data-k="msg-view"][data-k-kind="body"] > [data-k-ornament="surface-backdrop"] { background-position: center 35%; opacity: var(--k-ai-band-alpha, .42); -webkit-mask: linear-gradient(180deg, #000, transparent 96px); mask: linear-gradient(180deg, #000, transparent 96px); }
-[data-k-surface][data-k-scheme="dark"] { --k-ai-band-alpha: .34; }
-/* 行动选项标题前：道具小图 */
-[data-k-surface][data-k-effects~="items"] [data-k="msg-options"] > [data-k-part="head"] > [data-k-part="toggle"] > [data-k-ornament="state-face"][data-k-face="options"] { display: inline-block; width: 1.7em; height: 1.7em; margin-block: -.35em; background-image: var(--k-asset-item-1); }
-/* 分隔线：中间嵌一件道具，两侧细线 */
-[data-k-content="body"] > [data-k-part="scene-break"] { width: 200px; height: 26px; opacity: 1; background: var(--k-asset-item-2) center / 26px 26px no-repeat, linear-gradient(90deg, transparent, var(--k-accent) 30%, transparent 42%, transparent 58%, var(--k-accent) 70%, transparent) center / 100% 1px no-repeat; -webkit-mask: none; mask: none; }
-/* 图标：线条 */
-[data-k-icon] svg { stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+[data-k="card"][data-role="choice"][data-state="selected"] { background-color: var(--k-accent); --k-on-selected: var(--k-on-accent); color: var(--k-on-selected); }
+
+/* 琴键 */
+[data-k-surface] {
+  --k-section-mark: repeating-linear-gradient(90deg,var(--k-accent) 0 3px,transparent 3px 6px,var(--k-accent) 6px 9px,transparent 9px 17px);
+  --k-mark-size: 42px 5px;
+  --k-field-radius: 5px;
+  --k-field-shadow: inset 0 -2px color-mix(in srgb, var(--k-accent) 18%, transparent);
+}
+
+[data-k-surface] {
+  --k-group-fill: var(--k-km-rainbow) 16px 0 / 50px 2px no-repeat, repeating-linear-gradient(0deg,color-mix(in srgb,var(--k-accent) 28%,transparent) 0 4px,transparent 4px 9px) right 4px top / 3px 100% no-repeat, var(--k-surface-1);
+  --k-group-edge: inset 0 0 0 1px var(--k-border-surface-1);
+}

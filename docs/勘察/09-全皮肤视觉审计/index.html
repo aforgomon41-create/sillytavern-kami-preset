@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>卡密预设 · 皮肤对照</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;color:#e8eae7;background:#141615;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1420px;margin:auto;padding:24px clamp(14px,3vw,40px)}
+header,nav,.row,.group{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+header,nav{justify-content:space-between}header{border-bottom:1px solid #353a36;padding-bottom:18px}
+h1,h2,p,figure{margin:0}h1{font-size:19px;letter-spacing:.02em}h1 span{color:#97d8b6}
+h2{font-size:clamp(21px,2vw,28px)}p{color:#bbc3be}
+nav{margin:22px 0 15px}nav>div:first-child{max-width:640px}
+button,select{font:inherit;font-size:14px;color:inherit;cursor:pointer;border-radius:7px;border:1px solid #414842;background:#222725;min-height:40px;padding:5px 13px}
+select{min-width:145px}button:hover,select:hover{border-color:#99c9b0}
+button:focus-visible,select:focus-visible{outline:2px solid #a9edca;outline-offset:2px}
+.group{gap:0;padding:3px;background:#242825;border-radius:9px}
+.group button{border:0;background:none;min-height:34px;color:#cad2cd}
+button[aria-pressed=true]{background:#d8f3e5;color:#153c2a;font-weight:600}
+.pair{display:grid;grid-template-columns: minmax(0,920fr) minmax(0,390fr);gap:clamp(12px,2vw,26px)}
+img{display:block;width:100%;height:auto;border-radius:9px;cursor:zoom-in}
+figcaption,footer{font-size:13px;color:#a3ada7;margin:8px 0 14px;letter-spacing:.04em}
+footer{border-top:1px solid #383d39;padding-top:14px;margin-top:19px}
+[hidden]{display:none}
+@media(max-width:760px){
+ main{padding-top:14px} header{gap:12px}nav{margin-top:15px;gap:14px}.pair{display:flex;flex-direction:column-reverse}
+ figure:last-child{max-width:390px;align-self:center}img{max-width:100%}.row{gap:5px}
+ button,select{padding:6px 10px;min-height:43px}.group button{min-height:38px}
+}
+</style>
+<main>
+<header>
+<h1><span>卡密预设</span>　皮肤对照</h1>
+<div class="row">
+<button id="prev" aria-label="上一套皮肤">←</button>
+<select id="pick" aria-label="选择皮肤"></select>
+<button id="next" aria-label="下一套皮肤">→</button>
+</div>
+</header>
+<nav>
+<div aria-live="polite"><h2 id="name"></h2><p id="note"></p></div>
+<div class="row">
+<div class="group" aria-label="配色" role="group">
+<button data-mode="light">浅色</button><button data-mode="dark">深色</button><button data-mode="reading">阅读</button>
+</div>
+<div class="group" aria-label="版本" role="group">
+<button data-phase="before">改前</button><button data-phase="final">改后</button>
+</div>
+</div>
+</nav>
+<section class="pair">
+<figure><figcaption>电脑 · 1440 像素窗口</figcaption><a target="_blank" rel="noopener"><img width="920" height="780" data-width="1440"></a></figure>
+<figure><figcaption>手机 · 390 像素窗口</figcaption><a target="_blank" rel="noopener"><img width="390" height="718" data-width="390"></a></figure>
+</section>
+<footer>31 套皮肤 · 63 种配色　点击截图可查看原尺寸。对照使用相同预设数据、字号和窗口大小，截图由本机 Chrome 离线渲染。模型徽章表示当前使用的模型，与皮肤分开设置。</footer>
+</main>
+<script>
+const items = [
+  ['ai-gpt','GPT 龙娘','翡翠绿、薄荷白和银鳞。玫瑰与叶蔓收进标题，翡翠色标出当前选择。'],
+  ['ai-qwen','千问','浅蓝庭院配折扇云纹，选中边沿保留一道细金线。'],
+  ['ai-kimi','Kimi','黑白影调与胶片齿孔，五线谱和音符穿过三棱镜，在片头留下分光。'],
+  ['ai-deepseek','大肥鱼','海面上露出鲸尾，波纹延伸到标题两侧，蓝色深浅区分选中项。'],
+  ['ai-claude','Claude','暖杏色搭配日轮与花瓣，浅色背景留出橙发立绘的轮廓。'],
+  ['ai-gemini','Gemini','双星与椭圆轨道对应紫色星云，主按钮压暗亮端，让白字更清楚。'],
+  ['ai-glm','GLM','盾徽呼应黑白服饰，蓝灰网格与方角标记延续秩序感。'],
+  ['ai-grok','Grok','金冠两侧展开蝠翼，酒红和鎏金留在主要操作处。'],
+  ['suiguang','碎光','小型星芒与碎片点在纸面上，青瓷侧线标记选择。另有阅读配色。'],
+  ['sugar','糖霜','粉色蝴蝶结配圆润标签，心形印记留给选中项。'],
+  ['quest','远征','山脊、航路和风玫瑰呼应旧地图，强化金色开关的轮廓。'],
+  ['reborn','转生','悬浮晶核与细线延伸到标题两侧，保留蓝色切角与高亮边。'],
+  ['yunji','云笈','亭台、远山与飞鸟压低到标题下沿，保留青绿留白。'],
+  ['jianghu','江湖','竹影与孤月对照墨色山峦。朱印加深，摘要改用浅印。'],
+  ['brief','简报','标尺、准星和地形轮廓延续军用图纸的视线方向。'],
+  ['palace','朱墙','宫阙剪影接住金色回纹，朱红标签与印章分层。'],
+  ['laurel','月桂','月桂枝托起柱廊，金色徽章和滑块都补足了轮廓。'],
+  ['vigil','夜祷','尖拱窗与玫瑰花窗居中，金色花纹从正文区退回标题。'],
+  ['grid','光栅','立方体和细电路延续冷蓝线框，窄窗优先保留文字。'],
+  ['abyss','深渊','眼形纹章与双侧卷须沿用暗绿，正文区的纹样保持低对比。'],
+  ['rust','锈土','输电塔和落日保留尘土色，削弱与正文竞争的粗条纹。'],
+  ['noir','暗巷','剪影、城市与百叶窗构成片头，仍用案卷式方框标出选择。'],
+  ['neon','霓虹','城市天际线由青蓝过渡到粉色，彩色徽章集中在标题区。'],
+  ['cog','齿轮','黄铜齿轮沿水平方向咬合，正文只保留小铆钉与细边。'],
+  ['iron','铁翼','双翼从中央徽记展开，保留放射纹和金属方角。'],
+  ['tube','灯丝','声波和灯泡呼应暖色发光开关，正文标签用平整底色。'],
+  ['atom','星芒','星点围绕原子轨道，青橙对照延续到标题和导航。'],
+  ['solar','向阳','叶片和温室拱顶接入彩窗，选中项沿用草木绿。'],
+  ['silk','纸鸢','纸鸢、云气与细线穿过标题，保留纸面的细小角标。'],
+  ['hive','骸巢','骨节和椭圆纹章延续两侧的生物纹理，摘要保持柔和。'],
+  ['clock','发条','表盘与齿轮沿横轴排列，用细线把中央表盘和两端留白隔开。']
+];
+const pick=document.querySelector('#pick');
+const labels={light:'浅色',dark:'深色',reading:'阅读'};
+let mode='light',phase='final';
+for(const [id,name] of items)pick.add(new Option(name,id));
+function show(){
+  const [id,name,note]=items[pick.selectedIndex];
+  const reading=document.querySelector('[data-mode=reading]');
+  reading.hidden=id!=='suiguang';
+  if(reading.hidden&&mode==='reading')mode='light';
+  document.querySelector('#name').textContent=name;
+  document.querySelector('#note').textContent=note;
+  for(const b of document.querySelectorAll('.group button'))b.setAttribute('aria-pressed',b.dataset.mode===mode||b.dataset.phase===phase);
+  for(const img of document.images){
+    img.alt=name+' '+labels[mode]+' '+(phase==='before'?'改前':'改后')+' '+img.dataset.width+' 像素';
+    img.parentNode.href=img.src='screens/'+[phase,id,mode,img.dataset.width].join('-')+'.webp';
+  }
+}
+function move(n){pick.selectedIndex=(pick.selectedIndex+n+items.length)%items.length;show()}
+document.querySelector('#prev').onclick=()=>move(-1);
+document.querySelector('#next').onclick=()=>move(1);
+pick.onchange=show;
+for(const b of document.querySelectorAll('.group button'))b.onclick=()=>{mode=b.dataset.mode||mode;phase=b.dataset.phase||phase;show()};
+show();
+</script>
+</html>

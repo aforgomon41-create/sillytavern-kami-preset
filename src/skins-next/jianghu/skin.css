@@ -28,7 +28,7 @@
 [data-k="tabs"] [data-k-part="tab"][data-state="active"] { border-bottom: 3px solid var(--k-jh-ink); font-weight: 700; }
 /* 方形朱印徽章 */
 [data-k="badge"] { border-radius: 0; }
-[data-k="badge"][data-tone="accent"] { background: var(--k-jh-cinnabar); color: #fff8ef; box-shadow: inset 0 0 0 2px rgba(255, 248, 239, .5); }
+[data-k="badge"][data-tone="accent"] { background: #a5342a; color: #fff8ef; box-shadow: inset 0 0 0 2px rgba(255, 248, 239, .5); }
 
 /* ───────── 朱印角饰 ───────── */
 [data-k-surface][data-k-effects~="seal"] [data-k-ornament="panel-head-start"] { display: inline-block; flex: none; width: 16px; height: 16px; background: var(--k-jh-cinnabar); box-shadow: inset 0 0 0 2px var(--k-bg), inset 0 0 0 3px var(--k-jh-cinnabar); }
@@ -89,3 +89,23 @@
 [data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"] > [data-k-part="item-head"] > [data-k-part="type"] > [data-k="badge"] { background: color-mix(in srgb, var(--k-opt, var(--k-accent)) 16%, transparent); color: color-mix(in srgb, var(--k-opt, var(--k-accent)) 42%, var(--k-on)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--k-opt, var(--k-accent)) 45%, transparent); }
 /* 图标：按风格调线条 */
 [data-k-icon] svg { stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 孤舟与竹影 */
+[data-k-surface] {
+  --k-art-ink: var(--k-jh-ink); --k-art-strength: 0.93;
+  --k-summary-radius: 0;
+  --k-summary-edge: inset 2px 0 var(--k-art-ink);
+}
+
+/* 朱砂 */
+[data-k-surface] {
+  --k-section-mark: linear-gradient(90deg,var(--k-accent) 0 7px,transparent 7px 10px,var(--k-art-ink, var(--k-accent)) 10px,transparent 90%);
+  --k-mark-size: 48px 3px;
+  --k-field-radius: 0;
+  --k-field-shadow: inset 0 -2px var(--k-accent);
+}
+
+[data-k-surface] {
+  --k-group-fill: linear-gradient(var(--k-jh-cinnabar),var(--k-jh-cinnabar)) 16px 0 / 18px 2px no-repeat, linear-gradient(132deg,color-mix(in srgb,var(--k-art-ink) 5%,transparent),transparent 70%), var(--k-surface-1);
+  --k-group-edge: inset 0 1px color-mix(in srgb,var(--k-art-ink) 45%,transparent), inset 0 -1px color-mix(in srgb,var(--k-art-ink) 22%,transparent);
+}

@@ -40,13 +40,8 @@ export function InfoPopover({ label = '说明', children, trigger }: { label?: s
       const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
       if (contentRef.current && path.includes(contentRef.current)) { return; }
       const hitTrigger = (triggerRef.current && path.includes(triggerRef.current)) || (triggerWrapRef.current && path.includes(triggerWrapRef.current));
-      if (hitTrigger) {
-        ev.preventDefault();
-        ev.stopPropagation();
-        setOpen(false);
-        return;
-      }
-      setOpen(false);
+      // 触发按钮只由 Radix 的 click 切换。触摸按下就关闭会被紧随的 click 再打开。
+      if (!hitTrigger) { setOpen(false); }
     };
     const onKey = (ev: KeyboardEvent): void => { if (ev.key === 'Escape') { setOpen(false); } };
     doc.addEventListener('pointerdown', onDown, true);
@@ -65,8 +60,8 @@ export function InfoPopover({ label = '说明', children, trigger }: { label?: s
           : <button ref={triggerRef} type="button" {...k('info-button')} aria-label={label} title={label}>i</button>}
       </RPopover.Trigger>
       <RPopover.Portal container={portal}>
-        <RPopover.Content ref={contentRef} {...k('popover')} {...part('content')} data-k-level="surface-1" sideOffset={6} collisionPadding={10}
-          onPointerDownOutside={() => setOpen(false)} onEscapeKeyDown={() => setOpen(false)}>
+        <RPopover.Content ref={contentRef} aria-label={label} {...k('popover')} {...part('content')} data-k-level="surface-1" sideOffset={6} collisionPadding={10}
+          onPointerDownOutside={(event) => event.preventDefault()} onEscapeKeyDown={() => setOpen(false)}>
           <LevelProvider level="surface-1">{children}</LevelProvider>
         </RPopover.Content>
       </RPopover.Portal>

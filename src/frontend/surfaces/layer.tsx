@@ -6,7 +6,7 @@
 import * as React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
-import { IconMapProvider, LevelProvider, PortalProvider, TooltipProvider } from '../ds';
+import { IconMapProvider, LevelProvider, PortalProvider, SettingsLayoutProvider, TooltipProvider } from '../ds';
 import type { StyleHub } from '../skin-engine/sheets';
 
 export interface Layer {
@@ -60,7 +60,9 @@ export function createLayer(doc: Document, hub: StyleHub, attrs: Record<string, 
       <PortalProvider container={portal}>
         <IconMapProvider value={icons()}>
           <LevelProvider level="bg">
-            <TooltipProvider>{Array.from(items.entries()).map(([id, n]) => <React.Fragment key={id}>{n}</React.Fragment>)}</TooltipProvider>
+            <SettingsLayoutProvider value={root.getAttribute('data-k-settings-layout') === 'grouped'}>
+              <TooltipProvider>{Array.from(items.entries()).map(([id, n]) => <React.Fragment key={id}>{n}</React.Fragment>)}</TooltipProvider>
+            </SettingsLayoutProvider>
           </LevelProvider>
         </IconMapProvider>
       </PortalProvider>

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 88" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(70 32) rotate(0) scale(0.52)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  <g transform="translate(128 18) rotate(0) scale(0.4)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  <g transform="translate(330 25) rotate(0) scale(0.72)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  <g transform="translate(391 54) rotate(0) scale(0.38)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  <g transform="translate(296 12) rotate(0) scale(0.3)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  <circle cx="108" cy="51" r="2" opacity="1"/>
+  <circle cx="420" cy="31" r="1.8" opacity="1"/>
+  <circle cx="162" cy="35" r="1.5" opacity="1"/>
+  <g transform="translate(240 44) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.77" d="M-31-19L-12-5 0-30 12-5 31-19 23 12H-23Z"/>
+  <path fill="none" stroke="#000" stroke-width="3" opacity="0.86"  d="M-23 18H23M-17 24H17"/>
+  <circle cx="0" cy="-31" r="4" opacity="1"/>
+  <circle cx="0" cy="0" r="39" opacity="0.6" fill="none" stroke="#000" stroke-width="1"/>
+  </g>
+  <g transform="translate(153 37) rotate(-14) scale(0.84)" opacity="1">
+  <path opacity="1" d="M0-4L6-9 7-3Q19-18 48-11Q27-9 27 6Q13 2 11 12Q3 8 0 18Q-3 8-11 12Q-13 2-27 6Q-27-9-48-11Q-19-18-7-3L-6-9Z"/>
+  </g>
+  <g transform="translate(330 51) rotate(18) scale(0.84)" opacity="1">
+  <path opacity="1" d="M0-4L6-9 7-3Q19-18 48-11Q27-9 27 6Q13 2 11 12Q3 8 0 18Q-3 8-11 12Q-13 2-27 6Q-27-9-48-11Q-19-18-7-3L-6-9Z"/>
+  </g>
+  <g transform="translate(396 26) rotate(-4) scale(0.49)" opacity="0.66">
+  <path opacity="1" d="M0-4L6-9 7-3Q19-18 48-11Q27-9 27 6Q13 2 11 12Q3 8 0 18Q-3 8-11 12Q-13 2-27 6Q-27-9-48-11Q-19-18-7-3L-6-9Z"/>
+  </g>
+  <g transform="translate(100 64) rotate(16) scale(0.5)" opacity="0.66">
+  <path opacity="1" d="M0-4L6-9 7-3Q19-18 48-11Q27-9 27 6Q13 2 11 12Q3 8 0 18Q-3 8-11 12Q-13 2-27 6Q-27-9-48-11Q-19-18-7-3L-6-9Z"/>
+  </g>
+</svg>

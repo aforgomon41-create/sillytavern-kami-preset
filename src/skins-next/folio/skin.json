@@ -1,0 +1,49 @@
+{
+  "id": "folio",
+  "name": "书页",
+  "description": "杂志排版。象牙纸、酒红题花、宋体正文与双线页眉。",
+  "version": "0.1.0",
+  "contract": "1.0",
+  "author": "卡密预设",
+  "credits": "原创几何题图与界面纹样，字体使用系统字族。",
+  "defaultScheme": "light",
+  "schemes": {
+    "light": {
+      "seeds": {
+        "neutral": "#efe5cf",
+        "accent": "#87343f",
+        "radius": 2,
+        "elevation": "flat",
+        "font": {
+          "heading": "Georgia,\"Songti SC\",\"Noto Serif CJK SC\",SimSun,serif",
+          "body": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif"
+        }
+      }
+    },
+    "dark": {
+      "seeds": {
+        "neutral": "#28211d",
+        "accent": "#eab996",
+        "radius": 2,
+        "elevation": "flat",
+        "font": {
+          "heading": "Georgia,\"Songti SC\",\"Noto Serif CJK SC\",SimSun,serif",
+          "body": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif"
+        }
+      }
+    }
+  },
+  "effects": [
+    {
+      "id": "finish",
+      "name": "书脊线",
+      "group": "质感",
+      "default": true
+    }
+  ],
+  "flavor": {
+    "think.done": "{name} · 边注",
+    "think.live": "{name} · 思考中",
+    "options.title": "续写"
+  }
+}

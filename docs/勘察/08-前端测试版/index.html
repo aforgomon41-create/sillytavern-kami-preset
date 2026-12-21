@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>碎光 · 前端测试版对照</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f4ee;color:#242b28;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1940px;margin:auto;padding:clamp(16px,3vw,48px)}
+header,.tools{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px}
+h1{font:600 clamp(24px,3vw,34px) Georgia,"Songti SC",SimSun,serif;margin:0}
+h1:before{content:"";display:inline-block;background:#296655;width:12px;height:12px;margin-right:16px;box-shadow:4px 4px #9cccc0}
+p,small{color:#58645f}p{margin:12px 0 20px}.tools{border-block:1px solid #d6d8cd;padding:12px 0}
+nav{display:flex;gap:4px;flex-wrap:wrap}button{background:none;border:none;color:#32483e;padding:9px 14px;border-radius:5px;font:inherit;cursor:pointer}
+button:hover{background:#e4e9de}button[aria-pressed=true]{background:#285e50;color:white}
+#pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:clamp(12px,2vw,36px);width:fit-content;margin:20px auto}
+figure{margin:0;min-width:0}figcaption{font-weight:600;margin-bottom:8px}
+img{display:block;width:auto;max-width:100%;height:auto;border-radius:10px;box-shadow:0 4px 18px #2c302818}
+a{color:#285e50}details{margin-top:20px}summary{cursor:pointer;color:#285e50}details a{margin:0 12px 0 0}
+@media(max-width:700px){#pair{grid-template-columns:1fr}button{padding:8px 10px}}
+</style>
+<main>
+<header><h1>碎光 · 前后对照</h1><small>v0.94　/　frontend-rewrite　/　2026-12-21</small></header>
+<p>两版使用相同的预设、字号和面板大小。点击截图可查看原图。搜索使用模拟服务，画廊为空。</p>
+<div class="tools"><nav id="scene" aria-label="页面"></nav><nav id="size" aria-label="屏幕宽度"></nav></div>
+<p id="note" aria-live="polite"></p>
+<section id="pair">
+<figure><figcaption>原版</figcaption><a><img></a></figure>
+<figure><figcaption>测试版</figcaption><a><img></a></figure>
+</section>
+<details><summary>查看测试版的墨色和阅读配色</summary>
+<p><a href="after-dark1440.png">墨 · 电脑</a><a href="after-dark390.png">墨 · 手机</a><a href="after-reading1440.png">阅读 · 电脑</a><a href="after-reading390.png">阅读 · 手机</a></p></details>
+</main>
+<script>
+const pages={preset:['预设概览','电脑上 5 个模型和 3 组常用变量都在首屏。18 项生效摘要可以展开，手机上可横滑查看。'],search:['网络搜索','手动搜索移到标题旁。来源、服务和百科语言靠右对齐，费用说明仍直接可见。'],writing:['写作指导','文风有 23 个选项，保留完整名称和单独的说明按钮。'],gallery:['生图画廊','电脑按左侧分类和上方子页分层，窄窗保留两排可横滑的页签。']};
+let scene='preset',width='1440';
+function group(id,options,select){
+ const row=document.getElementById(id);
+ for(const [value,label] of options){const b=document.createElement('button');b.textContent=label;b.value=value;b.onclick=()=>{select(value);show()};row.append(b)}
+}
+group('scene',Object.entries(pages).map(([k,v])=>[k,v[0]]),v=>scene=v);
+group('size',[['1440','电脑'],['390','390 px'],['320','320 px']],v=>width=v);
+function show(){
+ for(const b of document.querySelectorAll('button')) b.setAttribute('aria-pressed',String(b.value===scene||b.value===width));
+ document.getElementById('note').textContent=pages[scene][1];
+ document.querySelectorAll('figure').forEach((figure,i)=>{
+ const path=(i?'after':'before')+'-'+scene+width+'.png';
+ figure.querySelector('a').href=path;const img=figure.querySelector('img');img.src=path;img.alt=figure.querySelector('figcaption').textContent+' · '+pages[scene][0]+' · '+width+'px';
+ });
+}
+show();
+</script></html>

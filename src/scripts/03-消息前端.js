@@ -160,7 +160,17 @@
       /* 事件只叫一次全部重查（rescan：内容没变的不重画）；旧版运行库没有 rescan 时退回 refresh */
       var again = function () { if (cf) { if (typeof cf.rescan === 'function') { cf.rescan(); } else { cf.refresh(); } } };
       on('GENERATION_STARTED', again);
-      ['GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'MESSAGE_RECEIVED'].forEach(function (n) { on(n, function () { again(); setTimeout(again, 300); setTimeout(again, 1200); }); });
+      var nearTimer, lateTimer;
+      var cancelFollowups = function () { clearTimeout(nearTimer); clearTimeout(lateTimer); };
+      unsubs.push(cancelFollowups);
+      ['GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'MESSAGE_RECEIVED'].forEach(function (n) {
+        on(n, function () {
+          again();
+          cancelFollowups();
+          nearTimer = setTimeout(again, 300);
+          lateTimer = setTimeout(again, 1200);
+        });
+      });
       /* 只涉及一楼的事件：只重查那一楼（长聊天里流式每个片段都全部重画太重）；参数不是楼层号时按最后一楼 */
       var one = function (id) { if (cf) { var n = Number(id); cf.touch(isFinite(n) && String(id) !== '' && typeof id !== 'object' ? n : undefined); } };
       on('MESSAGE_DELETED', again);

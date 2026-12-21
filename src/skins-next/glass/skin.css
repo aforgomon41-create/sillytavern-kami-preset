@@ -1,0 +1,29 @@
+/* 透境 · 霜面由静态渐变与细高光组成，正文和输入区始终铺底。 */
+[data-k-surface][data-k-scheme="light"] { --k-msg-dialogue: #1c5291; --k-msg-thought: #4a5976; --k-ice: #baeaff; --k-violet: #e2dcff; --k-glint: #fff; --k-depth: #234a8821; }
+[data-k-surface][data-k-scheme="dark"] { --k-msg-dialogue: #91deff; --k-msg-thought: #c7c7ed; --k-ice: #143c57; --k-violet: #2b2857; --k-glint: #d7fcff47; --k-depth: #01061655; }
+[data-k-surface] {
+  --k-panel-wash: linear-gradient(113deg,var(--k-ice),transparent 43%,var(--k-violet));
+  --k-nav-shadow: inset 0 1px var(--k-glint), inset 0 0 0 1px var(--k-accent);
+  --k-section-mark: linear-gradient(85deg,var(--k-accent),#9286db,transparent);
+  --k-field-shadow: inset 0 2px 5px var(--k-depth), 0 1px var(--k-glint);
+  --k-summary-edge: inset 0 1px var(--k-glint);
+  --k-summary-radius: 20px;
+}
+[data-k-surface][data-k-effects~="finish"] [data-k="panel"] {
+  background-image: radial-gradient(ellipse at 95% 3%,var(--k-violet),transparent 43%),radial-gradient(ellipse at 0 75%,var(--k-ice),transparent 56%);
+  box-shadow: inset 0 1px 0 var(--k-glint), 0 12px 35px var(--k-depth);
+}
+[data-k="card"] { border: 1px solid var(--k-glint); box-shadow: inset 0 1px var(--k-glint),0 4px 12px var(--k-depth); border-radius: 14px; }
+[data-k="card"][data-role="choice"][data-state="selected"] { border: 1px solid var(--k-accent); box-shadow: inset 0 0 0 1px var(--k-accent), 0 0 12px var(--k-ice); }
+[data-k="button"][data-variant="primary"], [data-k="switch"] { box-shadow: inset 0 2px var(--k-glint),0 3px 8px var(--k-depth); }
+[data-k="msg-view"] { box-shadow: inset 0 1px var(--k-glint), 0 4px 16px var(--k-depth); }
+[data-k-content="body"] > [data-k-part="scene-break"] { border-top: 0; height: 2px; background: linear-gradient(90deg,transparent,var(--k-accent),#9385ce,transparent); }
+@media (max-width: 650px) { [data-k="card"] { box-shadow: inset 0 1px var(--k-glint),0 2px 5px var(--k-depth); } }
+[data-k-ornament="panel-art"] { --k-art-mask: none; --k-art-mobile: var(--k-panel-art); --k-art-fill: var(--k-panel-art) center / contain no-repeat; }
+[data-k="tabs"][data-sticky]:not([data-sidebar]) > [data-k-part="list"] { border-radius: 0 0 12px 12px; background-image: linear-gradient(110deg,var(--k-glint),transparent); }
+
+[data-k-surface] {
+  --k-group-radius: 18px;
+  --k-group-fill: linear-gradient(135deg,color-mix(in srgb,var(--k-ice) 48%,transparent),transparent 70%), radial-gradient(ellipse at right bottom,color-mix(in srgb,var(--k-violet) 46%,transparent),transparent 66%), var(--k-surface-1);
+  --k-group-edge: inset 0 1px var(--k-glint), 0 4px 11px var(--k-depth);
+}
