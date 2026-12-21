@@ -329,5 +329,19 @@ function noMarkup(s, label) {
     '⑨ annotation / TH-render / hidden / data-kami-msg-hidden 全部剥除');
 }
 
+/* ── ⑩ 2026-12 回归：第三方生图插件卡片/按钮不混入复制文本 ── */
+{
+  const box = el('div', { class: 'kami-md' });
+  box.appendChild(p('正文第一段。'));
+  box.appendChild(wrap('div', { class: 'rbq-inline' }, '绒布球卡片'));
+  box.appendChild(wrap('div', { class: 'rbq-sdt-card' }, 'RBQ-SDT卡片'));
+  box.appendChild(wrap('div', { class: 'tsp-inline-image-wrapper' }, 'TSP生图按钮'));
+  box.appendChild(wrap('span', { class: 'st-chatu8-image-span' }, '智绘姬图片槽'));
+  const got = cleanCopyText(box);
+  ok(got.indexOf('正文第一段。') >= 0, '⑩ 正文保留');
+  ok(got.indexOf('绒布球卡片') < 0 && got.indexOf('RBQ-SDT卡片') < 0 && got.indexOf('TSP生图按钮') < 0 && got.indexOf('智绘姬图片槽') < 0,
+    '⑩ 四款生图插件注入容器全部剥除');
+}
+
 console.log((fail ? '✗ ' : '✓ ') + '复制干净正文：' + pass + ' 项' + (fail ? '，' + fail + ' 项失败' : '全部通过'));
 if (fail) { console.log('\n' + bad.join('\n')); process.exitCode = 1; }

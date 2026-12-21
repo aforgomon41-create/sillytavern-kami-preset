@@ -10,6 +10,8 @@ import { createKamiManualSearchUi } from '../../src/scripts/_search-manual-ui.js
 import { buildKamiSolveDefinition, createKamiSolveBridge, DEFAULT_SOLVE_KERNEL_SOURCES, fetchVerifiedSolveKernel, formatKamiNarrativeContext, formatKamiThreadsContext } from '../../src/scripts/_solve-kami.js';
 import * as searchPure from '../../src/scripts/_search-pure.js';
 import * as searchProviders from '../../src/scripts/_search-providers.js';
+import * as naiPure from '../../src/scripts/_nai-pure.js';
+import { createKamiImageService } from '../../src/scripts/_image-service.js';
 
 let count = 0;
 const eq = (a, b, label) => { assert.deepEqual(a, b, label); count++; };
@@ -1123,6 +1125,111 @@ function makeHost(ls, fetchImpl) {
   ok(swrFetched, 'SWR 后台静默拉取已触发');
   eq(idbData.get('kernel-v1').manifest.sha256, newSha, '后台拿到更旧 manifest 时绝不降级覆盖 IndexedDB 缓存');
   await swrBridge.dispose();
+}
+
+/* ⑫ 回归：v0.94-1 残留的默认开启态在升级到 v0.94-2（schemaVersion: 2）时自动回落关闭，有用户配置或手动开启的保留 */
+{
+  const prevKeys = new Map();
+  for (const [k, v] of Object.entries(naiPure)) {
+    prevKeys.set(k, Object.getOwnPropertyDescriptor(globalThis, k));
+    globalThis[k] = v;
+  }
+  try {
+    // A) 未配置过 Key / 自定义连接的旧版（无 schemaVersion）默认开启态 → 自动关闭并落盘 schemaVersion: 2
+    {
+      const ls = makeMemLs();
+      ls.setItem('kami-nai-store-v1:local', JSON.stringify({
+        _ts: 1000,
+        enabled: true,
+        wrapperEnabled: true,
+        activeConnectionId: 'official-nai',
+        connections: [{ id: 'official-nai', name: 'NovelAI 官方', baseUrl: naiPure.NAI_OFFICIAL_BASE, apiKey: '', model: 'nai-diffusion-4-5-full', useStProxy: false }],
+        artistPresets: [{ id: 'builtin-artist-default', name: '默认画师', builtin: true, userEdited: false, positive: 'artist:a' }]
+      }));
+      let vars = {};
+      const svc = createKamiImageService({
+        host: { localStorage: ls, setTimeout, clearTimeout },
+        localStorage: () => ls,
+        readVariables: () => ({ ...vars }),
+        writeVariables: n => { vars = n; }
+      });
+      eq(svc.bridge().get().enabled, false, 'v0.94-1 无配置残留 enabled 自动回落关闭');
+      eq(svc.bridge().get().wrapperEnabled, false, 'v0.94-1 无配置残留 wrapperEnabled 自动回落关闭');
+      const saved = JSON.parse(ls.getItem('kami-nai-store-v1:local') || '{}');
+      eq(saved.schemaVersion, 2, '迁移后落盘 schemaVersion: 2');
+      svc.shutdown();
+    }
+
+    // B) 旧版已配置 API Key（存在独立 key 槽）→ 保留开启并升级 schemaVersion: 2
+    {
+      const ls = makeMemLs();
+      ls.setItem('kami-nai-keys-v1:local:official-nai', 'pst-user-token');
+      ls.setItem('kami-nai-store-v1:local', JSON.stringify({
+        _ts: 1000,
+        enabled: true,
+        wrapperEnabled: true,
+        activeConnectionId: 'official-nai',
+        connections: [{ id: 'official-nai', name: 'NovelAI 官方', baseUrl: naiPure.NAI_OFFICIAL_BASE, apiKey: '', model: 'nai-diffusion-4-5-full', useStProxy: false }]
+      }));
+      const svc = createKamiImageService({
+        host: { localStorage: ls, setTimeout, clearTimeout },
+        localStorage: () => ls,
+        readVariables: () => ({}),
+        writeVariables: () => {}
+      });
+      eq(svc.bridge().get().enabled, true, '已填官方 Key 的旧版配置保留 enabled');
+      eq(svc.bridge().get().wrapperEnabled, true, '已填官方 Key 的旧版配置保留 wrapperEnabled');
+      eq(JSON.parse(ls.getItem('kami-nai-store-v1:local') || '{}').schemaVersion, 2, '有配置迁移后写入 schemaVersion: 2');
+      svc.shutdown();
+    }
+
+    // C) 旧版添加了自定义中转连接 → 保留开启
+    {
+      const ls = makeMemLs();
+      ls.setItem('kami-nai-store-v1:local', JSON.stringify({
+        _ts: 1000,
+        enabled: true,
+        wrapperEnabled: true,
+        activeConnectionId: 'relay-1',
+        connections: [{ id: 'relay-1', name: '中转', baseUrl: 'https://relay.example.com', apiKey: '', model: 'v5f', useStProxy: false }]
+      }));
+      const svc = createKamiImageService({
+        host: { localStorage: ls, setTimeout, clearTimeout },
+        localStorage: () => ls,
+        readVariables: () => ({}),
+        writeVariables: () => {}
+      });
+      eq(svc.bridge().get().enabled, true, '已建自定义中转连接的旧版配置保留 enabled');
+      svc.shutdown();
+    }
+
+    // D) schemaVersion: 2 下用户手动开启（即使暂未填 Key）→ 重载后保持开启
+    {
+      const ls = makeMemLs();
+      const s1 = createKamiImageService({
+        host: { localStorage: ls, setTimeout, clearTimeout },
+        localStorage: () => ls,
+        readVariables: () => ({}),
+        writeVariables: () => {}
+      });
+      s1.bridge().configure({ enabled: true, wrapperEnabled: true });
+      s1.shutdown();
+      const s2 = createKamiImageService({
+        host: { localStorage: ls, setTimeout, clearTimeout },
+        localStorage: () => ls,
+        readVariables: () => ({}),
+        writeVariables: () => {}
+      });
+      eq(s2.bridge().get().enabled, true, 'schemaVersion 2 手动开启无 Key 重载后保持 enabled');
+      eq(s2.bridge().get().wrapperEnabled, true, 'schemaVersion 2 手动开启无 Key 重载后保持 wrapperEnabled');
+      s2.shutdown();
+    }
+  } finally {
+    for (const [k, desc] of prevKeys) {
+      if (desc) Object.defineProperty(globalThis, k, desc);
+      else delete globalThis[k];
+    }
+  }
 }
 
 console.log('✓ 统一本机持久化镜像：' + count + ' 项通过');

@@ -505,7 +505,7 @@ html:not([data-kami-skin]) .kami-collapse[data-kami-open="1"] > .kami-body {
  * 30 · 消息楼层正文排版（全局层，契约 §9.8 第五类，2026-09-26）
  * ------------------------------------------------------------
  * 旧版（2026-09-25 ~ 09-26）这里是「正文美化包裹层」的结构规则：由 30-皮肤管理.js
- * 把 <content> 标签内的正文包进 div.kami-root[data-kami-comp="body"]，本节负责
+ * 把 content 标签内的正文包进 div.kami-root[data-kami-comp="body"]，本节负责
  * 去掉 .kami-root 通用外边距、把 .kami-body 的内边距归零。
  * **那套已整体退役**（用户裁定：改成直接美化酒馆的消息楼层），包裹层不再产生，
  * 所以本节删除。新的消息楼层排版在 src/skin/tavern.css 的第 ⑤ 段（全局层，

@@ -12,8 +12,25 @@
 
 export const TEXT_ATTR = 'data-k-content';
 
-/** 不当正文排的东西：酒馆助手的 iframe、我们的其他宿主、代码、公式、插件常用的按钮 */
-const SKIP = '.TH-render, [data-kami-msg-host], [data-kami-img-host], [data-kami-img-src-hidden], pre, code, script, style, textarea, iframe, math, [data-kami-math], button';
+/** 第三方生图插件注入的消息内/外容器（绒布球 / RBQ-Draw + SDT / TSP / 智绘姬） */
+export const EXTERNAL_IMG_SEL = [
+  '.rbq-cards', '.rbq-card', '.rbq-inline', '.rbq-tagpos', '.rbq-sbbar',
+  '.rbq-sdt-card', '.st-scene-trigger-inline-wrap', '.st-scene-trigger-card',
+  '.tsp-inline-image-wrapper', '.tsp-image-slot', '.tsp-moments-image-slot', '.tsp-forum-image-slot',
+  '.tsp-inline-gen-btn', '.tsp-inline-image', '.tsp-generated-image', '.tsp-privacy-container',
+  '.st-chatu8-image-span', '.st-chatu8-image-button', '.st-chatu8-image-container',
+  '.st-chatu8-collapse-wrapper', '.image-tag-button'
+].join(', ');
+
+/** 判断节点是否落在第三方生图插件的容器内 */
+export function isExternalImgNode(node: Node | null): boolean {
+  if (!node) { return false; }
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  return !!el && !!el.closest(EXTERNAL_IMG_SEL);
+}
+
+/** 不当正文排的东西：酒馆助手的 iframe、我们的其他宿主、代码、公式、插件常用的按钮与生图卡片 */
+const SKIP = '.TH-render, [data-kami-msg-host], [data-kami-img-host], [data-kami-img-src-hidden], pre, code, script, style, textarea, iframe, math, [data-kami-math], button, ' + EXTERNAL_IMG_SEL;
 
 /** 按最外层逗号切选择器（:is(a, b) 里的逗号不切） */
 function splitSelectors(sel: string): string[] {
@@ -33,7 +50,7 @@ type RuleList = { cssRules: CSSRuleList };
 /* 结构标记 → 没标记时按标签认（用户 2026-11-15 报：长回复流式到八千字后整个酒馆卡死）。
    酒馆流式时每个片段都把 .mes_text 整个重写，原来每次都要重新 markBody 一遍，整楼的样式与排版每个片段多算一遍。
    现在流式中不再逐片段标记（结束后标一次），内容规则另出一条「按标签认、只认没标记的」的兜底，生成中的样式与标记后一致。 */
-const PART_TAGS: Record<string, string[]> = { para: ['p'], dialogue: ['q'], thought: ['em', 'i'], keyword: ['strong', 'b'], 'scene-break': ['hr'] };
+const PART_TAGS: Record<string, string[]> = { para: ['p'], dialogue: ['q'], thought: ['em', 'i:not([class*="fa-"])'], keyword: ['strong', 'b'], 'scene-break': ['hr'] };
 const PART_RE = /\[data-k-part="(para|dialogue|thought|keyword|scene-break)"\]/g;
 /** 段落的兜底不带首行缩进：没标记的段落段首还留着酒馆渲染的「　　」，看起来与标记后（去掉全角空格 + 2em 缩进）一样 */
 const NO_INDENT = /(^|;\s*)text-indent\s*:[^;]*;?/g;
@@ -77,6 +94,7 @@ export function bodyCss(win: Window & typeof globalThis, texts: string[]): strin
       collect(sheet, out);
     } catch (e) { /* 样式表解析失败：这一份跳过 */ }
   }
+  out.push('#chat [data-k-content="body"] :is(' + EXTERNAL_IMG_SEL + ') { text-indent: 0; }');
   return out.join('\n');
 }
 

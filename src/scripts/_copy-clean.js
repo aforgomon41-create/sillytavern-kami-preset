@@ -38,7 +38,13 @@ export var COPY_DROP_ATTRS = [
 /* 带这些类名的节点是界面。**明确列举，不用通配** —— 理由见文件头。 */
 export var COPY_DROP_CLASSES = [
   'kami-raw', 'kami-collapse-head', 'kami-head', 'kami-seg', 'kami-seg-item',
-  'kami-actions', 'kami-title', 'kami-sub', 'kami-count', 'kami-toast', 'kami-empty', 'TH-render'
+  'kami-actions', 'kami-title', 'kami-sub', 'kami-count', 'kami-toast', 'kami-empty', 'TH-render',
+  'rbq-cards', 'rbq-card', 'rbq-inline', 'rbq-sbbar', 'rbq-sdt-card',
+  'st-scene-trigger-inline-wrap', 'st-scene-trigger-card',
+  'tsp-inline-image-wrapper', 'tsp-image-slot', 'tsp-moments-image-slot', 'tsp-forum-image-slot',
+  'tsp-inline-gen-btn', 'tsp-privacy-container',
+  'st-chatu8-image-span', 'st-chatu8-image-button', 'st-chatu8-image-container',
+  'st-chatu8-collapse-wrapper', 'image-tag-button'
 ];
 
 /* 段级元素：前后各补一个换行 —— 相邻两段之间因此空一行，和看到的排版一致 */
