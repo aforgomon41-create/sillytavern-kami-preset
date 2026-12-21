@@ -13,6 +13,9 @@ function poolTrim(v) {
 function poolIsBlankRow(row) {
   return !row || (!poolTrim(row.apiurl) && !poolTrim(row.model) && !poolTrim(row.key));
 }
+function poolIsGhostShape(row) {
+  return !row || (!poolTrim(row.apiurl) && !poolTrim(row.model) && (poolIsBlankRow(row) || poolNormSource(row.source) === 'custom'));
+}
 function poolCloneRow(row) {
   return {
     name: poolTrim(row && row.name),
@@ -119,6 +122,31 @@ export function createKamiLlmPool(env) {
       ls.setItem(poolStoreKey(scope), JSON.stringify({ configs: meta }));
     } catch (e) { }
   }
+  function stripNamesFromLocalPool(namesToRemove) {
+    if (scope === 'local' || !Array.isArray(namesToRemove) || !namesToRemove.length) { return; }
+    var ls = getLs();
+    if (!ls) { return; }
+    try {
+      var raw = ls.getItem(poolStoreKey('local'));
+      if (!raw) { return; }
+      var parsed = JSON.parse(raw);
+      var arr = Array.isArray(parsed && parsed.configs) ? parsed.configs : (Array.isArray(parsed) ? parsed : null);
+      if (!arr) { return; }
+      var drop = Object.create(null);
+      for (var i = 0; i < namesToRemove.length; i++) {
+        if (namesToRemove[i]) { drop[namesToRemove[i]] = 1; }
+      }
+      var kept = [], changed = false;
+      for (var j = 0; j < arr.length; j++) {
+        var item = arr[j];
+        if (item && item.name && drop[item.name]) { changed = true; continue; }
+        kept.push(item);
+      }
+      if (!changed) { return; }
+      if (kept.length) { ls.setItem(poolStoreKey('local'), JSON.stringify({ configs: kept })); }
+      else { ls.removeItem(poolStoreKey('local')); }
+    } catch (e) { }
+  }
   function mergeIntoConfigs(rawList, preferIncoming) {
     if (!Array.isArray(rawList)) { return false; }
     var changed = false;
@@ -151,14 +179,29 @@ export function createKamiLlmPool(env) {
   function pruneGhostEmptyDuplicates() {
     if (configs.length <= 1) { return false; }
     var removed = false;
+    var removedNames = [];
     for (var i = configs.length - 1; i >= 0 && configs.length > 1; i--) {
       var row = configs[i];
-      if (row && LLM_POOL_GHOST_RE.test(row.name) && poolIsBlankRow(row)) {
+      if (!row || !LLM_POOL_GHOST_RE.test(row.name)) { continue; }
+      var shouldDrop = poolIsGhostShape(row);
+      if (!shouldDrop) {
+        for (var j = 0; j < configs.length; j++) {
+          if (j === i) { continue; }
+          if (poolSameEndpoint(configs[j], row) && (!LLM_POOL_GHOST_RE.test(configs[j].name) || j < i)) {
+            if (!configs[j].key && row.key) { configs[j].key = row.key; writeKey(configs[j].name, row.key); }
+            shouldDrop = true;
+            break;
+          }
+        }
+      }
+      if (shouldDrop) {
         configs.splice(i, 1);
         removeKey(row.name);
+        removedNames.push(row.name);
         removed = true;
       }
     }
+    if (removedNames.length) { stripNamesFromLocalPool(removedNames); }
     return removed;
   }
   function load(rawList) {
@@ -184,7 +227,7 @@ export function createKamiLlmPool(env) {
       var row = poolCloneRow(raw);
       if (!row.key && legacyArea) { row.key = readKeyFrom(legacyArea, row.name); }
       var existingIdx = findIndex(row.name);
-      if (poolIsBlankRow(row) && (existingIdx >= 0 || (row.name === '默认' && configs.length > 0))) {
+      if (poolIsGhostShape(row) && (existingIdx >= 0 || (row.name === '默认' && configs.length > 0))) {
         mapped[row.name] = existingIdx >= 0 ? configs[existingIdx].name : configs[0].name;
         continue;
       }
@@ -310,6 +353,7 @@ export function createKamiLlmPool(env) {
     if (idx < 0) { return false; }
     configs.splice(idx, 1);
     removeKey(name);
+    stripNamesFromLocalPool([name]);
     saveLocalList();
     onSave();
     notify();

@@ -40,8 +40,16 @@ var saveVars=env.save,renderContent=env.render,toast=env.toast,invalidateModelLi
     return pool && list.length ? list[0] : null;
   }
   function toggleModelMode(mode) {
-    if (cfg.sumModel.mode === mode) { return; }
-    cfg.sumModel.mode = (mode === 'custom') ? 'custom' : 'tavern';
+    var next = (mode === 'custom') ? 'custom' : 'tavern';
+    if (cfg.sumModel.mode === next) { return; }
+    cfg.sumModel.mode = next;
+    if (next === 'custom') {
+      if (pool) { pool.ensureNonEmpty(); }
+      var list = poolConfigs();
+      if ((!cfg.sumModel.current || !currentSumConfig()) && list.length) {
+        cfg.sumModel.current = list[0].name;
+      }
+    }
     saveVars();
     renderContent();
   }

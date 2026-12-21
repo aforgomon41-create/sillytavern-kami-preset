@@ -601,6 +601,13 @@
             }
           }
           LLM_POOL.setScope(h);
+          if (cfg.sumConfigs.length) {
+            syncCompressKeys(true);
+            var migScopeComp = LLM_POOL.migrateLegacy(cfg.sumConfigs, 'compress');
+            if (cfg.sumModel.current && migScopeComp.mapped && migScopeComp.mapped[cfg.sumModel.current]) { cfg.sumModel.current = migScopeComp.mapped[cfg.sumModel.current]; }
+            cfg.sumConfigs = [];
+            flushVarsNow(true, true);
+          }
           if (IMAGE_GEN) { IMAGE_GEN.setKeyScope(h); }
           if (POSTPROC && typeof POSTPROC.setScope === 'function') { POSTPROC.setScope(h); }
           if (SEARCH && typeof SEARCH.setScope === 'function') { SEARCH.setScope(h); }

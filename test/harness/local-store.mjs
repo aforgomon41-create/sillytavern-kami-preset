@@ -994,6 +994,58 @@ function makeHost(ls, fetchImpl) {
     eq(searchC.manualSettings().llm.sumModel.current, '默认', '指向已清理幽灵项的手动搜索选择自动自愈回「默认」');
     searchC.shutdown();
   }
+
+  /* 场景 D：v0.94-1 alice 账号下存在窃取密钥的 默认(manual)(-N) → 先 local 启动再切 alice，清理幽灵并实际跑通手动搜索 */
+  {
+    const lsD = makeMemLs();
+    const hostD = makeHost(lsD);
+    const stolenKey = 'sk-alice-real';
+    lsD.setItem('kami-llm-keys-v1:local:shared:' + encodeURIComponent('默认'), stolenKey);
+    lsD.setItem('kami-llm-keys-v1:alice:shared:' + encodeURIComponent('默认'), stolenKey);
+    lsD.setItem('kami-llm-keys-v1:alice:shared:' + encodeURIComponent('默认(manual)'), stolenKey);
+    lsD.setItem('kami-llm-keys-v1:alice:shared:' + encodeURIComponent('默认(manual)-2'), stolenKey);
+    const contaminated = [
+      { name: '默认', source: 'openai', apiurl: 'https://alice.relay/v1', key: '', model: 'gpt-4.1-mini' },
+      { name: '默认(manual)', source: 'custom', apiurl: '', key: '', model: '' },
+      { name: '默认(manual)-2', source: 'custom', apiurl: '', key: '', model: '' }
+    ];
+    lsD.setItem('kami-llm-pool-v1:local', JSON.stringify({ configs: contaminated }));
+    lsD.setItem('kami-llm-pool-v1:alice', JSON.stringify({ configs: contaminated }));
+    lsD.setItem('kami-store-v1:alice:search', JSON.stringify({
+      _ts: Date.now(),
+      enabled: true, mode: 'service', provider: 'firecrawl-keyless',
+      manual: { shortcut: false, llm: { sumModel: { mode: 'custom', current: '默认(manual)-2', tavernPick: '' }, sumConfigs: [] } }
+    }));
+    let varsD = {};
+    const rawSelections = [];
+    const poolD = createKamiLlmPool({ localStorage: () => lsD, onSave: () => { varsD.llmPool = poolD.serializeForVars(); }, scope: 'local' });
+    poolD.load([]);
+    const searchD = createKamiSearchService({
+      host: hostD, pure: searchPure, providers: providersObj, llmPool: poolD,
+      createLocalStore: createKamiLocalStore,
+      readVariables: () => ({ ...varsD }), writeVariables: n => { varsD = n; },
+      events: {}, context: () => ({ chatId: 'd1', chat: [{ is_user: true, mes: 'hi' }], chatCompletionSettings: {} }),
+      stamp: () => ({ id: 'd1' }), validStamp: () => true,
+      canRun: () => true, count: async t => String(t || '').length,
+      headers: async () => ({}), fetchUserHandle: async () => 'alice',
+      responseText: r => (r && r.content) || '',
+      raw: async (_req, sel) => {
+        rawSelections.push(sel);
+        return JSON.stringify({ needed: false, task_type: '综合资料', target: '测试主题', focus: [], world: '测试', scope: '', queries: [] });
+      },
+      createMessages: async () => {}, writeMessages: async () => {},
+      toast() {}, saveNotice() {}, stopRaw() {}, legacyConfigs: () => [], profiles: () => []
+    });
+    poolD.setScope('alice');
+    searchD.setScope('alice');
+    eq(poolD.names(), ['默认'], 'alice 账号下窃取密钥的 默认(manual)(-2) 已全部清理');
+    eq(JSON.parse(lsD.getItem('kami-llm-pool-v1:local')).configs.map(c => c.name), ['默认'], 'local 池中的幽灵项同步被剥离');
+    eq(searchD.manualSettings().llm.sumModel.current, '默认', '手动搜索当前选中项自动自愈回「默认」');
+    await searchD.search('测试主题');
+    eq(rawSelections.length, 1, '自愈后手动搜索成功调用副模型');
+    eq(rawSelections[0], { custom_api: { apiurl: 'https://alice.relay/v1', key: stolenKey, model: 'gpt-4.1-mini', source: 'openai' } }, '手动搜索正确读取共享池中的 默认 配置');
+    searchD.shutdown();
+  }
 }
 
 /* ⑫ 回归：SOLVE 内核防陈旧 CDN 选源、SHA-256 失败回退与 SWR 防降级 */
