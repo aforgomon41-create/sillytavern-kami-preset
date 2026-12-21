@@ -19,11 +19,14 @@ export function createKamiImageService(env) {
   var toast = env.toast || function () { };
   var onChanged = env.onChanged || function () { };
   var STORAGE_KEY = 'kami-image-gen';
+  var IMAGE_STORE_SCHEMA_VERSION = 2;
   var disposed = false;
   var keyScope = 'local';
   var loadedTs = 0;
   var lastWriteTs = 0;
   var dirty = false;
+  var needsMigrationPersist = false;
+  var migrationLocalOnly = false;
 
   function imUid(p) { return (p || 'im') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7); }
   function imKeyName(sc, id) { return 'kami-nai-keys-v1:' + encodeURIComponent(sc || 'local') + ':' + encodeURIComponent(id); }
@@ -86,6 +89,7 @@ export function createKamiImageService(env) {
 
   function defaultState() {
     return {
+      schemaVersion: IMAGE_STORE_SCHEMA_VERSION,
       enabled: false,
       wrapperEnabled: false,
       openDelim: 'image###',
@@ -293,6 +297,39 @@ export function createKamiImageService(env) {
       if (d.dismissedBuiltins.indexOf(prevDismissed[q]) < 0) { d.dismissedBuiltins.push(prevDismissed[q]); }
     }
   }
+  function hasUserImageConfig(d) {
+    if (Array.isArray(d.connections)) {
+      for (var i = 0; i < d.connections.length; i++) {
+        var c = d.connections[i];
+        if (!c) { continue; }
+        if (String(c.apiKey || '').trim()) { return true; }
+        if (c.id !== 'official-nai') { return true; }
+        if (c.baseUrl && String(c.baseUrl).trim() && String(c.baseUrl).trim() !== NAI_OFFICIAL_BASE) { return true; }
+      }
+    }
+    if (Array.isArray(d.artistPresets)) {
+      for (var j = 0; j < d.artistPresets.length; j++) {
+        var p = d.artistPresets[j];
+        if (p && (!p.builtin || p.userEdited)) { return true; }
+      }
+    }
+    try {
+      var pp = getPostProc && getPostProc();
+      if (pp && typeof pp.isIllustrationLinked === 'function' && pp.isIllustrationLinked()) { return true; }
+    } catch (e) { }
+    return false;
+  }
+
+  function migrateLegacyState(d, loadedSchema) {
+    if (loadedSchema >= IMAGE_STORE_SCHEMA_VERSION) { return false; }
+    if ((d.enabled || d.wrapperEnabled) && !hasUserImageConfig(d)) {
+      d.enabled = false;
+      d.wrapperEnabled = false;
+    }
+    d.schemaVersion = IMAGE_STORE_SCHEMA_VERSION;
+    return true;
+  }
+
   function loadState() {
     var d = defaultState();
     var all = readVars() || {};
@@ -301,19 +338,30 @@ export function createKamiImageService(env) {
     var localEnv = readLocalStore(keyScope);
     var fromLocal = localEnv && localEnv.data;
     var localTs = localEnv ? localEnv.ts : 0;
+    var hasSaved = false;
+    var loadedSchema = Math.max(
+      Number(fromVars && fromVars.schemaVersion) || 0,
+      Number(fromLocal && fromLocal.schemaVersion) || 0
+    );
     /* Last-Write-Wins：脚本变量更新时间严格晚于本机时取变量；否则（含导入新预设空变量）取本机并合并缺失集合 */
     if (fromVars && typeof fromVars === 'object' && (!fromLocal || varTs > localTs)) {
+      hasSaved = true;
       var prevLocalSnap = fromLocal && typeof fromLocal === 'object' ? fromLocal : null;
       if (prevLocalSnap) { applySavedObject(d, prevLocalSnap); }
       mergePreservedCollections(d, fromVars, prevLocalSnap);
       loadedTs = varTs > 0 ? Math.floor(varTs) : Date.now();
     } else if (fromLocal && typeof fromLocal === 'object') {
+      hasSaved = true;
       var prevVarsSnap = fromVars && typeof fromVars === 'object' ? fromVars : null;
       if (prevVarsSnap) { applySavedObject(d, prevVarsSnap); }
       mergePreservedCollections(d, fromLocal, prevVarsSnap);
       loadedTs = localTs;
     }
     seedBuiltins(d);
+    if (hasSaved && migrateLegacyState(d, loadedSchema)) {
+      needsMigrationPersist = true;
+      migrationLocalOnly = !(fromVars && typeof fromVars === 'object');
+    }
     return d;
   }
 
@@ -383,6 +431,7 @@ export function createKamiImageService(env) {
       };
     });
     var payload = {
+      schemaVersion: IMAGE_STORE_SCHEMA_VERSION,
       enabled: state.enabled, wrapperEnabled: state.wrapperEnabled, openDelim: state.openDelim, closeDelim: state.closeDelim,
       autoGenerateLatest: state.autoGenerateLatest, webpStorage: state.webpStorage,
       vibesEnabled: state.vibesEnabled, followPresetVibes: state.followPresetVibes, useWardrobe: state.useWardrobe,
@@ -409,6 +458,10 @@ export function createKamiImageService(env) {
       all._kami_ts = tsMap;
       writeVars(all);
     }
+  }
+  if (needsMigrationPersist) {
+    needsMigrationPersist = false;
+    save({ silentDirty: true, localOnly: migrationLocalOnly });
   }
 
   function notifyGlobal() {
@@ -438,8 +491,10 @@ export function createKamiImageService(env) {
     keyScope = nextSc;
     var localEnv = readLocalStore(keyScope);
     var prevRenderSig = state.enabled + '|' + state.wrapperEnabled + '|' + state.openDelim + '|' + state.closeDelim;
+    var scopeSchemaToMigrate = -1;
     if (!dirty && localEnv && localEnv.data && typeof localEnv.data === 'object' && localEnv.ts > loadedTs) {
       var prevConns = state.connections.slice();
+      scopeSchemaToMigrate = Number(localEnv.data.schemaVersion) || 0;
       applySavedObject(state, localEnv.data);
       for (var j = 0; j < prevConns.length; j++) {
         if (!state.connections.some(function (c) { return c.id === prevConns[j].id; })) { state.connections.push(prevConns[j]); }
@@ -451,6 +506,7 @@ export function createKamiImageService(env) {
       if (k) { state.connections[i].apiKey = k; }
       else if (state.connections[i].apiKey) { writeKey(state.connections[i].id, state.connections[i].apiKey); }
     }
+    if (scopeSchemaToMigrate >= 0) { migrateLegacyState(state, scopeSchemaToMigrate); }
     save({ silentDirty: true });
     notifyGlobal();
     var nextRenderSig = state.enabled + '|' + state.wrapperEnabled + '|' + state.openDelim + '|' + state.closeDelim;

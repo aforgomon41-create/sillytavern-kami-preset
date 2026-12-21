@@ -21,7 +21,7 @@ import * as React from 'react';
 import type { StyleHub } from '../skin-engine/sheets';
 import { mountSurface } from '../surfaces/messages';
 import { protectMath, typesetTex } from './math';
-import { TEXT_ATTR, bodyCss, markBody, unmarkBody } from './body-style';
+import { EXTERNAL_IMG_SEL, TEXT_ATTR, bodyCss, isExternalImgNode, markBody, unmarkBody } from './body-style';
 import { splitReply, takeTag, siteOf, type SearchRecord } from './parse';
 import { MsgBodyShell, MsgOptions, MsgPart, MsgSearch, MsgSign, MsgThink, searchMissed, type OptionItem, type OptionMode, type OptionPickHandler, type ThinkActions } from './view';
 import { MsgImageCard, type ImageSlotApi, type ImageSlotContext } from './msg-image';
@@ -121,12 +121,14 @@ const HOST_CSS = [
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** 酒馆助手渲染的 iframe 前端是哪一种：看它保留的源码里元素上的组件标记（不认样式表里的选择器——基础样式里三种都有） */
-function thKind(th: Element): Kind | null {
+/** 酒馆助手渲染的 iframe 前端是哪一种：看已缓存标记或它保留的源码里元素上的组件标记（不认样式表里的选择器——基础样式里三种都有） */
+function thKind(th: Element): MsgPartId | null {
+  const cached = th.getAttribute(HIDE_ATTR);
+  if (cached === 'think' || cached === 'search' || cached === 'options') { return cached; }
   const code = th.querySelector(':scope > pre code, :scope > pre');
   const src = code ? code.textContent || '' : '';
   const m = /<div class="kami-root" data-kami-comp="(think|search|options)"/.exec(src);
-  return m ? (m[1] as Kind) : null;
+  return m ? (m[1] as MsgPartId) : null;
 }
 
 export class ChatFrontend {
@@ -148,6 +150,8 @@ export class ChatFrontend {
   private readonly boxMarked = new WeakMap<Element, string>();
   /** 已经标过的正文：内容没变就不再走一遍 */
   private readonly marked = new WeakMap<Element, string>();
+  /** 被接管隐藏的 .TH-render 原始子节点（暂存以消除 96KB 文本与活 iframe 对第三方生图插件的污染，停止或关闭分块时无损还原） */
+  private readonly stashedTh = new WeakMap<Element, Node[]>();
   private readonly onStorage = (e: StorageEvent): void => {
     if (e.key === OPT_FOLD_KEY || e.key === 'kami-option-mode' || e.key === 'kami.options.mode' || e.key === OPT_CONFIRM_KEY) { this.refresh(); }
   };
@@ -199,7 +203,7 @@ export class ChatFrontend {
     }
     this.bodyStyle();
     const win = this.o.doc.defaultView as Window & typeof globalThis;
-    this.observer = new win.MutationObserver((records) => { if (!this.busy) { this.note(records); this.schedule(); } });
+    this.observer = new win.MutationObserver((records) => { if (!this.busy && this.note(records)) { this.schedule(); } });
     this.all = true;
     this.observer.observe(chat, { childList: true, subtree: true, characterData: true });
     try { win.addEventListener('storage', this.onStorage); } catch (e) { /* 没有 storage 事件 */ }
@@ -245,20 +249,38 @@ export class ChatFrontend {
     this.schedule();
   }
 
+  /** 仅涉及第三方生图插件容器（及空白文本）的 DOM 变化：不触发重扫与 markBody，避免互撕死循环 */
+  private isExternalOnlyMutation(r: MutationRecord): boolean {
+    if (isExternalImgNode(r.target)) { return true; }
+    if (r.type === 'childList' && (r.addedNodes.length > 0 || r.removedNodes.length > 0)) {
+      for (const n of Array.from(r.addedNodes)) {
+        if (!isExternalImgNode(n) && !(n.nodeType === 3 && !(n.nodeValue || '').trim())) { return false; }
+      }
+      for (const n of Array.from(r.removedNodes)) {
+        if (!isExternalImgNode(n) && !(n.nodeType === 3 && !(n.nodeValue || '').trim())) { return false; }
+      }
+      return true;
+    }
+    return false;
+  }
+
   /** 观察器的记录 → 变动的楼层 */
-  private note(records: MutationRecord[]): void {
-    if (this.all) { return; }
+  private note(records: MutationRecord[]): boolean {
+    if (this.all) { return true; }
+    let hit = false;
     for (const r of records) {
+      if (this.isExternalOnlyMutation(r)) { continue; }
       const t = r.target.nodeType === 1 ? r.target as Element : r.target.parentElement;
       const mes = t && t.closest('.mes[mesid]');
-      if (mes) { this.dirty.add(mes); continue; }
+      if (mes) { this.dirty.add(mes); hit = true; continue; }
       /* 直接加在 #chat 上的楼层（新消息、重载） */
       for (const n of Array.from(r.addedNodes)) {
         if (n.nodeType !== 1) { continue; }
         const el = n as Element;
-        if (el.matches('.mes[mesid]')) { this.dirty.add(el); } else { for (const m of Array.from(el.querySelectorAll('.mes[mesid]'))) { this.dirty.add(m); } }
+        if (el.matches('.mes[mesid]')) { this.dirty.add(el); hit = true; } else { for (const m of Array.from(el.querySelectorAll('.mes[mesid]'))) { this.dirty.add(m); hit = true; } }
       }
     }
+    return hit;
   }
 
   /** 生成中的片段改动：最多每 LIVE_SCAN_MS 扫一次。正文由酒馆直接写进 .mes_text，外壳只在字数换档时才要重画，
@@ -310,6 +332,47 @@ export class ChatFrontend {
     }
   }
 
+  private hideTh(th: Element, kd: MsgPartId): void {
+    if (th.getAttribute(HIDE_ATTR) !== kd) { th.setAttribute(HIDE_ATTR, kd); }
+    if (th.childNodes.length > 0) {
+      const saved = this.stashedTh.get(th) || [];
+      while (th.firstChild) {
+        const node = th.firstChild;
+        th.removeChild(node);
+        saved.push(node);
+      }
+      this.stashedTh.set(th, saved);
+    }
+  }
+
+  private restoreTh(th: Element): void {
+    th.removeAttribute(HIDE_ATTR);
+    const saved = this.stashedTh.get(th);
+    if (saved) {
+      this.stashedTh.delete(th);
+      for (const n of saved) { th.appendChild(n); }
+    }
+  }
+
+  /** 正文签名：跳过 .TH-render、内联生图宿主与第三方生图插件容器，避免外部卡片插入导致反复重标 */
+  private proseSig(text: HTMLElement): string {
+    const skip = '.TH-render, [data-kami-img-host], ' + EXTERNAL_IMG_SEL;
+    let els = 0, chars = 0;
+    const walker = this.o.doc.createTreeWalker(text, 5 /* SHOW_ELEMENT | SHOW_TEXT */);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.nodeType === 1) {
+        const el = n as Element;
+        if (el.matches(skip)) { continue; }
+        if (el.parentElement === text) { els++; }
+      } else if (n.nodeType === 3) {
+        const pe = n.parentElement;
+        if (pe && pe.closest(skip)) { continue; }
+        chars += (n.nodeValue || '').length;
+      }
+    }
+    return els + ':' + chars;
+  }
+
   private scanNow(): void {
     for (const [h, s] of this.surfaces) { if (!h.isConnected) { s.dispose(); this.surfaces.delete(h); } }
     const chat = this.o.chat();
@@ -338,8 +401,8 @@ export class ChatFrontend {
       const streaming = generating && id === lastId;
       /* 生成中的那一楼不会在编辑（酒馆生成时不让编辑）：只按 id 看一眼酒馆的编辑框，不在越来越长的正文里逐个找 textarea */
       const editing = streaming ? this.o.doc.getElementById('curEditTextarea')?.closest('.mes_text') === text : !!text.querySelector('textarea');
-      /* 酒馆助手的 iframe 只藏我们接手的那几种；关掉的那块让它照常显示 */
-      for (const th of Array.from(text.querySelectorAll('.TH-render'))) { const kd = thKind(th); if (kd && kd !== 'sign' && kd !== 'threads' && on[kd]) { th.setAttribute(HIDE_ATTR, kd); } else { th.removeAttribute(HIDE_ATTR); } }
+      /* 酒馆助手的 iframe 只藏我们接手的那几种（并移出子节点暂存）；关掉的那块无损还原显示 */
+      for (const th of Array.from(text.querySelectorAll('.TH-render'))) { const kd = thKind(th); if (kd && on[kd]) { this.hideTh(th, kd); } else { this.restoreTh(th); } }
       const reply = splitReply(msg.mes);
       if (on.think) { this.think(mes, text, id, msg, streaming); } else { mes.removeAttribute(NATIVE_THINK); mes.removeAttribute(THINK_EDIT); this.dropKind(text, 'think'); }
       if (on.search) { this.search(text, id, reply.search, streaming && reply.searchPending); } else { this.dropKind(text, 'search'); }
@@ -351,20 +414,36 @@ export class ChatFrontend {
     }
   }
 
-  /* ───── 宿主：.mes_text 外面的几块，按「思维链 → 搜索资料 → .mes_text → 行动选项」的顺序 ───── */
+  /* ───── 宿主：.mes_text 外面的几块，按「思维链 → 搜索资料 → .mes_text → 第三方生图卡 → 暗线时钟 → 行动选项 → 看板娘」的顺序 ───── */
+  private afterTextAnchor(text: HTMLElement): Element {
+    let anchor: Element = text;
+    while (anchor.nextElementSibling && anchor.nextElementSibling.matches(EXTERNAL_IMG_SEL)) {
+      anchor = anchor.nextElementSibling;
+    }
+    return anchor;
+  }
   private hostFor(text: HTMLElement, kind: Kind): HTMLElement {
     const parent = text.parentElement!;
     let host = parent.querySelector(':scope > [' + HOST_ATTR + '="' + kind + '"]') as HTMLElement | null;
     if (!host) { host = this.o.doc.createElement('div'); host.setAttribute(HOST_ATTR, kind); }
-    if (kind === 'threads') {
-      if (text.nextElementSibling !== host) { text.after(host); }
+    if (kind === 'think') {
+      if (host.getAttribute('data-role') !== 'message-reasoning') { host.setAttribute('data-role', 'message-reasoning'); }
+      if (!host.classList.contains('thinking-block')) { host.classList.add('thinking-block'); }
     } else if (kind === 'options') {
-      const anchor = (parent.querySelector(':scope > [' + HOST_ATTR + '="threads"]') as HTMLElement | null) || text;
+      if (host.getAttribute('data-role') !== 'message-actions') { host.setAttribute('data-role', 'message-actions'); }
+    } else {
+      if (host.getAttribute('data-role') !== 'message-metadata') { host.setAttribute('data-role', 'message-metadata'); }
+    }
+    if (kind === 'threads') {
+      const anchor = this.afterTextAnchor(text);
+      if (anchor.nextElementSibling !== host) { anchor.after(host); }
+    } else if (kind === 'options') {
+      const anchor = (parent.querySelector(':scope > [' + HOST_ATTR + '="threads"]') as HTMLElement | null) || this.afterTextAnchor(text);
       if (anchor.nextElementSibling !== host) { anchor.after(host); }
     } else if (kind === 'sign') {
       const anchor = (parent.querySelector(':scope > [' + HOST_ATTR + '="options"]') as HTMLElement | null)
         || (parent.querySelector(':scope > [' + HOST_ATTR + '="threads"]') as HTMLElement | null)
-        || text;
+        || this.afterTextAnchor(text);
       if (anchor.nextElementSibling !== host) { anchor.after(host); }
     } else {
       const search = kind === 'think' ? parent.querySelector(':scope > [' + HOST_ATTR + '="search"]') : null;
@@ -481,12 +560,12 @@ export class ChatFrontend {
     text.setAttribute(BODY_ATTR, '');
     if (!editing) {
       if (text.getAttribute(TEXT_ATTR) !== 'body') { text.setAttribute(TEXT_ATTR, 'body'); this.marked.delete(text); }
-      const sig = text.childElementCount + ':' + (text.textContent || '').length;
+      const sig = this.proseSig(text);
       /* 流式中不逐片段标记（酒馆每个片段都整段重写，标一次就要整楼重排一次，长回复越来越卡）：样式靠内容规则的标签兜底（body-style.ts），生成结束再标 */
       if (this.marked.get(text) !== sig && !streaming) {
         markBody(text);
         typesetTex(text);
-        this.marked.set(text, text.childElementCount + ':' + (text.textContent || '').length);
+        this.marked.set(text, this.proseSig(text));
       }
     } else { text.removeAttribute(TEXT_ATTR); this.marked.delete(text); }
     const src = raw || msg.mes;
@@ -669,7 +748,7 @@ export class ChatFrontend {
     const mounted = new Map<HTMLElement, ImageSlotContext>();
     let tailAnchor: Element = text;
     const closeDelim = wc.closeDelim || '###';
-    const paras = Array.from(text.querySelectorAll(':scope > p, :scope > div:not([data-kami-img-host])'));
+    const paras = Array.from(text.querySelectorAll(':scope > p, :scope > div:not([data-kami-img-host]):not(.TH-render)')).filter((el) => !el.matches(EXTERNAL_IMG_SEL));
 
     /* 1) 包裹符号块：纯包裹段落整段隐藏；混有正文时仅隐藏包裹文本区间，不误藏正文 */
     if (wc.enabled && wc.openDelim && slots.wrapperBlocks.length) {
@@ -735,20 +814,24 @@ export class ChatFrontend {
           }
         }
       }
-      /* 兜底：若酒馆 HTML 合并导致未在单段落内定位到，挂在 .mes_text 末尾 */
-      while (wrapCursor < slots.wrapperBlocks.length) {
-        const sl = slots.wrapperBlocks[wrapCursor++]!;
-        keepKeys.add(sl.slotKey);
-        const parent = text.parentElement!;
-        let h = parent.querySelector(':scope > [data-kami-img-host="' + sl.slotKey.replace(/"/g, '\\"') + '"]') as HTMLElement | null;
-        if (!h) {
-          h = this.o.doc.createElement('div');
-          h.setAttribute('data-kami-img-host', sl.slotKey);
-          h.setAttribute('data-kami-nocopy', '');
-          tailAnchor.after(h);
+      /* 兜底：若酒馆 HTML 合并导致未在单段落内定位到，挂在 .mes_text 末尾；
+         但若本楼已由第三方生图插件渲染卡片/按钮（如智绘姬/TSP/RBQ-Draw/绒布球替换了 image### 文本），则避让，绝不在末尾重复堆卡 */
+      const hasExternalImg = !!text.querySelector(EXTERNAL_IMG_SEL) || !!(text.parentElement && text.parentElement.querySelector(':scope > .rbq-cards .rbq-card, :scope > .st-scene-trigger-inline-wrap, :scope > .rbq-sdt-card'));
+      if (!hasExternalImg) {
+        while (wrapCursor < slots.wrapperBlocks.length) {
+          const sl = slots.wrapperBlocks[wrapCursor++]!;
+          keepKeys.add(sl.slotKey);
+          const parent = text.parentElement!;
+          let h = parent.querySelector(':scope > [data-kami-img-host="' + sl.slotKey.replace(/"/g, '\\"') + '"]') as HTMLElement | null;
+          if (!h) {
+            h = this.o.doc.createElement('div');
+            h.setAttribute('data-kami-img-host', sl.slotKey);
+            h.setAttribute('data-kami-nocopy', '');
+            tailAnchor.after(h);
+          }
+          tailAnchor = h;
+          mounted.set(h, sl);
         }
-        tailAnchor = h;
-        mounted.set(h, sl);
       }
     }
 
@@ -898,7 +981,7 @@ export class ChatFrontend {
       for (const host of Array.from(chat.querySelectorAll('[' + HOST_ATTR + ']'))) { host.remove(); }
       for (const host of Array.from(chat.querySelectorAll('[data-kami-img-host]'))) { host.remove(); }
       for (const el of Array.from(chat.querySelectorAll('[data-kami-img-src-hidden]'))) { el.removeAttribute('data-kami-img-src-hidden'); el.removeAttribute('data-kami-nocopy'); }
-      for (const el of Array.from(chat.querySelectorAll('[' + HIDE_ATTR + ']'))) { el.removeAttribute(HIDE_ATTR); }
+      for (const el of Array.from(chat.querySelectorAll('[' + HIDE_ATTR + ']'))) { this.restoreTh(el); }
       for (const el of Array.from(chat.querySelectorAll('[' + NATIVE_THINK + '], [' + MES_ATTR + '], [' + BODY_ATTR + '], [' + THINK_EDIT + ']'))) {
         el.removeAttribute(NATIVE_THINK); el.removeAttribute(MES_ATTR); el.removeAttribute(BODY_ATTR); el.removeAttribute(THINK_EDIT);
       }
