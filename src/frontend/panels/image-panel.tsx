@@ -5,6 +5,7 @@
  * - 画师串导入改用原生 label+input 监听（规避跨 document 合成事件失效）并支持直接粘贴 JSON
  * - 画廊支持多选大热区、卡片直达收藏/相册按钮，以及保留点击大图预览
  */
+import { switchIllustration } from './illustration-switch';
 import * as React from 'react';
 import {
   Badge, Button, CollapseCard, Dialog, Empty, Field, IconButton, InfoPopover, Segmented, Select, SettingRow,
@@ -166,13 +167,13 @@ function OverviewTab({ api, notify, onJumpPostProc, onSub }: {
 
   const handleTogglePostProc = (next: boolean): void => {
     if (next && api.isPresetText2ImgOn()) { setConflictOpen(true); return; }
-    api.setLinkedPostProc(next);
+    const result = api.setLinkedPostProc(next);
+    if (result && !result.ok) { notify(result.msg || '设置失败'); }
   };
   const confirmDisableText2Img = (): void => {
-    api.disablePresetText2Img();
-    api.setLinkedPostProc(true);
     setConflictOpen(false);
-    notify('已关闭预设「文生图」并开启二次处理插图');
+    notify(switchIllustration('预设「文生图」', '二次处理插图',
+      () => api.disablePresetText2Img(), () => api.setLinkedPostProc(true)));
   };
 
   return (
@@ -249,14 +250,14 @@ function OverviewTab({ api, notify, onJumpPostProc, onSub }: {
             </div>
           ) : null}
           <div style={{ borderTop: 'var(--k-border-w) solid var(--k-divider)', paddingTop: 8, display: 'grid', gap: 6 }}>
-            <SettingRow label="允许并发请求" description="官方接口建议关闭（串行防 429）；支持并发的中转可开启"
+            <SettingRow label="允许并发请求" description="官方接口建议关闭" help="官方接口建议关闭（串行防 429）；支持并发的中转可开启"
               control={<Switch size="sm" checked={s.concurrencyEnabled} onCheckedChange={(v) => api.configure({ concurrencyEnabled: v })} />} />
             {s.concurrencyEnabled ? (
               <SettingRow label={'并发上限：' + s.maxConcurrency} control={<span style={{ width: 140 }}><Slider aria-label="并发上限" min={1} max={6} step={1} value={s.maxConcurrency} onValueChange={(v) => api.configure({ maxConcurrency: v })} /></span>} />
             ) : null}
-            <SettingRow label="请求最小间隔（毫秒）" description="两次生图请求之间的最短等待时间"
+            <SettingRow label="请求最小间隔（毫秒）" help="两次生图请求之间的最短等待时间"
               control={<span style={{ width: 96 }}><NumField value={s.minIntervalMs} label="请求最小间隔" min={0} max={10000} step={100} onCommit={(v) => { if (v !== undefined) { api.configure({ minIntervalMs: v }); } }} /></span>} />
-            <SettingRow label="WebP 压缩存储" description="存入浏览器的图片自动转为 90% 质量 WebP 以节省空间"
+            <SettingRow label="WebP 压缩存储" help="存入浏览器的图片自动转为 90% 质量 WebP 以节省空间"
               control={<Switch size="sm" checked={s.webpStorage} onCheckedChange={(v) => api.configure({ webpStorage: v })} />} />
             <Field label="SOLVE 微内核源地址" hint="一般留空使用内置源即可；若自建镜像可在此覆盖。">
               <TextCommit type="url" value={s.solveCustomSource} label="SOLVE 微内核源地址" placeholder="留空使用默认源" onCommit={(v) => api.configure({ solveCustomSource: v })} />
@@ -268,9 +269,9 @@ function OverviewTab({ api, notify, onJumpPostProc, onSub }: {
       {/* 2. 渲染与触发 */}
       <CollapseCard title="渲染与触发" persistKey="img:overview:trigger" meta={s.enabled ? '已开启' : '已关闭'} defaultOpen>
         <div style={{ display: 'grid', gap: 6 }}>
-          <SettingRow label="渲染生图组件" description="在聊天消息中渲染插图按钮与卡片，关闭后收起组件、不改动原文"
+          <SettingRow label="渲染生图组件" help="在聊天消息中渲染插图按钮与卡片，关闭后收起组件、不改动原文"
             control={<Switch size="sm" checked={s.enabled} onCheckedChange={(v) => api.configure({ enabled: v })} />} />
-          <SettingRow label="识别包裹符号" description="默认 image###...###，发送主模型与复制正文时自动剥离"
+          <SettingRow label="识别包裹符号" description="发送和复制时自动移除" help="默认 image###...###，发送主模型与复制正文时自动剥离"
             control={<Switch size="sm" checked={s.wrapperEnabled} onCheckedChange={(v) => api.configure({ wrapperEnabled: v })} />} />
           {s.wrapperEnabled ? (
             <Grid2>
@@ -288,9 +289,9 @@ function OverviewTab({ api, notify, onJumpPostProc, onSub }: {
                 <Switch size="sm" checked={s.linkedPostProc} onCheckedChange={handleTogglePostProc} />
               </Row>
             } />
-          <SettingRow label="最新楼层自动生图" description="仅最新回复首次出现插图位且无历史图时自动排队"
+          <SettingRow label="最新楼层自动生图" description="自动加入生图队列" help="仅最新回复首次出现插图位且无历史图时自动排队"
             control={<Switch size="sm" checked={s.autoGenerateLatest} onCheckedChange={(v) => api.configure({ autoGenerateLatest: v })} />} />
-          <SettingRow label="自动套用角色衣柜" description="生成时按角色名自动补全外貌与当前服装标签"
+          <SettingRow label="自动套用角色衣柜" help="生成时按角色名自动补全外貌与当前服装标签"
             control={<Switch size="sm" checked={s.useWardrobe} onCheckedChange={(v) => api.configure({ useWardrobe: v })} />} />
         </div>
       </CollapseCard>
@@ -313,9 +314,9 @@ function OverviewTab({ api, notify, onJumpPostProc, onSub }: {
             <Field label="宽（64 倍数）"><NumField value={s.presetWidth} label="宽" min={64} max={4096} step={64} onCommit={(v) => { if (v) { api.configure({ presetWidth: v }); } }} /></Field>
             <Field label="高（64 倍数）"><NumField value={s.presetHeight} label="高" min={64} max={4096} step={64} onCommit={(v) => { if (v) { api.configure({ presetHeight: v }); } }} /></Field>
           </Grid2>
-          <SettingRow label="允许模型自选尺寸" description="识别标签中的 size:宽x高 或 portrait / landscape / square"
+          <SettingRow label="允许模型自选尺寸" help="识别标签中的 size:宽x高 或 portrait / landscape / square"
             control={<Switch size="sm" checked={s.allowModelSize} onCheckedChange={(v) => api.configure({ allowModelSize: v })} />} />
-          <SettingRow label="锁定 1MP 免费上限" description="自动 64 像素对齐并限制总像素 ≤ 1,048,576，防止误扣 Anlas"
+          <SettingRow label="锁定 1MP 免费上限" description="超出上限可能消耗 Anlas" help="自动 64 像素对齐并限制总像素 ≤ 1,048,576，防止误扣 Anlas"
             control={<Switch size="sm" checked={s.lockOpus1Mp} onCheckedChange={(v) => api.configure({ lockOpus1Mp: v })} />} />
         </div>
       </CollapseCard>
@@ -670,9 +671,9 @@ function ArtistTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) =
 
               <CollapseCard title="氛围转移" persistKey="img:artist:vibes" meta={(cur.vibes?.length || 0) + '/6'}>
                 <div style={{ display: 'grid', gap: 8 }}>
-                  <SettingRow label="启用氛围转移" description="把参考图特征向量传给 NovelAI，迁移笔触、色调与光影"
+                  <SettingRow label="启用氛围转移" description="向 NovelAI 发送参考图特征" help="把参考图特征向量传给 NovelAI，迁移笔触、色调与光影"
                     control={<Switch size="sm" checked={s.vibesEnabled} onCheckedChange={(v) => api.configure({ vibesEnabled: v })} />} />
-                  <SettingRow label="随画师串切换" description="切换画师串预设时自动套用其绑定的氛围图"
+                  <SettingRow label="随画师串切换" help="切换画师串预设时自动套用其绑定的氛围图"
                     control={<Switch size="sm" checked={s.followPresetVibes} onCheckedChange={(v) => api.configure({ followPresetVibes: v })} />} />
                   <Row>
                     <FilePickButton onFile={async (f) => {
@@ -689,7 +690,7 @@ function ArtistTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) =
                     }}>{encoding ? '编码中…' : '上传原图编码'}</FilePickButton>
                     {info('氛围编码', '调用 /ai/encode-vibe 编码参考图；NovelAI 官方接口约消耗 2 Anlas/张，编码后可导出为 .naiv4vibe 反复免费复用。')}
                   </Row>
-                  <SettingRow label={'编码信息提取度：' + vibeInfo.toFixed(2)} description="越高保留越接近原图的线条与细节，越低仅取氛围色调"
+                  <SettingRow label={'编码信息提取度：' + vibeInfo.toFixed(2)} help="越高保留越接近原图的线条与细节，越低仅取氛围色调"
                     control={<span style={{ width: 130 }}><Slider aria-label="提取度" min={0.05} max={1} step={0.05} value={vibeInfo} onValueChange={setVibeInfo} /></span>} />
                   {(cur.vibes || []).length ? (
                     <div style={{ display: 'grid', gap: 6 }}>
@@ -778,14 +779,14 @@ function ArtistTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) =
               <SettingRow label="SMEA DYN" control={<Switch size="sm" checked={gs.smeaDyn} onCheckedChange={(v) => api.configure({ globalSampling: { smeaDyn: v } })} />} />
             </Grid2>
           ) : (
-            <SettingRow label="Variety Boost" description="增强构图与表情多样性（V4 及以上支持）"
+            <SettingRow label="Variety Boost" description="需 V4 或更高版本" help="增强构图与表情多样性（V4 及以上支持）"
               control={<Switch size="sm" checked={gs.varietyBoost} onCheckedChange={(v) => api.configure({ globalSampling: { varietyBoost: v } })} />} />
           )}
           {fam === 'v5' ? (
             <SettingRow label="透明背景" description="仅 V5 模型支持"
               control={<Switch size="sm" checked={gs.transparent} onCheckedChange={(v) => api.configure({ globalSampling: { transparent: v } })} />} />
           ) : null}
-          <SettingRow label="Decrisper" description="在高 CFG 下减少色彩过饱和与失真"
+          <SettingRow label="Decrisper" help="在高 CFG 下减少色彩过饱和与失真"
             control={<Switch size="sm" checked={gs.decrisper} onCheckedChange={(v) => api.configure({ globalSampling: { decrisper: v } })} />} />
         </div>
       </CollapseCard>
@@ -1444,7 +1445,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
             {/* 穿搭绑定 */}
             <div style={{ display: 'grid', gap: 6, padding: '8px 10px', borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
               {editing.kind === 'fandom' ? (
-                <SettingRow label="默认穿原作常服" description="开启时不强行套用衣柜服装，由 NAI 按角色自身形象出图"
+                <SettingRow label="默认穿原作常服" help="开启时不强行套用衣柜服装，由 NAI 按角色自身形象出图"
                   control={<Switch size="sm" checked={editing.useDefaultOutfit} onCheckedChange={(v) => setEditing({ ...editing, useDefaultOutfit: v })} />} />
               ) : null}
               <Field label="绑定衣柜衣服串" hint="修改「衣柜」页签的衣服串后，所有穿这套衣服的角色会同步生效。">
@@ -1846,10 +1847,14 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
   const [onlyChat, setOnlyChat] = React.useState(false);
   const [newAlbOpen, setNewAlbOpen] = React.useState(false);
   const [newAlbName, setNewAlbName] = React.useState('');
-  const [previewIdx, setPreviewIdx] = React.useState<number>(-1);
+  const [previewId, setPreviewId] = React.useState('');
+  const [failedId, setFailedId] = React.useState('');
+  const [retry, setRetry] = React.useState(0);
+  const request = React.useRef(0);
+  const scope = React.useMemo(() => ({ active: false }), [db, onlyChat, view, api]);
   const [armedClear, setArmedClear] = React.useState(false);
   const [pickAlbumOpen, setPickAlbumOpen] = React.useState(false);
-  const [pickIds, setPickIds] = React.useState<string[]>([]);
+  const [pendingIds, setPickIds] = React.useState<string[]>([]);
 
   const Refresh = ICONS['refresh']; const Plus = ICONS['plus'];
   const Left = ICONS['chevron-left']; const Right = ICONS['chevron-right'];
@@ -1857,45 +1862,68 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
   const Check = ICONS['check-mark'];
 
   const reload = React.useCallback(async () => {
-    if (!db) { return; }
-    const [st, list, gals] = await Promise.all([
+    if (!db || !scope.active) { return; }
+    const seq = ++request.current;
+    const result = await Promise.all([
       db.stats(),
       view === 'albums'
         ? db.listImages({ limit: 0 })
         : db.listImages({ ...(onlyChat ? { chatId: api.currentChatId() } : {}), limit: 300 }),
       db.listGalleries()
-    ]);
+    ]).catch(() => null);
+    if (!scope.active || request.current !== seq) { return; }
+    if (!result) { notify('无法读取画廊，请刷新重试'); return; }
+    const [st, list, gals] = result;
     const liveIds = new Set(list.items.map((x) => x.id));
     let pruned = false;
     for (const k of Object.keys(urlsRef.current)) {
       if (!liveIds.has(k)) { delete urlsRef.current[k]; pruned = true; }
     }
     if (pruned) { setUrls({ ...urlsRef.current }); }
+    setSelected((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => liveIds.has(id))));
     setStats(st); setItems(list.items); setAlbums(gals);
-  }, [db, onlyChat, view, api]);
+  }, [db, onlyChat, view, api, scope]);
 
-  React.useEffect(() => { void reload(); }, [reload]);
+  React.useEffect(() => {
+    scope.active = true;
+    void reload();
+    return () => { scope.active = false; };
+  }, [reload, scope]);
   React.useEffect(() => { setPageLimit(24); }, [view, activeAlbumId, onlyChat]);
   React.useEffect(() => { if (!armedClear) { return; } const t = setTimeout(() => setArmedClear(false), 3500); return () => clearTimeout(t); }, [armedClear]);
 
   const activeAlbum = albums.find((g) => g.id === activeAlbumId) || null;
-  const shownItems = view === 'albums'
-    ? (activeAlbum ? activeAlbum.imageIds.map((id) => items.find((x) => x.id === id)).filter((x): x is ImageMetaItem => !!x) : [])
-    : items;
+  const shownItems = React.useMemo(() => {
+    if (view !== 'albums') { return items; }
+    if (!activeAlbum) { return []; }
+    const byId = new Map(items.map((it) => [it.id, it]));
+    return activeAlbum.imageIds.map((id) => byId.get(id)).filter((it): it is ImageMetaItem => !!it);
+  }, [items, view, activeAlbum]);
+  const shownIds = React.useMemo(() => new Set(shownItems.map((it) => it.id)), [shownItems]);
+  const selIds = Object.keys(selected).filter((id) => selected[id] && shownIds.has(id));
+  const pickIds = pendingIds.filter((id) => shownIds.has(id));
+  const previewIdx = previewId ? shownItems.findIndex((it) => it.id === previewId) : -1;
+  const previewImg = shownItems[previewIdx];
   const visibleItems = shownItems.slice(0, pageLimit);
-  const visibleIdsKey = visibleItems.map((it) => it.id).join('|');
+  // 大图可翻到尚未展开的页，只额外取当前这一张。
+  const requestedIds = React.useMemo(() => {
+    const ids = shownItems.slice(0, pageLimit).map((it) => it.id);
+    if (previewImg) { ids.unshift(previewImg.id); }
+    return Array.from(new Set(ids));
+  }, [shownItems, pageLimit, previewImg]);
 
   /* 按分页窗口、并发上限 6 懒加载图片 URL，已缓存项直接跳过 */
   React.useEffect(() => {
-    if (!db || !visibleIdsKey) { return undefined; }
-    const missing = visibleIdsKey.split('|').filter((id) => id && !urlsRef.current[id]);
+    if (!db || !requestedIds.length) { return undefined; }
+    const missing = requestedIds.filter((id) => id && !urlsRef.current[id]);
     if (!missing.length) { return undefined; }
     let cancelled = false;
     let cursor = 0;
     const workers = Array.from({ length: Math.min(6, missing.length) }, async () => {
       while (!cancelled && cursor < missing.length) {
         const id = missing[cursor++]!;
-        const u = await db.ensureImageUrl(id);
+        const u = await db.ensureImageUrl(id).catch(() => null);
+        if (!u && !cancelled && id === previewId) { setFailedId(id); }
         if (u && !cancelled) {
           urlsRef.current[id] = u;
           setUrls((prev) => (prev[id] === u ? prev : { ...prev, [id]: u }));
@@ -1904,11 +1932,9 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
     });
     void Promise.all(workers);
     return () => { cancelled = true; };
-  }, [db, visibleIdsKey]);
+  }, [db, requestedIds, previewId, retry]);
 
   if (!db) { return <Empty title="图片库未就绪" description="请确认浏览器支持 IndexedDB 并重启工具箱。" />; }
-  const selIds = Object.keys(selected).filter((id) => selected[id]);
-  const previewImg = previewIdx >= 0 && previewIdx < shownItems.length ? shownItems[previewIdx]! : null;
   const showBatchBar = selectMode || selIds.length > 0;
 
   const toggleSelect = (id: string): void => {
@@ -1926,7 +1952,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
       <div data-k-compact-row="" style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', justifyContent: 'space-between', gap: 6, minWidth: 0 }}>
         <Segmented size="sm" label="画廊视图" value={view}
           options={[{ value: 'history', label: '全部历史' }, { value: 'albums', label: '画廊相册(' + albums.length + ')' }]}
-          onValueChange={(v) => { setView(v as 'history' | 'albums'); setSelected({}); setSelectMode(false); setPreviewIdx(-1); }} />
+          onValueChange={(v) => { if (v === view) { return; } setView(v as 'history' | 'albums'); setArmedClear(false); setItems([]); setSelected({}); setSelectMode(false); setPreviewId(''); }} />
         {stats ? (
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', flexShrink: 0, whiteSpace: 'nowrap' }}>
             <span>{stats.totalCount} 张 · {fmtBytes(stats.totalBytes)}</span>
@@ -1947,7 +1973,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
       <div data-k-compact-row="" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
           {view === 'history' ? (
-            <Button size="sm" variant={onlyChat ? 'primary' : 'default'} onClick={() => setOnlyChat(!onlyChat)}>仅当前聊天</Button>
+            <Button size="sm" variant={onlyChat ? 'primary' : 'default'} onClick={() => { setOnlyChat(!onlyChat); setItems([]); setSelected({}); setPreviewId(''); setArmedClear(false); }}>仅当前聊天</Button>
           ) : (
             <>
               <Button size="sm" variant="ghost" onClick={() => { setNewAlbName(''); setNewAlbOpen(true); }}>
@@ -1980,7 +2006,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
       {view === 'albums' && albums.length ? (
         <div data-k-swipe="off" data-k-compact-row="xs" style={{ display: 'flex', alignItems: 'center', gap: 6, overflowX: 'auto', paddingBottom: 2, scrollbarWidth: 'none', touchAction: 'pan-x', WebkitOverflowScrolling: 'touch' }}>
           {albums.map((g) => (
-            <Button key={g.id} size="sm" variant={activeAlbumId === g.id ? 'primary' : 'default'} onClick={() => { setActiveAlbumId(g.id); setSelected({}); setPreviewIdx(-1); }}>
+            <Button key={g.id} size="sm" variant={activeAlbumId === g.id ? 'primary' : 'default'} onClick={() => { setActiveAlbumId(g.id); setSelected({}); setPreviewId(''); }}>
               {g.name}（{g.imageIds.length}）
             </Button>
           ))}
@@ -2015,7 +2041,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
       {shownItems.length ? (
         <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(108px, 1fr))', gap: 6 }}>
-          {visibleItems.map((it, idx) => {
+          {visibleItems.map((it) => {
             const isSel = !!selected[it.id];
             const src = urls[it.id];
             return (
@@ -2029,7 +2055,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
                     onClick={(e) => {
                       if (selectMode) { return; }
                       e.stopPropagation();
-                      setPreviewIdx(idx);
+                      setFailedId(''); setPreviewId(it.id);
                     }} />
                 ) : null}
 
@@ -2097,7 +2123,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
             <Button size="sm" variant="ghost" onClick={() => setNewAlbOpen(false)}>取消</Button>
             <Button size="sm" variant="primary" onClick={() => {
               const nm = newAlbName.trim(); if (!nm) { return; }
-              void db.createGallery({ name: nm }).then((g) => { setNewAlbOpen(false); setActiveAlbumId(g.id); notify('已创建相册'); return reload(); });
+              void db.createGallery({ name: nm }).then((g) => { setNewAlbOpen(false); setActiveAlbumId(g.id); setSelected({}); notify('已创建相册'); return reload(); });
             }}>创建</Button>
           </>}>
           <TextField size="sm" placeholder="输入相册名称" value={newAlbName} onChange={(e) => setNewAlbName(e.target.value)} />
@@ -2105,7 +2131,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
       ) : null}
 
       {/* 加入相册 */}
-      {pickAlbumOpen ? (
+      {pickAlbumOpen && pickIds.length > 0 ? (
         <Dialog clean open onOpenChange={(o) => { if (!o) { setPickAlbumOpen(false); } }} title={'将 ' + pickIds.length + ' 张图片收入相册'} size="sm">
           <div style={{ display: 'grid', gap: 6 }}>
             {albums.map((g) => (
@@ -2128,31 +2154,33 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
 
       {/* 大图预览 */}
       {previewImg ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setPreviewIdx(-1); } }}
+        <Dialog clean open onOpenChange={(o) => { if (!o) { setPreviewId(''); } }}
           title={previewImg.width + '×' + previewImg.height + ' · ' + fmtBytes(previewImg.bytes)} size="lg"
           footer={<>
             {shownItems.length > 1 ? (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, marginRight: 'auto', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>
-                <IconButton size="sm" variant="ghost" label="上一张" onClick={() => setPreviewIdx((previewIdx - 1 + shownItems.length) % shownItems.length)}>
+                <IconButton size="sm" variant="ghost" label="上一张" onClick={() => { setFailedId(''); setPreviewId(shownItems[(previewIdx - 1 + shownItems.length) % shownItems.length]!.id); }}>
                   {Left ? <Left width={14} height={14} /> : '<'}
                 </IconButton>
                 <span>{(previewIdx + 1) + '/' + shownItems.length}</span>
-                <IconButton size="sm" variant="ghost" label="下一张" onClick={() => setPreviewIdx((previewIdx + 1) % shownItems.length)}>
+                <IconButton size="sm" variant="ghost" label="下一张" onClick={() => { setFailedId(''); setPreviewId(shownItems[(previewIdx + 1) % shownItems.length]!.id); }}>
                   {Right ? <Right width={14} height={14} /> : '>'}
                 </IconButton>
               </span>
             ) : null}
             <Button size="sm" onClick={() => openPickFor([previewImg.id])}>{FolderPlus ? <FolderPlus width={14} height={14} aria-hidden="true" /> : null} 收藏</Button>
             <Button size="sm" onClick={() => void db.download(previewImg.id)}>{Download ? <Download width={14} height={14} aria-hidden="true" /> : null} 下载</Button>
-            <Button size="sm" variant="danger" onClick={() => {
+            <Button size="sm" variant="danger" disabled={!urls[previewImg.id] || failedId === previewImg.id} onClick={() => {
               void db.deleteImages([previewImg.id]).then((r) => {
-                if (r.skippedProtectedCount) { notify('该图受画廊相册保护，请先移出相册'); } else { setPreviewIdx(-1); notify('已删除'); void reload(); }
+                if (r.skippedProtectedCount) { notify('该图受画廊相册保护，请先移出相册'); } else { setPreviewId(''); notify('已删除'); void reload(); }
               });
             }}>删除</Button>
-            <Button size="sm" variant="ghost" onClick={() => setPreviewIdx(-1)}>关闭</Button>
+            <Button size="sm" variant="ghost" onClick={() => setPreviewId('')}>关闭</Button>
           </>}>
           <div style={{ display: 'grid', gap: 8 }}>
-            {urls[previewImg.id] ? <img src={urls[previewImg.id]} alt="" style={{ width: '100%', maxHeight: '64dvh', objectFit: 'contain', borderRadius: 'var(--k-r-md)' }} /> : null}
+            {failedId === previewImg.id ? <Button onClick={() => {
+              delete urlsRef.current[previewImg.id]; setUrls({ ...urlsRef.current }); setFailedId(''); setRetry((x) => x + 1);
+            }}>图片加载失败，点击重试</Button> : urls[previewImg.id] ? <img key={previewImg.id} src={urls[previewImg.id]} onError={() => setFailedId(previewImg.id)} alt={'预览第 ' + (previewIdx + 1) + ' 张'} style={{ width: '100%', maxHeight: '64dvh', objectFit: 'contain', borderRadius: 'var(--k-r-md)' }} /> : <span role="status">正在加载图片…</span>}
             {previewImg.promptSnapshot ? (
               <Note>{String(previewImg.promptSnapshot.model || '')} · Seed {String(previewImg.promptSnapshot.seed ?? '')} · Steps {String(previewImg.promptSnapshot.steps ?? '')} · CFG {String(previewImg.promptSnapshot.scale ?? '')}</Note>
             ) : null}

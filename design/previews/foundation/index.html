@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>卡密预设 · 共用布局审阅</title>
+<link rel="stylesheet" href="review.css">
+<header>
+  <strong>卡密预设 <small>布局审阅 01</small></strong>
+  <div class="pick" aria-label="查看面板">
+    <button data-page="preset">预设设置</button><button data-page="tools">工具箱</button>
+  </div>
+  <div class="pick" aria-label="对照皮肤">
+    <button data-look="paper">碎光</button><button data-look="neon">霓虹</button>
+  </div>
+</header>
+<main>
+  <section class="desktop"><div class="label">电脑 <button id="resize">切换窄窗</button></div></section>
+  <section class="phone"><div class="label">手机 <button id="width">390 px</button></div></section>
+</main>
+<footer>仅供布局审阅 · 可切换面板、皮肤与宽度，展开折叠项。示例控件不保存、不联网。</footer>
+<template id="preset">
+  <h2>当前生效 <small>6 项</small></h2>
+  <div class="summary">
+    <span>语言 <b>简体中文</b></span><span>剧情 <b>快速推进</b></span>
+    <span>视角 <b>限知第三人称</b></span><span>对白 <b>依据人设</b></span>
+    <span>焦点 <b>主角独奏</b></span><span>文风 <b>流畅行文</b></span>
+  </div>
+  <hr>
+  <h2>常用设置</h2>
+  <div class="line"><b>剧情模型</b><span class="saved"><i data-i="Check"></i>已切换到 DeepSeek <u>撤销</u></span></div>
+  <div class="choices"><b class="selected">DeepSeek <i data-i="Check"></i></b><span>GLM</span><span>Gemini</span><span>Kimi</span></div>
+  <div class="row"><div><b>推理预算</b><p>建议模型在此范围内结束思考</p></div><div class="fields"><span>6,000</span>token</div></div>
+  <div class="row"><div><b>正文长度</b><p>每次回复的目标篇幅</p></div><div class="fields"><span>1,200</span>至<span>2,400</span>token</div></div>
+  <details><summary>插图数量 <small>每次 4 至 8 张</small></summary><p>仅在预设自带的文生图开启时生效。</p><div class="fields"><span>4</span>至<span>8</span>张</div></details>
+</template>
+<template id="tools">
+  <div class="line"><h2>网络搜索</h2><b class="primary"><i data-i="Search"></i>手动搜索</b></div>
+  <div class="row"><div><b>开启搜索能力</b><p class="saved"><i data-i="Check"></i>已保存</p></div><span class="toggle"></span></div>
+  <div class="line"><b>搜索来源</b></div>
+  <div class="choices two"><span>模型自带</span><b class="selected">搜索服务 <i data-i="Check"></i></b></div>
+  <p>自动搜索会调用搜索模型判断需求，也可单独查询资料。</p>
+  <hr>
+  <h2>搜索服务连接</h2>
+  <div class="row"><div><b>搜索服务</b><p>免密钥</p></div><span class="select">Wikipedia <i data-i="ChevronDown"></i></span></div>
+  <div class="row"><b>百科语言</b><span class="select">中文 <i data-i="ChevronDown"></i></span></div>
+  <details><summary>自动搜索限额 <small>最多 3 次查询</small></summary><p>来源数上限 8 条，详细资料数上限 12 条。</p></details>
+  <details><summary>手动搜索设置 <small>高级</small></summary><p>手动搜索模型、提示词及保存预算。</p></details>
+</template>
+<script src="icons.js"></script>
+<script>
+const categories = {
+  preset: [['概览','LayoutGrid'],['模型','Cpu'],['设置变量','SlidersHorizontal'],['创作要求','BookOpen'],['角色塑造','Users'],['写作指导','PenLine'],['额外任务','ListPlus'],['推理选项','Brain'],['运行模式','Settings2']],
+  tools: [['压缩','Archive'],['网络搜索','Search'],['二次处理','WandSparkles'],['生图','Image'],['其他功能','Wrench'],['更新','RefreshCw']]
+};
+const icon = name => '<svg viewBox="0 0 24 24" aria-hidden="true">'+icons[name]+'</svg>';
+let page = 'preset';
+function show(p) {
+  page = p;
+  document.querySelectorAll('[data-page]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.page===p));
+  const preset = p==='preset';
+  const nav = categories[p].map(([label,id],i)=>'<span class="'+(i===(preset?0:1)?'active':'')+'">'+icon(id)+label+'</span>').join('');
+  for (const host of document.querySelectorAll('main section')) {
+    host.querySelector('article')?.remove();
+    const panel = document.createElement('article');
+    panel.innerHTML = '<div class="head"><em>'+icon(preset?'SlidersHorizontal':'Wrench')+'</em><h1>'+(preset?'预设设置':'工具箱')+'</h1>'+ (preset?'<small>DeepSeek</small>':'')+icon('X')+'</div><div class="frame"><nav>'+nav+'</nav><div class="body">'+document.getElementById(p).innerHTML+'</div></div>';
+    panel.querySelectorAll('[data-i]').forEach(i=>i.outerHTML=icon(i.dataset.i));
+    host.append(panel);
+  }
+}
+function theme(t) {
+  document.body.className=t;
+  document.querySelectorAll('[data-look]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.look===t));
+}
+document.querySelectorAll('[data-page]').forEach(b=>b.onclick=()=>show(b.dataset.page));
+document.querySelectorAll('[data-look]').forEach(b=>b.onclick=()=>theme(b.dataset.look));
+document.querySelector('#resize').onclick=e=>e.target.textContent=document.querySelector('.desktop').classList.toggle('narrow')?'恢复宽窗':'切换窄窗';
+document.querySelector('#width').onclick=e=>e.target.textContent=document.querySelector('.phone').classList.toggle('small')?'320 px':'390 px';
+show(page);theme('paper');
+</script>
+</html>

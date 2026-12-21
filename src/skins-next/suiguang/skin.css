@@ -73,8 +73,37 @@
 /* ───────── 纸纹（只在浅色档）：静态纹理，不动画 ───────── */
 [data-k-surface][data-k-scheme="light"][data-k-effects~="paper"] [data-k-level="bg"],
 [data-k-surface][data-k-scheme="light"][data-k-effects~="paper"] [data-k-level="surface-1"] {
-  background-image: var(--k-asset-paper);
+  background-image: linear-gradient(color-mix(in srgb, var(--k-here) 62%, transparent), color-mix(in srgb, var(--k-here) 62%, transparent)), var(--k-asset-paper);
   background-size: 96px 96px;
+}
+
+/* 面板用方印和青瓷色分出标题、选项和当前分类，保留三个配色各自的前景色。 */
+[data-k="panel"] > [data-k-part="head"] {
+  background: linear-gradient(105deg, color-mix(in srgb, var(--k-accent) 9%, transparent), transparent 72%);
+  border-bottom-color: var(--k-divider);
+}
+[data-k="panel"] > [data-k-part="head"] > [data-k-part="title"] { font-size: var(--k-fs-xl); letter-spacing: .08em; }
+[data-k="setting-section"] > [data-k-part="head"] > [data-k-part="title"] {
+  font-family: var(--k-font-heading); font-size: var(--k-fs-lg); letter-spacing: .025em;
+}
+[data-k="nav"][data-layout="sidebar"] [data-k-part="item"][data-state="active"],
+[data-k="tabs"] [data-k-part="list"][data-orientation="vertical"] > [data-k-part="tab"][data-state="active"] {
+  border-color: transparent; box-shadow: inset 3px 0 var(--k-accent); border-radius: var(--k-r-sm);
+}
+[data-k="tabs"] [data-k-part="list"][data-orientation="horizontal"] { border-bottom-color: var(--k-divider); }
+[data-k="tabs"] [data-k-part="list"][data-orientation="horizontal"] > [data-k-part="tab"][data-state="active"] {
+  background-color: var(--k-selected); color: var(--k-on-selected); border-radius: var(--k-r-sm) var(--k-r-sm) 0 0;
+}
+[data-k="panel"] [data-k="card"][data-role="choice"] {
+  border-color: color-mix(in srgb, var(--k-divider) 60%, transparent);
+  background-image: linear-gradient(135deg, color-mix(in srgb, var(--k-here) 34%, transparent), transparent);
+}
+[data-k="panel"] [data-k="card"][data-role="choice"][data-state="selected"] {
+  border-color: var(--k-accent); box-shadow: inset 3px 0 var(--k-accent); background-image: none;
+}
+[data-k="panel"] [data-k="badge"][data-tone="accent"] {
+  background: var(--k-selected); color: var(--k-on-selected); border-radius: var(--k-r-sm);
+  padding: .28em .62em; font-size: var(--k-fs-sm); font-weight: 500;
 }
 
 /* ───────── 加载：几个小方块循环聚散（与碎光同源的皮肤语言）；动效关闭时由平台停掉循环 ───────── */
@@ -115,4 +144,24 @@
 [data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"]:active { transform: scale(.995); }
 @media (hover: hover) and (pointer: fine) {
   [data-k="msg-options"] > [data-k-part="fold"] > [data-k-part="list"] > li > [data-k-part="item"]:hover { box-shadow: 0 0 0 1px var(--k-focus-ring); }
+}
+
+/* 方印与碎晶 */
+[data-k-surface] {
+  --k-art-ink: #ad8746; --k-art-strength: 0.54;
+  --k-summary-radius: 4px;
+}
+
+/* 碎晶 */
+[data-k-surface] {
+  --k-section-mark: linear-gradient(90deg,var(--k-accent) 0 8px,transparent 8px 11px,var(--k-accent) 11px 15px,transparent 15px 19px,var(--k-art-ink, var(--k-accent)) 19px 21px,transparent 21px);
+  --k-mark-size: 48px 3px;
+  --k-field-radius: 4px;
+  --k-field-shadow: inset 0 -2px color-mix(in srgb, var(--k-accent) 18%, transparent);
+}
+
+[data-k-surface] {
+  --k-group-radius: 7px;
+  --k-group-fill: linear-gradient(var(--k-accent),var(--k-accent)) 16px 0 / 25px 2px no-repeat, linear-gradient(122deg,color-mix(in srgb,var(--k-art-ink) 4%,transparent),transparent 70%), var(--k-surface-1);
+  --k-group-edge: inset 0 0 0 1px color-mix(in srgb,var(--k-art-ink) 34%,transparent);
 }

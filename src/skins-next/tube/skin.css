@@ -65,3 +65,23 @@
 [data-k="msg-view"] > [data-k-ornament="surface-backdrop"] { display: block; }
 [data-k="card"] > [data-k-ornament="card-corner"] { display: block; }
 [data-k-icon] svg { stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 灯管与示波器 */
+[data-k-surface] {
+  --k-art-ink: #db8c26; --k-art-strength: 0.91;
+  --k-summary-radius: 4px;
+}
+
+/* 辉光 */
+[data-k-surface] {
+  --k-section-mark: linear-gradient(90deg,transparent 0%,var(--k-accent) 12%,var(--k-art-ink, var(--k-accent)) 42%,var(--k-accent) 75%,transparent 100%);
+  --k-mark-size: 48px 3px;
+  --k-field-radius: 10px;
+  --k-field-shadow: inset 0 0 9px color-mix(in srgb, var(--k-accent) 18%, transparent), 0 0 4px color-mix(in srgb, var(--k-accent) 18%, transparent);
+}
+
+[data-k-surface] {
+  --k-group-radius: 13px;
+  --k-group-fill: radial-gradient(ellipse at center bottom,color-mix(in srgb,var(--k-art-ink) 6%,transparent),transparent 66%), var(--k-surface-1);
+  --k-group-edge: inset 0 0 0 1px color-mix(in srgb,var(--k-art-ink) 34%,transparent), inset 0 0 9px color-mix(in srgb,var(--k-art-ink) 10%,transparent);
+}

@@ -3,7 +3,7 @@
  * 数据结构是解析预设本体得来的（build/frontend/preview-preset-data.mjs），组件只按「类型」渲染，不认任何分类名。
  */
 import * as React from 'react';
-import { Badge, Button, ChoiceCard, ChoiceGrid, Dialog, EntryLabel, Field, InfoPopover, Select, SettingSection, TextArea, TextField, stripEmoji } from '../ds';
+import { Badge, Button, ChoiceCard, ChoiceGrid, Dialog, EmojiIcon, EntryLabel, Field, InfoPopover, Select, SettingSection, TextArea, TextField, stripEmoji } from '../ds';
 
 /** locked：模型专属条目、当前模型不是它的模型时不能开关（旧面板的「模型闸门」） */
 export interface Item { id: string; name: string; on: boolean; note: string; locked?: boolean }
@@ -38,7 +38,8 @@ export function initial(TABS: Tab[]): State {
 export const info = (label: string, note: string | undefined): React.ReactNode =>
   note ? <InfoPopover label={'关于「' + label + '」'}><p style={{ whiteSpace: 'pre-wrap' }}>{note}</p></InfoPopover> : undefined;
 
-export type Act = { toggle: (g: Group | null, item: Item) => void; setVar: (k: string, v: number) => void; setModel: (m: Model) => void };
+type WriteResult = { ok: boolean; msg?: string };
+export type Act = { toggle: (g: Group | null, item: Item) => void; setVar: (k: string, v: number) => WriteResult; setModel: (m: Model) => void };
 
 /** defaults：出厂开关（条目 id → 开 / 关），给了就在出厂开着的卡片上标「默认」（引导用） */
 export function GroupCards({ g, st, act, defaults, defaultLabel = '默认' }: { g: Group; st: State; act: Act; defaults?: Record<string, boolean> | null; defaultLabel?: string }): React.JSX.Element {
@@ -57,13 +58,25 @@ export function GroupCards({ g, st, act, defaults, defaultLabel = '默认' }: { 
   );
 }
 
+/** 中英文名称用两级排版。单语名称沿用普通条目规则。 */
+function ModelLabel({ model }: { model: Model }): React.JSX.Element {
+  const split = model.label.indexOf('/');
+  if (split < 1 || split === model.label.length - 1) { return <EntryLabel name={model.name} />; }
+  return (
+    <span data-k-model="" title={model.label}>
+      {model.emoji ? <EmojiIcon emoji={model.emoji} size="1.25em" /> : null}
+      <span>{model.label.slice(0, split)}<small>{model.label.slice(split + 1)}</small></span>
+    </span>
+  );
+}
+
 export function ModelPicker({ t, st, act, withItems }: { t: Tab; st: State; act: Act; withItems: boolean }): React.JSX.Element {
   const cur = (t.models || []).find((m) => m.name === st.model);
   return (
     <>
       <SettingSection title={<EntryLabel name={t.name} />} badge={<Badge>单选</Badge>} aside={info('模型切换', t.note)}>
         <ChoiceGrid>
-          {(t.models || []).map((m) => <ChoiceCard key={m.name} title={<EntryLabel name={m.name} />} selected={m.name === st.model} onSelect={() => act.setModel(m)} />)}
+          {(t.models || []).map((m) => <ChoiceCard key={m.name} title={<ModelLabel model={m} />} selected={m.name === st.model} onSelect={() => act.setModel(m)} />)}
         </ChoiceGrid>
       </SettingSection>
       {withItems && cur ? (
@@ -78,25 +91,47 @@ export function ModelPicker({ t, st, act, withItems }: { t: Tab; st: State; act:
 }
 
 /** 数字框：打字时只改草稿，失焦或回车才写回（真实预设每次写回都要存盘） */
-function VarInput({ value, onCommit, label }: { value: number | undefined; onCommit: (v: number) => void; label: string }): React.JSX.Element {
+function VarInput({ value, onCommit, label }: { value: number | undefined; onCommit: (v: number) => WriteResult; label: string }): React.JSX.Element {
   const [draft, setDraft] = React.useState(String(value ?? ''));
   const editing = React.useRef(false);
   React.useEffect(() => { if (!editing.current) { setDraft(String(value ?? '')); } }, [value]);
-  const commit = (): void => { editing.current = false; const n = Number(draft); if (draft.trim() !== '' && Number.isFinite(n) && n !== value) { onCommit(n); } else { setDraft(String(value ?? '')); } };
-  return <TextField type="number" inputMode="numeric" value={draft} aria-label={label} onFocus={() => { editing.current = true; }} onBlur={commit}
-    onChange={(e) => setDraft(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { (e.target as HTMLInputElement).blur(); } }} />;
+  const [result, setResult] = React.useState<WriteResult | null>(null);
+  React.useEffect(() => {
+    if (!result?.ok) { return; }
+    const timer = window.setTimeout(() => setResult(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+  const commit = (): void => {
+    editing.current = false;
+    const n = Number(draft);
+    if (!draft.trim() || !Number.isSafeInteger(n) || n < 0) {
+      setResult({ ok: false, msg: '请输入非负整数' }); return;
+    }
+    if (n === value) { setDraft(String(value)); setResult(null); return; }
+    const saved = onCommit(n);
+    setResult(saved);
+    if (saved.ok) { setDraft(String(n)); }
+  };
+  return <>
+    <TextField type="number" min={0} inputMode="numeric" invalid={!!result && !result.ok} value={draft} aria-label={label}
+      onFocus={() => { editing.current = true; }} onBlur={commit}
+      onChange={(e) => { setResult(null); setDraft(e.target.value); }}
+      onKeyDown={(e) => { if (e.key === 'Enter') { e.currentTarget.blur(); } }} />
+    {result ? <span role="status" style={{ display: 'block', overflowWrap: 'anywhere', fontSize: 'var(--k-fs-xs)', color: result.ok ? 'var(--k-on-muted)' : 'var(--k-danger)' }}>
+      {result.ok ? '已保存' : result.msg || '保存失败，请重试'}
+    </span> : null}
+  </>;
 }
 
 export function VarFields({ v, st, act }: { v: VarCard; st: State; act: Act }): React.JSX.Element {
   return (
     <SettingSection title={<EntryLabel name={v.name} />} aside={info(plain(v.name), v.note)}>
       {v.fields.map((f) => (
-        <div key={f.keys.join()} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <div key={f.keys.join()} data-k-single-number={v.fields.length === 1 && f.keys.length === 1 ? '' : undefined} style={{ display: 'flex', alignItems: 'start', gap: 10, flexWrap: 'wrap', maxWidth: '100%' }}>
           {f.keys.map((k, n) => (
-            <label key={k} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+            <label key={k} style={{ flex: f.kind === 'range' ? '1 1 120px' : 'none', maxWidth: 154, display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               {f.kind === 'range' ? <span style={{ color: 'var(--k-on-muted)', fontSize: 'var(--k-fs-sm)' }}>{n === 0 ? '最少' : '最多'}</span> : null}
-              <span style={{ width: 112 }}><VarInput value={st.vars[k]} onCommit={(x) => act.setVar(k, x)} label={plain(v.name) + (f.kind === 'range' ? (n === 0 ? ' 最少' : ' 最多') : '')} /></span>
-              {f.kind === 'range' && n === 0 ? <span aria-hidden="true">–</span> : null}
+              <span style={{ width: 112, minWidth: 0 }}><VarInput value={st.vars[k]} onCommit={(x) => act.setVar(k, x)} label={plain(v.name) + (f.kind === 'range' ? (n === 0 ? ' 最少' : ' 最多') : '')} /></span>
             </label>
           ))}
         </div>

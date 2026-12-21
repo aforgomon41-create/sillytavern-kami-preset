@@ -1,0 +1,43 @@
+/* 皮肤列表与引导使用同一套全幅预览。 */
+[data-k="choice-grid"] > [data-role="choice"]:has([data-k-preview="panorama"]) {
+  overflow: hidden; align-self: start; border: 0; box-shadow: none; padding: 0;
+}
+[data-k="card"][data-role="choice"]:has([data-k-preview="panorama"]) > [data-k-part="select"] > [data-k-part="head"] {
+  /* 名称保留在原选择按钮的可访问树中。可见名称随预览使用目标皮肤字体。 */
+  position: absolute; clip-path: inset(50%); padding: 0; width: 1px; height: 1px; overflow: hidden;
+}
+[data-k="card"][data-role="choice"] > [data-k-part="select"] > [data-k-part="body"]:has(> [data-k-preview="panorama"]) { padding: 0; }
+[data-k="card"][data-role="choice"]:has([data-k-preview="panorama"]) > [data-k-part="select"]:focus-visible { outline-offset: -4px; }
+[data-k="card"][data-state="selected"]:has([data-k-preview="panorama"]) {
+  outline: 2px solid var(--k-accent); outline-offset: 1px;
+}
+[data-k="card"]:has([data-k-preview="panorama"]) > [data-k-part="info"] { right: 5px; top: 5px; }
+[data-k="card"]:has([data-k-preview="panorama"]) > [data-k-part="info"] > [data-k="icon-button"] {
+  width: 40px; height: 40px; border: 0; border-radius: 50%; color: #fff; background: #10223dbe;
+}
+[data-k="card"]:has([data-k-preview="panorama"]) > [data-k-part="info"] > [data-k="icon-button"]:hover { background: #10223d; }
+[data-k-expanded-preview] { display: grid; grid-template-columns: minmax(0,1fr); gap: var(--k-space-3); }
+[data-k-expanded-preview] > [data-k="segmented"] { justify-self: center; }
+[data-k-expanded-preview] > small { color: var(--k-on-muted); }
+[data-k-expanded-preview] > [data-k-preview] { margin: calc(-1 * var(--k-space-3)) calc(-1 * var(--k-space-4)) 0; }
+
+/* 以下在独立预览根中生效。画布按实宽排版，不把 280px 的内容再压缩一次。 */
+[data-k-panorama] {
+  display: grid; grid-template-columns: minmax(0, 1fr); isolation: isolate;
+  color: var(--k-on); font: 400 var(--k-fs-md)/1.55 var(--k-font-body);
+  padding: 0 var(--k-space-4) var(--k-space-3);
+}
+[data-k-panorama] > [data-k-sample] {
+  grid-area: 1 / 1; height: var(--k-gallery-banner, 80px); margin: 0 calc(-1 * var(--k-space-4));
+}
+[data-k-panorama] > [data-k-sample] > [data-k-ornament="panel-art"]::after { inset: 36px 12% 4px; }
+[data-k-sample-name] {
+  grid-area: 1 / 1; align-self: start; z-index: 1; padding: 12px 40px 0 0;
+  font: 700 var(--k-fs-lg)/1.4 var(--k-font-heading); overflow-wrap: anywhere;
+}
+[data-k-sample-text] { display: block; padding-top: .6em; }
+[data-k-sample-controls] { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding-top: 12px; }
+[data-k-sample-controls] > [data-k-swatches] { margin: 0 0 0 auto; }
+[data-k-panorama="expanded"] { padding-bottom: var(--k-space-5); }
+[data-k-panorama="expanded"] > [data-k-sample] { height: var(--k-gallery-large, 122px); }
+[data-k-panorama="expanded"] > [data-k-sample-text] { font-size: var(--k-read-size); line-height: var(--k-read-lh); }

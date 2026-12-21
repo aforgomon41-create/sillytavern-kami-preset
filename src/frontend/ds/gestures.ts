@@ -36,7 +36,7 @@ export function bindPanelGestures(cfg: GestureConfig): () => void {
   let st: { x: number; y: number; t: number; lastY: number; lastT: number; v: number; axis: '' | 'x' | 'y'; dx: number; dy: number; top: boolean; pull: boolean; swipe: boolean } | null = null;
 
   const onStart = (ev: TouchEvent): void => {
-    st = null;
+    onCancel();
     if (ev.touches.length !== 1) { return; }
     const target = ev.target as Element | null;
     if (!target || !target.closest) { return; }
@@ -48,16 +48,21 @@ export function bindPanelGestures(cfg: GestureConfig): () => void {
       if (target.closest('button, a, input, select, textarea')) { return; }
       top = true;
     } else if (pane && pane.contains(target)) {
-      if (target.closest('[data-k="tabs"] > [data-k-part="list"]')) { return; }
-      top = pane.scrollTop <= TOP_SLOP;
-      swipe = !target.closest(NO_SWIPE);
+      if (target.closest(NO_SWIPE)) { return; }
+      swipe = true;
+      top = cfg.isSheet() && pane.scrollTop <= TOP_SLOP;
+      // 内层列表尚可向上滚动时，由它消费下拉。
+      for (let el: Element | null = target; top && el && el !== pane; el = el.parentElement) {
+        if (el.scrollTop > TOP_SLOP) { top = false; }
+      }
     } else { return; }
     const now = performance.now();
     st = { x: touch.clientX, y: touch.clientY, t: now, lastY: touch.clientY, lastT: now, v: 0, axis: '', dx: 0, dy: 0, top, pull: false, swipe };
   };
 
   const onMove = (ev: TouchEvent): void => {
-    if (!st || ev.touches.length !== 1) { return; }
+    if (!st) { return; }
+    if (ev.touches.length !== 1) { onCancel(); return; }
     const touch = ev.touches[0]!;
     const dx = touch.clientX - st.x, dy = touch.clientY - st.y;
     if (!st.axis) {

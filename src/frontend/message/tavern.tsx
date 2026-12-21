@@ -147,7 +147,8 @@ export class ChatFrontend {
   private readonly written = new WeakMap<Element, string>();
   private readonly boxMarked = new WeakMap<Element, string>();
   /** 已经标过的正文：内容没变就不再走一遍 */
-  private readonly marked = new WeakMap<Element, string>();
+  private readonly marked = new WeakMap<Element, { raw: string; first: ChildNode | null }>();
+  private readonly parsed = new WeakMap<Element, { raw: string; reply: ReturnType<typeof splitReply> }>();
   private readonly onStorage = (e: StorageEvent): void => {
     if (e.key === OPT_FOLD_KEY || e.key === 'kami-option-mode' || e.key === 'kami.options.mode' || e.key === OPT_CONFIRM_KEY) { this.refresh(); }
   };
@@ -247,9 +248,11 @@ export class ChatFrontend {
 
   /** 观察器的记录 → 变动的楼层 */
   private note(records: MutationRecord[]): void {
-    if (this.all) { return; }
     for (const r of records) {
       const t = r.target.nodeType === 1 ? r.target as Element : r.target.parentElement;
+      const body = t?.closest('.mes_text');
+      if (body) { this.marked.delete(body); }
+      if (this.all) { continue; }
       const mes = t && t.closest('.mes[mesid]');
       if (mes) { this.dirty.add(mes); continue; }
       /* 直接加在 #chat 上的楼层（新消息、重载） */
@@ -303,6 +306,7 @@ export class ChatFrontend {
   scan(): void {
     if (this.stopped) { return; }
     /* 自己改 DOM 时观察器会再叫一次：改动期间不排队（改完的状态本来就是这次扫描的结果） */
+    if (this.observer) { this.note(this.observer.takeRecords()); }
     this.busy = true;
     try { this.scanNow(); } finally {
       this.busy = false;
@@ -340,7 +344,9 @@ export class ChatFrontend {
       const editing = streaming ? this.o.doc.getElementById('curEditTextarea')?.closest('.mes_text') === text : !!text.querySelector('textarea');
       /* 酒馆助手的 iframe 只藏我们接手的那几种；关掉的那块让它照常显示 */
       for (const th of Array.from(text.querySelectorAll('.TH-render'))) { const kd = thKind(th); if (kd && kd !== 'sign' && kd !== 'threads' && on[kd]) { th.setAttribute(HIDE_ATTR, kd); } else { th.removeAttribute(HIDE_ATTR); } }
-      const reply = splitReply(msg.mes);
+      const cached = streaming ? undefined : this.parsed.get(text);
+      const reply = cached?.raw === msg.mes ? cached.reply : splitReply(msg.mes);
+      if (!streaming && reply !== cached?.reply) { this.parsed.set(text, { raw: msg.mes, reply }); }
       if (on.think) { this.think(mes, text, id, msg, streaming); } else { mes.removeAttribute(NATIVE_THINK); mes.removeAttribute(THINK_EDIT); this.dropKind(text, 'think'); }
       if (on.search) { this.search(text, id, reply.search, streaming && reply.searchPending); } else { this.dropKind(text, 'search'); }
       if (on.body) { this.body(text, id, msg, reply.body ? reply.body.text : '', streaming, editing); } else { this.unbody(text); }
@@ -478,15 +484,16 @@ export class ChatFrontend {
 
   /* ───── 正文：.mes_text 本身当宿主 ───── */
   private body(text: HTMLElement, id: number, msg: TavernMessage, raw: string, streaming: boolean, editing: boolean): void {
-    text.setAttribute(BODY_ATTR, '');
+    if (!text.hasAttribute(BODY_ATTR)) { text.setAttribute(BODY_ATTR, ''); }
     if (!editing) {
       if (text.getAttribute(TEXT_ATTR) !== 'body') { text.setAttribute(TEXT_ATTR, 'body'); this.marked.delete(text); }
-      const sig = text.childElementCount + ':' + (text.textContent || '').length;
-      /* 流式中不逐片段标记（酒馆每个片段都整段重写，标一次就要整楼重排一次，长回复越来越卡）：样式靠内容规则的标签兜底（body-style.ts），生成结束再标 */
-      if (this.marked.get(text) !== sig && !streaming) {
+      // 流式期间不读取整楼文字。静态楼层按原文和节点身份复用，内部改动由观察器失效。
+      const marked = this.marked.get(text);
+      if (streaming) { this.marked.delete(text); }
+      else if (!marked || marked.raw !== msg.mes || marked.first !== text.firstChild) {
         markBody(text);
         typesetTex(text);
-        this.marked.set(text, text.childElementCount + ':' + (text.textContent || '').length);
+        this.marked.set(text, { raw: msg.mes, first: text.firstChild });
       }
     } else { text.removeAttribute(TEXT_ATTR); this.marked.delete(text); }
     const src = raw || msg.mes;

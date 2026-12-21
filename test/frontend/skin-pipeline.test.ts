@@ -22,6 +22,20 @@ const base: SkinManifest = {
 
 test('清单校验：合法清单通过', () => { assert.deepEqual(validateManifest(base), []); });
 
+test('设置排布：只在皮肤声明时启用分组，可恢复列表，选项必须有名称', () => {
+  const key = 'data-k-settings-layout';
+  const layout = {
+    id: 'settings-layout', type: 'enum' as const, default: 'grouped', name: '设置排布',
+    options: [{ value: 'grouped', name: '分组' }, { value: 'list', name: '列表' }],
+    bind: 'var:--k-skin-settings-layout'
+  };
+  const skin = { ...base, params: [layout] };
+  assert.equal(composeSkin(base, DEFAULT_SETTINGS).attrs[key], 'list');
+  assert.equal(composeSkin(skin, DEFAULT_SETTINGS).attrs[key], 'grouped');
+  assert.equal(composeSkin(skin, { ...DEFAULT_SETTINGS, params: { [layout.id]: 'list' } }).attrs[key], 'list');
+  assert.match(validateManifest({ ...base, params: [{ ...layout, options: [{ value: 'grouped', name: '' }] }] }).join(), /缺少显示名称/);
+});
+
 test('清单校验：逐项报出错误', () => {
   const bad = { ...base, id: 'Bad Id', contract: '2.0', defaultScheme: 'light', schemes: { dark: { seeds: { neutral: 'red', accent: '#123' } } },
     params: [{ id: 'p', name: 'p', type: 'number', default: 5, min: 0, max: 1, bind: 'var:--other' }], assets: { hero: { file: '../x.gif' } } };

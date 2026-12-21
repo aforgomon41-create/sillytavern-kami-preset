@@ -120,6 +120,27 @@ export class SkinManager {
   }
 
   select(id: string): void { if (this.skins.has(id) && id !== this.state.skin) { this.change((s) => { s.skin = id; }); } }
+  /** 确认试看时一次完成换肤和配色，撤销时同时恢复被试看的皮肤偏好。 */
+  applyPreview(id: string, scheme: string): (() => void) | undefined {
+    const entry = this.skins.get(id);
+    if (!entry || (scheme !== 'auto' && !Object.prototype.hasOwnProperty.call(entry.manifest.schemes, scheme))) { return undefined; }
+    const previous = this.state.skin;
+    const old = this.state.perSkin[id];
+    const prior = old?.scheme;
+    if (previous === id && (prior ?? 'auto') === scheme) { return undefined; }
+    this.change((s) => { s.skin = id; (s.perSkin[id] ||= {}).scheme = scheme; });
+    return () => {
+      if (this.state.skin !== id || this.state.perSkin[id]?.scheme !== scheme) { return; }
+      this.change((s) => {
+        s.skin = previous;
+        const settings = s.perSkin[id]!;
+        if (prior === undefined) { delete settings.scheme; }
+        else { settings.scheme = prior; }
+        if (!old && !Object.keys(settings).length) { delete s.perSkin[id]; }
+      });
+    };
+  }
+
   setScheme(scheme: string): void { this.change((s) => { (s.perSkin[s.skin] ||= {}).scheme = scheme; }); }
   setGlobal(patch: Partial<StoredSettings['global']>): void { this.change((s) => { s.global = sanitizeStored({ ...s, global: { ...s.global, ...patch } }, s.skin).global; }); }
   setEffect(id: string, on: boolean): void {
@@ -131,7 +152,12 @@ export class SkinManager {
       per.effects = Array.from(cur).filter((x) => (m.effects || []).some((f) => f.id === x));
     });
   }
-  setParam(id: string, value: string | number): void { this.change((s) => { ((s.perSkin[s.skin] ||= {}).params ||= {})[id] = value; }); }
+  setParam(id: string, value: string | number): void {
+    this.change((s) => {
+      const per = (s.perSkin[s.skin] ||= {});
+      per.params = { ...per.params, [id]: value };
+    });
+  }
   resetSkin(): void { this.change((s) => { delete s.perSkin[s.skin]; }); }
   /** 整组写回某套皮肤自己的设置（撤销「恢复默认」用）；传 undefined 等于恢复默认。只接受清洗过的结构 */
   restoreSkin(id: string, per: StoredSettings['perSkin'][string] | undefined): void {

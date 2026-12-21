@@ -1,0 +1,49 @@
+{
+  "id": "swiss",
+  "name": "经纬",
+  "description": "瑞士国际主义。信号红、纵横标线、黑白排印，信息靠网格和字重分层。",
+  "version": "0.1.0",
+  "contract": "1.0",
+  "author": "卡密预设",
+  "credits": "原创几何题图与界面纹样，字体使用系统字族。",
+  "defaultScheme": "light",
+  "schemes": {
+    "light": {
+      "seeds": {
+        "neutral": "#fbfbf9",
+        "accent": "#bd241d",
+        "radius": 0,
+        "elevation": "flat",
+        "font": {
+          "heading": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif",
+          "body": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif"
+        }
+      }
+    },
+    "dark": {
+      "seeds": {
+        "neutral": "#191919",
+        "accent": "#ff786b",
+        "radius": 0,
+        "elevation": "flat",
+        "font": {
+          "heading": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif",
+          "body": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif"
+        }
+      }
+    }
+  },
+  "effects": [
+    {
+      "id": "finish",
+      "name": "校样线",
+      "group": "质感",
+      "default": true
+    }
+  ],
+  "flavor": {
+    "think.done": "{name} · 推理记录",
+    "think.live": "{name} · 思考中",
+    "options.title": "下一步"
+  }
+}

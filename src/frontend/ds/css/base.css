@@ -6,3 +6,10 @@ a:hover { text-decoration-thickness: 2px; }
 code, kbd, pre { font-family: var(--k-font-mono); font-size: .92em; }
 strong, b { font-weight: var(--k-fw-strong); }
 h1, h2, h3, h4 { font-family: var(--k-font-heading); font-weight: var(--k-fw-strong); line-height: var(--k-lh-tight); }
+
+/* 自定义属性可以穿过 Shadow DOM。预览从自身清单取图，避免带入当前皮肤的遮罩和图高。 */
+[data-k-surface="preview"] {
+  --k-art-strength: initial; --k-art-fill: initial; --k-art-ink: initial;
+  --k-art-mask: initial; --k-art-mobile: initial; --k-art-size: initial;
+  --k-panel-wash: initial; --k-gallery-banner: initial; --k-gallery-large: initial;
+}

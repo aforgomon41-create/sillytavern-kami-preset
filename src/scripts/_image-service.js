@@ -1807,9 +1807,9 @@ export function createKamiImageService(env) {
         };
       },
       configure: configure,
-      setLinkedPostProc: function (on) { var p = getPostProc(); if (p) { p.setIllustrationLink(!!on); notifyGlobal(); } },
+      setLinkedPostProc: function (on) { var p = getPostProc(); if (!p) { return { ok: false, msg: '二次处理未就绪' }; } p.setIllustrationLink(!!on); notifyGlobal(); return { ok: true }; },
       isPresetText2ImgOn: function () { return presetSync ? !!presetSync.isText2ImgEnabled() : false; },
-      disablePresetText2Img: function () { return presetSync ? presetSync.disableText2Img() : { ok: true }; },
+      disablePresetText2Img: function () { return presetSync ? presetSync.disableText2Img() : { ok: false, msg: '预设设置未就绪' }; },
       upsertConnection: upsertConnection,
       deleteConnection: deleteConnection,
       testConnection: testConnection,

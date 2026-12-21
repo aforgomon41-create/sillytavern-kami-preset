@@ -1,0 +1,49 @@
+{
+  "id": "clay",
+  "name": "软陶",
+  "description": "轻拟物。杏桃与奶油色、柔和浮雕和按压凹陷。",
+  "version": "0.1.0",
+  "contract": "1.0",
+  "author": "卡密预设",
+  "credits": "原创几何题图与界面纹样，字体使用系统字族。",
+  "defaultScheme": "light",
+  "schemes": {
+    "light": {
+      "seeds": {
+        "neutral": "#f9e9db",
+        "accent": "#94412a",
+        "radius": 20,
+        "elevation": "shadow",
+        "font": {
+          "heading": "\"Hiragino Maru Gothic ProN\",\"Arial Rounded MT Bold\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif",
+          "body": "\"Hiragino Maru Gothic ProN\",\"Arial Rounded MT Bold\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif"
+        }
+      }
+    },
+    "dark": {
+      "seeds": {
+        "neutral": "#302422",
+        "accent": "#ffac91",
+        "radius": 20,
+        "elevation": "shadow",
+        "font": {
+          "heading": "\"Hiragino Maru Gothic ProN\",\"Arial Rounded MT Bold\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif",
+          "body": "\"Hiragino Maru Gothic ProN\",\"Arial Rounded MT Bold\",\"PingFang SC\",\"Microsoft YaHei\",sans-serif"
+        }
+      }
+    }
+  },
+  "effects": [
+    {
+      "id": "finish",
+      "name": "柔光",
+      "group": "质感",
+      "default": true
+    }
+  ],
+  "flavor": {
+    "think.done": "{name} · 想法",
+    "think.live": "{name} · 思考中",
+    "options.title": "接下来"
+  }
+}

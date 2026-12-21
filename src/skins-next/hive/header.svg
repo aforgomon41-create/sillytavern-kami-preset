@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 88" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(240 42) rotate(0) scale(1)" opacity="1">
+  <g transform="translate(0 0) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.36" d="M-8 -39q-18-12-48 4q32-7 48 4Z M8 -39q18-12 48 4q-32-7 -48 4Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.44" d="M-8 -29q-18-12-60 4q38-7 60 4Z M8 -29q18-12 60 4q-38-7 -60 4Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.52" d="M-8 -19q-18-12-72 4q44-7 72 4Z M8 -19q18-12 72 4q-44-7 -72 4Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.6" d="M-8 -9q-18-12-84 4q50-7 84 4Z M8 -9q18-12 84 4q-50-7 -84 4Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.67" d="M-8 1q-18-12-96 4q56-7 96 4Z M8 1q18-12 96 4q-56-7 -96 4Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.76" d="M-8 11q-18-12-108 4q62-7 108 4Z M8 11q18-12 108 4q-62-7 -108 4Z"/>
+  </g>
+  <g transform="translate(0 0) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.84" d="M-8 21q-18-12-120 4q68-7 120 4Z M8 21q18-12 120 4q-68-7 -120 4Z"/>
+  </g>
+  <path opacity="0.92" d="M0-40Q34-9 0 42Q-34-9 0-40Z"/>
+  <circle cx="0" cy="0" r="26" opacity="0.55" fill="none" stroke="#000" stroke-width="2"/>
+  </g>
+  <g transform="translate(112 58) rotate(0) scale(0.63)" opacity="1">
+  <path fill="none" stroke="#000" stroke-width="3" opacity="0.85"  d="M0 0C-61-63-71 54-132-5C-173-52-184 28-147 18C-137 15-136 3-145 2"/>
+  <path fill="none" stroke="#000" stroke-width="1.6" opacity="0.6"  d="M-6 8C-57-37-79 72-143-4M-41-17C-80-1-81-43-99-34Q-109-31-103-23"/>
+  </g>
+  <g transform="translate(368 30) rotate(180) scale(0.63)" opacity="1">
+  <path fill="none" stroke="#000" stroke-width="3" opacity="0.85"  d="M0 0C-61-63-71 54-132-5C-173-52-184 28-147 18C-137 15-136 3-145 2"/>
+  <path fill="none" stroke="#000" stroke-width="1.6" opacity="0.6"  d="M-6 8C-57-37-79 72-143-4M-41-17C-80-1-81-43-99-34Q-109-31-103-23"/>
+  </g>
+</svg>

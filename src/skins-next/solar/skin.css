@@ -64,3 +64,24 @@
 [data-k="msg-view"] > [data-k-ornament="surface-backdrop"] { display: block; }
 [data-k="card"] > [data-k-ornament="card-corner"] { display: block; }
 [data-k-icon] svg { stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+
+/* 日光温室 */
+[data-k-surface] {
+  --k-art-ink: #d7a330; --k-art-strength: 0.94;
+  --k-summary-radius: 12px 2px;
+  --k-nav-shadow: inset 0 0 0 1px var(--k-accent), inset 0 -3px color-mix(in srgb, var(--k-accent) 25%, transparent);
+}
+
+/* 叶片 */
+[data-k-surface] {
+  --k-section-mark: linear-gradient(120deg,var(--k-accent) 0 35%,transparent 35% 40%,var(--k-art-ink, var(--k-accent)) 40% 68%,transparent 68%);
+  --k-mark-size: 48px 3px;
+  --k-field-radius: 14px 2px;
+  --k-field-shadow: inset 0 -2px color-mix(in srgb, var(--k-accent) 18%, transparent);
+}
+
+[data-k-surface] {
+  --k-group-radius: 20px 4px;
+  --k-group-fill: radial-gradient(ellipse at right top,color-mix(in srgb,var(--k-art-ink) 10%,transparent),transparent 66%), var(--k-surface-1);
+  --k-group-edge: inset 0 2px color-mix(in srgb,var(--k-art-ink) 86%,transparent), inset 0 0 0 1px color-mix(in srgb,var(--k-art-ink) 34%,transparent);
+}

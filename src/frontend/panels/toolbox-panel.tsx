@@ -9,8 +9,8 @@
 import * as React from 'react';
 import CC from '../../../design/copy/compress-copy.polished.json';
 import {
-  Badge, Button, ChoiceCard, ChoiceGrid, CollapseCard, Dialog, Field, InfoPopover, Panel, Progress, Segmented, Select, SettingRow, SettingSection,
-  Slider, Steps, Switch, Tabs, TextArea, TextField, Toast, ICONS, useMedia, usePersistedTab
+  Badge, Button, ChoiceCard, ChoiceGrid, CollapseCard, Dialog, Field, InfoPopover, Panel, Progress, Segmented, Select, SettingGroups, SettingRow, SettingSection,
+  Slider, Steps, Switch, Tabs, TextArea, TextField, Toast, ICONS, usePanelLayout, usePersistedTab
 } from '../ds';
 import { ImagePanel } from './image-panel';
 import { PostProcPanel } from './postproc-panel';
@@ -240,14 +240,14 @@ function Compress({ bridge }: { bridge: ToolboxBridge }): React.JSX.Element {
 
       {roll.ok && roll.enabled ? (
         <SettingSection title={C.roll.section}>
-          <SettingRow label={C.roll.depthLabel} description={C.roll.depthHint} control={<CommitNum label={C.roll.depthLabel} value={roll.depth} onCommit={(v) => swallow(api.setNumber('depth', v))} />} />
+          <SettingRow label={C.roll.depthLabel} help={C.roll.depthHint} control={<CommitNum label={C.roll.depthLabel} value={roll.depth} onCommit={(v) => swallow(api.setNumber('depth', v))} />} />
         </SettingSection>
       ) : null}
       {s.grandOn ? (
         <SettingSection title={C.grand.section} {...(s.measured ? { badge: <Badge tone="info">{'上次实测 ' + s.measured.toLocaleString() + ' token'}</Badge> } : {})}>
-          <SettingRow label={C.grand.thresholdLabel} description={C.grand.thresholdHint} control={<CommitNum label={C.grand.thresholdLabel} value={s.threshold} width={140} onCommit={(v) => swallow(api.setNumber('threshold', v))} />} />
-          <SettingRow label={C.grand.keepLabel} description={C.grand.keepHint} control={<CommitNum label={C.grand.keepLabel} value={s.keep} onCommit={(v) => swallow(api.setNumber('keep', v))} />} />
-          <SettingRow label={C.grand.chunkLabel} description={C.grand.chunkHint} control={<CommitNum label={C.grand.chunkLabel} value={s.chunk} onCommit={(v) => swallow(api.setNumber('chunk', v))} />} />
+          <SettingRow label={C.grand.thresholdLabel} help={C.grand.thresholdHint} control={<CommitNum label={C.grand.thresholdLabel} value={s.threshold} width={140} onCommit={(v) => swallow(api.setNumber('threshold', v))} />} />
+          <SettingRow label={C.grand.keepLabel} help={C.grand.keepHint} control={<CommitNum label={C.grand.keepLabel} value={s.keep} onCommit={(v) => swallow(api.setNumber('keep', v))} />} />
+          <SettingRow label={C.grand.chunkLabel} help={C.grand.chunkHint} control={<CommitNum label={C.grand.chunkLabel} value={s.chunk} onCommit={(v) => swallow(api.setNumber('chunk', v))} />} />
         </SettingSection>
       ) : null}
 
@@ -306,10 +306,10 @@ function Limits({ api, manual, title }: { api: SearchApi; manual: boolean; title
   const key = JSON.stringify(live);
   React.useEffect(() => { setDraft(JSON.parse(key) as SearchLimits); }, [key]);
   return (
-    <SettingSection title={title} aside={info(title, '均为每次搜索的上限，实际结果可以更少。token预算只限制最终保存的资料，不含搜索模型读取上下文的用量。模型自带搜索的实际查询次数由模型控制，保存时仍检查资料、来源和长度。')}>
+    <SettingSection title={title} icon="sliders" aside={info(title, '均为每次搜索的上限，实际结果可以更少。token预算只限制最终保存的资料，不含搜索模型读取上下文的用量。模型自带搜索的实际查询次数由模型控制，保存时仍检查资料、来源和长度。')}>
       {LIMIT_FIELDS.map((f) => (
         <SettingRow key={f.key} label={f.label} description={f.min + '–' + f.max}
-          control={<span style={{ display: 'block', width: 240, maxWidth: '100%' }}><Slider aria-label={(manual ? '手动搜索' : '自动搜索') + f.label} value={draft[f.key] ?? f.min} min={f.min} max={f.max}
+          control={<span style={{ display: 'block', width: 'var(--k-limit-width, clamp(max(160px, 10.5em), 52cqi, 240px))', maxWidth: '100%' }}><Slider aria-label={(manual ? '手动搜索' : '自动搜索') + f.label} value={draft[f.key] ?? f.min} min={f.min} max={f.max}
             step={f.max >= 1000 ? 100 : 1} onValueChange={(n) => setDraft({ ...draft, [f.key]: n })} onValueCommit={(n) => { setDraft(api.limits(manual, { [f.key]: n })); }} /></span>} />
       ))}
     </SettingSection>
@@ -320,6 +320,7 @@ function Search({ bridge, openManual }: { bridge: ToolboxBridge; openManual: () 
   const api = bridge.search;
   const [key, setKey] = React.useState('');
   const [busyKey, setBusyKey] = React.useState(false);
+  const [keyResult, setKeyResult] = React.useState('');
   React.useEffect(() => { if (api) { swallow(api.refreshSecrets()); } }, [api]);
   if (!api) { return <Missing what="网络搜索（🧰 工具箱脚本里的搜索服务）" />; }
   const s = api.get();
@@ -327,24 +328,20 @@ function Search({ bridge, openManual }: { bridge: ToolboxBridge; openManual: () 
   const needKey = !!(p && (p.secret || p.localKey));
   const probe = s.probe;
   return (
-    <Stack>
-      {s.enabled && s.mode === 'service' ? (
-        <Row>
-          <Button variant="primary" icon={React.createElement(ICONS['search']!, { width: 16, height: 16 })} disabled={s.running && !s.manualRunning} onClick={openManual}>{s.manualRunning ? '手动搜索（进行中）' : '手动搜索'}</Button>
-          <Note>{s.message}</Note>
-        </Row>
-      ) : null}
-      <SettingSection title="搜索能力">
+    <SettingGroups layout={s.enabled && s.mode === 'service' && p ? 'search' : 'stack'}>
+      <SettingSection title="网络搜索" icon="search" aside={s.enabled && s.mode === 'service' ? (
+        <Button variant="primary" icon={React.createElement(ICONS['search']!, { width: 16, height: 16 })} disabled={s.running && !s.manualRunning} onClick={openManual}>{s.manualRunning ? '手动搜索（进行中）' : '手动搜索'}</Button>
+      ) : undefined}>
         <SettingRow label="开启搜索能力" control={<Switch checked={s.enabled} onCheckedChange={(v) => api.configure({ enabled: v })} aria-label="开启搜索能力" />} />
         {s.enabled ? (
-          <SettingRow label="搜索来源" description={s.mode === 'native' ? '由剧情模型按需搜索，资料与剧情保存在同一条回复中。' : '自动搜索会额外调用搜索模型判断需求；也可单独查询资料。'}
+          <SettingRow label="搜索来源" description={s.mode === 'native' ? undefined : '自动搜索会额外调用搜索模型'} help={s.mode === 'native' ? '由剧情模型按需搜索，资料与剧情保存在同一条回复中。' : '自动搜索会额外调用搜索模型判断需求；也可单独查询资料。'}
             control={<Segmented label="搜索来源" size="sm" options={[{ value: 'native', label: '模型自带' }, { value: 'service', label: '搜索服务' }]} value={s.mode} onValueChange={(v) => api.configure({ mode: v })} />} />
         ) : <Note>{s.message}</Note>}
       </SettingSection>
       {s.enabled && s.mode === 'native' ? (
         <>
           <Limits api={api} manual={false} title="自动搜索限额" />
-          <SettingSection title="模型联网能力" {...(probe && probe.testedAt && !probe.running ? { badge: <Badge tone={probe.state === 'verified' ? 'success' : probe.state === 'failed' ? 'danger' : 'warning'}>{probe.state === 'verified' ? '已验证' : probe.state === 'failed' ? '失败' : '无法验证'}</Badge> } : {})}>
+          <SettingSection title="模型联网能力" icon="globe" {...(probe && probe.testedAt && !probe.running ? { badge: <Badge tone={probe.state === 'verified' ? 'success' : probe.state === 'failed' ? 'danger' : 'warning'}>{probe.state === 'verified' ? '已验证' : probe.state === 'failed' ? '失败' : '无法验证'}</Badge> } : {})}>
             <Note>使用当前剧情连接提供的搜索能力。Gemini 原生搜索与反截断正文工具不能同时使用，本轮会优先搜索。</Note>
             <Note>测试会实际调用当前连接，可能产生模型与搜索费用；不携带剧情、不写入聊天，可随时中断。</Note>
             <Row>
@@ -364,30 +361,37 @@ function Search({ bridge, openManual }: { bridge: ToolboxBridge; openManual: () 
       ) : null}
       {s.enabled && s.mode === 'service' && p ? (
         <>
-          <SettingSection title="搜索服务连接" badge={needKey ? <Badge tone={s.hasSecret ? 'success' : 'warning'}>{s.hasSecret ? '已保存密钥' : '还没保存密钥'}</Badge> : <Badge tone="success">免密钥</Badge>}>
-            <Field label="服务"><Select options={s.providers.map((x) => ({ value: x.id, label: x.label }))} value={s.provider} onValueChange={(v) => { setKey(''); api.configure({ provider: v }); }} /></Field>
-            <Note>{p.note}</Note>
-            <Row>
+          <SettingSection title="搜索服务连接" icon="link" badge={needKey ? <Badge tone={s.hasSecret ? 'success' : 'warning'}>{s.hasSecret ? '已保存密钥' : '还没保存密钥'}</Badge> : <Badge tone="success">免密钥</Badge>}>
+            <SettingRow label="服务" description={p.note} control={<Select aria-label="服务" disabled={busyKey} options={s.providers.map((x) => ({ value: x.id, label: x.label }))} value={s.provider} onValueChange={(v) => { setKey(''); setKeyResult(''); api.configure({ provider: v }); }} />} />
+            {p.url || p.keyUrl ? <Row>
               {p.url ? <a {...{ 'data-k': 'button', 'data-variant': 'ghost', 'data-size': 'sm' }} href={p.url} target="_blank" rel="noopener"><span data-k-part="label">官方说明与额度 ↗</span></a> : null}
               {p.keyUrl ? <a {...{ 'data-k': 'button', 'data-variant': 'ghost', 'data-size': 'sm' }} href={p.keyUrl} target="_blank" rel="noopener"><span data-k-part="label">获取 API Key ↗</span></a> : null}
-            </Row>
+            </Row> : null}
             {p.endpoint ? (
               <Field label="服务地址" hint="地址由运行酒馆的服务器访问；127.0.0.1 指酒馆服务器。切换服务会分别保留两种服务的地址。">
                 <CommitText label="服务地址" type="url" placeholder="https://…" value={s.endpoints[p.endpointKey as 'searxng' | 'koboldcpp'] || ''} onCommit={(v) => api.configure({ endpoints: { [p.endpointKey]: v } })} />
               </Field>
             ) : null}
             {p.id === 'wikipedia' ? (
-              <Field label="百科语言"><Select options={[{ value: 'zh', label: '中文' }, { value: 'en', label: '英文' }, { value: 'ja', label: '日文' }]} value={s.wikiLanguage} onValueChange={(v) => api.configure({ wikiLanguage: v })} /></Field>
+              <SettingRow label="百科语言" control={<Select aria-label="百科语言" options={[{ value: 'zh', label: '中文' }, { value: 'en', label: '英文' }, { value: 'ja', label: '日文' }]} value={s.wikiLanguage} onValueChange={(v) => api.configure({ wikiLanguage: v })} />} />
             ) : null}
             {needKey ? (
               <Field label="API Key" {...(p.localKey ? { hint: '当前设备直接连接官方接口，无需额外插件。密钥仅保存在本机浏览器，按酒馆用户分别保存；不随预设导出，换设备需重填。' } : {})}>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <span style={{ flex: '1 1 180px', minWidth: 0 }}><TextField type="password" autoComplete="off" aria-label="API Key" placeholder="填写或更新搜索服务密钥" value={key} onChange={(e) => setKey(e.target.value)} /></span>
-                  <Button busy={busyKey} disabled={busyKey} onClick={() => { setBusyKey(true); api.saveKey(key).then((ok) => { setBusyKey(false); if (ok) { setKey(''); } }, () => setBusyKey(false)); }}>保存密钥</Button>
-                  {p.localKey && s.hasSecret ? <Button variant="ghost" onClick={() => swallow(api.clearKey())}>清除本机密钥</Button> : null}
+                  <span style={{ flex: '1 1 180px', minWidth: 0 }}><TextField type="password" autoComplete="off" aria-label="API Key" placeholder="填写或更新搜索服务密钥" disabled={busyKey} value={key} onChange={(e) => { setKeyResult(''); setKey(e.target.value); }} /></span>
+                  <Button busy={busyKey} disabled={busyKey || !key.trim()} onClick={async () => {
+                    setBusyKey(true); setKeyResult('正在保存…');
+                    try {
+                      if (await api.saveKey(key)) { setKey(''); setKeyResult('密钥已保存'); }
+                      else { setKeyResult('保存失败，已保留输入'); }
+                    } catch { setKeyResult('保存失败，已保留输入'); }
+                    finally { setBusyKey(false); }
+                  }}>保存密钥</Button>
+                  {p.localKey && s.hasSecret ? <Button variant="ghost" disabled={busyKey} onClick={() => { setKeyResult(''); swallow(api.clearKey()); }}>清除本机密钥</Button> : null}
                 </div>
+                {keyResult ? <span role="status">{keyResult}</span> : null}
               </Field>
-            ) : <Note>此来源无需搜索API密钥。</Note>}
+            ) : null}
             <Note>{s.message}</Note>
             <Note>免费仅指搜索服务；搜索模型与剧情模型仍按所选连接计费。额度信息核对于2026-10-19，以服务商当前政策为准。</Note>
           </SettingSection>
@@ -404,7 +408,7 @@ function Search({ bridge, openManual }: { bridge: ToolboxBridge; openManual: () 
           </div>
         </CollapseCard>
       ) : null}
-    </Stack>
+    </SettingGroups>
   );
 }
 
@@ -414,7 +418,7 @@ function ManualSettings({ manual, search }: { manual: ManualApi; search: SearchA
     <CollapseCard title="手动搜索设置" meta="高级" persistKey="search:manual-settings">
       <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
         <Note>以下设置仅用于手动搜索。自动搜索仍跟随剧情连接；这些修改不会改变压缩设置。</Note>
-        <SettingRow label="显示消息栏上方按钮" description="在按钮栏放一颗「🔎 手动搜索」" control={<Switch checked={s.shortcut} onCheckedChange={(v) => manual.setShortcut(v)} aria-label="显示消息栏上方手动搜索按钮" />} />
+        <SettingRow label="显示消息栏上方按钮" help="在按钮栏放一颗「🔎 手动搜索」" control={<Switch checked={s.shortcut} onCheckedChange={(v) => manual.setShortcut(v)} aria-label="显示消息栏上方手动搜索按钮" />} />
         <Limits api={search} manual title="手动搜索限额" />
         <ModelConfig api={manual.llm} title="手动搜索模型" note="此模型仅用于手动搜索。自动搜索跟随剧情连接，压缩模型独立保存。" hint="自定义接口请填写完整地址、密钥和模型后再搜索。" />
         <PromptEditor api={manual.llm} persistKey="manual:prompts" title="手动搜索提示词" taskLabel="任务正文（结合本次查询要求）" hint="仅手动查询使用。头部、任务正文和尾部的编辑方式与摘要提示词一致；不修改网络搜索头部任务。" />
@@ -851,7 +855,7 @@ export interface ToolboxPanelProps {
 
 export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, tab: tab0, imageSubTab: imgSub0, onTabChange, compactQuery = '(max-width: 1000px)', defaultSize = { w: 860, h: 780 } }: ToolboxPanelProps): React.JSX.Element {
   useLive(toolbox);
-  const compact = useMedia(compactQuery);
+  const [compact, setNarrow] = usePanelLayout(compactQuery, defaultSize.w);
   const [tab, setTabState] = React.useState(tab0 || 'compress');
   const [imgSub, setImgSub] = usePersistedTab('toolbox:imgSub', 'overview', ['overview', 'artist', 'characters', 'wardrobe', 'gallery'], imgSub0);
   React.useEffect(() => { if (tab0) { setTabState(tab0); } }, [tab0]);
@@ -873,8 +877,8 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
   const missing = <Missing what="「🧰 工具箱」脚本" />;
   return (
     <CopyCtx.Provider value={copy}>
-      <Panel title="工具箱" onClose={onClose} defaultSize={defaultSize}>
-        <Tabs label="工具箱" swipe={compact} sticky mode={compact ? 'scroll' : 'fit'} value={tab} onValueChange={setTab} items={[
+      <Panel onNarrowChange={setNarrow} title="工具箱" onClose={onClose} defaultSize={defaultSize}>
+        <Tabs label="工具箱" swipe={compact} sticky sidebar={compact ? undefined : 'tabs'} value={tab} onValueChange={setTab} items={[
           { value: 'compress', label: tabLabel('archive', '压缩'), content: toolbox ? <Compress bridge={toolbox} /> : missing },
           { value: 'search', label: tabLabel('search', '网络搜索'), content: toolbox ? <Search bridge={toolbox} openManual={() => { if (onManualSearch) { onManualSearch(); } }} /> : missing },
           { value: 'postproc', label: tabLabel('wand', '二次处理'), content: toolbox?.postproc ? (

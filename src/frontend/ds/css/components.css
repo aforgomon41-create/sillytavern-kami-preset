@@ -107,6 +107,9 @@
 [data-k="tabs"] [data-k-part="tab"][data-state="active"] { color: var(--k-on); border-bottom-color: var(--k-accent); font-weight: var(--k-fw-strong); }
 [data-k="tabs"] [data-k-part="tab"][data-disabled] { opacity: .5; cursor: not-allowed; }
 [data-k="tabs"] [data-k-part="panel"] { padding-top: var(--k-space-4); }
+[data-k="tabs"][data-sidebar] > [data-k-part="list"] > [data-k-part="tab"] { border: 1px solid transparent; border-radius: var(--k-r-md); }
+[data-k="tabs"][data-sidebar] > [data-k-part="list"] > [data-k-part="tab"]:hover { background: var(--k-control-hover); color: var(--k-on-control); }
+[data-k="tabs"][data-sidebar] > [data-k-part="list"] > [data-k-part="tab"][data-state="active"] { background: var(--k-selected); color: var(--k-on-selected); border-color: var(--k-accent); }
 
 /* ───────── 下拉 ───────── */
 [data-k="select"][data-k-part="trigger"] {
@@ -269,8 +272,6 @@
   border: 1.5px solid var(--k-link); color: var(--k-link); background: transparent;
   font-family: Georgia, "Times New Roman", serif; font-style: italic; font-weight: 700; font-size: 14px; line-height: 1;
 }
-/* 选中的选择卡底色换成了「选中」配对，本表面的链接色在上面不保证对比度：改用选中配对的前景 */
-[data-k="card"][data-role="choice"][data-state="selected"] > [data-k-part="info"] > [data-k="info-button"]:not(:hover):not([data-state="open"]) { color: var(--k-on-selected); border-color: var(--k-on-selected); }
 [data-k="info-button"]:hover, [data-k="info-button"][data-state="open"] { background: var(--k-control-hover); color: var(--k-on-control); border-color: var(--k-on-control); }
 
 /* ───────── 长文（prose）：免责声明、说明页。阅读字号与行长跟正文阅读令牌走 ───────── */
@@ -489,7 +490,7 @@
 /* ───────── 消息内联生图组件（msg-image，契约扩展；完全走 --k-* 令牌） ───────── */
 [data-k="msg-image"] {
   display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px;
-  margin: 8px 0; text-indent: 0; font-family: var(--k-font-ui);
+  margin: 8px 0; text-indent: 0; font-family: var(--k-font-body);
 }
 [data-k="msg-image"] > [data-k-part="head"] {
   display: grid; grid-template-columns: minmax(0, 1fr);
@@ -697,3 +698,23 @@
   color: var(--k-on-muted); font-size: var(--k-fs-xs); cursor: pointer;
 }
 [data-k="msg-threads"] [data-k-part="inactive-toggle"]:hover { color: var(--k-on); }
+
+[data-k-ornament="panel-scene"] { display: none; }
+
+/* 每套皮肤用同一个局部纹样标记设置分组和消息计数。 */
+[data-k="setting-section"] ~ [data-k="setting-section"] {
+  background-image: var(--k-section-mark, none); background-size: var(--k-mark-size, 44px 3px); background-repeat: no-repeat;
+}
+[data-k="msg-body"] > [data-k-part="head"] > [data-k-part="count"]::after {
+  content: ""; display: inline-block; width: 2.5em; height: 4px; margin-inline-start: .7em;
+  vertical-align: middle; background: var(--k-section-mark, none);
+}
+:is([data-k="text-field"], [data-k="text-area"]) [data-k-part="input"] {
+  border-radius: var(--k-field-radius, var(--k-r-md));
+  box-shadow: var(--k-field-shadow, none);
+  transition: border-color var(--k-dur) var(--k-ease), box-shadow var(--k-dur) var(--k-ease);
+}
+:is([data-k="text-field"], [data-k="text-area"]):not([data-invalid]) [data-k-part="input"]:focus {
+  border-color: var(--k-focus-ring);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--k-focus-ring) 16%, transparent);
+}

@@ -331,7 +331,7 @@ export interface ImageDbBridge {
 export interface ImageGenBridge {
   get(): ImageGenState;
   configure(patch: Record<string, unknown>): void;
-  setLinkedPostProc(on: boolean): void;
+  setLinkedPostProc(on: boolean): void | { ok: boolean; msg?: string };
   isPresetText2ImgOn(): boolean;
   disablePresetText2Img(): { ok?: boolean; msg?: string; alreadyOff?: boolean };
   upsertConnection(conn: Partial<NaiConnection>): NaiConnection;

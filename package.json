@@ -9,6 +9,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p test/frontend/tsconfig.json",
     "test:frontend": "node build/run-ts-tests.mjs",
     "build:frontend": "node build/frontend-build.mjs",
+    "audit:skins": "node build/frontend-build.mjs && node test/frontend/browser/skin-matrix.mjs",
     "audit:frontend": "node build/frontend-build.mjs && node test/frontend/browser/ds-audit.mjs"
   },
   "dependencies": {

@@ -1,0 +1,49 @@
+{
+  "id": "bauhaus",
+  "name": "拼色",
+  "description": "包豪斯。圆、方、三角与三原色，几何标记划分功能。",
+  "version": "0.1.0",
+  "contract": "1.0",
+  "author": "卡密预设",
+  "credits": "原创几何题图与界面纹样，字体使用系统字族。",
+  "defaultScheme": "light",
+  "schemes": {
+    "light": {
+      "seeds": {
+        "neutral": "#f1ead8",
+        "accent": "#204399",
+        "radius": 0,
+        "elevation": "flat",
+        "font": {
+          "heading": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif",
+          "body": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif"
+        }
+      }
+    },
+    "dark": {
+      "seeds": {
+        "neutral": "#192236",
+        "accent": "#ffca41",
+        "radius": 0,
+        "elevation": "flat",
+        "font": {
+          "heading": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif",
+          "body": "\"Helvetica Neue\",Arial,\"PingFang SC\",\"Microsoft YaHei\",sans-serif"
+        }
+      }
+    }
+  },
+  "effects": [
+    {
+      "id": "finish",
+      "name": "几何标记",
+      "group": "质感",
+      "default": true
+    }
+  ],
+  "flavor": {
+    "think.done": "{name} · 构思",
+    "think.live": "{name} · 思考中",
+    "options.title": "行动选项"
+  }
+}

@@ -1,0 +1,30 @@
+/* 经纬 · 以导线、字体和清楚的反白选区建立秩序。 */
+[data-k-surface][data-k-scheme="light"] { --k-msg-dialogue: #a7251e; --k-msg-thought: #555; }
+[data-k-surface][data-k-scheme="dark"] { --k-msg-dialogue: #ff9387; --k-msg-thought: #bbb; }
+[data-k-surface] {
+  --k-panel-wash: none; --k-art-strength: 1; --k-summary-radius: 0;
+  --k-summary-bg: var(--k-control); --k-summary-ink: var(--k-on-control);
+  --k-summary-edge: inset 2px 0 var(--k-accent);
+  --k-nav-shadow: inset 6px 0 var(--k-accent);
+  --k-field-shadow: inset 0 -2px var(--k-accent);
+}
+[data-k-surface][data-k-effects~="finish"] {
+  --k-section-mark: linear-gradient(90deg,var(--k-accent) 0 25px,transparent 25px 29px,var(--k-accent) 29px 33px,transparent 33px);
+}
+[data-k="panel"] > [data-k-part="head"] { border-bottom: 2px solid var(--k-on); }
+[data-k="panel"] > [data-k-part="head"] > [data-k-part="title"] { font-weight: 850; letter-spacing: .06em; }
+[data-k="card"][data-role="choice"] { border: 1px solid var(--k-border); border-radius: 0; box-shadow: none; }
+[data-k="card"][data-role="choice"][data-state="selected"] {
+  background: var(--k-accent); color: var(--k-on-accent); --k-on-selected: var(--k-on-accent); border-color: var(--k-accent);
+}
+[data-k="switch"], [data-k="switch"] [data-k-part="thumb"], [data-k="badge"] { border-radius: 0; }
+[data-k="text-field"] [data-k-part="input"] { font-variant-numeric: tabular-nums; }
+[data-k="msg-view"] { border-radius: 0; border-block-start: 2px solid var(--k-on); }
+[data-k-content] [data-k-part="dialogue"] { font-weight: 700; }
+[data-k-icon] svg { stroke-width: 2; stroke-linecap: square; }
+[data-k-ornament="panel-art"] { --k-art-mask: none; --k-art-mobile: var(--k-panel-art); --k-art-fill: var(--k-panel-art) center / contain no-repeat; }
+
+[data-k-surface] {
+  --k-group-radius: 0;
+  --k-group-edge: inset 0 2px color-mix(in srgb,var(--k-accent) 77%,transparent), inset 0 -1px color-mix(in srgb,var(--k-accent) 31%,transparent);
+}

@@ -6,7 +6,7 @@ import {
   Accessibility, AlertTriangle, ArrowDownToLine, ArrowUpToLine, Ban, Beer, BookMarked, BookOpen, Bot, Brain, BrickWall, Brush, Cat, Check, CheckSquare,
   ChevronLeft, ChevronRight, Clapperboard, ClipboardList, Contrast, Copy, Cpu, Crosshair, Dices, Drama, ExternalLink, Eye, EyeOff, Feather, Fish, Flame, Flower2, FolderOpen, FolderPlus, Footprints, Frown, Gamepad2,
   Gem, Ghost, Globe, HandFist, Heart, HeartHandshake, HelpCircle, Image as ImageIcon, Images, Info, Languages, Laugh, Layers, Library, Link2, Map as MapIcon, Maximize2, MessageCircle,
-  MessagesSquare, Moon, MoonStar, Mountain, Orbit, Palette, Pen, PenLine, Pin, Play, Plus, Puzzle, RefreshCw, ScrollText, Search, Settings, Shield,
+  MessagesSquare, Mic, Moon, MoonStar, Mountain, Orbit, Palette, Pen, PenLine, Pin, Play, Plus, Puzzle, RefreshCw, ScrollText, Search, Settings, Shield,
   Shuffle, Skull, SlidersHorizontal, Slice, Smile, Sparkle, Sparkles, Square, Swords, Target, Telescope, Theater, Trash2, Upload, UserCheck, Video, Volume2, Wand2, Waves, Wrench, X,
   Zap, Lamp, Archive, Download, Users, LetterText, Sword, Rabbit, Squirrel, Bird, CloudRain, Sun, Star, Tv, Music, Hourglass, Lightbulb, Lock, Flag, Glasses
 } from 'lucide-react';
@@ -25,7 +25,7 @@ export const ICONS: Record<string, IconComponent> = {
   search: Search, settings: Settings, shield: Shield, shuffle: Shuffle, skull: Skull, sliders: SlidersHorizontal, knife: Slice, smile: Smile,
   sparkle: Sparkle, sparkles: Sparkles, square: Square, swords: Swords, sword: Sword, target: Target, telescope: Telescope, theater: Theater, trash: Trash2, upload: Upload, 'user-check': UserCheck, video: Video,
   volume: Volume2, wand: Wand2, archive: Archive, download: Download, waves: Waves, wrench: Wrench, x: X, zap: Zap, lamp: Lamp, users: Users, letters: LetterText, rabbit: Rabbit, squirrel: Squirrel,
-  bird: Bird, rain: CloudRain, sun: Sun, star: Star, tv: Tv, music: Music, hourglass: Hourglass, idea: Lightbulb, lock: Lock, flag: Flag, glasses: Glasses
+  bird: Bird, rain: CloudRain, sun: Sun, star: Star, tv: Tv, music: Music, mic: Mic, hourglass: Hourglass, idea: Lightbulb, lock: Lock, flag: Flag, glasses: Glasses
 };
 
 export const ICON_NAMES = Object.keys(ICONS);

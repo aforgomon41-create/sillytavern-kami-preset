@@ -5,12 +5,27 @@
  */
 import * as React from 'react';
 import { k, part } from '../hooks';
+import { ICONS } from '../icons/registry';
+import { InfoPopover } from './extra';
 
-export function SettingSection({ title, badge, aside, children }: { title: React.ReactNode; badge?: React.ReactNode; aside?: React.ReactNode; children: React.ReactNode }): React.JSX.Element {
+/** 仅主动接入的页面读取此开关。未声明该参数的皮肤仍使用原列表。 */
+const Grouped = React.createContext(false);
+export const SettingsLayoutProvider = Grouped.Provider;
+export const useGroupedSettings = (): boolean => React.useContext(Grouped);
+
+export function SettingGroups({ layout, children }: {
+  layout: 'message' | 'search' | 'stack'; children: React.ReactNode;
+}): React.JSX.Element {
+  const grouped = useGroupedSettings();
+  return <div data-k-setting-stack="" data-k-setting-groups={grouped ? layout : undefined}>{children}</div>;
+}
+
+export function SettingSection({ title, icon, badge, aside, children }: { title: React.ReactNode; icon?: string; badge?: React.ReactNode; aside?: React.ReactNode; children: React.ReactNode }): React.JSX.Element {
+  const Icon = useGroupedSettings() && icon ? ICONS[icon] : undefined;
   return (
     <section {...k('setting-section')}>
       <header {...part('head')}>
-        <h3 {...part('title')}>{title}</h3>
+        <h3 {...part('title')}>{Icon ? <Icon aria-hidden="true" size="1.05em" /> : null}{title}</h3>
         {badge ? <span {...part('badge')}>{badge}</span> : null}
         {aside ? <span {...part('aside')}>{aside}</span> : null}
       </header>
@@ -19,11 +34,20 @@ export function SettingSection({ title, badge, aside, children }: { title: React
   );
 }
 
-export function SettingRow({ label, description, info, control }: { label: React.ReactNode; description?: React.ReactNode; info?: React.ReactNode; control: React.ReactNode }): React.JSX.Element {
+/** description 常驻显示状态、限制和操作后果。help 放补充解释，info 留给自定义内容。 */
+export function SettingRow({ label, description, help, info, control }: {
+  label: React.ReactNode; description?: React.ReactNode; help?: string | undefined;
+  info?: React.ReactNode; control: React.ReactNode;
+}): React.JSX.Element {
   return (
     <div {...k('setting-row')}>
       <div {...part('text')}>
-        <div {...part('label')}>{label}</div>
+        <div {...part('label')}>
+          {label}
+          {help ? <InfoPopover label={typeof label === 'string' ? label + '说明' : '说明'}>
+            <div data-k-setting-help="">{help}</div>
+          </InfoPopover> : null}
+        </div>
         {description ? <div {...part('description')}>{description}</div> : null}
       </div>
       {info ? <div {...part('info')}>{info}</div> : null}

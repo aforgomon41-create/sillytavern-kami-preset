@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
- * 内置皮肤打包：src/skins-next/<id>/{skin.json, skin.css?, assets/*} → .cache/frontend/skins.json
+ * 内置皮肤打包：src/skins-next/<id>/{skin.json, skin.css?, header.svg?, assets/*} → .cache/frontend/skins.json
  * 前端契约 5.5 第 6 条、6.3、14：清单校验、CSS 检查、**每个配色方案都不允许出现自动校正**，任何一项不过就构建失败。
  * 素材打成 data: URL（以后可改为 blob: 共享池），并检查单张与总量预算。
  */
 import fs from 'node:fs';
+import { prepareBuiltin } from './builtin-manifest.mjs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as esbuild from 'esbuild';
@@ -24,6 +25,7 @@ const { validateManifest, composeSkin, lintSkinCss, contrast } = await import(pa
 
 const problems = [];
 const skins = [];
+const aiChanCss = fs.readFileSync(path.join(DIR, 'ai-chan.css'), 'utf8');
 let total = 0;
 const dirs = fs.existsSync(DIR) ? fs.readdirSync(DIR).filter((d) => fs.statSync(path.join(DIR, d)).isDirectory()).sort() : [];
 /* 顺序与系列：src/skins-next/series.json（default 排第一 = 没选过皮肤的用户落到的那一套；之后按系列顺序） */
@@ -45,9 +47,20 @@ for (const id of ids) {
   /* 外链字体的分片表（build/frontend/fetch-fonts.mjs 生成，提交进仓库）：并进 fonts */
   const genFonts = path.join(d, 'fonts.gen.json');
   if (fs.existsSync(genFonts)) { manifest.fonts = [...(manifest.fonts || []), ...JSON.parse(fs.readFileSync(genFonts, 'utf8'))]; }
+  prepareBuiltin(manifest);
   for (const e of validateManifest(manifest)) { fail(e); }
   const cssPath = path.join(d, 'skin.css');
-  const css = fs.existsSync(cssPath) ? fs.readFileSync(cssPath, 'utf8') : '';
+  let css = fs.existsSync(cssPath) ? fs.readFileSync(cssPath, 'utf8') : '';
+  // 系列通用的角色布局在打包时合并，外部皮肤及运行时仍只接收一份完整的 CSS。
+  if (manifest.series?.id === 'ai-chan') { css += '\n' + aiChanCss; }
+  // 仅内置皮肤使用的题图。SVG 作为静态图片随包分发，沿用原有素材预算和 CSS 检查。
+  const artPath = path.join(d, 'header.svg');
+  if (fs.existsSync(artPath)) {
+    const art = fs.readFileSync(artPath);
+    total += art.length;
+    if (art.length > ONE_MAX) { fail('header.svg 超过单张预算'); }
+    css += '\n[data-k-ornament="panel-art"] { --k-panel-art: url("data:image/svg+xml;base64,' + art.toString('base64') + '"); }';
+  }
   for (const i of css ? lintSkinCss(css) : []) { fail('skin.css 第 ' + i.line + ' 行：' + i.message); }
   const assetUrls = {};
   for (const [name, a] of Object.entries(manifest.assets || {})) {

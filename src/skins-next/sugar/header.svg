@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 88" stroke-linecap="round" stroke-linejoin="round">
+  <g transform="translate(70 32) rotate(0) scale(0.52)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  <g transform="translate(128 18) rotate(0) scale(0.4)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  <g transform="translate(330 25) rotate(0) scale(0.72)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  <g transform="translate(391 54) rotate(0) scale(0.38)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  <g transform="translate(296 12) rotate(0) scale(0.3)" opacity="1">
+  <path opacity="1" d="M0-10Q1 0 9 0Q1 1 0 10Q-1 1-9 0Q-1-1 0-10"/>
+  </g>
+  <circle cx="108" cy="51" r="2" opacity="1"/>
+  <circle cx="420" cy="31" r="1.8" opacity="1"/>
+  <circle cx="162" cy="35" r="1.5" opacity="1"/>
+  <path fill="none" stroke="#000" stroke-width="1.7" opacity="0.55" stroke-dasharray="3 5" d="M18 32C72 92 153 1 220 46Q240 65 260 46C327 1 408 92 462 32"/>
+  <g transform="translate(240 40) rotate(0) scale(1)" opacity="1">
+  <path opacity="0.5" d="M0 1C-88-67-63 42-26 16L-49 44-30 38-23 46 0 9 23 46 30 38 49 44 26 16C63 42 88-67 0 1Z"/>
+  <circle cx="0" cy="3" r="11" opacity="1"/>
+  <path fill="none" stroke="#000" stroke-width="2" opacity="0.85"  d="M-7 3Q-57-24-48 4Q-45 17-7 3M7 3Q57-24 48 4Q45 17 7 3"/>
+  </g>
+  <g transform="translate(89 49) rotate(-15) scale(0.58)" opacity="0.74">
+  <path opacity="1" d="M0 10C-40-16 0-20 0-5C0-20 40-16 0 10Z"/>
+  </g>
+  <g transform="translate(155 42) rotate(15) scale(0.58)" opacity="0.74">
+  <path opacity="1" d="M0 10C-40-16 0-20 0-5C0-20 40-16 0 10Z"/>
+  </g>
+  <g transform="translate(325 47) rotate(-15) scale(0.58)" opacity="0.74">
+  <path opacity="1" d="M0 10C-40-16 0-20 0-5C0-20 40-16 0 10Z"/>
+  </g>
+  <g transform="translate(394 46) rotate(15) scale(0.58)" opacity="0.74">
+  <path opacity="1" d="M0 10C-40-16 0-20 0-5C0-20 40-16 0 10Z"/>
+  </g>
+</svg>

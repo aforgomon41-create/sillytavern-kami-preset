@@ -21,7 +21,7 @@
 [data-k="tabs"], [data-k="field"], [data-k="card"], [data-k="select"][data-k-part="trigger"] { min-width: 0; max-width: 100%; }
 [data-k="tabs"] [data-k-part="list"] { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
 [data-k="tabs"] [data-k-part="tab"] { flex: none; white-space: nowrap; }
-[data-k="tabs"][data-mode="fit"] [data-k-part="tab"] { flex: 1 1 0; min-width: max-content; }
+[data-k="tabs"][data-mode="fit"] > [data-k-part="list"] > [data-k-part="tab"] { flex: 1 1 0; min-width: max-content; }
 
 /* 下拉弹层的视口内部滚动 */
 [data-k="select"] [data-k-part="viewport"] { overflow-y: auto; }
@@ -30,7 +30,7 @@
 [data-k="dialog"][data-k-part="overlay"] { position: fixed; inset: 0; background: var(--k-scrim); }
 [data-k="dialog"][data-k-part="content"] {
   position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  display: flex; flex-direction: column; width: min(calc(100vw - 24px), 560px); max-height: min(calc(100dvh - 32px), 86dvh); overflow: hidden;
+  display: flex; flex-direction: column; width: min(calc(100vw - 24px), 560px); max-height: calc(100dvh - 2 * max(12px, env(safe-area-inset-top, 0px), env(safe-area-inset-bottom, 0px))); overflow: hidden;
 }
 [data-k="dialog"][data-k-part="content"][data-size="sm"] { width: min(calc(100vw - 24px), 400px); }
 [data-k="dialog"][data-k-part="content"][data-size="lg"] { width: min(calc(100vw - 24px), 820px); }
@@ -43,6 +43,9 @@
 /* 窄屏（与酒馆单栏断点一致）：触控目标不小于 40px */
 @media (max-width: 1000px) {
   [data-k="button"], [data-k="select"][data-k-part="trigger"], [data-k="text-field"] [data-k-part="input"] { min-height: 40px; }
+  [data-k="panel"] [data-k="switch"], [data-k="panel"] [data-k="segmented"] > [data-k-part="item"] { position: relative; }
+  [data-k="panel"] [data-k="switch"]::before, [data-k="panel"] [data-k="segmented"] > [data-k-part="item"]::before { content: ''; position: absolute; inset: -8px 0; }
+  [data-k="panel"] [data-k="tabs"] > [data-k-part="list"] > [role="tab"] { min-height: 40px; }
   [data-k="icon-button"] { min-width: 40px; min-height: 40px; }
   [data-k="msg-image"] [data-k-part="bar"] [data-k="icon-button"] { width: 28px; height: 28px; min-width: 28px; min-height: 28px; }
   [data-k-compact-row] [data-k="button"] { min-height: 32px; height: 32px; }
@@ -63,7 +66,7 @@
 [data-k="panel"] { position: fixed; display: flex; flex-direction: column; overflow: hidden; outline: none; }
 [data-k="panel"][data-layout="floating"] { left: var(--k-panel-x); top: var(--k-panel-y); width: var(--k-panel-w); height: var(--k-panel-h); }
 [data-k="panel"][data-layout="sheet"] {
-  left: 0; right: 0; bottom: 0; width: 100%; height: min(85dvh, calc(100dvh - 24px)); max-height: 100dvh;
+  left: 0; right: 0; bottom: 0; width: 100%; height: calc(100dvh - max(16px, env(safe-area-inset-top, 0px))); max-height: 100dvh;
   transform: translateY(var(--k-sheet-drag, 0px)); padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 [data-k="panel"][data-layout="sheet"]:not([data-dragging]) { transition: transform var(--k-dur) var(--k-ease-out); }
@@ -76,7 +79,7 @@
 [data-k="panel"] > [data-k-part="head"] > [data-k-part="grip"] { position: absolute; left: 50%; top: 6px; transform: translateX(-50%); }
 
 /* 提示条：贴在所在面板 / 渲染面的底部居中，不挡正文滚动以外的东西 */
-[data-k="toast"] { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 2; max-width: calc(100% - 24px); }
+[data-k="toast"] { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 2; width: max-content; max-width: calc(100% - 24px); }
 /* 提示条始终一行：消息过长时省略，操作与关闭不换行（手机上不再叠成两三行挡住内容） */
 [data-k="toast"] > [data-k-part="message"] { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 [data-k="toast"] > [data-k-part="action"], [data-k="toast"] > [data-k-part="close"] { flex: none; white-space: nowrap; }
@@ -101,7 +104,30 @@
 [data-k="tabs"] > [data-k-part="panels"][data-swipe] { touch-action: pan-y; }
 
 /* 吸顶的页签条：和所在表面同色的底，盖住滚上来的内容 */
-[data-k="tabs"][data-sticky] > [data-k-part="list"] { position: sticky; top: 0; z-index: 2; background-color: var(--k-here); box-shadow: 0 -32px 0 0 var(--k-here); }
+[data-k="tabs"][data-sticky]:not([data-sidebar]) > [data-k-part="list"] { position: sticky; top: 0; z-index: 2; background-color: var(--k-here); box-shadow: 0 -32px 0 0 var(--k-here); }
+
+/* 同一棵表单随面板宽度改变排法。侧栏独立滚动，避免短浮窗下方的分类无法点到。 */
+[data-k="tabs"][data-sidebar] { display: grid; grid-template-columns: clamp(136px, 21%, 176px) minmax(0, 1fr); gap: var(--k-gap-section); align-items: start; }
+[data-k="tabs"][data-sidebar] > [data-k-part="list"] {
+  position: sticky; top: 0; flex-direction: column; gap: var(--k-space-1);
+  max-height: max(96px, calc(var(--k-panel-h) - 100px)); min-width: 0;
+  overflow-x: hidden; overflow-y: auto; border-bottom: 0; padding-inline-end: var(--k-space-3);
+  border-inline-end: var(--k-border-w) solid var(--k-divider);
+}
+[data-k="tabs"][data-sidebar] > [data-k-part="list"] > [role="tab"] {
+  display: flex; align-items: center; justify-content: flex-start; gap: var(--k-space-2);
+  flex: none; text-align: start; padding: var(--k-space-2) var(--k-space-3);
+  min-height: var(--k-control-h); white-space: normal; overflow-wrap: anywhere; margin: 0;
+}
+[data-k="tabs"][data-sidebar] > [data-k-part="panels"] { min-width: 0; }
+[data-k="tabs"][data-sidebar] > [data-k-part="panels"] > [data-k-part="panel"] { padding-top: 0; }
+[data-quick-vars] { container-type: inline-size; }
+[data-quick-vars] > [data-k="setting-section"] { border-top: var(--k-border-w) solid var(--k-divider); padding-top: var(--k-gap-item); }
+@container (min-width: 34em) {
+  [data-quick-vars] > [data-k="setting-section"] { grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; }
+  [data-quick-vars] > [data-k="setting-section"] > [data-k-part="head"] > [data-k-part="aside"] { margin-left: 0; }
+  [data-quick-vars] > [data-k="setting-section"] > [data-k-part="body"] { justify-items: end; }
+}
 
 /* 消息前端：四个前端同一条对齐轴（受正文行长约束，电脑上选项不会比正文宽）；内部一律允许收缩 */
 [data-k="msg-view"] { display: grid; grid-template-columns: minmax(0, 1fr); max-width: var(--k-read-measure); min-width: 0; }

@@ -1,0 +1,29 @@
+/* 拼色 · 圆、方和斜切面，在页眉和分组间重复。 */
+[data-k-surface][data-k-scheme="light"] { --k-msg-dialogue: #1c4188; --k-msg-thought: #8d3426; --k-stock: #f6f0dc; }
+[data-k-surface][data-k-scheme="dark"] { --k-msg-dialogue: #ffdc7b; --k-msg-thought: #a9c7ff; --k-stock: #192136; }
+[data-k-surface] {
+  --k-red: #da452d; --k-gold: #efb825; --k-blue: #2551aa;
+  --k-art-strength: 1; --k-panel-wash: linear-gradient(var(--k-stock),var(--k-stock));
+  --k-section-mark: linear-gradient(90deg,var(--k-red) 33%,var(--k-gold) 33% 66%,var(--k-blue) 66%);
+  --k-mark-size: 52px 5px; --k-summary-radius: 0; --k-field-radius: 0 12px 0 0;
+  --k-field-shadow: inset 0 -3px var(--k-accent); --k-nav-shadow: inset 5px 0 var(--k-red);
+}
+[data-k="panel"] > [data-k-part="head"] { border-bottom: 3px solid var(--k-on); }
+[data-k-surface][data-k-effects~="finish"] [data-k="setting-section"] > [data-k-part="head"] > [data-k-part="title"]::before {
+  content: ""; display: inline-block; width: .65em; height: .65em; margin-right: .5em; background: var(--k-red); border-radius: 50%;
+}
+[data-k-surface][data-k-effects~="finish"] [data-k="setting-section"]:nth-child(3n+2) > [data-k-part="head"] > [data-k-part="title"]::before { border-radius: 0; background: var(--k-gold); }
+[data-k-surface][data-k-effects~="finish"] [data-k="setting-section"]:nth-child(3n) > [data-k-part="head"] > [data-k-part="title"]::before { border-radius: 0; background: var(--k-blue); clip-path: polygon(50% 0,100% 100%,0 100%); }
+[data-k="card"][data-role="choice"] { border: 1px solid var(--k-border); border-radius: 0 17px 0 0; }
+[data-k="card"][data-role="choice"][data-state="selected"] { background: var(--k-accent); --k-on-selected: var(--k-on-accent); color: var(--k-on-selected); box-shadow: inset 5px 0 var(--k-red); }
+[data-k="switch"], [data-k="button"], [data-k="badge"] { border-radius: 0; }
+[data-k="msg-view"] { border-left: 4px solid var(--k-blue); }
+[data-k="msg-view"][data-k-kind="body"] { border-color: var(--k-red); }
+[data-k-content="body"] > [data-k-part="scene-break"] { height: 5px; width: 60px; background: var(--k-section-mark); border: none; }
+[data-k-icon] svg { stroke-width: 2; }
+[data-k-ornament="panel-art"] { --k-art-mask: none; --k-art-mobile: var(--k-panel-art); --k-art-fill: var(--k-panel-art) center / contain no-repeat; }
+
+[data-k-surface] {
+  --k-group-fill: linear-gradient(90deg,var(--k-red) 36%,var(--k-gold) 36% 61%,var(--k-blue) 61%) left top / 65px 4px no-repeat, var(--k-surface-1);
+  --k-group-edge: inset 0 0 0 1px var(--k-border-surface-1);
+}

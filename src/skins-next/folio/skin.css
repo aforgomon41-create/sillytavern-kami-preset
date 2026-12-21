@@ -1,0 +1,29 @@
+/* 书页 · 标题与正文排宋体，设置项保持易扫读的黑体。 */
+[data-k-surface][data-k-scheme="light"] { --k-msg-dialogue: #722c33; --k-msg-thought: #715744; --k-paper: #fcf6e9; --k-rule: #a47d50; }
+[data-k-surface][data-k-scheme="dark"] { --k-msg-dialogue: #f3bea8; --k-msg-thought: #ccbaa0; --k-paper: #2a211c; --k-rule: #bd9869; }
+[data-k-surface] {
+  --k-panel-wash: linear-gradient(var(--k-paper),var(--k-paper));
+  --k-summary-radius: 0; --k-selected: color-mix(in srgb, var(--k-paper) 84%, var(--k-accent)); --k-on-selected: var(--k-on); --k-summary-bg: var(--k-paper); --k-summary-ink: var(--k-on);
+  --k-summary-edge: inset 0 -1px var(--k-rule);
+  --k-field-radius: 0; --k-field-shadow: inset 0 -1px var(--k-rule);
+  --k-nav-shadow: inset 3px 0 var(--k-accent), inset 5px 0 var(--k-paper), inset 6px 0 var(--k-accent);
+  --k-section-mark: linear-gradient(90deg,var(--k-rule),transparent);
+}
+[data-k-surface][data-k-effects~="finish"] [data-k="panel"] { box-shadow: inset 5px 0 var(--k-accent), inset 7px 0 var(--k-paper), inset 8px 0 var(--k-rule),var(--k-shadow-1); }
+[data-k="panel"] > [data-k-part="head"] { border-bottom: 4px double var(--k-rule); }
+[data-k="setting-section"] > [data-k-part="head"] > [data-k-part="title"],
+[data-k="panel"] > [data-k-part="head"] > [data-k-part="title"] { letter-spacing: .08em; }
+[data-k="card"][data-role="choice"] { background: var(--k-paper); border: 0; border-bottom: 1px solid var(--k-border); border-radius: 0; }
+[data-k="card"][data-role="choice"][data-state="selected"] { background: var(--k-selected); color: var(--k-on-selected); box-shadow: inset 4px 0 var(--k-accent); border-color: var(--k-accent); }
+[data-k="badge"] { font-family: var(--k-font-heading); border-radius: 1px; }
+[data-k="msg-view"] { background: var(--k-paper); border-bottom: 3px double var(--k-rule); }
+[data-k-content="body"] > * { font-family: var(--k-font-heading); line-height: max(var(--k-read-lh), 1.85); }
+[data-k-content="body"] > [data-k-part="para"] { margin-block-end: var(--k-read-para); }
+[data-k-content] [data-k-part="dialogue"] { font-weight: bold; }
+[data-k-content="body"] > [data-k-part="scene-break"] { width: 45%; border-top: 3px double var(--k-rule); }
+[data-k-icon] svg { stroke-width: 1.5; }
+
+[data-k-surface] {
+  --k-group-fill: linear-gradient(90deg,color-mix(in srgb,var(--k-rule) 6%,transparent),transparent 70%), var(--k-surface-1);
+  --k-group-edge: inset 0 1px color-mix(in srgb,var(--k-rule) 54%,transparent), inset 0 -1px color-mix(in srgb,var(--k-rule) 36%,transparent);
+}

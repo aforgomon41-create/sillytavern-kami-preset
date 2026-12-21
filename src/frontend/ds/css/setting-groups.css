@@ -1,0 +1,60 @@
+/* 布局以右侧实际可用宽度为准。单列后仍保持分组顺序和键盘顺序。 */
+[data-k-setting-stack] {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: var(--k-gap-section);
+  min-width: 0;
+}
+[data-k-setting-groups] {
+  container: kami-groups / inline-size;
+  grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start;
+  gap: var(--k-space-4);
+}
+[data-k-setting-groups] > * { min-width: 0; grid-column: 1 / -1; }
+[data-k="panel"] [data-k-setting-groups] > [data-k="setting-section"] {
+  padding: 0; border: 0; background-image: none; gap: 6px;
+}
+[data-k-setting-groups] > [data-k="setting-section"] > [data-k-part="head"] {
+  padding-inline: 5px 9px; min-height: 26px;
+}
+[data-k-setting-groups] > [data-k="setting-section"] > [data-k-part="head"] > [data-k-part="title"]:has(svg) {
+  display: inline-flex; align-items: center; gap: .46em;
+}
+[data-k-setting-groups] > [data-k="setting-section"] > [data-k-part="body"] {
+  container: kami-group / inline-size;
+  gap: 5px; padding: 7px clamp(10px,3cqi,16px);
+  border-radius: var(--k-group-radius,var(--k-field-radius,var(--k-r-lg)));
+  background: var(--k-group-fill,var(--k-surface-1));
+  box-shadow: var(--k-group-edge,inset 0 0 0 1px var(--k-border-surface-1));
+}
+[data-k="panel"] [data-k-setting-groups] > [data-k="setting-section"] > [data-k-part="body"] > [data-k="setting-row"] {
+  row-gap: 3px; column-gap: 8px; min-height: 42px;
+}
+[data-k="panel"] [data-k-setting-groups] > [data-k="setting-section"] > [data-k-part="body"] > [data-k="setting-row"] > [data-k-part="text"] {
+  flex-basis: 9em;
+}
+@container kami-groups (min-width: 45em) {
+  /* 关联开关展开时按五行分配高度，收起后让两组独立设置并排。 */
+  [data-k-setting-groups="message"]:has([data-msg-parts]) > [data-k="setting-section"]:first-child {
+    grid-column: 1; grid-row: 1 / span 2; align-self: stretch;
+    grid-template-rows: auto 1fr;
+  }
+  [data-k-setting-groups="message"] > [data-k="setting-section"]:first-child > [data-k-part="body"]:has([data-msg-parts]) {
+    grid-template-rows: auto 1fr;
+  }
+  [data-k-setting-groups="message"] [data-msg-parts] {
+    display: grid; grid-auto-rows: minmax(40px,1fr);
+  }
+  [data-k-setting-groups]:is([data-k-setting-groups="message"],[data-k-setting-groups="search"]) > [data-k="setting-section"]:not(:first-child) {
+    grid-column: span 1;
+  }
+}
+/* 以单组可用宽度排滑杆。窄列和大字号优先保证可拖动的轨道长度。 */
+@container kami-group (min-width: 19.5em) {
+  [data-k="panel"] [data-k-setting-groups] > [data-k="setting-section"] > [data-k-part="body"] > [data-k="setting-row"]:has([data-k="slider"]) > [data-k-part="text"] {
+    flex-basis: 7.5em;
+  }
+}
+@container kami-group (width < 19.5em) {
+  [data-k-setting-groups] [data-k="setting-row"]:has([data-k="slider"]) > [data-k-part="control"] {
+    --k-limit-width: 100%; width: 100%; padding-block: 10px;
+  }
+}

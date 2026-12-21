@@ -19,10 +19,12 @@ import { IconButton } from './controls';
 
 export interface TabItem { value: string; label: React.ReactNode; content: React.ReactNode; disabled?: boolean }
 
-export function Tabs({ items, value, defaultValue, onValueChange, mode = 'scroll', label, swipe = false, sticky = false }: {
+export function Tabs({ items, value, defaultValue, onValueChange, mode = 'scroll', label, sidebar, swipe = false, sticky = false }: {
   items: TabItem[]; value?: string; defaultValue?: string; onValueChange?: (v: string) => void; mode?: 'scroll' | 'fit'; label: string;
   /** 手机上在内容区左右滑动切换页签（手势由所在面板统一处理；不在面板里时自己绑定） */
   swipe?: boolean;
+  /** 竖排时可沿用原导航或页签皮肤钩子。切换方向不重建表单。 */
+  sidebar?: 'nav' | 'tabs' | undefined;
   /** 页签条吸顶（放在可滚动的面板里时用） */
   sticky?: boolean;
 }): React.JSX.Element {
@@ -32,6 +34,13 @@ export function Tabs({ items, value, defaultValue, onValueChange, mode = 'scroll
   const listRef = React.useRef<HTMLDivElement>(null);
   const panelsRef = React.useRef<HTMLDivElement>(null);
   const host = useSwipeHost();
+  const previous = React.useRef(cur);
+  React.useLayoutEffect(() => {
+    if (previous.current === cur) { return; }
+    previous.current = cur;
+    const pane = listRef.current?.closest<HTMLElement>('[data-k="panel"] > [data-k-part="body"]');
+    if (pane && sticky) { pane.scrollTop = 0; }
+  }, [cur, sticky]);
 
   /* 翻一页：按画出来的顺序，到头就停（不循环，免得滑一下跳回开头） */
   const stepRef = React.useRef<SwipeStep>(() => undefined);
@@ -53,14 +62,38 @@ export function Tabs({ items, value, defaultValue, onValueChange, mode = 'scroll
      否则用户自己滚出来的位置会被一把拉回去（旧版 scrollTabIntoView 的教训） */
   React.useLayoutEffect(() => {
     const bar = listRef.current;
-    if (!bar || bar.scrollWidth - bar.clientWidth <= 1) { return; }
-    const btn = bar.querySelector<HTMLElement>('[data-k-part="tab"][data-state="active"]');
-    if (!btn) { return; }
-    const left = btn.getBoundingClientRect().left - bar.getBoundingClientRect().left + bar.scrollLeft, right = left + btn.offsetWidth;
-    const pad = 24;
-    if (left < bar.scrollLeft) { bar.scrollTo({ left: Math.max(0, left - pad), behavior: 'smooth' }); }
-    else if (right > bar.scrollLeft + bar.clientWidth) { bar.scrollTo({ left: right - bar.clientWidth + pad, behavior: 'smooth' }); }
-  }, [cur]);
+    if (!bar) { return; }
+    const updateEdges = (): void => {
+      const horizontal = sticky && !sidebar;
+      bar.toggleAttribute('data-more-left', horizontal && bar.scrollLeft > 1);
+      bar.toggleAttribute('data-more-right', horizontal && bar.scrollWidth - bar.clientWidth - bar.scrollLeft > 1);
+    };
+    const reveal = (): void => {
+      const active = bar.querySelector<HTMLElement>('[role="tab"][data-state="active"]');
+      if (!active) { return; }
+      const box = bar.getBoundingClientRect(), item = active.getBoundingClientRect();
+      if (sidebar) {
+        if (item.top < box.top) { bar.scrollTop += item.top - box.top; }
+        else if (item.bottom > box.bottom) { bar.scrollTop += item.bottom - box.bottom; }
+      } else if (bar.scrollWidth > bar.clientWidth + 1) {
+        const pad = Math.min(24, Math.max(0, (bar.clientWidth - item.width) / 2));
+        if (item.left < box.left + pad / 2) { bar.scrollLeft += item.left - box.left - pad; }
+        else if (item.right > box.right - pad / 2) { bar.scrollLeft += item.right - box.right + pad; }
+      }
+      updateEdges();
+    };
+    reveal();
+    if (sticky && !sidebar) { bar.addEventListener('scroll', updateEdges, { passive: true }); }
+    const Observer = bar.ownerDocument.defaultView?.ResizeObserver;
+    const observer = Observer && new Observer(reveal);
+    observer?.observe(bar);
+    // 字号和皮肤变化也会改变每个页签的宽度，外框尺寸可能保持不变。
+    if (observer && !sidebar) { for (const tab of bar.children) { observer.observe(tab); } }
+    return () => {
+      bar.removeEventListener('scroll', updateEdges);
+      observer?.disconnect();
+    };
+  }, [cur, sidebar, sticky]);
 
   /* 电脑：纵向滚轮在页签条上转成横向滚动；滚不动时把滚轮还给页面 */
   React.useEffect(() => {
@@ -78,9 +111,9 @@ export function Tabs({ items, value, defaultValue, onValueChange, mode = 'scroll
   }, []);
 
   return (
-    <RTabs.Root {...k('tabs', { mode })} data-sticky={sticky ? '' : undefined} value={cur} onValueChange={change}>
-      <RTabs.List ref={listRef} {...part('list')} aria-label={label}>
-        {items.map((it) => <RTabs.Trigger key={it.value} value={it.value} disabled={!!it.disabled} {...part('tab')}>{it.label}</RTabs.Trigger>)}
+    <RTabs.Root {...k('tabs', { mode })} data-sidebar={sidebar} orientation={sidebar ? 'vertical' : 'horizontal'} data-sticky={sticky ? '' : undefined} value={cur} onValueChange={change}>
+      <RTabs.List ref={listRef} {...part('list')} {...(sidebar === 'nav' ? k('nav', { layout: 'sidebar' }) : {})} aria-label={label}>
+        {items.map((it) => <RTabs.Trigger key={it.value} value={it.value} disabled={!!it.disabled} {...part(sidebar === 'nav' ? 'item' : 'tab')} aria-current={sidebar && it.value === cur ? 'page' : undefined}>{it.label}</RTabs.Trigger>)}
       </RTabs.List>
       <div ref={panelsRef} {...part('panels')} data-swipe={swipe ? '' : undefined}>
         {items.map((it) => <RTabs.Content key={it.value} value={it.value} {...part('panel')}>{it.content}</RTabs.Content>)}

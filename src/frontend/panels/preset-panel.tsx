@@ -6,8 +6,9 @@
  * PC：左侧导航 + 右侧内容；手机：页签（左右滑动切换），「当前生效」压成一行横向滑动。当前模型显示在标题栏。
  * 每次开关后提示条可撤销（撤销 = 按原来的规则反向操作一次：单选组切回原来那条、模型切回原来的模型）。
  */
+import { switchIllustration } from './illustration-switch';
 import * as React from 'react';
-import { Badge, Button, ChoiceCard, ChoiceGrid, Dialog, EmojiIcon, EntryLabel, NavList, Panel, SettingSection, Tabs, Toast, useMedia, usePersistedTab, type NavItem } from '../ds';
+import { Badge, Button, ChoiceCard, ChoiceGrid, Dialog, EmojiIcon, EntryLabel, ICONS, Panel, SettingSection, Tabs, Toast, usePanelLayout, usePersistedTab } from '../ds';
 import { CustomStyles, GroupCards, ModelPicker, VarFields, info, plain, type Act, type CustomStyle, type Group, type Item, type State, type Tab } from './preset-parts';
 import type { Live } from './toolbox-types';
 
@@ -58,25 +59,26 @@ function currentChips(tabs: Tab[], st: State): Array<{ key: string; text: string
 
 function Overview({ tabs, st, act, compact }: { tabs: Tab[]; st: State; act: Act; compact: boolean }): React.JSX.Element {
   const chips = currentChips(tabs, st);
-  /* 电脑上全铺开太密：先显示前 CHIP_LIMIT 个，其余点「全部」展开；手机是一行横滑，全显示 */
+  /* 宽屏利用空余高度展示摘要，窄屏保留横滑，也可展开换行。 */
   const CHIP_LIMIT = 6;
-  const [allChips, setAllChips] = React.useState(false);
+  const [expanded, setExpanded] = React.useState<boolean | null>(null);
+  const allChips = expanded ?? !compact;
   const shownChips = compact || allChips ? chips : chips.slice(0, CHIP_LIMIT);
   const mt = tabs.find((t) => t.kind === 'model');
   const vars = tabs.flatMap((t) => t.vars || []);
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-section)' }}>
       <SettingSection title="当前生效" badge={<Badge>{chips.length} 项</Badge>}
-        aside={!compact && chips.length > CHIP_LIMIT ? <Button variant="ghost" size="sm" onClick={() => setAllChips(!allChips)}>{allChips ? '收起' : '全部 ' + chips.length + ' 项'}</Button> : undefined}>
-        <div data-k-swipe="off" style={compact
+        aside={chips.length > CHIP_LIMIT ? <Button variant="ghost" size="sm" aria-expanded={allChips}
+          onClick={() => setExpanded(!allChips)}>{allChips ? '收起' : '展开全部'}</Button> : undefined}>
+        <div data-k-summary="" data-k-swipe="off" style={compact && !allChips
           ? { display: 'flex', gap: 6, overflowX: 'auto', flexWrap: 'nowrap', paddingBottom: 4, scrollbarWidth: 'none' }
           : { display: 'flex', gap: 6, flexWrap: 'wrap' }}>
           {shownChips.map((c) => <span key={c.key} style={{ flex: 'none' }}><Badge tone="accent">{c.text}</Badge></span>)}
         </div>
       </SettingSection>
-      <section style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-group)', borderTop: 'var(--k-border-w) solid var(--k-divider)', paddingTop: 'var(--k-gap-section)' }}>
-        <h3 style={{ fontSize: 'var(--k-fs-lg)' }}>常用</h3>
-        {mt ? <ModelPicker t={mt} st={st} act={act} withItems={false} /> : null}
+      <section data-quick-vars="" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-item)', borderTop: 'var(--k-border-w) solid var(--k-divider)', paddingTop: 'var(--k-gap-group)' }}>
+        {mt ? <div><ModelPicker t={mt} st={st} act={act} withItems={false} /></div> : null}
         {vars.map((v) => <VarFields key={v.name} v={v} st={st} act={act} />)}
       </section>
     </div>
@@ -150,7 +152,7 @@ export interface PresetPanelProps {
 
 export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-width: 1000px)', defaultSize = { w: 920, h: 780 } }: PresetPanelProps): React.JSX.Element {
   useLive(api);
-  const compact = useMedia(compactQuery);
+  const [compact, setNarrow] = usePanelLayout(compactQuery, defaultSize.w);
   const v = api.view();
   const tabs = v.tabs, st = v.state;
   const PRESET_TEXT2IMG_ID = 'prompt_1789310982400_v7fihu3';
@@ -178,7 +180,7 @@ export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-widt
       const msg = (g && g.mode === 'one' && !wasOn ? '已切换为「' : (wasOn ? '已关闭「' : '已开启「')) + plain(item.name) + '」';
       notify(msg, () => { fail(prev ? api.toggle(prev.id, gname) : api.toggle(item.id, gname)); });
     },
-    setVar: (k, x) => { if (!fail(api.setVar(k, x))) { notify('已保存 ' + k + ' = ' + x); } },
+    setVar: (k, x) => api.setVar(k, x),
     setModel: (m) => {
       const prev = st.model;
       if (m.name === prev) { return; }
@@ -189,7 +191,7 @@ export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-widt
   const OVERVIEW: Tab = { id: 'overview', kind: 'layer', name: '概览' };
   const all = [OVERVIEW, ...tabs];
   const tab = all.find((t) => t.id === cur) || OVERVIEW;
-  const navItems: NavItem[] = all.map((t) => (t.id === 'overview' ? { id: t.id, label: '概览', icon: 'sparkles' } : { id: t.id, label: <EntryLabel name={t.name} /> }));
+  const Sparkles = ICONS['sparkles']!;
   const model = (tabs.find((t) => t.kind === 'model')?.models || []).find((m) => m.name === st.model);
   const modelBadge = model ? (
     <span title={'当前模型：' + model.label}><Badge tone="accent">
@@ -198,20 +200,16 @@ export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-widt
   ) : null;
   const body = (t: Tab): React.JSX.Element => (t.id === 'overview' ? <Overview tabs={tabs} st={st} act={act} compact={compact} /> : <TabBody t={t} st={st} act={act} api={api} styleCopy={styleCopy} />);
   return (
-    <Panel title="预设设置" actions={modelBadge} onClose={onClose} defaultSize={defaultSize}>
+    <Panel onNarrowChange={setNarrow} title="预设设置" actions={modelBadge} onClose={onClose} defaultSize={defaultSize}>
       {!v.ok ? (
         <SettingSection title="读不到当前预设"><p style={{ color: 'var(--k-on-muted)' }}>{v.error}</p></SettingSection>
-      ) : compact ? (
-        <Tabs label="预设分类" swipe sticky value={tab.id} onValueChange={setCur}
-          items={all.map((t) => ({ value: t.id, label: t.id === 'overview' ? '概览' : <EntryLabel name={t.name} />, content: body(t) }))} />
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: '190px minmax(0, 1fr)', gap: 'var(--k-gap-section)', alignItems: 'start' }}>
-          <div style={{ position: 'sticky', top: 0 }}><NavList layout="sidebar" label="预设分类" items={navItems} current={tab.id} onSelect={setCur} /></div>
-          <div style={{ minWidth: 0 }}>
-            <h2 style={{ fontSize: 'var(--k-fs-xl)', marginBottom: 'var(--k-gap-group)' }}>{plain(tab.name)}</h2>
-            {body(tab)}
-          </div>
-        </div>
+        <Tabs label="预设分类" sidebar={!compact ? 'nav' : undefined} swipe={compact} sticky value={tab.id} onValueChange={setCur}
+          items={all.map((t) => ({
+            value: t.id,
+            label: t.id === 'overview' ? <>{!compact && <Sparkles width="1.1em" height="1.1em" aria-hidden="true" />}概览</> : <EntryLabel name={t.name} />,
+            content: body(t)
+          }))} />
       )}
       {toast ? <Toast key={toast.n} message={toast.msg} {...(toast.undo ? { action: '撤销', onAction: () => { const u = toast.undo!; setToast(null); u(); } } : {})} onClose={() => setToast(null)} /> : null}
       {t2iConflict ? (
@@ -221,10 +219,9 @@ export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-widt
             <Button size="sm" variant="primary" onClick={() => {
               const target = t2iConflict;
               setT2iConflict(null);
-              if (api.disablePostProcIllustration) { fail(api.disablePostProcIllustration()); }
-              if (!fail(api.toggle(target.item.id, target.gname))) {
-                notify('已关闭二次处理插图并开启「文生图」');
-              }
+              notify(switchIllustration('二次处理插图', '「文生图」',
+                () => api.disablePostProcIllustration?.(),
+                () => api.toggle(target.item.id, target.gname)));
             }}>关闭二次处理并开启</Button>
           </>}>
           <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)', lineHeight: 1.6 }}>
