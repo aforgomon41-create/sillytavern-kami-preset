@@ -12,8 +12,10 @@ import { composeSkin, DEFAULT_SETTINGS, type ComposeOptions, type ComposedSkin, 
 import { resolveScheme, auditScheme } from '../skin-engine/tokens';
 import { validateManifest, type SkinManifest } from '../skin-engine/package';
 import { createLayer, type Layer } from '../surfaces/layer';
-import { MessageMounts, nthTag, type MessageMountOptions } from '../surfaces/messages';
+import { MessageMounts, mountSurface, nthTag, type MessageMountOptions } from '../surfaces/messages';
 import { ChatFrontend, type ChatFrontendOptions } from '../message/tavern';
+import { MsgResume } from '../message/msg-resume';
+import { MsgPart } from '../message/view';
 import { FALLBACK_SKIN } from './fallback-skin';
 import { Fracture } from '../fx/fracture';
 import { Motifs } from '../fx/motifs';
@@ -46,10 +48,12 @@ export interface Runtime {
   messages(o: Omit<MessageMountOptions, 'hub' | 'doc' | 'attrs'> & { doc?: Document }): MessageMounts;
   /** 酒馆聊天前端：每条 AI 回复由我们渲染（正文 / 思维链 / 搜索资料 / 行动选项），见 message/tavern.tsx */
   chatFrontend(o: Omit<ChatFrontendOptions, 'hub' | 'doc' | 'attrs' | 'icons' | 'onRoot'> & { doc?: Document }): ChatFrontend;
+  /** 独立消息表面挂载（供消息前端关闭时仍保持 Shadow DOM + 皮肤同步） */
+  mountSurface(el: Element, render: () => React.ReactNode, opts?: { doc?: Document; colors?: () => 'skin' | 'tavern' }): { update(): void; stop(): void };
   /** 皮肤管理器（设置按皮肤分别保存，变化交给 applySkin）；由「🧪 显示」脚本实例化 */
   SkinManager: typeof SkinManager;
   /** 现成的面板（脚本用 React.createElement 挂到 layer() 上） */
-  panels: { DisplayPanel: typeof DisplayPanel; SkinChoices: typeof SkinChoices; ToolboxPanel: typeof ToolboxPanel; PresetPanel: typeof PresetPanel; GuidePanel: typeof GuidePanel; GuardPanel: typeof GuardPanel; ManualSearchDialog: typeof ManualSearchDialog; UpdateAskDialog: typeof UpdateAskDialog; UpdateProgressDialog: typeof UpdateProgressDialog; MergeReviewDialog: typeof MergeReviewDialog };
+  panels: { DisplayPanel: typeof DisplayPanel; SkinChoices: typeof SkinChoices; ToolboxPanel: typeof ToolboxPanel; PresetPanel: typeof PresetPanel; GuidePanel: typeof GuidePanel; GuardPanel: typeof GuardPanel; ManualSearchDialog: typeof ManualSearchDialog; UpdateAskDialog: typeof UpdateAskDialog; UpdateProgressDialog: typeof UpdateProgressDialog; MergeReviewDialog: typeof MergeReviewDialog; MsgResume: typeof MsgResume; MsgPart: typeof MsgPart };
   engine: { resolveScheme: typeof resolveScheme; auditScheme: typeof auditScheme; validateManifest: typeof validateManifest; composeSkin: typeof composeSkin; nthTag: typeof nthTag };
   dispose(): void;
 }
@@ -181,8 +185,39 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
       mounts.add(cf);
       return cf;
     },
+    mountSurface(el, render, opts = {}) {
+      const doc = opts.doc || doc0;
+      const colorsOf = opts.colors || (() => 'skin' as const);
+      const m = mountSurface(el, { doc, hub: hub(doc), attrs: () => composed.attrs, onRoot, icons: skinStrings });
+      const surface = m.shadow.querySelector('[data-k-surface]');
+      const applyAttrs = (): void => {
+        if (surface) {
+          for (const [n, v] of Object.entries(composed.attrs)) { surface.setAttribute(n, v); }
+          surface.setAttribute('data-k-colors', colorsOf());
+        }
+      };
+      applyAttrs();
+      m.render(render());
+      const entry = {
+        refreshAttrs() {
+          applyAttrs();
+          m.render(render());
+        },
+        stop() {
+          mounts.delete(entry);
+          try { m.root.unmount(); } catch (e) { /* 已卸载 */ }
+          if (m.off) { m.off(); }
+          m.detach();
+        }
+      };
+      mounts.add(entry);
+      return {
+        update() { applyAttrs(); m.render(render()); },
+        stop() { entry.stop(); }
+      };
+    },
     SkinManager,
-    panels: { DisplayPanel, SkinChoices, PresetPanel, GuidePanel, GuardPanel, ToolboxPanel, ManualSearchDialog, UpdateAskDialog, UpdateProgressDialog, MergeReviewDialog },
+    panels: { DisplayPanel, SkinChoices, PresetPanel, GuidePanel, GuardPanel, ToolboxPanel, ManualSearchDialog, UpdateAskDialog, UpdateProgressDialog, MergeReviewDialog, MsgResume, MsgPart },
     engine: { resolveScheme, auditScheme, validateManifest, composeSkin, nthTag },
     dispose() {
       if (dead) { return; }

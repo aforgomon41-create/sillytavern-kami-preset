@@ -85,6 +85,11 @@ export const COMPONENTS = {
     ],
     variants: {},
     states: ['open', 'closed']
+  },
+  'msg-resume': {
+    parts: ['lead', 'icon', 'text', 'meta', 'actions'],
+    variants: {},
+    states: ['running', 'truncated', 'undo']
   }
 } as const satisfies Record<string, ComponentSpec>;
 

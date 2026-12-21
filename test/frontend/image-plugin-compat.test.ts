@@ -8,6 +8,7 @@ import { StyleHub } from '../../src/frontend/skin-engine/sheets';
 import { ChatFrontend, type MsgPartId, type TavernMessage } from '../../src/frontend/message/tavern';
 import { EXTERNAL_IMG_SEL, bodyCss, markBody } from '../../src/frontend/message/body-style';
 import type { ImageSlotApi, ImageSlotContext } from '../../src/frontend/message/msg-image';
+import type { ResumeBarApi, ResumeBarSnapshot } from '../../src/frontend/message/msg-resume';
 import type { WorldThreadsApi } from '../../src/frontend/message/msg-threads';
 
 function withDomGlobals<T>(dom: JSDOM, fn: () => T | Promise<T>): Promise<T> {
@@ -56,6 +57,8 @@ function makeEnv(opts?: {
   parts?: () => Partial<Record<MsgPartId, boolean>>;
   imageSlots?: () => ImageSlotApi | null;
   worldThreads?: () => WorldThreadsApi | null;
+  resumeBar?: () => ResumeBarApi | null;
+  attrs?: () => Record<string, string>;
   mesHtml?: string;
   rawMes?: string;
   withMedium?: boolean;
@@ -110,7 +113,9 @@ function makeEnv(opts?: {
     onPick: () => true,
     ...(opts?.parts ? { parts: opts.parts } : {}),
     ...(opts?.imageSlots ? { imageSlots: opts.imageSlots } : {}),
-    ...(opts?.worldThreads ? { worldThreads: opts.worldThreads } : {})
+    ...(opts?.worldThreads ? { worldThreads: opts.worldThreads } : {}),
+    ...(opts?.resumeBar ? { resumeBar: opts.resumeBar } : {}),
+    ...(opts?.attrs ? { attrs: opts.attrs } : {})
   });
 
   return { dom, doc, mesEl, mesBlock, mesText, cf, msg };
@@ -405,6 +410,106 @@ test('⑦ 断点续写提示栏挂载/移除不触发 ChatFrontend 重画且不�
       await flushMicrotasks(10);
     });
     assert.equal(env.cf.paints, paintsBefore, '移除断点续写提示栏不应触发 ChatFrontend 重画');
+    await act(async () => { env.cf.stop(); await flushMicrotasks(); });
+  });
+});
+
+test('⑧ ChatFrontend 挂载的 MsgResume 走 Shadow DOM 与设计系统，随皮肤属性实时同步', async () => {
+  let skinAttrs: Record<string, string> = { 'data-k-skin': 'suiguang', 'data-k-scheme': 'dark' };
+  let snap: ResumeBarSnapshot = { mode: 'truncated', sig: 'trunc:1', missingTag: '</out_body>', canUndo: false };
+  const subs = new Set<() => void>();
+  let triggerCalls = 0;
+  let undoCalls = 0;
+  const emit = () => { for (const fn of subs) { fn(); } };
+
+  const resumeApi: ResumeBarApi = {
+    snapshot: (mesId) => (mesId === 0 ? snap : { mode: 'hidden', sig: 'hidden', missingTag: '', canUndo: false }),
+    subscribe: (fn) => { subs.add(fn); return () => { subs.delete(fn); }; },
+    trigger: async () => { triggerCalls++; return true; },
+    undo: async () => { undoCalls++; return true; },
+    dismiss: () => { snap = { mode: 'hidden', sig: 'hidden', missingTag: '', canUndo: false }; emit(); },
+    clearUndo: () => { snap = { mode: 'hidden', sig: 'hidden', missingTag: '', canUndo: false }; emit(); }
+  };
+
+  const env = makeEnv({
+    resumeBar: () => resumeApi,
+    attrs: () => skinAttrs
+  });
+
+  await withDomGlobals(env.dom, async () => {
+    await act(async () => {
+      env.cf.start();
+      await flushMicrotasks();
+    });
+
+    const host = env.mesBlock.querySelector('[data-kami-msg-host="resume"]') as HTMLElement | null;
+    assert.ok(host, '应挂载 [data-kami-msg-host="resume"]');
+    assert.ok(host.shadowRoot, '断点续写宿主应使用 Shadow DOM');
+    assert.equal(host.getAttribute('data-kami-nocopy'), '', '复制正文时应跳过断点续写条');
+
+    const surface = host.shadowRoot!.querySelector('[data-k-surface="message"]');
+    assert.ok(surface, 'Shadow DOM 内应存在 [data-k-surface="message"]');
+    assert.equal(surface!.getAttribute('data-k-skin'), 'suiguang');
+    assert.equal(surface!.getAttribute('data-k-scheme'), 'dark');
+
+    const msgView = host.shadowRoot!.querySelector('[data-k="msg-view"][data-k-kind="resume"]');
+    assert.ok(msgView, '应包在 MsgPart kind="resume" 内');
+    const sec = host.shadowRoot!.querySelector('[data-k="msg-resume"]') as HTMLElement | null;
+    assert.ok(sec, '应渲染 [data-k="msg-resume"]');
+    assert.equal(sec!.getAttribute('data-state'), 'truncated');
+
+    const badge = sec!.querySelector('[data-k="badge"][data-tone="warning"]');
+    assert.equal(badge?.textContent, '</out_body>', '缺失标签徽章应使用 DS Badge');
+
+    const primaryBtn = sec!.querySelector('button[data-k="button"][data-variant="primary"]') as HTMLButtonElement | null;
+    assert.ok(primaryBtn?.textContent?.includes('断点续写'), '主按钮应使用 DS Button');
+
+    /* 皮肤切换同步 */
+    skinAttrs = { 'data-k-skin': 'ai-deepseek', 'data-k-scheme': 'light' };
+    await act(async () => {
+      env.cf.refreshAttrs();
+      await flushMicrotasks();
+    });
+    assert.equal(surface!.getAttribute('data-k-skin'), 'ai-deepseek', '切换皮肤后 Shadow DOM 根属性应同步');
+    assert.equal(surface!.getAttribute('data-k-scheme'), 'light', '切换明暗方案后 Shadow DOM 根属性应同步');
+
+    /* 点击触发续写 */
+    await act(async () => {
+      primaryBtn!.click();
+      await flushMicrotasks();
+    });
+    assert.equal(triggerCalls, 1, '点击主按钮应调用 resumeApi.trigger()');
+
+    /* 状态切换：running -> undo -> hidden */
+    await act(async () => {
+      snap = { mode: 'running', sig: 'running:0', missingTag: '</out_body>', canUndo: false };
+      emit();
+      await flushMicrotasks();
+    });
+    assert.equal(host.shadowRoot!.querySelector('[data-k="msg-resume"]')?.getAttribute('data-state'), 'running');
+
+    await act(async () => {
+      snap = { mode: 'undo', sig: 'undo:0', missingTag: '', canUndo: true };
+      emit();
+      await flushMicrotasks();
+    });
+    assert.equal(host.shadowRoot!.querySelector('[data-k="msg-resume"]')?.getAttribute('data-state'), 'undo');
+    const undoBtn = host.shadowRoot!.querySelector('button[data-k="button"]') as HTMLButtonElement | null;
+    assert.ok(undoBtn?.textContent?.includes('撤销续写'));
+    await act(async () => {
+      undoBtn!.click();
+      await flushMicrotasks();
+    });
+    assert.equal(undoCalls, 1, '点击撤销应调用 resumeApi.undo()');
+
+    await act(async () => {
+      snap = { mode: 'hidden', sig: 'hidden', missingTag: '', canUndo: false };
+      emit();
+      env.cf.rescan();
+      await flushMicrotasks();
+    });
+    assert.equal(env.mesBlock.querySelector('[data-kami-msg-host="resume"]'), null, 'hidden 状态应卸载宿主');
+
     await act(async () => { env.cf.stop(); await flushMicrotasks(); });
   });
 });

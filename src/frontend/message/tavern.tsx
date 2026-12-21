@@ -25,6 +25,7 @@ import { EXTERNAL_IMG_SEL, TEXT_ATTR, bodyCss, isExternalImgNode, isResumeBarNod
 import { splitReply, takeTag, siteOf, type SearchRecord } from './parse';
 import { MsgBodyShell, MsgOptions, MsgPart, MsgSearch, MsgSign, MsgThink, searchMissed, type OptionItem, type OptionMode, type OptionPickHandler, type ThinkActions } from './view';
 import { MsgImageCard, type ImageSlotApi, type ImageSlotContext } from './msg-image';
+import { MsgResume, type ResumeBarApi } from './msg-resume';
 import { MsgThreads, type WorldThreadsApi } from './msg-threads';
 import { cleanCopyText } from '../../scripts/_copy-clean.js';
 import { SceneClock } from './SceneClock';
@@ -80,6 +81,8 @@ export interface ChatFrontendOptions {
   sceneClockEnabled?: () => boolean;
   /** 当前场景天气（给全屏天气层）：最新一条有效时计里变化的 weather；没有 / 时计条目被关 / stop 时给 null */
   onSceneWeather?: (signal: SceneWeatherSignal | null) => void;
+  /** 断点续写接口（可选：HOST.KamiGuard.resumeApi()） */
+  resumeBar?: () => ResumeBarApi | null;
   /** 顶层浮层弹层容器（让消息内生图弹窗高于酒馆输入框/预设按钮区/装饰层） */
   dialogPortal?: () => HTMLElement | null;
 }
@@ -88,7 +91,7 @@ export type MsgPartId = 'body' | 'think' | 'search' | 'options';
 export const MSG_PARTS: readonly MsgPartId[] = ['body', 'think', 'search', 'options'];
 
 interface Surface { host: HTMLElement; surface: Element | null; render: (node: React.ReactNode) => void; dispose: () => void; last: string; body: boolean }
-type Kind = 'think' | 'search' | 'clock' | 'threads' | 'options' | 'sign';
+type Kind = 'think' | 'search' | 'clock' | 'threads' | 'options' | 'resume' | 'sign';
 
 const MES_ATTR = 'data-kami-msg';
 const HOST_ATTR = 'data-kami-msg-host';          /* 我们的宿主元素（.mes_text 之外的几块），值是种类 */
@@ -120,10 +123,11 @@ const HOST_CSS = [
   '#chat [' + HOST_ATTR + '] { display: block; margin: 4px var(--mes-right-spacing, 0) 4px 0; text-indent: 0; }',
   /* 兜底时计直接浮在酒馆的 .mes_block 背景上（不铺底色块，避免独立卡片感与边界）：,
      字色跟随酒馆正文色 SmartThemeBodyColor，保证在任何酒馆主题/皮肤配色组合下字与背景配对 */,
-  '#chat [' + HOST_ATTR + '="clock"] { margin: 6px var(--mes-right-spacing, 0) 4px 0; }',,
+  '#chat [' + HOST_ATTR + '="clock"] { margin: 6px var(--mes-right-spacing, 0) 4px 0; }',
 
   '#chat [' + HOST_ATTR + '="threads"] { margin-top: 6px; }',
   '#chat [' + HOST_ATTR + '="options"] { margin-top: 6px; }',
+  '#chat [' + HOST_ATTR + '="resume"] { margin-top: 6px; }',
   /* 投射进选项按钮的 Light DOM 文字节点不拦指针：点到标题/正文/公式时命中外层原生 button（React 18 在 ShadowRoot 里才找得到 Fiber） */
   '#chat [' + HOST_ATTR + '="options"] > [slot^="o"], #chat [' + HOST_ATTR + '="options"] > [slot^="o"] * { pointer-events: none !important; user-select: none; -webkit-user-select: none; }',
   /* 看板娘行：皮肤没启用时里面是空的，不占间距 */
@@ -421,6 +425,7 @@ export class ChatFrontend {
       }
       this.threads(text, id === latest, streaming);
       if (on.options) { this.options(text, id, id === latest ? reply.options : null, streaming); } else { this.dropKind(text, 'options'); }
+      this.resume(text, id, id === latest && !editing);
       this.images(text, id, msg, streaming, editing);
       this.sign(text, on.body && id === latest, streaming ? 'think' : searchMissed(reply.search) ? 'oops' : 'done');
     }
@@ -471,7 +476,7 @@ export class ChatFrontend {
     if (kind === 'think') {
       if (host.getAttribute('data-role') !== 'message-reasoning') { host.setAttribute('data-role', 'message-reasoning'); }
       if (!host.classList.contains('thinking-block')) { host.classList.add('thinking-block'); }
-    } else if (kind === 'options') {
+    } else if (kind === 'options' || kind === 'resume') {
       if (host.getAttribute('data-role') !== 'message-actions') { host.setAttribute('data-role', 'message-actions'); }
     } else {
       if (host.getAttribute('data-role') !== 'message-metadata') { host.setAttribute('data-role', 'message-metadata'); }
@@ -482,8 +487,14 @@ export class ChatFrontend {
     } else if (kind === 'options') {
       const anchor = (parent.querySelector(':scope > [' + HOST_ATTR + '="threads"]') as HTMLElement | null) || this.afterTextAnchor(text);
       if (anchor.nextElementSibling !== host) { anchor.after(host); }
-    } else if (kind === 'sign') {
+    } else if (kind === 'resume') {
       const anchor = (parent.querySelector(':scope > [' + HOST_ATTR + '="options"]') as HTMLElement | null)
+        || (parent.querySelector(':scope > [' + HOST_ATTR + '="threads"]') as HTMLElement | null)
+        || this.afterTextAnchor(text);
+      if (anchor.nextElementSibling !== host) { anchor.after(host); }
+    } else if (kind === 'sign') {
+      const anchor = (parent.querySelector(':scope > [' + HOST_ATTR + '="resume"]') as HTMLElement | null)
+        || (parent.querySelector(':scope > [' + HOST_ATTR + '="options"]') as HTMLElement | null)
         || (parent.querySelector(':scope > [' + HOST_ATTR + '="threads"]') as HTMLElement | null)
         || this.afterTextAnchor(text);
       if (anchor.nextElementSibling !== host) { anchor.after(host); }
@@ -957,6 +968,18 @@ export class ChatFrontend {
     }
     if (!keepKeys.size && !keepHidden.size) { this.hasImgNodes.delete(text); }
     if (!streaming) { api.maybeAutoTriggerFloor(id, slots); }
+  }
+
+  /* ───── 断点续写（仅最新 AI 楼层，随皮肤与主题同步） ───── */
+  private resume(text: HTMLElement, id: number, eligible: boolean): void {
+    const api = this.o.resumeBar ? this.o.resumeBar() : null;
+    if (!api || !eligible) { this.dropKind(text, 'resume'); return; }
+    const snap = api.snapshot(id);
+    if (!snap || snap.mode === 'hidden') { this.dropKind(text, 'resume'); return; }
+    const host = this.hostFor(text, 'resume');
+    if (!host.hasAttribute('data-kami-nocopy')) { host.setAttribute('data-kami-nocopy', ''); }
+    if (!host.hasAttribute('data-kami-resume-bar')) { host.setAttribute('data-kami-resume-bar', '1'); }
+    this.paint(host, 'resume|' + snap.sig, <MsgPart kind="resume"><MsgResume api={api} mesId={id} /></MsgPart>);
   }
 
   /* ───── 看板娘行（只有最新一条，在行动选项之后）：装饰，皮肤不启用时是空的 ───── */

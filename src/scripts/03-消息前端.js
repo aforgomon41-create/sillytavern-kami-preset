@@ -213,12 +213,18 @@
           if (mid >= 0) { one(mid); } else { scheduleImgRescan(); }
         };
         var onSolveEv = function () { scheduleImgRescan(); };
+        var onResumeEv = function (ev) {
+          var mid = ev && ev.detail && typeof ev.detail.mesId === 'number' ? ev.detail.mesId : -1;
+          if (mid >= 0) { one(mid); } else { scheduleImgRescan(); }
+        };
         HDOC.addEventListener('kami:image-slots-changed', onImgEv);
         HDOC.addEventListener('kami:solve-changed', onSolveEv);
+        HDOC.addEventListener('kami:resume-changed', onResumeEv);
         unsubs.push(function () {
           if (imgRescanTimer) { try { clearTimeout(imgRescanTimer); } catch (e) { } imgRescanTimer = null; }
           try { HDOC.removeEventListener('kami:image-slots-changed', onImgEv); } catch (e) { }
           try { HDOC.removeEventListener('kami:solve-changed', onSolveEv); } catch (e) { }
+          try { HDOC.removeEventListener('kami:resume-changed', onResumeEv); } catch (e) { }
         });
       } catch (e) { }
     }
@@ -252,6 +258,7 @@
       generating: stopVisible,
       imageSlots: function () { try { return HOST.KamiImageGen && typeof HOST.KamiImageGen.slotApi === 'function' ? HOST.KamiImageGen.slotApi() : null; } catch (e) { return null; } },
       worldThreads: function () { try { return HOST.KamiPostProc && typeof HOST.KamiPostProc.threadsApi === 'function' ? HOST.KamiPostProc.threadsApi() : null; } catch (e) { return null; } },
+      resumeBar: function () { try { return HOST.KamiGuard && typeof HOST.KamiGuard.resumeApi === 'function' ? HOST.KamiGuard.resumeApi() : null; } catch (e) { return null; } },
       onPick: function (item, mode, meta) { return mode === 'send' ? send(item.content) : fill(item.content, meta); }
     });
     /* 先让「📄 正文外壳」「💭 思维链」收起已有的装饰（它们的 dress 看 active() 让位），再开始接管 */

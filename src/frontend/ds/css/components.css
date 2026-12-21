@@ -783,3 +783,28 @@
   --k-on-muted: color-mix(in srgb, var(--SmartThemeBodyColor, var(--k-on)) 78%, transparent);
 }
 [data-k="msg-clock"][data-fallback="1"] [data-k-part="icon"] { color: var(--k-on); }
+
+/* ───────── 断点续写（msg-resume，最新 AI 楼层截断恢复条；完全走 --k-* 令牌与皮肤同步） ───────── */
+[data-k="msg-resume"] {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--k-space-2);
+  min-height: 32px; font-family: var(--k-font-ui); font-size: var(--k-fs-sm); line-height: 1.4;
+}
+[data-k="msg-resume"] > [data-k-part="lead"] {
+  display: inline-flex; flex: 1 1 auto; align-items: center; gap: var(--k-space-2); min-width: 0;
+}
+[data-k="msg-resume"] > [data-k-part="lead"] > [data-k-part="icon"] {
+  display: inline-flex; flex: none; width: 1.1em; height: 1.1em; align-items: center; justify-content: center;
+  color: var(--k-on-muted);
+}
+[data-k="msg-resume"][data-state="truncated"] > [data-k-part="lead"] > [data-k-part="icon"] { color: var(--k-warning); }
+[data-k="msg-resume"][data-state="undo"] > [data-k-part="lead"] > [data-k-part="icon"] { color: var(--k-success); }
+[data-k="msg-resume"][data-state="running"] > [data-k-part="lead"] > [data-k-part="icon"] { color: var(--k-accent); }
+[data-k="msg-resume"] > [data-k-part="lead"] > [data-k-part="text"] {
+  min-width: 0; color: var(--k-on); font-weight: var(--k-fw-strong);
+}
+[data-k="msg-resume"] > [data-k-part="lead"] > [data-k-part="meta"] {
+  display: inline-flex; flex: none; align-items: center;
+}
+[data-k="msg-resume"] > [data-k-part="actions"] {
+  display: inline-flex; flex: none; align-items: center; gap: var(--k-space-1); margin-left: auto;
+}

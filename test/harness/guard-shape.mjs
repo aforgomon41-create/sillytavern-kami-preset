@@ -382,6 +382,32 @@ hook.teardownResume();
   eq(!!win.document.querySelector('#chat .mes[mesid="1"] .mes_block .kami-resume-bar'), true, 'DOM 重建后自动补挂续写条');
   eq(win.document.querySelectorAll('.kami-resume-bar').length, 1, '续写条始终唯一且不重复挂载');
 
+  /* 6) resumeApi 契约与 kami:resume-changed 事件 */
+  const rApi = api.resumeApi();
+  eq(typeof rApi.snapshot, 'function', 'resumeApi 暴露 snapshot');
+  eq(typeof rApi.subscribe, 'function', 'resumeApi 暴露 subscribe');
+  eq(typeof rApi.dismiss, 'function', 'resumeApi 暴露 dismiss');
+  eq(typeof rApi.clearUndo, 'function', 'resumeApi 暴露 clearUndo');
+  eq(rApi.snapshot(1).mode, 'truncated', 'snapshot 返回 truncated');
+
+  let evCount = 0;
+  const onResumeEv = () => { evCount++; };
+  win.document.addEventListener('kami:resume-changed', onResumeEv);
+  rApi.dismiss();
+  ok(evCount >= 1, '状态变更派发 kami:resume-changed 事件');
+  eq(rApi.snapshot(1).mode, 'hidden', 'dismiss 后 snapshot 变为 hidden');
+  emitEvent(tavern_events.MESSAGE_EDITED, 1);
+  await sleep(140);
+  eq(rApi.snapshot(1).mode, 'truncated', 'MESSAGE_EDITED 后重置 dismiss 并恢复 truncated');
+  win.document.removeEventListener('kami:resume-changed', onResumeEv);
+
+  /* 7) ChatFrontend 激活时，20-防护.js 自动撤下兜底条并把渲染交给消息前端（皮肤同步） */
+  win.KamiChatFrontend = { active: () => true };
+  api.refreshResumeBar(true);
+  eq(win.document.querySelectorAll('[data-kami-resume-fallback]').length, 0, 'ChatFrontend 接管后不保留兜底条');
+  eq(api.resumeDebug().chatFrontendActive, true, 'resumeDebug 报告 chatFrontendActive = true');
+  delete win.KamiChatFrontend;
+
   api.shutdown();
   dom.window.close();
 }
