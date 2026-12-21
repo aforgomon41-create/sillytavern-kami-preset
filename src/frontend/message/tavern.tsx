@@ -21,7 +21,7 @@ import * as React from 'react';
 import type { StyleHub } from '../skin-engine/sheets';
 import { mountSurface } from '../surfaces/messages';
 import { protectMath, typesetTex } from './math';
-import { EXTERNAL_IMG_SEL, TEXT_ATTR, bodyCss, isExternalImgNode, markBody, unmarkBody } from './body-style';
+import { EXTERNAL_IMG_SEL, TEXT_ATTR, bodyCss, isExternalImgNode, isResumeBarNode, markBody, unmarkBody } from './body-style';
 import { splitReply, takeTag, siteOf, type SearchRecord } from './parse';
 import { MsgBodyShell, MsgOptions, MsgPart, MsgSearch, MsgSign, MsgThink, searchMissed, type OptionItem, type OptionMode, type OptionPickHandler, type ThinkActions } from './view';
 import { MsgImageCard, type ImageSlotApi, type ImageSlotContext } from './msg-image';
@@ -265,15 +265,16 @@ export class ChatFrontend {
     this.schedule();
   }
 
-  /** 仅涉及第三方生图插件容器（及空白文本）的 DOM 变化：不触发重扫与 markBody，避免互撕死循环 */
+  /** 仅涉及第三方生图插件容器或断点续写栏（及空白文本）的 DOM 变化：不触发重扫与 markBody，避免互撕死循环 */
   private isExternalOnlyMutation(r: MutationRecord): boolean {
-    if (isExternalImgNode(r.target)) { return true; }
+    const isIgnored = (n: Node | null): boolean => isExternalImgNode(n) || isResumeBarNode(n);
+    if (isIgnored(r.target)) { return true; }
     if (r.type === 'childList' && (r.addedNodes.length > 0 || r.removedNodes.length > 0)) {
       for (const n of Array.from(r.addedNodes)) {
-        if (!isExternalImgNode(n) && !(n.nodeType === 3 && !(n.nodeValue || '').trim())) { return false; }
+        if (!isIgnored(n) && !(n.nodeType === 3 && !(n.nodeValue || '').trim())) { return false; }
       }
       for (const n of Array.from(r.removedNodes)) {
-        if (!isExternalImgNode(n) && !(n.nodeType === 3 && !(n.nodeValue || '').trim())) { return false; }
+        if (!isIgnored(n) && !(n.nodeType === 3 && !(n.nodeValue || '').trim())) { return false; }
       }
       return true;
     }

@@ -31,7 +31,8 @@ function load() {
     /* 构建期占位符换成真正的模块源码（和构建同一个函数，避免测的和跑的不是一份） */
     .replace('/* @@KAMI_RESPONSE_TRANSPORT@@ */', () => createKamiResponseTransport.toString().replace(/^export function /, 'function '))
     .replace('/* @@KAMI_RESPONSE_PIPELINE@@ */', () => kamiResponsePipeline.toString().replace(/^export function /, 'function '))
-    .replace('/* @@KAMI_LOCAL_STORE@@ */', () => fs.readFileSync(path.join(ROOT, 'src/scripts/_local-store.js'), 'utf8').replace(/^export function /gm, 'function '));
+    .replace('/* @@KAMI_LOCAL_STORE@@ */', () => fs.readFileSync(path.join(ROOT, 'src/scripts/_local-store.js'), 'utf8').replace(/^export function /gm, 'function '))
+    .replace('/* @@KAMI_RESUME_PURE@@ */', () => fs.readFileSync(path.join(ROOT, 'src/scripts/_resume-pure.js'), 'utf8').replace(/^export function /gm, 'function '));
   const sandbox = vm.createContext({
     window: { parent: host },
     console: { log() {}, warn() {}, error() {} },
@@ -48,7 +49,7 @@ const hook = load();
 const base = { messages: [{ role: 'system', content: '你是助手' }, { role: 'user', content: '开始吧' }] };
 /* setState 是「合并」语义：上一个用例开的开关会留到下一个。
    所以每条都先整体归零再设，避免用例之间互相污染。 */
-const BLANK = { tool: false, noise: false, noiseChars: 10000, noiseWhere: 'tail', obfuscate: false, obMode: 'head', ctx: false, ctxInfo: true };
+const BLANK = { tool: false, resume: true, noise: false, noiseChars: 10000, noiseWhere: 'tail', obfuscate: false, obMode: 'head', ctx: false, ctxInfo: true };
 function shape(over, body) {
   hook.setState(Object.assign({}, BLANK, over));
   return hook.shape(JSON.stringify(Object.assign({}, base, body || {})));
@@ -246,6 +247,19 @@ if (typeof hook.unwrapJson === 'function') {
   const out = hook.unwrapJson(anthropicResp, { relayName: 'relay_reply_abc123', ctxName: 'kami_context_note' });
   eq(out.unwrapped, true, 'Anthropic 非流式 tool_use 解包');
   eq(out.stop_reason, 'end_turn', 'Anthropic 解包后仅剩余无关工具时若无保留工具可转 end_turn 或保持工具');
+}
+
+/* ⑫ 断点续写默认值与开关行为 */
+{
+  const fresh = load();
+  eq(fresh.getState().resume, true, '断点续写默认开启');
+  fresh.setState({ resume: false });
+  eq(fresh.getState().resume, false, '断点续写可关闭');
+  const legacySaved = { tool: false, noise: false };
+  fresh.setState(legacySaved);
+  eq(fresh.getState().resume, false, '合并写入不覆盖已有显式 false');
+  eq(typeof fresh.analyzeTruncation, 'function', '暴露 analyzeTruncation 钩子');
+  eq(typeof fresh.stitchResumedOutput, 'function', '暴露 stitchResumedOutput 钩子');
 }
 
 console.log('防护脚本回归：' + checks + ' 项通过');

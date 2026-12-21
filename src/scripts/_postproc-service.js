@@ -1426,10 +1426,17 @@ export function createKamiPostProcService(env) {
     return threadsApiCache;
   }
 
+  function shouldDeferByGuard() {
+    try {
+      return !!(host && host.KamiGuard && typeof host.KamiGuard.shouldDeferPostProc === 'function' && host.KamiGuard.shouldDeferPostProc());
+    } catch (e) { return false; }
+  }
   function onGenerationEnded() {
     if (disposed || !state.illustration.enabled || !state.illustration.autoRun) { return; }
+    if (shouldDeferByGuard()) { return; }
     host.setTimeout(function () {
       if (disposed || !state.illustration.enabled || !state.illustration.autoRun || runtime.running) { return; }
+      if (shouldDeferByGuard()) { return; }
       runForFloor(-1, 'auto');
     }, 350);
   }

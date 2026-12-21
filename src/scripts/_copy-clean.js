@@ -32,7 +32,7 @@ export var COPY_DROP_TAGS = {
 export var COPY_DROP_ATTRS = [
   'data-kami-ui', 'data-kami-nocopy', 'data-kami-act',
   'data-kami-slot', 'data-kami-view-btn', 'data-kami-body-copy',
-  'data-kami-msg-hidden', 'hidden'
+  'data-kami-msg-hidden', 'data-kami-resume-bar', 'hidden'
 ];
 
 /* 带这些类名的节点是界面。**明确列举，不用通配** —— 理由见文件头。 */
@@ -44,7 +44,7 @@ export var COPY_DROP_CLASSES = [
   'tsp-inline-image-wrapper', 'tsp-image-slot', 'tsp-moments-image-slot', 'tsp-forum-image-slot',
   'tsp-inline-gen-btn', 'tsp-privacy-container',
   'st-chatu8-image-span', 'st-chatu8-image-button', 'st-chatu8-image-container',
-  'st-chatu8-collapse-wrapper', 'image-tag-button'
+  'st-chatu8-collapse-wrapper', 'image-tag-button', 'kami-resume-bar'
 ];
 
 /* 段级元素：前后各补一个换行 —— 相邻两段之间因此空一行，和看到的排版一致 */

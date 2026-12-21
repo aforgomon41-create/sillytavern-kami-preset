@@ -76,6 +76,7 @@
   /* 出厂默认：四项全关。噪声虽然有用，但它吃上下文，默认开会让第一次用的人莫名其妙地贵。 */
   const DEFAULTS = Object.freeze({
     tool: false,          // 工具调用反截断
+    resume: true,         // 断点续写（仅最新 AI 楼层，默认开启）
     noise: false,         // 噪声稀释
     noiseChars: 10000,    // 噪声字符数（1000 步进）
     noiseWhere: 'tail',   // head / tail / each-user
@@ -90,7 +91,7 @@
 
   const state = Object.assign({}, DEFAULTS);
   const listeners = new Set();
-  const status = { lastNoise: 0, lastCtx: 'off', lastObf: 0, toolHits: 0, lastTool: 'off', lastRelay: '', lastOn: null, sent: 0 };
+  const status = { lastNoise: 0, lastCtx: 'off', lastObf: 0, toolHits: 0, lastTool: 'off', lastRelay: '', lastOn: null, sent: 0, resumeHits: 0, lastResume: '' };
 
   function clampInt(value, min, max, fallback) {
     const n = Number(value);
@@ -102,7 +103,7 @@
   function sanitize(raw) {
     const out = Object.assign({}, DEFAULTS);
     if (!raw || typeof raw !== 'object') return out;
-    for (const key of ['tool', 'noise', 'obfuscate', 'ctx', 'ctxInfo']) {
+    for (const key of ['tool', 'resume', 'noise', 'obfuscate', 'ctx', 'ctxInfo']) {
       if (typeof raw[key] === 'boolean') out[key] = raw[key];
     }
     out.noiseChars = clampInt(raw.noiseChars, 1000, 30000, DEFAULTS.noiseChars);
@@ -140,6 +141,7 @@
           relay.active = !!state.tool;
           guardStore.save(Object.assign({}, state), { silentDirty: true });
           emit();
+          scheduleResumeBar(0);
         }
       } else {
         guardStore.save(Object.assign({}, state), { localOnly: true, silentDirty: true });
@@ -214,7 +216,7 @@
     for (const key of Object.keys(next)) {
       if (state[key] !== next[key]) { changed = true; state[key] = next[key]; }
     }
-    if (changed) { relay.active = !!state.tool; persist(); emit(); }
+    if (changed) { relay.active = !!state.tool; persist(); emit(); scheduleResumeBar(0); }
     return getState();
   }
 
@@ -1176,6 +1178,7 @@
   /* @@KAMI_RESPONSE_TRANSPORT@@ */
   /* @@KAMI_RESPONSE_PIPELINE@@ */
   /* @@KAMI_LOCAL_STORE@@ */
+  /* @@KAMI_RESUME_PURE@@ */
   const transport = createKamiResponseTransport();
   const peek=transport.peek, shapeOf=transport.shapeOf, restream=transport.restream;
   const jsonResponse=transport.jsonResponse, sseRelay=transport.sseRelay, arrayToSse=transport.arrayToSse;
@@ -1663,6 +1666,499 @@
     }
   }
 
+  /* ───────── 断点续写（仅最新 AI 楼层，复用主模型原生 continue 链路） ───────── */
+
+  const RESUME_STYLE_ID = 'kami-resume-style';
+  let resumeUnsubs = [];
+  let resumeTimer = null;
+  let resumeFinishTimer = null;
+  let resumeWatchdog = null;
+  let resumeGenActive = false;
+  let activeResume = null;
+  let resumeUndoSnap = null;
+  let resumeDismissedKey = '';
+
+  function stCtx() {
+    try {
+      const box = HOST && HOST.SillyTavern;
+      return box && typeof box.getContext === 'function' ? box.getContext() : null;
+    } catch (err) { return null; }
+  }
+
+  function resumeChatStamp(ctx) {
+    ctx = ctx || stCtx();
+    if (!ctx) return '';
+    try { return JSON.stringify([ctx.characterId, ctx.groupId, ctx.chatId]); }
+    catch (err) { return String(ctx.chatId || ''); }
+  }
+
+  function isGeneratingNow() {
+    if (resumeGenActive) return true;
+    try { return !!(HOST && HOST.is_send_press); } catch (err) { return false; }
+  }
+
+  function latestAiFloor() {
+    const ctx = stCtx();
+    if (!ctx || !Array.isArray(ctx.chat) || ctx.chat.length <= 1) return null;
+    const idx = ctx.chat.length - 1;
+    const msg = ctx.chat[idx];
+    if (!msg || msg.is_user || msg.is_system || typeof msg.mes !== 'string') return null;
+    const swipeId = typeof msg.swipe_id === 'number' ? msg.swipe_id : 0;
+    return {
+      ctx: ctx,
+      stamp: resumeChatStamp(ctx),
+      idx: idx,
+      swipeId: swipeId,
+      msg: msg,
+      analysis: analyzeTruncation(msg.mes),
+    };
+  }
+
+  function isTruncated(text) {
+    return analyzeTruncation(text).truncated;
+  }
+
+  function shouldDeferPostProc() {
+    if (disposed || state.resume === false) return false;
+    if (activeResume && !activeResume.finished) return true;
+    const latest = latestAiFloor();
+    return !!(latest && latest.analysis && latest.analysis.truncated);
+  }
+
+  function clearResumePending() {
+    try {
+      if (HOST && HOST.__kamiResumePending) delete HOST.__kamiResumePending;
+    } catch (err) {
+      try { HOST.__kamiResumePending = null; } catch (e2) { /* 忽略 */ }
+    }
+  }
+
+  function ensureResumeStyle() {
+    try {
+      const doc = HOST && HOST.document;
+      if (!doc || !doc.head || doc.getElementById(RESUME_STYLE_ID)) return;
+      const st = doc.createElement('style');
+      st.id = RESUME_STYLE_ID;
+      st.textContent = [
+        '.kami-resume-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0 2px;padding:6px 10px;border-radius:10px;border:1px solid var(--k-line,var(--SmartThemeBorderColor,rgba(255,255,255,.16)));background:var(--k-surface-2,rgba(28,30,38,.78));color:var(--k-on-surface,var(--SmartThemeBodyColor,#e8ecf0));font-size:12px;line-height:1.4;box-sizing:border-box;}',
+        '.kami-resume-bar__text{flex:1 1 auto;min-width:120px;color:var(--k-on-muted,var(--SmartThemeBodyColor,#b7c0c8));}',
+        '.kami-resume-bar__actions{display:inline-flex;align-items:center;gap:6px;flex-shrink:0;}',
+        '.kami-resume-bar__btn{appearance:none;border:1px solid var(--k-line,rgba(255,255,255,.2));border-radius:7px;padding:4px 10px;font-size:12px;line-height:1.2;cursor:pointer;background:transparent;color:inherit;transition:opacity .15s,background .15s;}',
+        '.kami-resume-bar__btn:hover:not(:disabled){background:rgba(255,255,255,.08);}',
+        '.kami-resume-bar__btn:disabled{opacity:.6;cursor:wait;}',
+        '.kami-resume-bar__btn--primary{border-color:transparent;background:var(--k-accent,var(--SmartThemeQuoteColor,#e59866));color:var(--k-accent-fg,#14161a);font-weight:600;}',
+        '.kami-resume-bar__btn--primary:hover:not(:disabled){opacity:.9;background:var(--k-accent,var(--SmartThemeQuoteColor,#e59866));}',
+        '.kami-resume-bar__btn--close{padding:3px 7px;border-color:transparent;opacity:.7;}',
+        '.kami-resume-bar__btn--close:hover:not(:disabled){opacity:1;}',
+      ].join('\n');
+      doc.head.appendChild(st);
+    } catch (err) { /* 忽略 */ }
+  }
+
+  function removeAllResumeBars(keepMesId) {
+    try {
+      const doc = HOST && HOST.document;
+      if (!doc) return;
+      const bars = doc.querySelectorAll('.kami-resume-bar, [data-kami-resume-bar]');
+      for (let i = 0; i < bars.length; i += 1) {
+        const bar = bars[i];
+        const mes = bar.closest ? bar.closest('.mes[mesid]') : null;
+        if (keepMesId !== null && keepMesId !== undefined && mes && String(mes.getAttribute('mesid')) === String(keepMesId)) {
+          continue;
+        }
+        if (bar.parentNode) bar.parentNode.removeChild(bar);
+      }
+    } catch (err) { /* 忽略 */ }
+  }
+
+  function scheduleResumeBar(ms) {
+    if (disposed) return;
+    if (resumeTimer !== null) { try { clearTimeout(resumeTimer); } catch (err) { /* 忽略 */ } resumeTimer = null; }
+    resumeTimer = setTimeout(function () {
+      resumeTimer = null;
+      if (!disposed) refreshResumeBar();
+    }, typeof ms === 'number' ? ms : 60);
+  }
+
+  function makeResumeBtn(doc, label, extraCls, onClick, disabled) {
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'kami-resume-bar__btn' + (extraCls ? ' ' + extraCls : '');
+    btn.textContent = label;
+    if (disabled) btn.disabled = true;
+    btn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (!btn.disabled && typeof onClick === 'function') onClick();
+    });
+    return btn;
+  }
+
+  function refreshResumeBar() {
+    if (disposed || state.resume === false) {
+      removeAllResumeBars(null);
+      return;
+    }
+    const doc = HOST && HOST.document;
+    if (!doc) return;
+    const latest = latestAiFloor();
+    if (!latest) {
+      removeAllResumeBars(null);
+      return;
+    }
+    removeAllResumeBars(latest.idx);
+    const mesEl = doc.querySelector('#chat .mes[mesid="' + String(latest.idx) + '"]');
+    if (!mesEl) return;
+    const block = mesEl.querySelector('.mes_block') || mesEl;
+    const runningHere = !!(activeResume && !activeResume.finished && activeResume.stamp === latest.stamp && activeResume.idx === latest.idx);
+    const undoMatches = !!(resumeUndoSnap && resumeUndoSnap.stamp === latest.stamp && resumeUndoSnap.idx === latest.idx && resumeUndoSnap.swipeId === latest.swipeId && resumeUndoSnap.afterMes === latest.msg.mes);
+    const dismissKey = latest.stamp + ':' + latest.idx + ':' + latest.swipeId + ':' + latest.msg.mes.length;
+    const showTruncated = !runningHere && !isGeneratingNow() && latest.analysis.truncated && resumeDismissedKey !== dismissKey;
+    const showUndoOnly = !runningHere && !isGeneratingNow() && !latest.analysis.truncated && undoMatches;
+
+    if (!runningHere && !showTruncated && !showUndoOnly) {
+      removeAllResumeBars(null);
+      return;
+    }
+
+    const sig = runningHere ? 'running' : (showTruncated ? ('trunc:' + latest.analysis.missingTag + ':' + (undoMatches ? 'u' : 'n') + ':' + dismissKey) : ('undo:' + latest.msg.mes.length));
+    let bar = block.querySelector('.kami-resume-bar[data-kami-resume-bar]');
+    if (bar && bar.getAttribute('data-kami-resume-sig') === sig) {
+      if (block.lastElementChild !== bar) block.appendChild(bar);
+      return;
+    }
+    ensureResumeStyle();
+    if (bar && bar.parentNode) bar.parentNode.removeChild(bar);
+
+    bar = doc.createElement('div');
+    bar.className = 'kami-resume-bar';
+    bar.setAttribute('data-kami-resume-bar', '1');
+    bar.setAttribute('data-kami-ui', 'resume-bar');
+    bar.setAttribute('data-kami-nocopy', '1');
+    bar.setAttribute('data-kami-resume-sig', sig);
+
+    const text = doc.createElement('span');
+    text.className = 'kami-resume-bar__text';
+    const actions = doc.createElement('span');
+    actions.className = 'kami-resume-bar__actions';
+
+    if (runningHere) {
+      text.textContent = '正在从断点续写（已附带本楼思维链）…';
+      actions.appendChild(makeResumeBtn(doc, '正在续写…', 'kami-resume-bar__btn--primary', null, true));
+    } else if (showTruncated) {
+      text.textContent = '检测到输出截断（缺少 ' + latest.analysis.missingTag + '）';
+      actions.appendChild(makeResumeBtn(doc, undoMatches ? '▶ 继续续写' : '▶ 断点续写', 'kami-resume-bar__btn--primary', function () { triggerResume(); }, false));
+      if (undoMatches) {
+        actions.appendChild(makeResumeBtn(doc, '撤销本次续写', '', function () { undoLastResume(); }, false));
+      }
+      actions.appendChild(makeResumeBtn(doc, '×', 'kami-resume-bar__btn--close', function () {
+        resumeDismissedKey = dismissKey;
+        refreshResumeBar();
+      }, false));
+    } else if (showUndoOnly) {
+      text.textContent = '已断点续写完成';
+      actions.appendChild(makeResumeBtn(doc, '撤销本次续写', '', function () { undoLastResume(); }, false));
+      actions.appendChild(makeResumeBtn(doc, '×', 'kami-resume-bar__btn--close', function () {
+        resumeUndoSnap = null;
+        refreshResumeBar();
+      }, false));
+    }
+
+    bar.appendChild(text);
+    bar.appendChild(actions);
+    block.appendChild(bar);
+  }
+
+  function clearResumeWatchdog() {
+    if (resumeWatchdog !== null) {
+      try { clearTimeout(resumeWatchdog); } catch (err) { /* 忽略 */ }
+      resumeWatchdog = null;
+    }
+  }
+
+  async function writeBackFloor(idx, mes, extra, ctx) {
+    if (typeof setChatMessages === 'function') {
+      await setChatMessages([{ message_id: idx, message: mes, extra: extra }], { refresh: 'affected' });
+      return;
+    }
+    if (ctx && Array.isArray(ctx.chat) && ctx.chat[idx]) {
+      ctx.chat[idx].mes = mes;
+      ctx.chat[idx].extra = extra;
+      if (typeof ctx.updateMessageBlock === 'function') ctx.updateMessageBlock(idx, ctx.chat[idx]);
+      if (typeof ctx.saveChat === 'function') await ctx.saveChat();
+    }
+  }
+
+  function triggerResume() {
+    if (disposed || state.resume === false) return Promise.resolve(false);
+    if (activeResume && !activeResume.finished) return Promise.resolve(false);
+    if (isGeneratingNow()) {
+      notify('warning', '断点续写', '当前正在生成中，请稍候再试');
+      return Promise.resolve(false);
+    }
+    const latest = latestAiFloor();
+    if (!latest || !latest.analysis.truncated) {
+      notify('info', '断点续写', '最新 AI 楼层未检测到截断');
+      return Promise.resolve(false);
+    }
+    const prevReasoning = latest.msg.extra && typeof latest.msg.extra.reasoning === 'string'
+      ? latest.msg.extra.reasoning
+      : '';
+    activeResume = {
+      stamp: latest.stamp,
+      idx: latest.idx,
+      swipeId: latest.swipeId,
+      prevMes: latest.msg.mes,
+      prevReasoning: prevReasoning,
+      analysis: latest.analysis,
+      armedAt: Date.now(),
+      sawGenStarted: false,
+      finished: false,
+    };
+    try {
+      HOST.__kamiResumePending = {
+        stamp: activeResume.stamp,
+        prevMes: activeResume.prevMes,
+        prevReasoning: activeResume.prevReasoning,
+        analysis: activeResume.analysis,
+        armedAt: activeResume.armedAt,
+      };
+    } catch (err) { /* 忽略 */ }
+    clearResumeWatchdog();
+    resumeWatchdog = setTimeout(function () {
+      resumeWatchdog = null;
+      if (activeResume && !activeResume.finished && !activeResume.sawGenStarted) {
+        clearResumePending();
+        activeResume = null;
+        scheduleResumeBar(0);
+        notify('warning', '断点续写', '未检测到继续生成启动，已取消本次续写状态');
+      }
+    }, 15000);
+    refreshResumeBar();
+
+    const failStart = function (err) {
+      if (activeResume && !activeResume.sawGenStarted) {
+        clearResumeWatchdog();
+        clearResumePending();
+        activeResume = null;
+        scheduleResumeBar(0);
+        notify('error', '断点续写失败', msg(err));
+      }
+    };
+
+    try {
+      const ctx = latest.ctx;
+      let started = null;
+      if (ctx && typeof ctx.generate === 'function') {
+        started = ctx.generate('continue');
+      } else if (typeof HOST.Generate === 'function') {
+        started = HOST.Generate('continue');
+      } else if (typeof triggerSlash === 'function') {
+        started = triggerSlash('/continue');
+      } else if (ctx && typeof ctx.executeSlashCommandsWithOptions === 'function') {
+        started = ctx.executeSlashCommandsWithOptions('/continue');
+      } else {
+        const btn = HOST && HOST.document ? HOST.document.getElementById('option_continue') : null;
+        if (!btn || typeof btn.click !== 'function') {
+          throw new Error('找不到酒馆原生继续生成入口');
+        }
+        btn.click();
+      }
+      if (started && typeof started.then === 'function') {
+        started.catch(failStart);
+      }
+      return Promise.resolve(true);
+    } catch (err) {
+      failStart(err);
+      return Promise.resolve(false);
+    }
+  }
+
+  function finishResume(reason) {
+    if (!activeResume || activeResume.finished) return;
+    const act = activeResume;
+    act.finished = true;
+    clearResumeWatchdog();
+    clearResumePending();
+    if (resumeFinishTimer !== null) {
+      try { clearTimeout(resumeFinishTimer); } catch (err) { /* 忽略 */ }
+      resumeFinishTimer = null;
+    }
+    resumeFinishTimer = setTimeout(function () {
+      resumeFinishTimer = null;
+      if (disposed) { activeResume = null; return; }
+      const ctx = stCtx();
+      const valid = ctx && Array.isArray(ctx.chat) && ctx.chat[act.idx] && resumeChatStamp(ctx) === act.stamp;
+      if (!valid) {
+        activeResume = null;
+        scheduleResumeBar(0);
+        return;
+      }
+      const msgObj = ctx.chat[act.idx];
+      const curSwipe = typeof msgObj.swipe_id === 'number' ? msgObj.swipe_id : 0;
+      if (msgObj.is_user || curSwipe !== act.swipeId || typeof msgObj.mes !== 'string') {
+        activeResume = null;
+        scheduleResumeBar(0);
+        return;
+      }
+      const curMes = msgObj.mes;
+      const curExtra = Object.assign({}, msgObj.extra || {});
+      const curReasoning = typeof curExtra.reasoning === 'string' ? curExtra.reasoning : '';
+      const stitched = stitchResumedOutput(act.prevMes, curMes, { analysis: act.analysis });
+      const mergedReasoning = mergeResumedReasoning(act.prevReasoning, curReasoning);
+      const reasoningChanged = mergedReasoning !== curReasoning;
+      if (reasoningChanged) {
+        curExtra.reasoning = mergedReasoning;
+        if (!curExtra.reasoning_type) curExtra.reasoning_type = 'parsed';
+      }
+      const afterText = stitched.text;
+      const newAnalysis = analyzeTruncation(afterText);
+      const applyWrite = (stitched.changed || reasoningChanged)
+        ? writeBackFloor(act.idx, afterText, curExtra, ctx)
+        : Promise.resolve();
+      Promise.resolve(applyWrite).then(function () {
+        if (disposed) return;
+        if (afterText !== act.prevMes) {
+          resumeUndoSnap = {
+            stamp: act.stamp,
+            idx: act.idx,
+            swipeId: act.swipeId,
+            prevMes: act.prevMes,
+            prevReasoning: act.prevReasoning,
+            afterMes: afterText,
+          };
+          status.resumeHits += 1;
+          status.lastResume = newAnalysis.truncated ? 'partial' : 'done';
+          emit();
+        }
+        resumeDismissedKey = '';
+        if (!newAnalysis.truncated) {
+          try {
+            const pp = HOST && HOST.KamiPostProc;
+            if (pp) {
+              if (typeof pp.ingestMainCharSetting === 'function') pp.ingestMainCharSetting(act.idx).catch(function () {});
+              if (typeof pp.ingestMainWorldThreads === 'function') pp.ingestMainWorldThreads(act.idx).catch(function () {});
+              if (typeof pp.onGenerationEnded === 'function') pp.onGenerationEnded();
+            }
+          } catch (err) { /* 忽略 */ }
+          notify('success', '断点续写', '已接续完成' + (stitched.notes.length ? '（已自动整理接缝）' : ''));
+        } else if (reason === 'stopped') {
+          notify('info', '断点续写', '已停止续写，可随时再次点击继续');
+        } else {
+          notify('warning', '断点续写', '本次续写仍未闭合（缺少 ' + newAnalysis.missingTag + '），可继续点击续写');
+        }
+      }, function (err) {
+        notify('error', '断点续写写回失败', msg(err));
+      }).finally(function () {
+        activeResume = null;
+        scheduleResumeBar(60);
+      });
+    }, 150);
+  }
+
+  function undoLastResume() {
+    if (disposed || !resumeUndoSnap) return Promise.resolve(false);
+    const snap = resumeUndoSnap;
+    const latest = latestAiFloor();
+    if (!latest || latest.stamp !== snap.stamp || latest.idx !== snap.idx || latest.swipeId !== snap.swipeId || latest.msg.mes !== snap.afterMes) {
+      resumeUndoSnap = null;
+      scheduleResumeBar(0);
+      return Promise.resolve(false);
+    }
+    const nextExtra = Object.assign({}, latest.msg.extra || {});
+    if (snap.prevReasoning) {
+      nextExtra.reasoning = snap.prevReasoning;
+    } else {
+      delete nextExtra.reasoning;
+    }
+    return Promise.resolve(writeBackFloor(snap.idx, snap.prevMes, nextExtra, latest.ctx)).then(function () {
+      resumeUndoSnap = null;
+      resumeDismissedKey = '';
+      notify('info', '断点续写', '已撤销本次续写，恢复至断点原文与思维链');
+      scheduleResumeBar(60);
+      return true;
+    }, function (err) {
+      notify('error', '撤销失败', msg(err));
+      return false;
+    });
+  }
+
+  function addResumeSub(evName, handler) {
+    try {
+      if (typeof eventOn !== 'function' || typeof tavern_events === 'undefined' || !tavern_events[evName]) return;
+      const off = eventOn(tavern_events[evName], handler);
+      if (typeof off === 'function') resumeUnsubs.push({ stop: off });
+      else if (off && typeof off.stop === 'function') resumeUnsubs.push(off);
+    } catch (err) { /* 忽略 */ }
+  }
+
+  function bindResumeEvents() {
+    if (resumeUnsubs.length) return;
+    addResumeSub('GENERATION_STARTED', function () {
+      resumeGenActive = true;
+      if (activeResume && !activeResume.finished) {
+        activeResume.sawGenStarted = true;
+        clearResumeWatchdog();
+      }
+      scheduleResumeBar(0);
+    });
+    addResumeSub('GENERATION_ENDED', function () {
+      resumeGenActive = false;
+      if (activeResume && !activeResume.finished && activeResume.sawGenStarted) {
+        finishResume('ended');
+      } else {
+        scheduleResumeBar(120);
+      }
+    });
+    addResumeSub('GENERATION_STOPPED', function () {
+      resumeGenActive = false;
+      if (activeResume && !activeResume.finished && activeResume.sawGenStarted) {
+        finishResume('stopped');
+      } else {
+        if (activeResume && !activeResume.finished) {
+          clearResumeWatchdog();
+          clearResumePending();
+          activeResume = null;
+        }
+        scheduleResumeBar(120);
+      }
+    });
+    addResumeSub('MESSAGE_RECEIVED', function () { scheduleResumeBar(180); });
+    addResumeSub('MESSAGE_UPDATED', function () { scheduleResumeBar(80); });
+    addResumeSub('MESSAGE_SWIPED', function () { resumeUndoSnap = null; scheduleResumeBar(80); });
+    addResumeSub('MESSAGE_DELETED', function () { resumeUndoSnap = null; scheduleResumeBar(80); });
+    addResumeSub('CHARACTER_MESSAGE_RENDERED', function () { scheduleResumeBar(80); });
+    addResumeSub('CHAT_CHANGED', function () {
+      resumeUndoSnap = null;
+      resumeDismissedKey = '';
+      if (activeResume && !activeResume.finished) {
+        clearResumeWatchdog();
+        clearResumePending();
+        activeResume = null;
+      }
+      scheduleResumeBar(120);
+    });
+  }
+
+  function teardownResume() {
+    clearResumeWatchdog();
+    clearResumePending();
+    if (resumeTimer !== null) { try { clearTimeout(resumeTimer); } catch (err) { /* 忽略 */ } resumeTimer = null; }
+    if (resumeFinishTimer !== null) { try { clearTimeout(resumeFinishTimer); } catch (err) { /* 忽略 */ } resumeFinishTimer = null; }
+    for (let i = 0; i < resumeUnsubs.length; i += 1) {
+      try { resumeUnsubs[i].stop(); } catch (err) { /* 忽略 */ }
+    }
+    resumeUnsubs = [];
+    activeResume = null;
+    resumeUndoSnap = null;
+    removeAllResumeBars(null);
+    try {
+      const doc = HOST && HOST.document;
+      const st = doc && doc.getElementById(RESUME_STYLE_ID);
+      if (st && st.parentNode) st.parentNode.removeChild(st);
+    } catch (err) { /* 忽略 */ }
+  }
+
   /* ───────── 按钮与面板 ───────── */
 
   let rt = null;                 // 新运行库
@@ -1705,7 +2201,7 @@
       ownDef = {
         name: HUB_NAME,
         order: HUB_ORDER,
-        tip: '防护：反截断、噪声稀释、防路由混淆、上下文搬运',
+        tip: '防护：反截断、断点续写、噪声稀释、防路由混淆、上下文搬运',
         ping: Date.now(),
         alive: function () { return !disposed; },
         label: function () { return HUB_NAME; },
@@ -1738,6 +2234,12 @@
     open: openPanel,
     close: closePanel,
     toggle: togglePanel,
+    /* 断点续写 */
+    isTruncated: isTruncated,
+    shouldDeferPostProc: shouldDeferPostProc,
+    resumeLatest: triggerResume,
+    undoResume: undoLastResume,
+    refreshResumeBar: refreshResumeBar,
     /* 调试与测试用 */
     shape: function (raw) { const r = shapeRequest(raw); return r.skip ? { skip: r.skip } : { body: r.body, report: r.report }; },
     shutdown: function () { shutdown(); },
@@ -1773,6 +2275,7 @@
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
     try { closePanel(); } catch (err) { /* 忽略 */ }
+    teardownResume();
     uninstallHook();
     try {
       const defs = HOST.__hubDefs || [];
@@ -1805,6 +2308,11 @@
         setState: setState,
         getState: getState,
         relay: relay,
+        analyzeTruncation: analyzeTruncation,
+        buildResumeInstruction: buildResumeInstruction,
+        patchMessagesForResume: patchMessagesForResume,
+        stitchResumedOutput: stitchResumedOutput,
+        mergeResumedReasoning: mergeResumedReasoning,
       };
       HOST.__kamiGuardTestHook = testHookObj;
     } catch (err) { /* 忽略 */ }
@@ -1859,6 +2367,8 @@
     relay.active = !!state.tool;
     publishApi();
     installHook();
+    bindResumeEvents();
+    scheduleResumeBar(200);
     exposeTestHooks();
     waitRuntime();
   } catch (err) {

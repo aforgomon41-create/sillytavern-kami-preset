@@ -29,8 +29,18 @@ export function isExternalImgNode(node: Node | null): boolean {
   return !!el && !!el.closest(EXTERNAL_IMG_SEL);
 }
 
+/** 断点续写提示栏（挂在 .mes_block 末尾、.mes_text 之外） */
+export const RESUME_BAR_SEL = '[data-kami-resume-bar], .kami-resume-bar';
+
+/** 判断节点是否落在断点续写提示栏内 */
+export function isResumeBarNode(node: Node | null): boolean {
+  if (!node) { return false; }
+  const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
+  return !!el && !!el.closest(RESUME_BAR_SEL);
+}
+
 /** 不当正文排的东西：酒馆助手的 iframe、我们的其他宿主、代码、公式、插件常用的按钮与生图卡片 */
-const SKIP = '.TH-render, [data-kami-msg-host], [data-kami-img-host], [data-kami-img-src-hidden], pre, code, script, style, textarea, iframe, math, [data-kami-math], button, ' + EXTERNAL_IMG_SEL;
+const SKIP = '.TH-render, [data-kami-msg-host], [data-kami-img-host], [data-kami-img-src-hidden], pre, code, script, style, textarea, iframe, math, [data-kami-math], button, ' + RESUME_BAR_SEL + ', ' + EXTERNAL_IMG_SEL;
 
 /** 按最外层逗号切选择器（:is(a, b) 里的逗号不切） */
 function splitSelectors(sel: string): string[] {

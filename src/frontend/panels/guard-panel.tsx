@@ -16,6 +16,8 @@ import {
 export interface GuardState {
   /** 工具调用反截断：把正文塞进函数参数通道 */
   tool: boolean;
+  /** 断点续写：最新 AI 楼层未闭合时显示续写按钮 */
+  resume?: boolean;
   /** 噪声稀释 */
   noise: boolean;
   /** 噪声字符数，范围 1000..30000，步进 1000 */
@@ -42,6 +44,10 @@ export interface GuardStatus {
   lastObf: number;
   /** 累计有几次回复是模型用函数交回来的 */
   toolHits: number;
+  /** 累计成功执行了几次断点续写 */
+  resumeHits?: number;
+  /** 上一轮断点续写状态 */
+  lastResume?: string;
   /** 上一轮工具反截断：'on' / 'off' / 'skip:no-tools' / 'skip:tool-choice' */
   lastTool?: string;
   /** 上一轮回复模型有没有用函数交付：'relayed' / 'idle' / ''（还没有回复） */
@@ -95,7 +101,7 @@ const OB_MODE: Array<{ value: string; label: string }> = [
 /** 每个页签管哪几项：手机上「恢复本页默认」只动这几项 */
 type SectionId = 'tool' | 'noise' | 'obf' | 'ctx';
 const FIELDS: Record<SectionId, Array<keyof GuardState>> = {
-  tool: ['tool'],
+  tool: ['tool', 'resume'],
   noise: ['noise', 'noiseChars', 'noiseWhere'],
   obf: ['obfuscate', 'obMode'],
   ctx: ['ctx', 'ctxInfo']
@@ -176,11 +182,16 @@ function ToolSection({ st, stt, write }: Ctx): React.JSX.Element {
       <p>回复经常写到一半就断掉时，可以试用此功能。</p>
       <p>有些渠道会把较长的普通回复从中间截断。开启后会让模型把正文作为函数参数交回来，前端再把它还原成正常的消息。</p>
       <p>模型或渠道不支持函数调用时会自动按普通方式收回复；连续几次都没用上会提醒你关掉。</p>
+      <p>「断点续写」默认开启：仅在最新一条 AI 回复的 <code>&lt;out_body&gt;</code>、<code>&lt;nyaruko_think&gt;</code> 或 <code>&lt;content&gt;</code> 未闭合时显示按钮，点击后会带着本楼思维链从断点直接继续。</p>
     </>)}>
       <SettingRow label="开启"
         description="正文一次性显示，不再逐字输出。"
         control={<Switch checked={st.tool} aria-label="工具调用反截断" onCheckedChange={(v) => write({ tool: v }, v ? '已开启工具调用反截断' : '已关闭工具调用反截断')} />} />
       <Status>{phase(st.tool, stt, 'tool') ?? toolText(stt)}</Status>
+      <SettingRow label="断点续写"
+        description="最新 AI 回复的 <out_body> 等标签未闭合时，在楼层底部显示「断点续写」按钮，附带本楼思维链从断点继续。"
+        control={<Switch checked={st.resume !== false} aria-label="断点续写" onCheckedChange={(v) => write({ resume: v }, v ? '已开启断点续写' : '已关闭断点续写')} />} />
+      {stt.resumeHits && stt.resumeHits > 0 ? <Status>{'累计断点续写 ' + stt.resumeHits + ' 次'}</Status> : null}
     </SettingSection>
   );
 }

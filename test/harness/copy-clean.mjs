@@ -343,5 +343,15 @@ function noMarkup(s, label) {
     '⑩ 四款生图插件注入容器全部剥除');
 }
 
+/* ── ⑪ 回归：断点续写提示栏不混入复制文本 ── */
+{
+  const box = el('div', { class: 'kami-md' });
+  box.appendChild(p('已生成正文。'));
+  box.appendChild(wrap('div', { class: 'kami-resume-bar', attrs: { 'data-kami-resume-bar': '1' } }, '检测到输出截断 断点续写'));
+  const got = cleanCopyText(box);
+  ok(got.indexOf('已生成正文。') >= 0, '⑪ 正常正文保留');
+  ok(got.indexOf('断点续写') < 0 && got.indexOf('检测到输出截断') < 0, '⑪ 断点续写提示栏已剥除');
+}
+
 console.log((fail ? '✗ ' : '✓ ') + '复制干净正文：' + pass + ' 项' + (fail ? '，' + fail + ' 项失败' : '全部通过'));
 if (fail) { console.log('\n' + bad.join('\n')); process.exitCode = 1; }

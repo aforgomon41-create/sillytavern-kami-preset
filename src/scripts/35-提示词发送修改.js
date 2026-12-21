@@ -85,6 +85,7 @@
      在提示词已就绪时把包块**原地接到最后一条 user 消息末尾**。面板在 40 号「🧰 其他功能」。 */
   /* @@KAMI_GODCMD_PURE@@ */
   /* @@KAMI_NAME_WRAP_PURE@@ */
+  /* @@KAMI_RESUME_PURE@@ */
 
   /* ───────── 全局变量：优先走酒馆自己的通道（st-context.js:204 的 variables.global） ───────── */
   function readGlobal(name) {
@@ -171,6 +172,7 @@
       injectGodCmd(data);
       stripImageWrappers(data);
       injectNarrativeCharacters(data);
+      applyResumeContinuation(data);
       if (counter.n > 0 || skippedTokens > 0) {
         log('本次替换 ' + counter.n + ' 处角色名标记 → ' + mode.label +
           (skippedBlocks ? ('；文生图块 ' + skippedBlocks + ' 个原样保留' +
@@ -335,6 +337,22 @@
       }
     } catch (e) {
       warn('注入叙事档案/暗线时钟失败：' + ((e && e.message) || e));
+    }
+  }
+
+  function applyResumeContinuation(data) {
+    try {
+      var pending = HOST && HOST.__kamiResumePending;
+      if (!pending || typeof pending !== 'object') { return; }
+      if (pending.armedAt && (Date.now() - pending.armedAt > 60000)) { return; }
+      if (!data || !Array.isArray(data.chat) || !data.chat.length) { return; }
+      if (typeof patchMessagesForResume !== 'function') { return; }
+      var res = patchMessagesForResume(data.chat, pending);
+      if (res && res.applied) {
+        console.log('[断点续写] 已注入续写指令与本楼思维链（清理尾部重启条目 ' + res.strippedTailCount + ' 处）');
+      }
+    } catch (e) {
+      warn('注入断点续写指令失败：' + ((e && e.message) || e));
     }
   }
 

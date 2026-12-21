@@ -380,3 +380,31 @@ test('⑥ ChatFrontend.images() 与第三方 image### 插件共存时不往末�
     await act(async () => { envSolo.cf.stop(); await flushMicrotasks(); });
   });
 });
+
+test('⑦ 断点续写提示栏挂载/移除不触发 ChatFrontend 重画且不污染正文', async () => {
+  const env = makeEnv();
+  await withDomGlobals(env.dom, async () => {
+    await act(async () => {
+      env.cf.start();
+      await flushMicrotasks();
+    });
+    const paintsBefore = env.cf.paints;
+    await act(async () => {
+      const bar = env.doc.createElement('div');
+      bar.className = 'kami-resume-bar';
+      bar.setAttribute('data-kami-resume-bar', '1');
+      bar.textContent = '检测到输出截断 断点续写';
+      env.mesBlock.appendChild(bar);
+      await flushMicrotasks(10);
+    });
+    const bar = env.mesBlock.querySelector('.kami-resume-bar')!;
+    assert.equal(env.cf.paints, paintsBefore, '挂载断点续写提示栏不应触发 ChatFrontend 重画');
+    assert.equal(bar.querySelector('[data-k-part]'), null, 'markBody 不得污染断点续写提示栏');
+    await act(async () => {
+      bar.remove();
+      await flushMicrotasks(10);
+    });
+    assert.equal(env.cf.paints, paintsBefore, '移除断点续写提示栏不应触发 ChatFrontend 重画');
+    await act(async () => { env.cf.stop(); await flushMicrotasks(); });
+  });
+});
