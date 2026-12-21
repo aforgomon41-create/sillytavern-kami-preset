@@ -45,6 +45,39 @@ const ok = (cond, label) => { assert.ok(cond, label); count++; };
 
   const a8 = analyzeTruncation('你好，这是一段普通对话讨论模式回复。');
   eq(a8.truncated, false, '普通纯文本不误判');
+
+  const userSample = [
+    '<out_body>',
+    '<introduction>',
+    '<search_results>',
+    '范围：弥留之国的爱丽丝（Netflix真人日剧版）｜日剧第一季第一集｜梅花3西侧中段密室',
+    '- 梅花3：是生是死·错误房间的致命陷阱机制与触发条件 [1]',
+    '</search_results>',
+    '</introduction>',
+    '<content>',
+    '<!-- 步骤1/Token440 -->',
+    '　　冷白的日光灯倾泻在光洁水泥地上。',
+    '<medium>',
+    '<div style="color:#ffeded;"><span>♣3 DEAD OR ALIVE</span><div>00:22</div></div>',
+    '</medium>',
+    '<medium_content>',
+    '[游戏手机终末警报 · ♣3 DEAD OR ALIVE]',
+    '</medium_content>',
+    '　　「别发愣了，走北边绕过去！」',
+    '<appendix>',
+    '<summary>',
+    '轮次：第5轮',
+    '</summary>',
+    '<options>',
+    '[{"title":"趁乱借力将紫吹推向激光死室","type":"行动","content":"test"}]',
+    '</options>',
+    '</appendix>',
+  ].join('\n');
+  const a9 = analyzeTruncation(userSample);
+  eq(a9.truncated, true, '用户实测缺少 </content> 与 </out_body> 识别为截断');
+  eq(a9.reason, 'unclosed_out_body', '用户实测原因应为 unclosed_out_body');
+  eq(a9.missingTag, '</out_body>', '用户实测缺失闭合标签为 </out_body>');
+  eq(a9.openStack, ['out_body', 'content'], '用户实测未闭合栈为 [out_body, content]');
 }
 
 /* ② buildResumeInstruction */

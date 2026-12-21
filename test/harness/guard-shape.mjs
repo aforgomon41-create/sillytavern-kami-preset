@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
+import { JSDOM } from 'jsdom';
 import { kamiResponsePipeline } from '../../src/scripts/_response-pipeline.js';
 import { createKamiResponseTransport } from '../../src/scripts/_response-transport.js';
 
@@ -260,6 +261,129 @@ if (typeof hook.unwrapJson === 'function') {
   eq(fresh.getState().resume, false, '合并写入不覆盖已有显式 false');
   eq(typeof fresh.analyzeTruncation, 'function', '暴露 analyzeTruncation 钩子');
   eq(typeof fresh.stitchResumedOutput, 'function', '暴露 stitchResumedOutput 钩子');
+  fresh.teardownResume();
+}
+hook.teardownResume();
+
+/* ⑬ 断点续写 DOM / 事件回归（JSDOM 模拟酒馆编辑保存、dry-run 与 DOM 重建） */
+{
+  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  const dom = new JSDOM(
+    '<!doctype html><html><head></head><body>' +
+      '<div id="mes_stop" style="display:none"></div>' +
+      '<textarea id="send_textarea"></textarea>' +
+      '<div id="chat">' +
+        '<div class="mes" mesid="0"><div class="mes_block"><div class="mes_text">开场白</div></div></div>' +
+        '<div class="mes" mesid="1"><div class="mes_block"><div class="mes_text"><p>完整内容</p></div></div></div>' +
+      '</div>' +
+    '</body></html>',
+    { url: 'http://localhost:11451/' }
+  );
+  const win = dom.window;
+  const events = new Map();
+  const tavern_events = {
+    GENERATION_STARTED: 'generation_started',
+    GENERATION_ENDED: 'generation_ended',
+    GENERATION_STOPPED: 'generation_stopped',
+    MESSAGE_RECEIVED: 'message_received',
+    MESSAGE_UPDATED: 'message_updated',
+    MESSAGE_EDITED: 'message_edited',
+    MESSAGE_REASONING_EDITED: 'message_reasoning_edited',
+    MESSAGE_REASONING_DELETED: 'message_reasoning_deleted',
+    MESSAGE_SWIPED: 'message_swiped',
+    MESSAGE_DELETED: 'message_deleted',
+    CHARACTER_MESSAGE_RENDERED: 'character_message_rendered',
+    CHAT_LOADED: 'chat_loaded',
+    CHAT_CHANGED: 'chat_changed',
+  };
+  const emitEvent = (ev, ...args) => {
+    const list = events.get(ev) || [];
+    for (const fn of list) fn(...args);
+  };
+  const chat = [
+    { name: 'Bot', is_user: false, is_system: false, mes: '开场白' },
+    { name: 'Bot', is_user: false, is_system: false, swipe_id: 0, mes: '<out_body><content>完整内容</content></out_body>' },
+  ];
+  const stContext = {
+    characterId: '1',
+    groupId: null,
+    chatId: 'test-chat-1',
+    chat,
+    streamingProcessor: null,
+  };
+  win.SillyTavern = { getContext: () => stContext };
+
+  const iframeWin = {
+    parent: win,
+    top: win,
+    document: { getElementById: () => null, querySelector: () => null, addEventListener() {}, removeEventListener() {} },
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  const code = fs.readFileSync(SRC, 'utf8')
+    .replace('/* @@KAMI_RESPONSE_TRANSPORT@@ */', () => createKamiResponseTransport.toString().replace(/^export function /, 'function '))
+    .replace('/* @@KAMI_RESPONSE_PIPELINE@@ */', () => kamiResponsePipeline.toString().replace(/^export function /, 'function '))
+    .replace('/* @@KAMI_LOCAL_STORE@@ */', () => fs.readFileSync(path.join(ROOT, 'src/scripts/_local-store.js'), 'utf8').replace(/^export function /gm, 'function '))
+    .replace('/* @@KAMI_RESUME_PURE@@ */', () => fs.readFileSync(path.join(ROOT, 'src/scripts/_resume-pure.js'), 'utf8').replace(/^export function /gm, 'function '));
+  const sandbox = vm.createContext({
+    window: iframeWin,
+    console: { log() {}, warn() {}, error() {} },
+    MutationObserver: win.MutationObserver,
+    eventOn(ev, fn) {
+      if (!events.has(ev)) events.set(ev, []);
+      events.get(ev).push(fn);
+      return { stop() { const arr = events.get(ev) || []; const idx = arr.indexOf(fn); if (idx >= 0) arr.splice(idx, 1); } };
+    },
+    tavern_events,
+    URL, Map, Set, Request, Response, Headers, ReadableStream, TransformStream, TextEncoder, TextDecoder,
+    crypto: globalThis.crypto, setTimeout, clearTimeout, setInterval, clearInterval,
+  });
+  vm.runInContext(code, sandbox);
+  const api = win.KamiGuard;
+  ok(!!api && typeof api.resumeDebug === 'function', '暴露 KamiGuard.resumeDebug');
+
+  /* 1) dry-run GENERATION_STARTED 不应锁死生成态 */
+  emitEvent(tavern_events.GENERATION_STARTED, 'normal', {}, true);
+  eq(api.resumeDebug().generating, false, 'dry-run GENERATION_STARTED 不锁死 generating');
+
+  /* 2) 手动删除闭合标签并触发 MESSAGE_EDITED 后应自动出现续写条 */
+  chat[1].mes = '<out_body><content>截断在这里';
+  emitEvent(tavern_events.MESSAGE_EDITED, 1);
+  await sleep(160);
+  const bar1 = win.document.querySelector('#chat .mes[mesid="1"] .mes_block .kami-resume-bar');
+  ok(!!bar1, 'MESSAGE_EDITED 后挂载 .kami-resume-bar');
+  ok(bar1.textContent.includes('断点续写'), '续写条含断点续写按钮文案');
+  eq(api.resumeDebug().hasBar, true, 'resumeDebug 报告 hasBar = true');
+
+  /* 3) 停止键可见时隐藏，隐藏后恢复 */
+  const stopBtn = win.document.getElementById('mes_stop');
+  stopBtn.style.display = 'flex';
+  api.refreshResumeBar();
+  eq(!!win.document.querySelector('.kami-resume-bar'), false, '停止键可见时隐藏续写条');
+  stopBtn.style.display = 'none';
+  api.refreshResumeBar();
+  eq(!!win.document.querySelector('.kami-resume-bar'), true, '停止键隐藏后恢复续写条');
+
+  /* 4) 打开编辑框时让开，关闭编辑框后 MutationObserver 自动补回 */
+  const mesText = win.document.querySelector('#chat .mes[mesid="1"] .mes_text');
+  const ta = win.document.createElement('textarea');
+  ta.id = 'curEditTextarea';
+  mesText.appendChild(ta);
+  await sleep(200);
+  eq(!!win.document.querySelector('.kami-resume-bar'), false, '编辑态自动隐藏续写条');
+  ta.remove();
+  await sleep(200);
+  eq(!!win.document.querySelector('.kami-resume-bar'), true, '退出编辑态后 MutationObserver 自动恢复续写条');
+
+  /* 5) .mes_block 重建抹掉续写条后，MutationObserver 自动重新挂载且不死循环 */
+  const mesBlock = win.document.querySelector('#chat .mes[mesid="1"] .mes_block');
+  mesBlock.innerHTML = '<div class="mes_text"><p>重建后正文</p></div>';
+  await sleep(220);
+  eq(!!win.document.querySelector('#chat .mes[mesid="1"] .mes_block .kami-resume-bar'), true, 'DOM 重建后自动补挂续写条');
+  eq(win.document.querySelectorAll('.kami-resume-bar').length, 1, '续写条始终唯一且不重复挂载');
+
+  api.shutdown();
+  dom.window.close();
 }
 
 console.log('防护脚本回归：' + checks + ' 项通过');

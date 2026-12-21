@@ -54,9 +54,25 @@
   /* 宿主窗口：酒馆助手把**每个脚本各自**放进一个 iframe 跑，所以 `window` 不是酒馆页面。
      别的脚本（40 号面板 / 50 号引导）要看这个 API，就得挂到父窗口上去
      —— 与 45-正文外壳.js 同一套取法，两处都挂一份，谁在哪个窗口都能拿到。 */
-  var HOST = (function () {
+  function looksLikeTavern(w) {
     try {
-      if (window.parent && window.parent !== window && window.parent.document) { return window.parent; }
+      var d = w && w.document;
+      if (!d) { return false; }
+      if (d.getElementById && d.getElementById('send_textarea')) { return true; }
+      if (d.querySelector && d.querySelector('#chat')) { return true; }
+      if (d.querySelector && d.querySelector('.mes_text')) { return true; }
+      if (d.querySelector && d.querySelector('#sheld')) { return true; }
+    } catch (e) { }
+    return false;
+  }
+
+  var HOST = (function () {
+    var c = [window], i;
+    try { if (window.parent && window.parent !== window) { c.push(window.parent); } } catch (e) { }
+    try { if (window.top && window.top !== window && window.top !== window.parent) { c.push(window.top); } } catch (e) { }
+    for (i = 0; i < c.length; i++) { if (looksLikeTavern(c[i])) { return c[i]; } }
+    try {
+      if (window.parent && window.parent !== window) { return window.parent; }
     } catch (e) { }
     return window;
   })();

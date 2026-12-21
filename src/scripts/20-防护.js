@@ -46,12 +46,29 @@
 
   /* ───────── 宿主环境 ───────── */
 
-  const HOST = (function () {
+  function looksLikeTavern(w) {
     try {
-      return window.parent && window.parent !== window ? window.parent : window;
-    } catch (err) {
-      return window;
+      const d = w && w.document;
+      if (!d) return false;
+      if (d.getElementById && d.getElementById('send_textarea')) return true;
+      if (d.querySelector && d.querySelector('#chat')) return true;
+      if (d.querySelector && d.querySelector('.mes_text')) return true;
+      if (d.querySelector && d.querySelector('#sheld')) return true;
+    } catch (err) { /* 忽略跨域 */ }
+    return false;
+  }
+
+  const HOST = (function () {
+    const c = [window];
+    try { if (window.parent && window.parent !== window) c.push(window.parent); } catch (err) { /* 忽略 */ }
+    try { if (window.top && window.top !== window && window.top !== window.parent) c.push(window.top); } catch (err) { /* 忽略 */ }
+    for (let i = 0; i < c.length; i += 1) {
+      if (looksLikeTavern(c[i])) return c[i];
     }
+    try {
+      if (window.parent && window.parent !== window) return window.parent;
+    } catch (err) { /* 忽略 */ }
+    return window;
   })();
 
   function msg(err) {
@@ -1671,9 +1688,12 @@
   const RESUME_STYLE_ID = 'kami-resume-style';
   let resumeUnsubs = [];
   let resumeTimer = null;
+  let resumeFollowTimer = null;
   let resumeFinishTimer = null;
   let resumeWatchdog = null;
-  let resumeGenActive = false;
+  let resumeBootTimers = [];
+  let resumeChatObserver = null;
+  let resumeObservedChat = null;
   let activeResume = null;
   let resumeUndoSnap = null;
   let resumeDismissedKey = '';
@@ -1681,8 +1701,17 @@
   function stCtx() {
     try {
       const box = HOST && HOST.SillyTavern;
-      return box && typeof box.getContext === 'function' ? box.getContext() : null;
-    } catch (err) { return null; }
+      if (box && typeof box.getContext === 'function') return box.getContext();
+    } catch (err) { /* 忽略 */ }
+    try {
+      if (typeof SillyTavern !== 'undefined' && typeof SillyTavern.getContext === 'function') return SillyTavern.getContext();
+    } catch (err) { /* 忽略 */ }
+    try {
+      const topWin = window.top;
+      const topBox = topWin && topWin.SillyTavern;
+      if (topBox && typeof topBox.getContext === 'function') return topBox.getContext();
+    } catch (err) { /* 忽略 */ }
+    return null;
   }
 
   function resumeChatStamp(ctx) {
@@ -1692,9 +1721,121 @@
     catch (err) { return String(ctx.chatId || ''); }
   }
 
-  function isGeneratingNow() {
-    if (resumeGenActive) return true;
-    try { return !!(HOST && HOST.is_send_press); } catch (err) { return false; }
+  function stopVisible() {
+    try {
+      const doc = HOST && HOST.document;
+      if (!doc || typeof doc.getElementById !== 'function') return false;
+      const btn = doc.getElementById('mes_stop');
+      if (!btn) return false;
+      const d = btn.style && btn.style.display;
+      if (d) return d !== 'none';
+      if (typeof HOST.getComputedStyle === 'function') {
+        return HOST.getComputedStyle(btn).display !== 'none';
+      }
+      return false;
+    } catch (err) { return false; }
+  }
+
+  function isStreamingProcessorActive(ctx) {
+    try {
+      const c = ctx || stCtx();
+      return !!(c && c.streamingProcessor && c.streamingProcessor.isFinished === false);
+    } catch (err) { return false; }
+  }
+
+  function isGeneratingNow(ctx) {
+    return stopVisible() || isStreamingProcessorActive(ctx);
+  }
+
+  function isNonMainGenStart(type, options, dryRun) {
+    if (dryRun === true) return true;
+    if (options && options.dryRun === true) return true;
+    try { if (HOST && HOST.__kamiBgRawActive) return true; } catch (err) { /* 忽略 */ }
+    const t = String(type || 'normal').toLowerCase();
+    return ['quiet', 'impersonate', 'dry'].indexOf(t) >= 0;
+  }
+
+  function isEditingMes(mesEl) {
+    try {
+      return !!(mesEl && mesEl.querySelector && mesEl.querySelector('#curEditTextarea, textarea.edit_textarea, .mes_text textarea'));
+    } catch (err) { return false; }
+  }
+
+  function isResumeBarMutationNode(node) {
+    if (!node) return true;
+    if (node.nodeType === 3) {
+      if (!(node.nodeValue || '').trim()) return true;
+      const p = node.parentElement;
+      return !!(p && p.closest && p.closest('.kami-resume-bar, [data-kami-resume-bar]'));
+    }
+    if (node.nodeType !== 1) return false;
+    try {
+      if (node.matches && node.matches('.kami-resume-bar, [data-kami-resume-bar]')) return true;
+      if (node.closest && node.closest('.kami-resume-bar, [data-kami-resume-bar]')) return true;
+    } catch (err) { /* 忽略 */ }
+    return false;
+  }
+
+  function isResumeOnlyMutation(record) {
+    if (!record) return true;
+    if (isResumeBarMutationNode(record.target)) return true;
+    if (record.type === 'childList') {
+      const added = record.addedNodes || [];
+      const removed = record.removedNodes || [];
+      if (!added.length && !removed.length) return false;
+      for (let i = 0; i < added.length; i += 1) {
+        if (!isResumeBarMutationNode(added[i])) return false;
+      }
+      for (let i = 0; i < removed.length; i += 1) {
+        if (!isResumeBarMutationNode(removed[i])) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function ensureResumeChatObserver() {
+    if (disposed) return;
+    try {
+      const doc = HOST && HOST.document;
+      const chatEl = doc && typeof doc.getElementById === 'function' ? doc.getElementById('chat') : null;
+      if (!chatEl) return;
+      if (resumeChatObserver && resumeObservedChat === chatEl && chatEl.isConnected !== false) return;
+      if (resumeChatObserver) {
+        try { resumeChatObserver.disconnect(); } catch (err) { /* 忽略 */ }
+        resumeChatObserver = null;
+        resumeObservedChat = null;
+      }
+      const MO = (HOST && HOST.MutationObserver) || (typeof MutationObserver !== 'undefined' ? MutationObserver : null);
+      if (!MO) return;
+      resumeChatObserver = new MO(function (records) {
+        if (disposed) return;
+        for (let i = 0; i < records.length; i += 1) {
+          if (!isResumeOnlyMutation(records[i])) {
+            scheduleResumeBar(120);
+            return;
+          }
+        }
+      });
+      resumeChatObserver.observe(chatEl, { childList: true, subtree: true });
+      resumeObservedChat = chatEl;
+    } catch (err) { /* 忽略 */ }
+  }
+
+  function clearResumeFollowTimer() {
+    if (resumeFollowTimer !== null) {
+      try { clearTimeout(resumeFollowTimer); } catch (err) { /* 忽略 */ }
+      resumeFollowTimer = null;
+    }
+  }
+
+  function scheduleResumeFollow(ms) {
+    if (disposed) return;
+    clearResumeFollowTimer();
+    resumeFollowTimer = setTimeout(function () {
+      resumeFollowTimer = null;
+      if (!disposed) refreshResumeBar();
+    }, typeof ms === 'number' ? ms : 350);
   }
 
   function latestAiFloor() {
@@ -1799,6 +1940,7 @@
       removeAllResumeBars(null);
       return;
     }
+    ensureResumeChatObserver();
     const doc = HOST && HOST.document;
     if (!doc) return;
     const latest = latestAiFloor();
@@ -1811,10 +1953,15 @@
     if (!mesEl) return;
     const block = mesEl.querySelector('.mes_block') || mesEl;
     const runningHere = !!(activeResume && !activeResume.finished && activeResume.stamp === latest.stamp && activeResume.idx === latest.idx);
+    if (!runningHere && isEditingMes(mesEl)) {
+      removeAllResumeBars(null);
+      return;
+    }
     const undoMatches = !!(resumeUndoSnap && resumeUndoSnap.stamp === latest.stamp && resumeUndoSnap.idx === latest.idx && resumeUndoSnap.swipeId === latest.swipeId && resumeUndoSnap.afterMes === latest.msg.mes);
     const dismissKey = latest.stamp + ':' + latest.idx + ':' + latest.swipeId + ':' + latest.msg.mes.length;
-    const showTruncated = !runningHere && !isGeneratingNow() && latest.analysis.truncated && resumeDismissedKey !== dismissKey;
-    const showUndoOnly = !runningHere && !isGeneratingNow() && !latest.analysis.truncated && undoMatches;
+    const generating = isGeneratingNow(latest.ctx);
+    const showTruncated = !runningHere && !generating && latest.analysis.truncated && resumeDismissedKey !== dismissKey;
+    const showUndoOnly = !runningHere && !generating && !latest.analysis.truncated && undoMatches;
 
     if (!runningHere && !showTruncated && !showUndoOnly) {
       removeAllResumeBars(null);
@@ -2092,10 +2239,45 @@
     } catch (err) { /* 忽略 */ }
   }
 
+  function resumeDebug() {
+    const ctx = stCtx();
+    const chat = ctx && Array.isArray(ctx.chat) ? ctx.chat : null;
+    const chatLen = chat ? chat.length : 0;
+    const latestIdx = chatLen - 1;
+    const lastMsg = chat && latestIdx >= 0 ? chat[latestIdx] : null;
+    const latest = latestAiFloor();
+    const doc = HOST && HOST.document;
+    const mesEl = (doc && latest) ? doc.querySelector('#chat .mes[mesid="' + String(latest.idx) + '"]') : null;
+    const hasBar = !!(mesEl && mesEl.querySelector('.kami-resume-bar[data-kami-resume-bar]'));
+    const dismissKey = latest ? (latest.stamp + ':' + latest.idx + ':' + latest.swipeId + ':' + latest.msg.mes.length) : '';
+    const stopVis = stopVisible();
+    const streamAct = isStreamingProcessorActive(ctx);
+    return {
+      disposed: disposed,
+      enabled: state.resume !== false,
+      generating: stopVis || streamAct,
+      stopVisible: stopVis,
+      streamingActive: streamAct,
+      hasCtx: !!ctx,
+      chatLen: chatLen,
+      latestIdx: latestIdx,
+      lastIsUser: !!(lastMsg && lastMsg.is_user),
+      lastIsSystem: !!(lastMsg && lastMsg.is_system),
+      truncated: !!(latest && latest.analysis && latest.analysis.truncated),
+      reason: latest && latest.analysis ? latest.analysis.reason : '',
+      missingTag: latest && latest.analysis ? latest.analysis.missingTag : '',
+      editingLatest: isEditingMes(mesEl),
+      hasMesEl: !!mesEl,
+      hasBar: hasBar,
+      observerAttached: !!resumeChatObserver,
+      dismissed: !!(dismissKey && resumeDismissedKey === dismissKey),
+    };
+  }
+
   function bindResumeEvents() {
     if (resumeUnsubs.length) return;
-    addResumeSub('GENERATION_STARTED', function () {
-      resumeGenActive = true;
+    addResumeSub('GENERATION_STARTED', function (type, options, dryRun) {
+      if (isNonMainGenStart(type, options, dryRun)) return;
       if (activeResume && !activeResume.finished) {
         activeResume.sawGenStarted = true;
         clearResumeWatchdog();
@@ -2103,15 +2285,14 @@
       scheduleResumeBar(0);
     });
     addResumeSub('GENERATION_ENDED', function () {
-      resumeGenActive = false;
       if (activeResume && !activeResume.finished && activeResume.sawGenStarted) {
         finishResume('ended');
       } else {
         scheduleResumeBar(120);
+        scheduleResumeFollow(350);
       }
     });
     addResumeSub('GENERATION_STOPPED', function () {
-      resumeGenActive = false;
       if (activeResume && !activeResume.finished && activeResume.sawGenStarted) {
         finishResume('stopped');
       } else {
@@ -2121,13 +2302,27 @@
           activeResume = null;
         }
         scheduleResumeBar(120);
+        scheduleResumeFollow(350);
       }
     });
     addResumeSub('MESSAGE_RECEIVED', function () { scheduleResumeBar(180); });
     addResumeSub('MESSAGE_UPDATED', function () { scheduleResumeBar(80); });
+    addResumeSub('MESSAGE_EDITED', function () {
+      resumeDismissedKey = '';
+      scheduleResumeBar(80);
+      scheduleResumeFollow(350);
+    });
+    addResumeSub('MESSAGE_REASONING_EDITED', function () { scheduleResumeBar(80); });
+    addResumeSub('MESSAGE_REASONING_DELETED', function () { scheduleResumeBar(80); });
     addResumeSub('MESSAGE_SWIPED', function () { resumeUndoSnap = null; scheduleResumeBar(80); });
     addResumeSub('MESSAGE_DELETED', function () { resumeUndoSnap = null; scheduleResumeBar(80); });
     addResumeSub('CHARACTER_MESSAGE_RENDERED', function () { scheduleResumeBar(80); });
+    addResumeSub('CHAT_LOADED', function () {
+      resumeUndoSnap = null;
+      resumeDismissedKey = '';
+      ensureResumeChatObserver();
+      scheduleResumeBar(80);
+    });
     addResumeSub('CHAT_CHANGED', function () {
       resumeUndoSnap = null;
       resumeDismissedKey = '';
@@ -2136,15 +2331,27 @@
         clearResumePending();
         activeResume = null;
       }
+      ensureResumeChatObserver();
       scheduleResumeBar(120);
     });
+    ensureResumeChatObserver();
   }
 
   function teardownResume() {
     clearResumeWatchdog();
     clearResumePending();
+    clearResumeFollowTimer();
     if (resumeTimer !== null) { try { clearTimeout(resumeTimer); } catch (err) { /* 忽略 */ } resumeTimer = null; }
     if (resumeFinishTimer !== null) { try { clearTimeout(resumeFinishTimer); } catch (err) { /* 忽略 */ } resumeFinishTimer = null; }
+    for (let i = 0; i < resumeBootTimers.length; i += 1) {
+      try { clearTimeout(resumeBootTimers[i]); } catch (err) { /* 忽略 */ }
+    }
+    resumeBootTimers = [];
+    if (resumeChatObserver) {
+      try { resumeChatObserver.disconnect(); } catch (err) { /* 忽略 */ }
+      resumeChatObserver = null;
+    }
+    resumeObservedChat = null;
     for (let i = 0; i < resumeUnsubs.length; i += 1) {
       try { resumeUnsubs[i].stop(); } catch (err) { /* 忽略 */ }
     }
@@ -2240,6 +2447,7 @@
     resumeLatest: triggerResume,
     undoResume: undoLastResume,
     refreshResumeBar: refreshResumeBar,
+    resumeDebug: resumeDebug,
     /* 调试与测试用 */
     shape: function (raw) { const r = shapeRequest(raw); return r.skip ? { skip: r.skip } : { body: r.body, report: r.report }; },
     shutdown: function () { shutdown(); },
@@ -2313,6 +2521,10 @@
         patchMessagesForResume: patchMessagesForResume,
         stitchResumedOutput: stitchResumedOutput,
         mergeResumedReasoning: mergeResumedReasoning,
+        refreshResumeBar: refreshResumeBar,
+        resumeDebug: resumeDebug,
+        triggerResume: triggerResume,
+        teardownResume: teardownResume,
       };
       HOST.__kamiGuardTestHook = testHookObj;
     } catch (err) { /* 忽略 */ }
@@ -2324,7 +2536,20 @@
     rt = r;
     if (first || !ownDef) registerButton();
     if (!pingTimer) {
-      try { pingTimer = setInterval(function () { if (ownDef && !disposed) ownDef.ping = Date.now(); }, 2500); } catch (err) { /* 忽略 */ }
+      try {
+        pingTimer = setInterval(function () {
+          if (disposed) return;
+          if (ownDef) ownDef.ping = Date.now();
+          if (activeResume && !activeResume.finished && !activeResume.sawGenStarted && stopVisible()) {
+            activeResume.sawGenStarted = true;
+            clearResumeWatchdog();
+          }
+          if (state.resume !== false) {
+            ensureResumeChatObserver();
+            refreshResumeBar();
+          }
+        }, 2500);
+      } catch (err) { /* 忽略 */ }
     }
     log('运行库就绪：' + JSON.stringify(getState()));
   }
@@ -2368,7 +2593,14 @@
     publishApi();
     installHook();
     bindResumeEvents();
-    scheduleResumeBar(200);
+    [200, 1000, 2500].forEach(function (ms) {
+      const tid = setTimeout(function () {
+        if (disposed) return;
+        ensureResumeChatObserver();
+        refreshResumeBar();
+      }, ms);
+      resumeBootTimers.push(tid);
+    });
     exposeTestHooks();
     waitRuntime();
   } catch (err) {
