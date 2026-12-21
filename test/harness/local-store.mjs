@@ -6,7 +6,8 @@ import { createKamiPostProcService } from '../../src/scripts/_postproc-service.j
 import { createKamiLlmSettingsController, createKamiLlmBridge } from '../../src/scripts/_llm-settings.js';
 import { createKamiLlmPool } from '../../src/scripts/_llm-pool.js';
 import { createKamiSearchService } from '../../src/scripts/_search-service.js';
-import { buildKamiSolveDefinition, createKamiSolveBridge, formatKamiNarrativeContext, formatKamiThreadsContext } from '../../src/scripts/_solve-kami.js';
+import { createKamiManualSearchUi } from '../../src/scripts/_search-manual-ui.js';
+import { buildKamiSolveDefinition, createKamiSolveBridge, DEFAULT_SOLVE_KERNEL_SOURCES, fetchVerifiedSolveKernel, formatKamiNarrativeContext, formatKamiThreadsContext } from '../../src/scripts/_solve-kami.js';
 import * as searchPure from '../../src/scripts/_search-pure.js';
 import * as searchProviders from '../../src/scripts/_search-providers.js';
 
@@ -850,6 +851,278 @@ function makeHost(ls, fetchImpl) {
   } else {
     console.log('  (跳过真实 SOLVE kernel 迁移回归：未找到 ' + kernelPath + ')');
   }
+}
+
+/* ⑪ 回归（v0.94-1 Bug 1 & Bug 2）：手动搜索在共享副模型池下刷新/切 scope 不回弹「默认」且绝不衍生 默认(manual)(-N) */
+{
+  Object.assign(globalThis, { createKamiLlmSettingsController, createKamiLlmBridge, createKamiLocalStore });
+  const copy = {
+    model: { nameMissing: '缺名', saveDone: '存{name}', delLast: '至少留一', delDone: '删{name}' },
+    prompts: { tplNameMissing: '缺', tplSaved: '存', tplDelLast: '留', tplDeleted: '删' },
+    toasts: { tooMany: '{n}' }
+  };
+  const providersObj = { list: searchProviders.webSearchProviders, get: searchProviders.webSearchProvider, endpoint: searchProviders.webSearchEndpoint, request: searchProviders.webSearchRequest, rows: searchProviders.webSearchRows };
+  const ls = makeMemLs();
+  const host = makeHost(ls);
+  let vars = {};
+
+  function mountCycle(scope) {
+    const pool = createKamiLlmPool({ localStorage: () => ls, onSave: () => { vars.llmPool = pool.serializeForVars(); }, scope: scope || 'local' });
+    pool.load(Array.isArray(vars.llmPool) ? vars.llmPool : []);
+    const search = createKamiSearchService({
+      host, pure: searchPure, providers: providersObj, llmPool: pool,
+      createLocalStore: createKamiLocalStore,
+      readVariables: () => ({ ...vars }), writeVariables: n => { vars = n; },
+      events: {}, context: () => ({ chat: [] }), validStamp: () => true,
+      headers: async () => ({}), fetchUserHandle: async () => scope || 'local',
+      toast() {}, saveNotice() {}, stopRaw() {}, writeMessages: async () => {},
+      legacyConfigs: () => []
+    });
+    const manualUi = createKamiManualSearchUi({
+      search, host, llmPool: pool, copy, defaultTask: '默认任务',
+      changed() {}, toast() {}, profiles: () => [], fetchModels: async () => ({ data: [] })
+    });
+    return { pool, search, manualUi };
+  }
+
+  /* 场景 A：已存「默认」和「自定义」，手动搜索选「自定义」并刷新 5 次 + 切换 scope → 始终保持「自定义」 */
+  {
+    const c1 = mountCycle('local');
+    c1.pool.upsert({ name: '默认', source: 'openai', apiurl: 'https://a.example/v1', key: 'sk-def', model: 'gpt-4o-mini' });
+    c1.pool.upsert({ name: '自定义', source: 'deepseek', apiurl: 'https://api.deepseek.com/v1', key: 'sk-ds', model: 'deepseek-chat' });
+    const br1 = c1.manualUi.llm();
+    br1.mode('custom');
+    br1.selectConfig('自定义');
+    eq(br1.get().current.name, '自定义', '手动搜索已选中「自定义」');
+    c1.manualUi.dispose(); c1.search.shutdown();
+
+    for (let i = 0; i < 5; i++) {
+      const ci = mountCycle('local');
+      eq(ci.manualUi.llm().get().current.name, '自定义', '第 ' + (i + 1) + ' 次刷新仍保留「自定义」，绝不回弹默认');
+      eq(ci.pool.names(), ['默认', '自定义'], '第 ' + (i + 1) + ' 次刷新池内绝不衍生 默认(manual)');
+      ci.manualUi.dispose(); ci.search.shutdown();
+    }
+
+    /* 模拟异步 /api/users/me 切到 alice 后，刷新再切回 alice，仍保持「自定义」 */
+    const cScope = mountCycle('local');
+    cScope.pool.setScope('alice');
+    cScope.search.setScope('alice');
+    cScope.manualUi.llm().selectConfig('自定义');
+    cScope.manualUi.dispose(); cScope.search.shutdown();
+
+    const cScope2 = mountCycle('local');
+    cScope2.pool.setScope('alice');
+    cScope2.search.setScope('alice');
+    eq(cScope2.manualUi.llm().get().current.name, '自定义', '异步解析 scope 后仍保留「自定义」');
+    eq(cScope2.pool.names(), ['默认', '自定义'], '异步 scope 同步后池内无幽灵配置');
+    cScope2.manualUi.dispose(); cScope2.search.shutdown();
+  }
+
+  /* 场景 B：仅在「默认」里填写 API 后在手动搜索页连续刷新 5 次 → 绝不生成 默认(manual) */
+  {
+    const lsB = makeMemLs();
+    const hostB = makeHost(lsB);
+    let varsB = {};
+    const mkB = () => {
+      const pool = createKamiLlmPool({ localStorage: () => lsB, onSave: () => { varsB.llmPool = pool.serializeForVars(); }, scope: 'local' });
+      pool.load(Array.isArray(varsB.llmPool) ? varsB.llmPool : []);
+      const search = createKamiSearchService({
+        host: hostB, pure: searchPure, providers: providersObj, llmPool: pool,
+        createLocalStore: createKamiLocalStore,
+        readVariables: () => ({ ...varsB }), writeVariables: n => { varsB = n; },
+        events: {}, context: () => ({ chat: [] }), validStamp: () => true,
+        headers: async () => ({}), fetchUserHandle: async () => 'local',
+        toast() {}, saveNotice() {}, stopRaw() {}, writeMessages: async () => {},
+        legacyConfigs: () => []
+      });
+      const manualUi = createKamiManualSearchUi({
+        search, host: hostB, llmPool: pool, copy, defaultTask: '默认任务',
+        changed() {}, toast() {}, profiles: () => [], fetchModels: async () => ({ data: [] })
+      });
+      return { pool, search, manualUi };
+    };
+    const b0 = mkB();
+    const bBr = b0.manualUi.llm();
+    bBr.mode('custom');
+    bBr.input('apiurl', 'https://my.relay/v1');
+    bBr.input('key', 'sk-relay-1');
+    bBr.input('model', 'deepseek-chat');
+    b0.manualUi.dispose(); b0.search.shutdown();
+
+    for (let i = 0; i < 5; i++) {
+      const bi = mkB();
+      eq(bi.pool.names(), ['默认'], '默认配置填值后第 ' + (i + 1) + ' 次刷新池中只有「默认」');
+      eq(bi.manualUi.llm().get().current.apiurl, 'https://my.relay/v1', '默认配置 API 完好保留');
+      eq(bi.manualUi.llm().get().current.key, 'sk-relay-1', '默认配置密钥完好保留');
+      bi.manualUi.dispose(); bi.search.shutdown();
+    }
+  }
+
+  /* 场景 C：从已被 v0.94-1 污染的本机存储启动 → 自动清理空白幽灵项并自愈手动搜索选中项 */
+  {
+    const lsC = makeMemLs();
+    const hostC = makeHost(lsC);
+    lsC.setItem('kami-llm-pool-v1:local', JSON.stringify({
+      configs: [
+        { name: '默认', source: 'openai', apiurl: 'https://ok.relay/v1', key: '', model: 'deepseek-chat' },
+        { name: '默认(manual)', source: 'custom', apiurl: '', key: '', model: '' },
+        { name: '默认(manual)-2', source: 'custom', apiurl: '', key: '', model: '' },
+        { name: '默认(manual)-3', source: 'custom', apiurl: 'https://keep.me/v1', key: '', model: 'kept-model' }
+      ]
+    }));
+    lsC.setItem('kami-llm-keys-v1:local:shared:' + encodeURIComponent('默认'), 'sk-ok');
+    lsC.setItem('kami-store-v1:local:search', JSON.stringify({
+      _ts: Date.now(),
+      enabled: true, mode: 'service', provider: 'firecrawl-keyless',
+      manual: { shortcut: false, llm: { sumModel: { mode: 'custom', current: '默认(manual)-2', tavernPick: '' }, sumConfigs: [] } }
+    }));
+    let varsC = {};
+    const poolC = createKamiLlmPool({ localStorage: () => lsC, onSave: () => { varsC.llmPool = poolC.serializeForVars(); }, scope: 'local' });
+    poolC.load([]);
+    const searchC = createKamiSearchService({
+      host: hostC, pure: searchPure, providers: providersObj, llmPool: poolC,
+      createLocalStore: createKamiLocalStore,
+      readVariables: () => ({ ...varsC }), writeVariables: n => { varsC = n; },
+      events: {}, context: () => ({ chat: [] }), validStamp: () => true,
+      headers: async () => ({}), fetchUserHandle: async () => 'local',
+      toast() {}, saveNotice() {}, stopRaw() {}, writeMessages: async () => {},
+      legacyConfigs: () => []
+    });
+    eq(poolC.names(), ['默认', '默认(manual)-3'], '自动清理空白幽灵项，保留用户真填过内容的 默认(manual)-3');
+    eq(searchC.manualSettings().llm.sumModel.current, '默认', '指向已清理幽灵项的手动搜索选择自动自愈回「默认」');
+    searchC.shutdown();
+  }
+}
+
+/* ⑫ 回归：SOLVE 内核防陈旧 CDN 选源、SHA-256 失败回退与 SWR 防降级 */
+{
+  ok(DEFAULT_SOLVE_KERNEL_SOURCES[0].startsWith('https://cdn.jsdelivr.net/'), '默认首选源为 cdn.jsdelivr.net');
+  ok(!DEFAULT_SOLVE_KERNEL_SOURCES[0].includes('testingcf.jsdelivr.net'), 'testingcf 不再位于第一顺位');
+
+  const shaHex = async (bytes) => {
+    const dig = await globalThis.crypto.subtle.digest('SHA-256', bytes);
+    return Array.from(new Uint8Array(dig)).map(b => b.toString(16).padStart(2, '0')).join('');
+  };
+  const oldBytes = new TextEncoder().encode('// old kernel 2026-12-19');
+  const newBytes = new TextEncoder().encode('// new kernel 2026-12-21');
+  const oldSha = await shaHex(oldBytes);
+  const newSha = await shaHex(newBytes);
+  const oldManifest = { abiVersion: 1, version: '0.9.0', url: 'kernel.min.js', sha256: oldSha, generatedAt: '2026-12-19T17:35:24.633Z' };
+  const newManifest = { abiVersion: 1, version: '0.9.0', url: 'kernel.min.js', sha256: newSha, generatedAt: '2026-12-21T00:28:48.403Z' };
+
+  const sleepAbort = (ms, signal) => new Promise((resolve, reject) => {
+    if (signal?.aborted) { reject(new Error('aborted')); return; }
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(t); reject(new Error('aborted')); }, { once: true });
+  });
+
+  /* 场景 A：快源旧（5ms）、慢源新（25ms）、第三源挂死（5000ms）→ 宽限期 80ms 内选出最新源且不拖死超时 */
+  const s1 = 'https://stale.example/kernel-v1/';
+  const s2 = 'https://fresh.example/kernel-v1/';
+  const s3 = 'https://hang.example/kernel-v1/';
+  const tStart = Date.now();
+  const picked = await fetchVerifiedSolveKernel([s1, s2, s3], async (url, init) => {
+    if (url.startsWith(s1)) {
+      await sleepAbort(5, init?.signal);
+      if (url.endsWith('kernel-manifest.json')) return { ok: true, json: async () => oldManifest };
+      return { ok: true, arrayBuffer: async () => oldBytes.buffer.slice(0) };
+    }
+    if (url.startsWith(s2)) {
+      await sleepAbort(25, init?.signal);
+      if (url.endsWith('kernel-manifest.json')) return { ok: true, json: async () => newManifest };
+      return { ok: true, arrayBuffer: async () => newBytes.buffer.slice(0) };
+    }
+    await sleepAbort(5000, init?.signal);
+    return { ok: false, status: 504 };
+  }, 5000, globalThis.crypto, 80);
+  const elapsed = Date.now() - tStart;
+  eq(picked.manifest.sha256, newSha, '快源陈旧时仍选出 generatedAt 最新的内核');
+  ok(elapsed < 500, '挂死源被宽限期 abort，耗时 ' + elapsed + 'ms < 500ms');
+
+  /* 场景 B：最新源下载脚本 SHA-256 校验失败 → 自动回退次新可用源 */
+  const badBytes = new TextEncoder().encode('// corrupted');
+  const fallback = await fetchVerifiedSolveKernel([s2, s1], async (url) => {
+    if (url.startsWith(s2)) {
+      if (url.endsWith('kernel-manifest.json')) return { ok: true, json: async () => newManifest };
+      return { ok: true, arrayBuffer: async () => badBytes.buffer.slice(0) };
+    }
+    if (url.endsWith('kernel-manifest.json')) return { ok: true, json: async () => oldManifest };
+    return { ok: true, arrayBuffer: async () => oldBytes.buffer.slice(0) };
+  }, 2000, globalThis.crypto, 80);
+  eq(fallback.manifest.sha256, oldSha, '最新源校验失败后自动回退到次新校验通过源');
+
+  /* 场景 C：IndexedDB 已缓存 2026-12-21 内核，后台静默刷新仅返回 2026-12-19 旧版 → 绝不降级覆盖缓存 */
+  const idbData = new Map([['kernel-v1', { manifest: newManifest, bytes: newBytes }]]);
+  const fakeIdb = {
+    open: () => {
+      const req = { result: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+      req.result = {
+        objectStoreNames: { contains: () => true },
+        createObjectStore: () => {},
+        close: () => {},
+        transaction: () => ({
+          objectStore: () => ({
+            get: (k) => {
+              const g = { result: idbData.get(k), onsuccess: null, onerror: null };
+              queueMicrotask(() => g.onsuccess && g.onsuccess());
+              return g;
+            },
+            put: (v, k) => {
+              idbData.set(k, v);
+              const p = { result: k, onsuccess: null, onerror: null };
+              queueMicrotask(() => p.onsuccess && p.onsuccess());
+              return p;
+            }
+          })
+        })
+      };
+      queueMicrotask(() => req.onsuccess && req.onsuccess());
+      return req;
+    }
+  };
+  let swrFetched = false;
+  const fakeHostSwr = {
+    crypto: globalThis.crypto,
+    indexedDB: fakeIdb,
+    URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} },
+    Blob,
+    document: {
+      head: {
+        append: (el) => {
+          fakeHostSwr.__SOLVE_KERNEL__ = {
+            abiVersion: 1,
+            isNative: false,
+            engine: { z: { object: () => ({ passthrough: () => ({}) }), string: () => ({ optional: () => ({ default: () => ({}) }) }), array: () => ({ optional: () => ({ default: () => ({}) }) }), record: () => ({ optional: () => ({ default: () => ({}) }) }), enum: () => ({ optional: () => ({ default: () => ({}) }) }), number: () => ({ optional: () => ({ default: () => ({}) }) }), boolean: () => ({ optional: () => ({ default: () => ({}) }) }), union: () => ({ optional: () => ({ default: () => ({}) }) }) } },
+            openNamespace: () => ({
+              sessions: {
+                register: async () => {},
+                settled: async () => {},
+                getStatus: () => ({ phase: 'ready', version: '0.9.0' }),
+                subscribe: () => () => {}
+              },
+              controller: { getStatus: () => ({ ready: true }), getState: () => ({ data: {} }), subscribe: () => () => {} },
+              dispose: async () => {}
+            })
+          };
+          queueMicrotask(() => el.onload && el.onload());
+        }
+      },
+      createElement: () => ({ type: '', src: '', onload: null, onerror: null, remove: () => {} }),
+      dispatchEvent: () => {}
+    },
+    CustomEvent: class CustomEvent { constructor(t, i) { this.type = t; this.detail = i?.detail; } },
+    fetch: async (url) => {
+      swrFetched = true;
+      if (String(url).endsWith('kernel-manifest.json')) return { ok: true, json: async () => oldManifest };
+      return { ok: true, arrayBuffer: async () => oldBytes.buffer.slice(0) };
+    }
+  };
+  const swrBridge = createKamiSolveBridge({ host: fakeHostSwr });
+  await swrBridge.connect();
+  await new Promise(r => setTimeout(r, 80));
+  ok(swrFetched, 'SWR 后台静默拉取已触发');
+  eq(idbData.get('kernel-v1').manifest.sha256, newSha, '后台拿到更旧 manifest 时绝不降级覆盖 IndexedDB 缓存');
+  await swrBridge.dispose();
 }
 
 console.log('✓ 统一本机持久化镜像：' + count + ' 项通过');

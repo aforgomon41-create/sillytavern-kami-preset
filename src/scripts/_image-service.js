@@ -86,8 +86,8 @@ export function createKamiImageService(env) {
 
   function defaultState() {
     return {
-      enabled: true,
-      wrapperEnabled: true,
+      enabled: false,
+      wrapperEnabled: false,
       openDelim: 'image###',
       closeDelim: '###',
       autoGenerateLatest: false,

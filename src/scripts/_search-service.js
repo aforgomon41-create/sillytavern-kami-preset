@@ -28,13 +28,25 @@ export function createKamiSearchService(env) {
     endpoints: { searxng: storedEndpoint('searxng'), koboldcpp: storedEndpoint('koboldcpp') }, wikiLanguage: ['zh', 'en', 'ja'].indexOf(stored.wikiLanguage) >= 0 ? stored.wikiLanguage : 'zh',
     system: typeof stored.system === 'string' && stored.system !== legacySystem ? stored.system : defaultSystem,
     limits: env.pure.normalizeWebSearchLimits(stored.limits || stored, false), timeoutMs: 120000 };
-  var manualSettings = env.pure.normalizeWebSearchManualSettings(stored.manual, cfg.connection, typeof env.legacyConfigs === 'function' ? env.legacyConfigs() : []);
   var pool = env.llmPool || null;
+  var manualSettings = env.pure.normalizeWebSearchManualSettings(stored.manual, cfg.connection, typeof env.legacyConfigs === 'function' ? env.legacyConfigs() : [], { usePool: !!pool });
+  var didMigrateManual = false;
   if (pool && manualSettings && manualSettings.llm && Array.isArray(manualSettings.llm.sumConfigs) && manualSettings.llm.sumConfigs.length) {
     var migManual = pool.migrateLegacy(manualSettings.llm.sumConfigs, 'manual');
     var curManName = manualSettings.llm.sumModel && manualSettings.llm.sumModel.current;
     if (curManName && migManual.mapped && migManual.mapped[curManName]) { manualSettings.llm.sumModel.current = migManual.mapped[curManName]; }
     manualSettings.llm.sumConfigs = [];
+    didMigrateManual = true;
+  }
+  function cleanGhostManualSelection() {
+    if (!pool || !manualSettings || !manualSettings.llm || !manualSettings.llm.sumModel) { return false; }
+    var cur = String(manualSettings.llm.sumModel.current || '');
+    if (/^默认\((?:manual|compress)\)(?:-\d+)?$/.test(cur) && !pool.get(cur)) {
+      var list = pool.list();
+      manualSettings.llm.sumModel.current = pool.get('默认') ? '默认' : ((list[0] && list[0].name) || '');
+      return true;
+    }
+    return false;
   }
   var scopeHandle = 'local';
   var progress = { phase: 'idle', message: message, current: 0, total: 0, running: false }, progressListeners = [];
@@ -119,8 +131,16 @@ export function createKamiSearchService(env) {
     if (['zh', 'en', 'ja'].indexOf(src.wikiLanguage) >= 0) { cfg.wikiLanguage = src.wikiLanguage; }
     cfg.limits = env.pure.normalizeWebSearchLimits(src.limits || src, false);
     if (src.manual && typeof src.manual === 'object') {
-      manualSettings = env.pure.normalizeWebSearchManualSettings(src.manual, cfg.connection, typeof env.legacyConfigs === 'function' ? env.legacyConfigs() : []);
-      if (pool && manualSettings && manualSettings.llm) { manualSettings.llm.sumConfigs = []; }
+      manualSettings = env.pure.normalizeWebSearchManualSettings(src.manual, cfg.connection, typeof env.legacyConfigs === 'function' ? env.legacyConfigs() : [], { usePool: !!pool });
+      if (pool && manualSettings && manualSettings.llm) {
+        if (Array.isArray(manualSettings.llm.sumConfigs) && manualSettings.llm.sumConfigs.length) {
+          var migManual2 = pool.migrateLegacy(manualSettings.llm.sumConfigs, 'manual');
+          var curMan2 = manualSettings.llm.sumModel && manualSettings.llm.sumModel.current;
+          if (curMan2 && migManual2.mapped && migManual2.mapped[curMan2]) { manualSettings.llm.sumModel.current = migManual2.mapped[curMan2]; }
+          manualSettings.llm.sumConfigs = [];
+        }
+        cleanGhostManualSelection();
+      }
     }
   }
   function syncSearchFromScope() {
@@ -150,8 +170,9 @@ export function createKamiSearchService(env) {
     }
     if (cleaned !== 'local') { syncManualLlmKeys(true); }
   }
+  var cleanedGhostManual = cleanGhostManualSelection();
   if (syncManualLlmKeys(false)) { save(); }
-  else if (searchLoaded && searchLoaded.source === 'local' && !rawStoredVars) { save({ silentDirty: true }); }
+  else if (didMigrateManual || cleanedGhostManual || (searchLoaded && searchLoaded.source === 'local' && !rawStoredVars)) { save({ silentDirty: true }); }
   function syncTask() {
     if (env.nativeProbe) { env.nativeProbe.refresh(); }
     if (!env.task || disposed || syncingTask) { return; }
@@ -746,7 +767,7 @@ export function createKamiSearchService(env) {
     manualSettings: function () { return manualSettings; },
     deleteManualKey: function (name) { writeLocalLlmKey(name, ''); },
     saveManual: function () { if (active && active.manual) { cancel('手动搜索设置已变化，旧任务已取消', true); } save(); if (env.saveNotice) { env.saveNotice(); } },
-    configureManual: function (next) { if (active && active.manual) { cancel('手动搜索设置已变化，旧任务已取消', true); } manualSettings = env.pure.normalizeWebSearchManualSettings(next); save(); },
+    configureManual: function (next) { if (active && active.manual) { cancel('手动搜索设置已变化，旧任务已取消', true); } manualSettings = env.pure.normalizeWebSearchManualSettings(next, undefined, undefined, { usePool: !!pool }); if (pool && manualSettings && manualSettings.llm) { manualSettings.llm.sumConfigs = []; cleanGhostManualSelection(); } save(); },
     subscribeProgress: function (fn) { progressListeners.push(fn); fn(Object.assign({}, progress)); return function () { progressListeners = progressListeners.filter(function (item) { return item !== fn; }); }; },
     status: function () { syncTask(); return { enabled: cfg.enabled, mode: cfg.mode, provider: cfg.provider, running: !!active || !!(env.nativeProbe && env.nativeProbe.status().running), probeRunning: !!(env.nativeProbe && env.nativeProbe.status().running), nativeProbe: env.nativeProbe ? env.nativeProbe.status() : null, manualRunning: !!(active && active.manual), shortcut: manualSettings.shortcut, message: message }; },
     shutdown: function () { if (disposed) { return; } cancel('搜索脚本已关闭'); if (searchStore) { try { searchStore.dispose(); } catch (e) { } } if (env.nativeProbe) { env.nativeProbe.shutdown(); } outputGuard = null; disposed = true; stops.forEach(function (off) { try { off(); } catch (e) { } }); stops = []; progressListeners = []; drafts = {}; } };

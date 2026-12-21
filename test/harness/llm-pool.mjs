@@ -63,4 +63,50 @@ pool.load([]);
 assert.ok(pool.list().some(c => c.name === '二次专用'), '新预设空变量下从本机恢复配置列表'); count++;
 eq(pool.get('二次专用').key, 'sk-secret-b', '新预设空变量下恢复对应密钥');
 eq(pool.get('二次专用').model, 'claude-sonnet', '新预设空变量下恢复对应模型');
+
+/* 回归（Bug 2）：空白默认旧条目不得污染副模型池，重复迁移同端点不得衍生 -2/-3 */
+{
+  const mem2 = new Map();
+  const ls2 = {
+    getItem: k => mem2.has(k) ? mem2.get(k) : null,
+    setItem: (k, v) => mem2.set(k, String(v)),
+    removeItem: k => mem2.delete(k)
+  };
+  let saves2 = 0;
+  const p2 = createKamiLlmPool({ localStorage: () => ls2, onSave: () => { saves2++; }, scope: 'local' });
+  p2.load([{ name: '默认', source: 'openai', apiurl: 'https://api.example/v1', key: 'sk-def', model: 'gpt-4o-mini' }]);
+  const migBlank = p2.migrateLegacy([{ name: '默认', source: 'custom', apiurl: '', key: '', model: '' }], 'manual');
+  eq(migBlank.changed, false, '空白默认旧条目不触发写入');
+  eq(migBlank.mapped['默认'], '默认', '空白默认映射到已有默认');
+  eq(p2.names(), ['默认'], '绝不生成 默认(manual) 幽灵条目且不窃取 shared 密钥');
+
+  /* 同名不同端点重复迁移应复用已改名条目，不生成 -2/-3 */
+  const migDiff1 = p2.migrateLegacy([{ name: '默认', source: 'deepseek', apiurl: 'https://api.deepseek.com/v1', key: 'sk-ds', model: 'deepseek-chat' }], 'manual');
+  const migDiff2 = p2.migrateLegacy([{ name: '默认', source: 'deepseek', apiurl: 'https://api.deepseek.com/v1', key: '', model: 'deepseek-chat' }], 'manual');
+  eq(migDiff1.mapped['默认'], '默认(manual)', '首次同名不同端点改名为 默认(manual)');
+  eq(migDiff2.mapped['默认'], '默认(manual)', '重复迁移同端点直接复用，不衍生 -2');
+  eq(p2.names(), ['默认', '默认(manual)'], '列表中无多余重复项');
+
+  /* 自动清理旧版 v0.94-1 残留的空白 默认(manual)(-N) 幽灵条目，同时保留用户真填过内容的条目 */
+  const savesBeforePrune = saves2;
+  p2.load([
+    { name: '默认', source: 'openai', apiurl: 'https://api.example/v1', key: '', model: 'gpt-4o-mini' },
+    { name: '默认(manual)', source: 'custom', apiurl: '', key: '', model: '' },
+    { name: '默认(manual)-2', source: 'custom', apiurl: '', key: '', model: '' },
+    { name: '默认(manual)-3', source: 'deepseek', apiurl: 'https://ds.custom/v1', key: '', model: 'deepseek-reasoner' },
+    { name: '默认(compress)-2', source: 'custom', apiurl: '', key: '', model: '' }
+  ]);
+  eq(p2.names(), ['默认', '默认(manual)', '默认(manual)-3'], '仅清空白幽灵项，保留已填内容的 默认(manual) 与 默认(manual)-3');
+  assert.ok(saves2 > savesBeforePrune, '清理幽灵项后触发一次 onSave 同步脚本变量'); count++;
+
+  /* scope 切换时同样自动清理该账号残留空白幽灵项 */
+  ls2.setItem('kami-llm-pool-v1:alice', JSON.stringify({
+    configs: [
+      { name: '默认', source: 'openai', apiurl: 'https://api.example/v1', key: '', model: 'gpt-4o-mini' },
+      { name: '默认(manual)-4', source: 'custom', apiurl: '', key: '', model: '' }
+    ]
+  }));
+  p2.setScope('alice');
+  assert.ok(!p2.names().includes('默认(manual)-4'), '切换 scope 后自动清理该账号的空白幽灵项'); count++;
+}
 console.log('✓ 集中化副模型池：' + count + ' 项通过');

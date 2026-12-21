@@ -180,8 +180,33 @@ const rbqCurly = parseArtistPresetsImport('[{\u201cname\u201d: \u201c弯引号\u
 eq(rbqCurly.length, 1, '支持中文弯引号容错修复');
 eq(rbqCurly[0].positive, '1girl');
 
-/* createKamiImageService：本机持久化恢复 + 模型拉取 */
+/* createKamiImageService：默认全关（避免初次导入打扰用户或误触发包裹剥离） */
 Object.assign(globalThis, naiPure);
+{
+  const defMem = new Map();
+  const defLs = {
+    getItem: k => defMem.has(k) ? defMem.get(k) : null,
+    setItem: (k, v) => defMem.set(k, String(v)),
+    removeItem: k => defMem.delete(k)
+  };
+  const defSvc = createKamiImageService({
+    host: { localStorage: defLs, setTimeout, clearTimeout },
+    localStorage: () => defLs,
+    readVariables: () => ({}),
+    writeVariables: () => {}
+  });
+  const defSnap = defSvc.bridge().get();
+  const defSlot = defSvc.slotApi();
+  eq(defSnap.enabled, false, '默认关闭渲染生图组件');
+  eq(defSnap.wrapperEnabled, false, '默认关闭识别包裹符号');
+  eq(defSnap.autoGenerateLatest, false, '默认关闭最新楼层自动生图');
+  eq(defSlot.enabled(), false, 'slotApi.enabled() 默认 false');
+  eq(defSlot.wrapperConfig().enabled, false, 'slotApi.wrapperConfig().enabled 默认 false');
+  eq(defSlot.stripText('正文 image###1girl### 尾巴'), '正文 image###1girl### 尾巴', '默认关闭时不剥离正文包裹块');
+  defSvc.shutdown();
+}
+
+/* createKamiImageService：本机持久化恢复 + 模型拉取 */
 const memLs = new Map();
 const fakeLs = {
   getItem: k => memLs.has(k) ? memLs.get(k) : null,

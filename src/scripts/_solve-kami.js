@@ -8,9 +8,9 @@
  * 零外部依赖，行首 export，供构建期内联与 Node 离线单测共用。 */
 
 export var DEFAULT_SOLVE_KERNEL_SOURCES = [
-  'https://testingcf.jsdelivr.net/gh/aforgomon41-create/SillyTavern-Oriented-LLM-Variable-Engine@gh-pages/kernel-v1/',
   'https://cdn.jsdelivr.net/gh/aforgomon41-create/SillyTavern-Oriented-LLM-Variable-Engine@gh-pages/kernel-v1/',
-  'https://aforgomon41-create.github.io/SillyTavern-Oriented-LLM-Variable-Engine/kernel-v1/'
+  'https://aforgomon41-create.github.io/SillyTavern-Oriented-LLM-Variable-Engine/kernel-v1/',
+  'https://testingcf.jsdelivr.net/gh/aforgomon41-create/SillyTavern-Oriented-LLM-Variable-Engine@gh-pages/kernel-v1/'
 ];
 
 var KAMI_KERNEL_REG_KEY = '__SOLVE_KERNEL__';
@@ -64,42 +64,115 @@ async function svWriteCache(idb, entry) {
     await svIdbReq(tx.objectStore(KAMI_KERNEL_CACHE_STORE).put(entry, KAMI_KERNEL_CACHE_KEY));
   } catch (e) { } finally { try { db.close(); } catch (e2) { } }
 }
-async function svFetchTimeout(fetcher, url, ms) {
-  var ac = new AbortController();
-  var t = setTimeout(function () { ac.abort(new Error('timeout:' + url)); }, ms);
-  try { return await fetcher(url, { signal: ac.signal }); } finally { clearTimeout(t); }
+function svManifestTime(manifest) {
+  var raw = manifest && manifest.generatedAt;
+  if (!raw) { return 0; }
+  var t = Date.parse(String(raw));
+  return Number.isFinite(t) ? t : 0;
 }
-async function svFetchVerified(sources, fetcher, timeoutMs, cryptoApi) {
-  var lastErr = null;
-  for (var i = 0; i < sources.length; i++) {
-    var base = svTrim(sources[i]);
+async function svFetchTimeout(fetcher, url, ms, fetchOpts, externalAc) {
+  var ac = externalAc || new AbortController();
+  var t = setTimeout(function () { try { ac.abort(new Error('timeout:' + url)); } catch (e) { } }, ms);
+  try {
+    var opts = Object.assign({}, fetchOpts || {}, { signal: ac.signal });
+    return await fetcher(url, opts);
+  } finally { clearTimeout(t); }
+}
+async function svFetchVerified(sources, fetcher, timeoutMs, cryptoApi, graceMs) {
+  var list = Array.isArray(sources) ? sources : [];
+  var entries = [];
+  for (var i = 0; i < list.length; i++) {
+    var base = svTrim(list[i]);
     if (!base) { continue; }
     var norm = base.charAt(base.length - 1) === '/' ? base : base + '/';
     try {
       var baseUrl = new URL(norm);
-      var mRes = await svFetchTimeout(fetcher, norm + 'kernel-manifest.json', timeoutMs);
-      if (!mRes.ok) { throw new Error('HTTP ' + mRes.status); }
-      var manifest = await mRes.json();
-      if (!manifest || manifest.abiVersion !== 1 || typeof manifest.sha256 !== 'string' || !manifest.url) {
-        throw Object.assign(new Error('不兼容的 SOLVE Kernel manifest（abiVersion=' + String(manifest && manifest.abiVersion) + '）'), { code: 'KERNEL_ABI_INCOMPATIBLE' });
+      entries.push({ index: i, norm: norm, baseUrl: baseUrl });
+    } catch (err) {
+      /* 忽略非法源地址 */
+    }
+  }
+  if (!entries.length) {
+    throw new Error('所有 SOLVE Kernel 下载源均不可用');
+  }
+  var totalTimeout = typeof timeoutMs === 'number' && timeoutMs > 0 ? timeoutMs : 15000;
+  var waitMs = typeof graceMs === 'number' ? graceMs : Math.min(2500, Math.max(400, Math.floor(totalTimeout / 3)));
+  var candidates = [];
+  var lastErr = null;
+  var incompatErr = null;
+  var controllers = entries.map(function () { return new AbortController(); });
+
+  await new Promise(function (resolveAll) {
+    var settled = 0;
+    var done = false;
+    var graceTimer = null;
+    function finish() {
+      if (done) { return; }
+      done = true;
+      if (graceTimer !== null) { clearTimeout(graceTimer); graceTimer = null; }
+      for (var k = 0; k < controllers.length; k++) {
+        try { controllers[k].abort(new Error('grace-end')); } catch (e) { }
       }
-      var sUrl = new URL(manifest.url, baseUrl);
-      if ((sUrl.protocol !== 'https:' && sUrl.protocol !== 'http:') || sUrl.origin !== baseUrl.origin) {
-        throw new Error('SOLVE Kernel 地址不允许跨源或非法协议');
-      }
-      var cRes = await svFetchTimeout(fetcher, sUrl.href, timeoutMs);
+      resolveAll();
+    }
+    entries.forEach(function (entry, idx) {
+      var ac = controllers[idx];
+      (async function () {
+        try {
+          var mRes = await svFetchTimeout(fetcher, entry.norm + 'kernel-manifest.json', totalTimeout, { cache: 'no-cache' }, ac);
+          if (!mRes.ok) { throw new Error('HTTP ' + mRes.status); }
+          var manifest = await mRes.json();
+          if (!manifest || manifest.abiVersion !== 1 || typeof manifest.sha256 !== 'string' || !manifest.url) {
+            throw Object.assign(new Error('不兼容的 SOLVE Kernel manifest（abiVersion=' + String(manifest && manifest.abiVersion) + '）'), { code: 'KERNEL_ABI_INCOMPATIBLE' });
+          }
+          var sUrl = new URL(manifest.url, entry.baseUrl);
+          if ((sUrl.protocol !== 'https:' && sUrl.protocol !== 'http:') || sUrl.origin !== entry.baseUrl.origin) {
+            throw new Error('SOLVE Kernel 地址不允许跨源或非法协议');
+          }
+          if (!done) {
+            candidates.push({ index: entry.index, manifest: manifest, sUrl: sUrl, ts: svManifestTime(manifest) });
+            if (entries.length > 1 && graceTimer === null) {
+              graceTimer = setTimeout(finish, waitMs);
+            }
+          }
+        } catch (err) {
+          if (err && err.code === 'KERNEL_ABI_INCOMPATIBLE') {
+            incompatErr = err;
+          } else if (!done) {
+            lastErr = err;
+          }
+        } finally {
+          settled++;
+          if (settled >= entries.length) { finish(); }
+        }
+      })();
+    });
+  });
+
+  if (!candidates.length) {
+    if (incompatErr) { throw incompatErr; }
+    throw lastErr || new Error('所有 SOLVE Kernel 下载源均不可用');
+  }
+  candidates.sort(function (a, b) {
+    if (b.ts !== a.ts) { return b.ts - a.ts; }
+    return a.index - b.index;
+  });
+  for (var c = 0; c < candidates.length; c++) {
+    var cand = candidates[c];
+    try {
+      var cRes = await svFetchTimeout(fetcher, cand.sUrl.href, totalTimeout, { cache: 'no-cache' });
       if (!cRes.ok) { throw new Error('HTTP ' + cRes.status); }
       var bytes = new Uint8Array(await cRes.arrayBuffer());
       var actual = await svSha256(bytes, cryptoApi);
-      if (actual !== manifest.sha256.toLowerCase()) { throw new Error('SOLVE Kernel SHA-256 校验失败'); }
-      return { manifest: manifest, bytes: bytes };
+      if (actual !== cand.manifest.sha256.toLowerCase()) { throw new Error('SOLVE Kernel SHA-256 校验失败'); }
+      return { manifest: cand.manifest, bytes: bytes };
     } catch (err) {
-      if (err && err.code === 'KERNEL_ABI_INCOMPATIBLE') { throw err; }
       lastErr = err;
     }
   }
   throw lastErr || new Error('所有 SOLVE Kernel 下载源均不可用');
 }
+export var fetchVerifiedSolveKernel = svFetchVerified;
 async function svExecModule(scope, code) {
   var doc = scope && scope.document;
   var urlApi = (scope && scope.URL) || URL;
@@ -384,10 +457,12 @@ export function createKamiSolveBridge(env) {
           await svExecModule(host, new TextDecoder().decode(cBytes));
           usedCache = true;
           state.mode = 'cached';
-          /* 后台静默更新缓存（运行时不热替换） */
+          /* 后台静默更新缓存（运行时不热替换；仅接受不早于当前缓存时间戳的新版本，防旧 CDN 节点降级） */
+          var cachedTs = svManifestTime(cached.manifest);
           Promise.resolve().then(function () {
             svFetchVerified(sources, fetcher, 12000, cryptoApi).then(function (fresh) {
-              if (fresh.manifest.sha256 !== cached.manifest.sha256) {
+              var freshTs = svManifestTime(fresh.manifest);
+              if (fresh.manifest.sha256 !== cached.manifest.sha256 && (!cachedTs || !freshTs || freshTs >= cachedTs)) {
                 return svWriteCache(idb, fresh);
               }
             }).catch(function () { });

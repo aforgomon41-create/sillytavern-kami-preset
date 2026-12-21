@@ -2,12 +2,16 @@
  * 密钥仅存本机 localStorage（按用户 scope 隔离），serializeForVars() 输出时强制把 key 置空。
  * 本模块零外部依赖，行首 export，供 build/kami-doc.mjs 内联与 Node 离线单测共用。 */
 var LLM_POOL_SOURCES = ['custom', 'openai', 'claude', 'makersuite', 'deepseek', 'xai', 'openrouter', 'azure_openai'];
+var LLM_POOL_GHOST_RE = /^默认\((?:manual|compress)\)(?:-\d+)?$/;
 
 function poolNormSource(v) {
   return LLM_POOL_SOURCES.indexOf(v) >= 0 ? v : 'custom';
 }
 function poolTrim(v) {
   return String(v === undefined || v === null ? '' : v).trim();
+}
+function poolIsBlankRow(row) {
+  return !row || (!poolTrim(row.apiurl) && !poolTrim(row.model) && !poolTrim(row.key));
 }
 function poolCloneRow(row) {
   return {
@@ -144,6 +148,19 @@ export function createKamiLlmPool(env) {
     }
     return changed;
   }
+  function pruneGhostEmptyDuplicates() {
+    if (configs.length <= 1) { return false; }
+    var removed = false;
+    for (var i = configs.length - 1; i >= 0 && configs.length > 1; i--) {
+      var row = configs[i];
+      if (row && LLM_POOL_GHOST_RE.test(row.name) && poolIsBlankRow(row)) {
+        configs.splice(i, 1);
+        removeKey(row.name);
+        removed = true;
+      }
+    }
+    return removed;
+  }
   function load(rawList) {
     configs.length = 0;
     mergeIntoConfigs(rawList, true);
@@ -152,7 +169,9 @@ export function createKamiLlmPool(env) {
       mergeIntoConfigs(localList, false);
     }
     syncKeys(false);
+    var pruned = pruneGhostEmptyDuplicates();
     if (configs.length) { saveLocalList(); }
+    if (pruned) { onSave(); }
     return configs.slice();
   }
   function migrateLegacy(entries, legacyArea) {
@@ -164,13 +183,27 @@ export function createKamiLlmPool(env) {
       if (!raw || typeof raw !== 'object' || !poolTrim(raw.name)) { continue; }
       var row = poolCloneRow(raw);
       if (!row.key && legacyArea) { row.key = readKeyFrom(legacyArea, row.name); }
-      if (!row.key) { row.key = readKeyFrom('shared', row.name); }
       var existingIdx = findIndex(row.name);
+      if (poolIsBlankRow(row) && (existingIdx >= 0 || (row.name === '默认' && configs.length > 0))) {
+        mapped[row.name] = existingIdx >= 0 ? configs[existingIdx].name : configs[0].name;
+        continue;
+      }
+      if (!row.key && existingIdx < 0) { row.key = readKeyFrom('shared', row.name); }
       if (existingIdx >= 0) {
         var ex = configs[existingIdx];
         if (poolSameEndpoint(ex, row)) {
           if (!ex.key && row.key) { ex.key = row.key; writeKey(ex.name, ex.key); changed = true; }
           mapped[row.name] = ex.name;
+          continue;
+        }
+        var dupIdx = -1;
+        for (var j = 0; j < configs.length; j++) {
+          if (j !== existingIdx && poolSameEndpoint(configs[j], row)) { dupIdx = j; break; }
+        }
+        if (dupIdx >= 0) {
+          var dup = configs[dupIdx];
+          if (!dup.key && row.key) { dup.key = row.key; writeKey(dup.name, dup.key); changed = true; }
+          mapped[row.name] = dup.name;
           continue;
         }
         var targetName = uniqueName(row.name + (legacyArea ? '(' + legacyArea + ')' : ''));
@@ -214,7 +247,9 @@ export function createKamiLlmPool(env) {
     var localList = readLocalList(cleaned);
     if (localList.length) { mergeIntoConfigs(localList, false); }
     syncKeys(true);
+    var pruned = pruneGhostEmptyDuplicates();
     if (configs.length) { saveLocalList(); }
+    if (pruned) { onSave(); }
     notify();
     return scope;
   }
