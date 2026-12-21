@@ -780,6 +780,37 @@ function applyOutfitOverride(outfitPos, override, extraRemove, extraAdd) {
   return naiDedupeJoin(filtered, addOv || [], extraAdd || []);
 }
 
+function stripOverriddenUc(ucStr, addedSources) {
+  var ucArr = naiTagsToArray(ucStr);
+  if (!ucArr.length) { return ''; }
+  var addedKeys = Object.create(null);
+  if (Array.isArray(addedSources)) {
+    for (var i = 0; i < addedSources.length; i++) {
+      var arr = naiTagsToArray(addedSources[i]);
+      for (var j = 0; j < arr.length; j++) {
+        var nk = naiNormTagKey(arr[j]);
+        if (nk) { addedKeys[nk] = 1; }
+      }
+    }
+  }
+  var kept = [];
+  for (var k = 0; k < ucArr.length; k++) {
+    if (!addedKeys[naiNormTagKey(ucArr[k])]) { kept.push(ucArr[k]); }
+  }
+  return kept.join(', ');
+}
+
+function resolveEffectiveOverride(entry, matched, explicitOutfit) {
+  if (entry && entry.outfitOverride && typeof entry.outfitOverride === 'object') {
+    return entry.outfitOverride;
+  }
+  if (explicitOutfit) {
+    if (explicitOutfit === '__fandom_default__' || explicitOutfit === '__none__') { return null; }
+    if (explicitOutfit !== naiTrim(matched && matched.activeOutfitId)) { return null; }
+  }
+  return (matched && matched.outfitOverride) || null;
+}
+
 function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardrobe) {
   var dynPrompt = naiTrim(entry.prompt || entry.pose || '');
   var dynUc = naiTrim(entry.uc || entry.negative || '');
@@ -798,17 +829,29 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
   var mode = entry.clothingMode || 'wardrobe';
   var isFandom = matched.kind === 'fandom';
   var explicitOutfit = naiTrim(entry.outfit);
-  if (mode === 'wardrobe') {
+  var effOv = resolveEffectiveOverride(entry, matched, explicitOutfit);
+
+  if (mode === 'new') {
+    outfitPos = applyOutfitOverride(entry.clothing || '', null, tempRemove, tempAdd);
+  } else if (explicitOutfit === '__fandom_default__') {
+    outfitPos = applyOutfitOverride(mode === 'modified' ? (entry.clothing || '') : '', null, tempRemove, tempAdd);
+    outfitUc = '';
+  } else if (mode === 'wardrobe') {
     if (explicitOutfit) {
       var exp = resolveSharedOutfit(explicitOutfit, visualOutfits, matched);
-      if (exp) { outfitPos = applyOutfitOverride(exp.pos, null, tempRemove, tempAdd); outfitUc = exp.uc; }
+      if (exp) {
+        outfitPos = applyOutfitOverride(exp.pos, effOv, tempRemove, tempAdd);
+        outfitUc = stripOverriddenUc(exp.uc, [tempAdd, effOv && effOv.add]);
+      } else if (/[,\s]/.test(explicitOutfit) && explicitOutfit.indexOf('builtin-') !== 0) {
+        outfitPos = applyOutfitOverride(explicitOutfit, null, tempRemove, tempAdd);
+      }
     } else if (!(isFandom && matched.useDefaultOutfit)) {
       var active = matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched) : null;
       if (active) {
-        outfitPos = applyOutfitOverride(active.pos, matched.outfitOverride, tempRemove, tempAdd);
-        outfitUc = active.uc;
+        outfitPos = applyOutfitOverride(active.pos, effOv, tempRemove, tempAdd);
+        outfitUc = stripOverriddenUc(active.uc, [tempAdd, effOv && effOv.add]);
       } else {
-        outfitPos = applyOutfitOverride(matched.wardrobe || '', matched.outfitOverride, tempRemove, tempAdd);
+        outfitPos = applyOutfitOverride(matched.wardrobe || '', effOv, tempRemove, tempAdd);
       }
     } else if (naiTagsToArray(tempAdd).length) {
       outfitPos = applyOutfitOverride('', null, tempRemove, tempAdd);
@@ -817,11 +860,17 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
     var baseO = explicitOutfit
       ? resolveSharedOutfit(explicitOutfit, visualOutfits, matched)
       : (matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched) : null);
-    var basePos = baseO ? applyOutfitOverride(baseO.pos, matched.outfitOverride, tempRemove, null) : applyOutfitOverride(matched.wardrobe || '', matched.outfitOverride, tempRemove, null);
-    outfitPos = naiDedupeJoin(basePos, entry.clothing || '', tempAdd);
-    outfitUc = baseO ? baseO.uc : '';
-  } else {
-    outfitPos = applyOutfitOverride(entry.clothing || '', null, tempRemove, tempAdd);
+    if (baseO) {
+      var basePos = applyOutfitOverride(baseO.pos, effOv, tempRemove, null);
+      outfitPos = naiDedupeJoin(basePos, entry.clothing || '', tempAdd);
+      outfitUc = stripOverriddenUc(baseO.uc, [entry.clothing || '', tempAdd, effOv && effOv.add]);
+    } else if (explicitOutfit && /[,\s]/.test(explicitOutfit) && explicitOutfit.indexOf('builtin-') !== 0) {
+      var inlinePos = applyOutfitOverride(explicitOutfit, null, tempRemove, null);
+      outfitPos = naiDedupeJoin(inlinePos, entry.clothing || '', tempAdd);
+    } else {
+      var fallbackPos = applyOutfitOverride(matched.wardrobe || '', effOv, tempRemove, null);
+      outfitPos = naiDedupeJoin(fallbackPos, entry.clothing || '', tempAdd);
+    }
   }
   var traitStr = flattenVisualTraits(matched);
   var headTag = isFandom ? naiDedupeJoin(matched.nameTag || '', matched.copyright || '') : naiTrim(matched.nameTag || '');

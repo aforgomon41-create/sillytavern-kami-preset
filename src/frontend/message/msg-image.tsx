@@ -18,6 +18,7 @@ export interface ImageSlotCharacter {
   clothingMode?: string;
   clothing?: string;
   outfit?: string;
+  outfitOverride?: { add?: string[]; remove?: string[] };
   tempAdd?: string[];
   tempRemove?: string[];
 }
@@ -174,6 +175,8 @@ interface DraftCharCard {
   name: string;
   clothingMode: 'wardrobe' | 'modified' | 'new';
   outfit: string;
+  origOutfit: string;
+  outfitOverride?: { add?: string[]; remove?: string[] };
   clothing: string;
   tempAdd: string;
   tempRemove: string;
@@ -344,6 +347,8 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
     name: c.name || '',
     clothingMode: c.clothingMode === 'modified' || c.clothingMode === 'new' ? c.clothingMode : 'wardrobe',
     outfit: c.outfit || '',
+    origOutfit: c.outfit || '',
+    ...(c.outfitOverride ? { outfitOverride: { add: [...(c.outfitOverride.add || [])], remove: [...(c.outfitOverride.remove || [])] } } : {}),
     clothing: c.clothing || '',
     tempAdd: Array.isArray(c.tempAdd) ? c.tempAdd.join(', ') : '',
     tempRemove: Array.isArray(c.tempRemove) ? c.tempRemove.join(', ') : '',
@@ -355,12 +360,15 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
   const buildStructuredChars = (cards: DraftCharCard[]): ImageSlotCharacter[] => cards.map((c) => {
     const tAdd = splitWeightedList(c.tempAdd);
     const tRem = splitWeightedList(c.tempRemove);
+    const nextOutfit = c.outfit.trim();
+    const keepOv = c.clothingMode !== 'new' && nextOutfit === c.origOutfit && c.outfitOverride;
     return {
       ref: c.ref.trim(),
       ...(c.name.trim() ? { name: c.name.trim() } : {}),
       center: gridToCenter(c.grid),
       clothingMode: c.clothingMode,
-      outfit: c.outfit.trim(),
+      outfit: nextOutfit,
+      ...(keepOv ? { outfitOverride: { add: [...(c.outfitOverride!.add || [])], remove: [...(c.outfitOverride!.remove || [])] } } : {}),
       clothing: c.clothing.trim(),
       prompt: c.prompt.trim(),
       uc: c.uc.trim(),
@@ -587,7 +595,7 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                     <strong style={{ fontSize: 'var(--k-fs-xs)' }}>角色分栏（{draftChars.length}）</strong>
                     <Button size="sm" variant="ghost" onClick={() => {
-                      setDraftChars((prev) => [...prev, { ref: '', name: '', clothingMode: 'wardrobe', outfit: '', clothing: '', tempAdd: '', tempRemove: '', grid: 'auto', prompt: '', uc: '' }]);
+                      setDraftChars((prev) => [...prev, { ref: '', name: '', clothingMode: 'wardrobe', outfit: '', origOutfit: '', clothing: '', tempAdd: '', tempRemove: '', grid: 'auto', prompt: '', uc: '' }]);
                       setRawDirty(false);
                     }}>+ 添加角色</Button>
                   </div>
@@ -599,9 +607,13 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
                       ...libChars.map((x) => ({ value: x.id, label: (x.scope === 'chat' ? '[聊天] ' : '[全局] ') + x.name })),
                       ...(ch.ref && !matchedChar ? [{ value: ch.ref, label: ch.ref + '（当前）' }] : [])
                     ];
-                    const outfitOpts = ch.outfit && !libOutfits.some((o) => o.id === ch.outfit)
-                      ? [...outfitSelectOptions, { value: ch.outfit, label: ch.outfit + '（当前）' }]
+                    const showFandomDefault = matchedChar?.kind === 'fandom' || ch.outfit === '__fandom_default__';
+                    const baseOutfitOpts = showFandomDefault
+                      ? [outfitSelectOptions[0]!, { value: '__fandom_default__', label: '同人原作默认常服' }, ...outfitSelectOptions.slice(1)]
                       : outfitSelectOptions;
+                    const outfitOpts = ch.outfit && ch.outfit !== '__fandom_default__' && !libOutfits.some((o) => o.id === ch.outfit)
+                      ? [...baseOutfitOpts, { value: ch.outfit, label: ch.outfit + '（当前）' }]
+                      : baseOutfitOpts;
                     return (
                       <CollapseCard key={idx} persist={false} defaultOpen={draftChars.length <= 2 || idx === 0}
                         title={charLabel} meta={ch.clothingMode === 'new' ? '全新穿着' : ch.clothingMode === 'modified' ? '局部微调' : '衣柜默认'}>

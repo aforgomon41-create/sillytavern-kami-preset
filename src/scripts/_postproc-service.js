@@ -65,7 +65,7 @@ export function createKamiPostProcService(env) {
     };
   }
 
-  var PROMPT_REV = typeof POSTPROC_DEFAULT_PROMPT_REV === 'number' ? POSTPROC_DEFAULT_PROMPT_REV : 3;
+  var PROMPT_REV = typeof POSTPROC_DEFAULT_PROMPT_REV === 'number' ? POSTPROC_DEFAULT_PROMPT_REV : 4;
   var DEFAULT_WARDROBE_PROMPT = typeof DEFAULT_POSTPROC_WARDROBE_PROMPT === 'string' ? DEFAULT_POSTPROC_WARDROBE_PROMPT : '';
   function looksLikeBuiltinPostProcTask(text) {
     var s = String(text === undefined || text === null ? '' : text).trim();
@@ -1039,9 +1039,19 @@ export function createKamiPostProcService(env) {
       if (useSolveForImg || useSolveForChar) {
         if (solve && !solve.ready()) { await solve.connect(); }
         if (solve && solve.ready()) {
+          var preVisualChars = {};
+          try {
+            var rawPre = solve.getVisualCharacters();
+            if (rawPre && typeof rawPre === 'object') {
+              preVisualChars = JSON.parse(JSON.stringify(rawPre));
+            }
+          } catch (ePre) { preVisualChars = {}; }
           if (useSolveForChar) {
             if (hasSolveOps && typeof sanitizeIllustrationSolveOps === 'function') {
-              var cleaned = sanitizeIllustrationSolveOps(parsed.solveOps, { existingNarrative: solve.getNarrativeCharacters() });
+              var cleaned = sanitizeIllustrationSolveOps(parsed.solveOps, {
+                existingNarrative: solve.getNarrativeCharacters(),
+                existingVisual: preVisualChars
+              });
               if (cleaned.ops.length) {
                 /* 非 $group 顶层提交，单条算子校验失败不影响其余算子与 imagetags */
                 await solve.submitOps(cleaned.ops);
@@ -1064,6 +1074,25 @@ export function createKamiPostProcService(env) {
             }
           }
           if (useSolveForImg && Array.isArray(parsed.imagetags)) {
+            if (typeof freezeImagetagOutfits === 'function') {
+              var postVisualChars = solve.getVisualCharacters() || {};
+              var mergedOutfits = {};
+              var imgCtxForOutfits = getImageContext ? getImageContext() : null;
+              var gOutfits = (imgCtxForOutfits && Array.isArray(imgCtxForOutfits.outfitTemplates)) ? imgCtxForOutfits.outfitTemplates : [];
+              for (var goi = 0; goi < gOutfits.length; goi++) {
+                if (gOutfits[goi] && gOutfits[goi].id) { mergedOutfits[gOutfits[goi].id] = gOutfits[goi]; }
+              }
+              if (typeof solve.getVisualOutfits === 'function') {
+                var cOutfits = solve.getVisualOutfits() || {};
+                var cKeys = Object.keys(cOutfits);
+                for (var coi = 0; coi < cKeys.length; coi++) { mergedOutfits[cKeys[coi]] = cOutfits[cKeys[coi]]; }
+              }
+              parsed.imagetags = freezeImagetagOutfits(parsed.imagetags, {
+                preVisualChars: preVisualChars,
+                postVisualChars: postVisualChars,
+                visualOutfits: mergedOutfits
+              });
+            }
             /* 为每次运行生成的插图条目分配全局唯一 ID，从根本上避免旧 slotKey 撞车复用旧图 */
             var runTag = startAt.toString(36) + '_' + seq + '_' + Math.random().toString(36).slice(2, 6);
             for (var ik = 0; ik < parsed.imagetags.length; ik++) {

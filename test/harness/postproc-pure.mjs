@@ -5,7 +5,8 @@ import {
   numberParagraphsForPostProc, buildIllustrationPromptMessages,
   DEFAULT_POSTPROC_TASK, DEFAULT_POSTPROC_WARDROBE_PROMPT, POSTPROC_DEFAULT_PROMPT_REV,
   extractCharSettingBlock, sanitizeMainNarrativeSolveOps,
-  extractWorldThreadsBlocks, sanitizeMainWorldThreadOps
+  extractWorldThreadsBlocks, sanitizeMainWorldThreadOps,
+  freezeImagetagOutfits
 } from '../../src/scripts/_postproc-pure.js';
 
 let count = 0;
@@ -145,7 +146,8 @@ ok(onTask.includes('solve_ops'), '开启维护角色衣柜时注入 SOLVE 算子
 ok(onBuilt.messages.some(m => m.section === 'adapter_prefill' && m.content === '{'), 'Claude 开启预填时末尾加 assistant {');
 
 /* 角色/衣柜管理提示词独立导出 + 自定义覆写 + 裸露部位规则 + 关闭时严格排除 */
-ok(POSTPROC_DEFAULT_PROMPT_REV === 3, 'POSTPROC_DEFAULT_PROMPT_REV = 3：旧版默认任务提示词升级时会被新版替换');
+ok(POSTPROC_DEFAULT_PROMPT_REV === 4, 'POSTPROC_DEFAULT_PROMPT_REV = 4：旧版默认任务提示词升级时会被新版替换');
+ok(DEFAULT_POSTPROC_TASK.includes('characters[].outfit') && DEFAULT_POSTPROC_TASK.includes('anchor.p'), '新版任务提示词保留单楼多次换装逐帧绑定提醒');
 ok(DEFAULT_POSTPROC_TASK.startsWith('你是「NovelAI V5 电影感视觉分镜导演」。请仅针对 <target_message> 中带 [P1][P2]... 编号的最新正文，规划一组具有电影剪辑质感与画面张力的决定性瞬间插图分镜。'), '新版任务提示词首句正确');
 for (const h of ['【一、自适应导演美学与叙事节奏】', '【二、电影感构图、视线与光影语法】', '【三、纯 NovelAI V5 语法与视口自洽规范】', '【四、精准段落锚点】']) { ok(DEFAULT_POSTPROC_TASK.includes(h), '新版任务提示词含章节：' + h); }
 for (const k of ['彻底打破中景惯性', '至少包含 1 帧特写或局部特写', '严禁默认使用 `looking at viewer`', '1.4::close-up::', 'cropped head', 'negative space', 'dramatic shadow', 'source#', 'tempRemove', 'Text: ...', '-1.5::full body::', '4~12 字']) { ok(DEFAULT_POSTPROC_TASK.includes(k), '新版任务提示词含规则：' + k); }
@@ -192,5 +194,96 @@ eq(mainSan.ops[0].$set['narrative.characters.lin_yue'].role, '侦探');
 ok(mainSan.warnings.length >= 2, '越界路径产生警告');
 const legacyCs = sanitizeMainNarrativeSolveOps('- **旧角色**：定位：路人', {});
 eq([legacyCs.ok, legacyCs.legacy], [false, true], '旧版 Markdown <char_setting> 安全识别为 legacy');
+
+/* 单楼多次换装与跨楼层穿搭隔离回归 */
+ok(POSTPROC_DEFAULT_PROMPT_REV >= 3, 'POSTPROC_DEFAULT_PROMPT_REV 已递增到 >= 3');
+ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('anchor.p') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('__fandom_default__'), '衣柜提示词明确逐帧绑定 outfit 与同人常服哨兵');
+{
+  const schemaBuilt = buildIllustrationPromptMessages({
+    allowModelSize: false,
+    maintainWardrobe: true,
+    chatCharacters: [{
+      id: 'lin_yue',
+      visual: {
+        name: '林月',
+        activeOutfitId: 'o_uniform',
+        outfitOverride: { add: ['red ribbon'], remove: ['hat'] },
+        traits: { hairColor: ['silver hair'] }
+      }
+    }],
+    targetText: '测试段。'
+  });
+  const schemaTask = schemaBuilt.messages.find(m => m.section === 'task_protocol').content;
+  const schemaPayload = schemaBuilt.messages.find(m => m.section === 'payload').content;
+  ok(schemaTask.includes('"outfit": "o_trench"'), 'JSON schema 示例显式展示 outfit 字段');
+  ok(schemaPayload.includes('red ribbon') && schemaPayload.includes('outfitOverride'), 'chatSnap 向副模型展示非空 outfitOverride');
+}
+
+/* parsePostProcJson 接受 outfitId / outfit_id 别名并规范化为 outfit */
+{
+  const aliasParsed = parsePostProcJson(JSON.stringify({
+    imagetags: [
+      { id: 'i1', title: '开场', anchor: { p: 1, quote: '第一段' }, scene: '1girl', characters: [{ ref: 'a', outfitId: 'o_uniform', prompt: 'standing' }] },
+      { id: 'i2', title: '换装', anchor: { p: 3, quote: '第三段' }, scene: '1girl', characters: [{ ref: 'a', outfit_id: 'o_swimsuit', prompt: 'smiling' }] }
+    ]
+  }));
+  eq(aliasParsed.imagetags[0].characters[0].outfit, 'o_uniform', 'outfitId 规范化为 outfit');
+  eq(aliasParsed.imagetags[1].characters[0].outfit, 'o_swimsuit', 'outfit_id 规范化为 outfit');
+}
+
+/* sanitizeIllustrationSolveOps 切换 activeOutfitId 时自动清空旧 outfitOverride */
+{
+  const existingVis = {
+    lin: { id: 'lin', activeOutfitId: 'o_uniform', outfitOverride: { add: ['sweat'], remove: ['ribbon'] } },
+    keep: { id: 'keep', activeOutfitId: 'o_uniform', outfitOverride: { add: ['wet'], remove: [] } }
+  };
+  const swAuto = sanitizeIllustrationSolveOps([
+    { $set: { 'visual.characters.lin.activeOutfitId': 'builtin-outfit-nude' } },
+    { $set: { 'visual.characters.keep.activeOutfitId': 'o_uniform' } }
+  ], { existingVisual: existingVis });
+  ok(swAuto.ops.some(op => op.$set && op.$set['visual.characters.lin.outfitOverride'] && op.$set['visual.characters.lin.outfitOverride'].add.length === 0 && op.$set['visual.characters.lin.outfitOverride'].remove.length === 0), '切换 activeOutfitId 且未指定覆盖时自动清空旧 outfitOverride');
+  ok(!swAuto.ops.some(op => op.$set && op.$set['visual.characters.keep.outfitOverride']), '未更换 activeOutfitId 时保留原 outfitOverride');
+
+  const swExplicit = sanitizeIllustrationSolveOps([
+    { $set: { 'visual.characters.lin': { activeOutfitId: 'o_swimsuit', outfitOverride: { add: ['goggles'], remove: [] } } } }
+  ], { existingVisual: existingVis });
+  ok(!swExplicit.ops.some(op => op.$set && op.$set['visual.characters.lin.outfitOverride']), '显式指定新 outfitOverride 时不追加清空算子');
+  eq(swExplicit.ops[0].$set['visual.characters.lin'].outfitOverride.add, ['goggles'], '保留显式传入的新 outfitOverride');
+}
+
+/* freezeImagetagOutfits 冻结单楼多套换装、中文名归一、tempRemove 救援与同人默认常服 */
+{
+  const visualOutfits = {
+    o_uniform: { id: 'o_uniform', name: '水手服', parts: { top: ['white sailor shirt'], bottom: ['navy pleated skirt'] }, uc: [] },
+    o_swimsuit: { id: 'o_swimsuit', name: '死库水', parts: { dress: ['navy school swimsuit'] }, uc: [] },
+    'builtin-outfit-nude': { id: 'builtin-outfit-nude', name: '全裸', parts: { extra: ['nude'] }, uc: ['shirt'] }
+  };
+  const preVisualChars = {
+    lin: { name: '林月', activeOutfitId: 'o_uniform', outfitOverride: { add: ['red ribbon'], remove: [] } },
+    furina: { name: '芙宁娜', kind: 'fandom', useDefaultOutfit: true, activeOutfitId: '' }
+  };
+  const postVisualChars = {
+    lin: { name: '林月', activeOutfitId: 'builtin-outfit-nude', outfitOverride: { add: ['sweat'], remove: [] } },
+    furina: { name: '芙宁娜', kind: 'fandom', useDefaultOutfit: true, activeOutfitId: '' }
+  };
+  const frozen = freezeImagetagOutfits([
+    { id: 'f1', characters: [{ ref: 'lin', outfit: '水手服', clothingMode: 'wardrobe', prompt: 'p1' }] },
+    { id: 'f2', characters: [{ ref: 'lin', outfit: 'o_swimsuit', clothingMode: 'wardrobe', prompt: 'p2' }] },
+    { id: 'f3', characters: [{ ref: 'lin', outfit: '', clothingMode: 'wardrobe', prompt: 'p3' }] },
+    { id: 'f4', characters: [{ ref: 'lin', outfit: '', clothingMode: 'modified', tempRemove: ['navy pleated skirt'], tempAdd: ['skirt lift'], prompt: 'p4' }] },
+    { id: 'f5', characters: [{ ref: 'furina', outfit: '', clothingMode: 'wardrobe', prompt: 'p5' }] }
+  ], { preVisualChars, postVisualChars, visualOutfits });
+
+  eq(frozen[0].characters[0].outfit, 'o_uniform', '中文衣服名归一为 ID');
+  eq(frozen[0].characters[0].outfitOverride, { add: ['red ribbon'], remove: [] }, '前套衣服冻结 preChar.outfitOverride');
+  eq(frozen[1].characters[0].outfit, 'o_swimsuit', '保留中途衣服 ID');
+  eq(frozen[1].characters[0].outfitOverride, { add: [], remove: [] }, '中途衣服隔离掉 pre/post 的 override');
+  eq(frozen[2].characters[0].outfit, 'builtin-outfit-nude', '未填 outfit 的结尾帧冻结为 postActiveId');
+  eq(frozen[2].characters[0].outfitOverride, { add: ['sweat'], remove: [] }, '结尾帧冻结 postChar.outfitOverride');
+  eq(frozen[3].characters[0].outfit, 'o_uniform', 'tempRemove 命中旧衣服时将漏填 outfit 的帧救援回 preActiveId');
+  eq(frozen[3].characters[0].outfitOverride, { add: ['red ribbon'], remove: [] }, '救援帧携带 preChar.outfitOverride');
+  eq(frozen[4].characters[0].outfit, '__fandom_default__', '同人默认常服冻结为 __fandom_default__');
+  eq(frozen[4].characters[0].outfitOverride, { add: [], remove: [] }, '同人默认常服冻结空 override');
+}
 
 console.log('✓ 二次处理纯逻辑：' + count + ' 项通过');

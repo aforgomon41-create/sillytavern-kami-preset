@@ -81,7 +81,7 @@ export function detectPostProcModelAdapter(modelName) {
   return 'none';
 }
 
-export var POSTPROC_DEFAULT_PROMPT_REV = 3;
+export var POSTPROC_DEFAULT_PROMPT_REV = 4;
 
 export var DEFAULT_POSTPROC_PROMPT_CONFIG = {
   modelAdapter: 'auto', // 'auto' | 'gemini' | 'ds_glm' | 'claude' | 'none'
@@ -112,8 +112,9 @@ export var DEFAULT_POSTPROC_WARDROBE_PROMPT = [
   '- 路径白名单：`visual.characters.<id>`、`visual.outfits.<id>`、`visual.folders.characters`、`visual.folders.outfits`（严禁操作 `imagetags.*` 或容器根节点）。',
   '- **分层铁律**：',
   '  - **永久外貌变更**（剪发/染发/新伤疤等）→ `$set` 改 `visual.characters.<id>.traits.<维度>` 或 `$push/$pull`；',
-  '  - **正式换装 / 持续脱衣或全脱**（延续到后续楼层）→ `$set` 改 `visual.characters.<id>.activeOutfitId`（可配合 `outfitOverride: { add, remove }`）；',
-  '  - **单帧临时状态**（掀裙、湿衣、解扣、半脱、拨开内裤、乳头滑出等）→ 不调 `solve_ops`，只在 `imagetags[].characters[]` 用 `clothingMode: "modified"` + `tempRemove`（**必须移除冲突的遮挡衣物词**）+ `tempAdd`（**必须写全暴露出的身体部位与状态词**）；',
+  '  - **正式换装 / 持续脱衣或全脱**（延续到后续楼层）→ `$set` 改 `visual.characters.<id>.activeOutfitId`（**设为本楼正文结束时**角色的最终穿着；切换 `activeOutfitId` 时引擎会自动清空旧衣服的 `outfitOverride`，无需手动重置，除非新衣服本身也要永久增减部件）；',
+  '  - **【硬规则】单楼多次换装 / 逐帧穿搭独立绑定**：`imagetags[].characters[]` 中**每一帧都必须按该帧对应段落（`anchor.p`）那一刻的实际穿着显式填写 `outfit` 字段**，严禁省略 `outfit` 依赖楼尾最终 `activeOutfitId`！若同一回复内 P1 穿旧衣 `o_uniform` → P3 换 `o_swimsuit` → P5 全脱 `builtin-outfit-nude`，必须先把中途出现的新衣服用 `solve_ops` 建档（或在该帧用 `clothingMode: "new"` + `clothing`），然后 P1 填 `outfit: "o_uniform"`、P3 填 `outfit: "o_swimsuit"`、P5 填 `outfit: "builtin-outfit-nude"`，而 `solve_ops` 只把 `activeOutfitId` 更新为 P5 结束时的 `builtin-outfit-nude`。同人角色某帧穿原作常服时填 `outfit: "__fandom_default__"`。',
+  '  - **单帧临时状态**（掀裙、湿衣、解扣、半脱、拨开内裤、乳头滑出等）→ 不调 `solve_ops`，只在 `imagetags[].characters[]` 用 `clothingMode: "modified"` + 显式 `outfit` + `tempRemove`（**必须移除冲突的遮挡衣物词**）+ `tempAdd`（**必须写全暴露出的身体部位与状态词**）；',
   '  - **优先复用全局库**：全局角色（如 `builtin-faceless-male`）和全局衣柜（如 `builtin-outfit-nude` / `builtin-outfit-topless` / `builtin-outfit-naked-apron` / `builtin-outfit-naked-shirt` / `builtin-outfit-sailor`）可直接被 `ref` / `activeOutfitId` 引用，无需用 `solve_ops` 重复抄入当前聊天。',
   '- **【硬规则】衣服串 = 服装 + 裸露状态与暴露部位串**：',
   '  - 衣服串不只是布料/衣物件！凡某套衣服使身体某部分裸露、真空、敞开、撕裂或半透明，**必须在 `parts.extra`（或对应部位）写全对应的裸露状态与暴露出的具体身体部位英文标签，并在 `uc` 排除未穿衣物防止生图模型脑补加衣**。',
@@ -142,7 +143,7 @@ export var DEFAULT_POSTPROC_TASK = [
   '  2. **局部肢体与动作特写**（触发：攥紧拳头、指尖相触、牵手、握紧武器、脚步停顿、拉扯衣领/丝袜、亲密肌肤接触点）：**严禁为了「画全」而拉远镜头**，直接以局部为视觉中心，使用 `hand focus` / `foot focus` / `neck focus` / `back focus` / `thigh focus` 等焦点标签，配合 `cropped head` / `cropped torso` / `out of frame` 大胆裁掉无关头部或躯干，靠浅景深 `shallow depth of field, bokeh` 锁死细节。',
   '  3. **道具与空镜特写**（触发：关键物品、信件、掉落的饰品、杯盏、雨滴、环境异变或情绪留白）：使用 `still life, object focus, close-up, depth of field, bokeh`，按需设 `no humans` 或仅让单只手入画交互。',
   '- **视觉状态与环境底色双重延续**：',
-  '  - 人物状态延续：连续分镜之间，汗水、红晕、泪痕、湿衣、衣物凌乱度、伤痕与体液残留顺着剧情递进，禁止凭空复原；只要正文未明确写脱下丝袜/长袜/发饰，切换裸露装时保留袜类与发饰。',
+  '  - 人物状态延续：连续分镜之间，汗水、红晕、泪痕、湿衣、衣物凌乱度、伤痕与体液残留顺着剧情递进，禁止凭空复原；只要正文未明确写脱下丝袜/长袜/发饰，切换裸露装时保留袜类与发饰。**若同一楼层内角色发生多次换装/脱衣，每张分镜的 `characters[].outfit` 必须严格绑定该帧对应段落（`anchor.p`）那一刻的穿搭，严禁把楼尾最终穿搭串回前面的分镜。**',
   '  - 环境底色延续：**即使是特写或局部特写，`scene` 也必须继承当前场景的时间、天气、主光源方向与色调**（如 `night, rain, neon lighting, blurred street background`），只通过 `bokeh, blurred background` 虚化背景具象道具，禁止把特写画成脱离剧情的纯白棚拍光。',
   '',
   '【二、电影感构图、视线与光影语法】',
@@ -298,11 +299,17 @@ function ppNormImagetag(it, idx) {
       name: ppTrim(c.name || ''),
       center: ppNormCoord(c.center || c.centers || c.coord),
       clothingMode: cm,
-      outfit: ppTrim(c.outfit || ''),
+      outfit: ppTrim(c.outfit || c.outfitId || c.outfit_id || ''),
       clothing: ppTrim(c.clothing || ''),
       prompt: ppTrim(c.prompt || c.pose || c.tags || ''),
       uc: ppTrim(c.uc || c.negative || '')
     };
+    if (c.outfitOverride && typeof c.outfitOverride === 'object' && !Array.isArray(c.outfitOverride)) {
+      entry.outfitOverride = {
+        add: ppSplitWeightedTags(c.outfitOverride.add),
+        remove: ppSplitWeightedTags(c.outfitOverride.remove)
+      };
+    }
     if (tempAdd.length) { entry.tempAdd = tempAdd; }
     if (tempRemove.length) { entry.tempRemove = tempRemove; }
     chars.push(entry);
@@ -428,9 +435,12 @@ function ppFlattenOps(raw) {
 export function sanitizeIllustrationSolveOps(rawOps, opts) {
   opts = opts || {};
   var existingNarr = opts.existingNarrative || {};
+  var existingVisual = opts.existingVisual || {};
   var flat = ppFlattenOps(rawOps);
   var ops = [];
   var warnings = [];
+  var charActiveChanged = Object.create(null);
+  var charOverrideTouched = Object.create(null);
 
   for (var i = 0; i < flat.length; i++) {
     var stmt = flat[i];
@@ -448,6 +458,9 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
           var clsU = ppClassifyPath(targets[ti]);
           if (!clsU.ok) { warnings.push(clsU.reason); continue; }
           if (clsU.kind === 'folders') { warnings.push('禁止删除 folders 根数组：' + clsU.path); continue; }
+          if (clsU.kind === 'characters' && clsU.segs.length >= 4 && clsU.segs[3] === 'outfitOverride') {
+            charOverrideTouched[clsU.id] = true;
+          }
           ops.push({ $unset: [clsU.path] });
         }
         continue;
@@ -481,6 +494,15 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
             var hint = typeof vObj.narrativeHint === 'string' ? ppTrim(vObj.narrativeHint) : '';
             delete vObj.narrativeHint;
             var normV = ppNormalizeSetLeafValue(cls.segs, vObj);
+            if (Object.prototype.hasOwnProperty.call(normV, 'outfitOverride')) {
+              charOverrideTouched[cls.id] = true;
+            }
+            if (Object.prototype.hasOwnProperty.call(normV, 'activeOutfitId')) {
+              var prevCharObj = existingVisual[cls.id];
+              if (prevCharObj && ppTrim(prevCharObj.activeOutfitId) !== ppTrim(normV.activeOutfitId)) {
+                charActiveChanged[cls.id] = true;
+              }
+            }
             var setC = {}; setC[cls.path] = normV;
             if (hint && !existingNarr[cls.id]) {
               setC['narrative.characters.' + cls.id] = {
@@ -499,6 +521,16 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
             ops.push({ $set: setO });
             continue;
           }
+          if (cls.kind === 'characters' && cls.segs.length >= 4) {
+            if (cls.segs[3] === 'outfitOverride') {
+              charOverrideTouched[cls.id] = true;
+            } else if (cls.segs.length === 4 && cls.segs[3] === 'activeOutfitId') {
+              var prevCharLeaf = existingVisual[cls.id];
+              if (prevCharLeaf && ppTrim(prevCharLeaf.activeOutfitId) !== ppTrim(val)) {
+                charActiveChanged[cls.id] = true;
+              }
+            }
+          }
           var setMap = {};
           setMap[cls.path] = ppNormalizeSetLeafValue(cls.segs, val);
           ops.push({ $set: setMap });
@@ -506,6 +538,9 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
           if (cls.kind === 'narrative') {
             warnings.push('禁止对 narrative 使用 ' + op + '：' + cls.path);
             continue;
+          }
+          if (cls.kind === 'characters' && cls.segs.length >= 4 && cls.segs[3] === 'outfitOverride') {
+            charOverrideTouched[cls.id] = true;
           }
           /* SOLVE 原生 $push 一次仅接受单个元素；数组自动拆分为多条单元素操作 */
           var items = Array.isArray(val) ? val : (typeof val === 'string' ? ppSplitWeightedTags(val) : [val]);
@@ -522,7 +557,175 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
       }
     }
   }
+  /* 切换 activeOutfitId 且未显式更新 outfitOverride 时，自动清空旧套装遗留覆盖，防止串态 */
+  var changedIds = Object.keys(charActiveChanged);
+  for (var ci = 0; ci < changedIds.length; ci++) {
+    var cid = changedIds[ci];
+    if (!charOverrideTouched[cid]) {
+      var resetOv = {};
+      resetOv['visual.characters.' + cid + '.outfitOverride'] = { add: [], remove: [] };
+      ops.push({ $set: resetOv });
+    }
+  }
   return { ops: ops, warnings: warnings };
+}
+
+function ppNormTagKey(t) {
+  return ppStripWeight(t).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function ppResolveVisualChar(entry, charsMap) {
+  if (!entry || !charsMap || typeof charsMap !== 'object') { return null; }
+  var ref = ppTrim(entry.ref);
+  if (ref && charsMap[ref]) { return charsMap[ref]; }
+  var target = ppTrim(entry.name || ref).toLowerCase();
+  if (!target) { return null; }
+  var keys = Object.keys(charsMap);
+  for (var i = 0; i < keys.length; i++) {
+    var c = charsMap[keys[i]];
+    if (!c || typeof c !== 'object') { continue; }
+    var cands = [ppTrim(c.name).toLowerCase(), ppTrim(c.nameTag).toLowerCase(), keys[i].toLowerCase()];
+    if (Array.isArray(c.aliases)) {
+      for (var j = 0; j < c.aliases.length; j++) { cands.push(ppTrim(c.aliases[j]).toLowerCase()); }
+    }
+    if (cands.indexOf(target) >= 0) { return c; }
+  }
+  return null;
+}
+
+function ppCanonicalOutfitId(rawOutfit, visualOutfits, charRec) {
+  var id = ppTrim(rawOutfit);
+  if (!id || id === '__fandom_default__') { return id; }
+  if (visualOutfits && visualOutfits[id]) { return id; }
+  if (visualOutfits) {
+    var target = id.toLowerCase();
+    var keys = Object.keys(visualOutfits);
+    for (var i = 0; i < keys.length; i++) {
+      var o = visualOutfits[keys[i]];
+      if (o && typeof o === 'object' && ppTrim(o.name).toLowerCase() === target) { return keys[i]; }
+    }
+  }
+  if (charRec && charRec.outfits && charRec.outfits[id]) { return id; }
+  return id;
+}
+
+function ppCollectOutfitTagKeys(outfitId, visualOutfits, charRec) {
+  var keysMap = Object.create(null);
+  if (!outfitId) { return keysMap; }
+  var rec = (visualOutfits && visualOutfits[outfitId]) || (charRec && charRec.outfits && charRec.outfits[outfitId]) || null;
+  if (!rec) { return keysMap; }
+  var lists = [];
+  if (typeof rec === 'string') {
+    lists.push(ppSplitWeightedTags(rec));
+  } else if (rec.parts && typeof rec.parts === 'object') {
+    var pKeys = Object.keys(rec.parts);
+    for (var i = 0; i < pKeys.length; i++) { lists.push(ppSplitWeightedTags(rec.parts[pKeys[i]])); }
+  } else if (rec.tags) {
+    lists.push(ppSplitWeightedTags(rec.tags));
+  }
+  for (var li = 0; li < lists.length; li++) {
+    for (var ti = 0; ti < lists[li].length; ti++) {
+      var nk = ppNormTagKey(lists[li][ti]);
+      if (nk) { keysMap[nk] = 1; }
+    }
+  }
+  return keysMap;
+}
+
+function ppCloneOverride(ov) {
+  if (!ov || typeof ov !== 'object') { return { add: [], remove: [] }; }
+  return {
+    add: Array.isArray(ov.add) ? ov.add.slice() : [],
+    remove: Array.isArray(ov.remove) ? ov.remove.slice() : []
+  };
+}
+
+/* 在写入 imagetags 前冻结每一帧角色的穿搭与 outfitOverride 快照，
+   隔离同楼多次换装与后续楼层改衣对历史分镜的回溯污染。 */
+export function freezeImagetagOutfits(imagetags, opts) {
+  if (!Array.isArray(imagetags) || !imagetags.length) { return Array.isArray(imagetags) ? imagetags : []; }
+  opts = opts || {};
+  var preChars = opts.preVisualChars || {};
+  var postChars = opts.postVisualChars || {};
+  var outfits = opts.visualOutfits || {};
+  var out = [];
+
+  for (var i = 0; i < imagetags.length; i++) {
+    var item = imagetags[i];
+    if (!item || typeof item !== 'object') { continue; }
+    var nextItem = Object.assign({}, item);
+    if (Array.isArray(item.characters)) {
+      var nextChars = [];
+      for (var j = 0; j < item.characters.length; j++) {
+        var rawCh = item.characters[j];
+        if (!rawCh || typeof rawCh !== 'object') { continue; }
+        var ch = Object.assign({}, rawCh);
+        if (ch.clothingMode === 'new') {
+          nextChars.push(ch);
+          continue;
+        }
+        var preChar = ppResolveVisualChar(ch, preChars);
+        var postChar = ppResolveVisualChar(ch, postChars);
+        var preActiveId = ppTrim(preChar && preChar.activeOutfitId);
+        var postActiveId = ppTrim(postChar && postChar.activeOutfitId);
+        var preFandomDef = !!(preChar && preChar.kind === 'fandom' && preChar.useDefaultOutfit);
+        var postFandomDef = !!(postChar && postChar.kind === 'fandom' && postChar.useDefaultOutfit);
+        var rawOutfit = ppTrim(ch.outfit);
+
+        if (rawOutfit) {
+          ch.outfit = ppCanonicalOutfitId(rawOutfit, outfits, postChar || preChar);
+          if (ch.outfitOverride === undefined) {
+            if (ch.outfit === '__fandom_default__') {
+              ch.outfitOverride = { add: [], remove: [] };
+            } else if (preActiveId && ch.outfit === preActiveId && ch.outfit !== postActiveId) {
+              ch.outfitOverride = ppCloneOverride(preChar.outfitOverride);
+            } else if (postActiveId && ch.outfit === postActiveId) {
+              ch.outfitOverride = ppCloneOverride(postChar.outfitOverride);
+            } else {
+              ch.outfitOverride = { add: [], remove: [] };
+            }
+          }
+        } else {
+          var rescuedPre = false;
+          if (preActiveId && preActiveId !== postActiveId && Array.isArray(ch.tempRemove) && ch.tempRemove.length) {
+            var preKeys = ppCollectOutfitTagKeys(preActiveId, outfits, preChar);
+            var postKeys = ppCollectOutfitTagKeys(postActiveId, outfits, postChar);
+            var preHits = 0, postHits = 0;
+            for (var rk = 0; rk < ch.tempRemove.length; rk++) {
+              var nKey = ppNormTagKey(ch.tempRemove[rk]);
+              if (!nKey) { continue; }
+              if (preKeys[nKey]) { preHits++; }
+              if (postKeys[nKey]) { postHits++; }
+            }
+            if (preHits > 0 && postHits === 0) {
+              ch.outfit = preActiveId;
+              if (ch.outfitOverride === undefined) { ch.outfitOverride = ppCloneOverride(preChar.outfitOverride); }
+              rescuedPre = true;
+            }
+          }
+          if (!rescuedPre) {
+            if (postActiveId) {
+              ch.outfit = postActiveId;
+              if (ch.outfitOverride === undefined) { ch.outfitOverride = ppCloneOverride(postChar.outfitOverride); }
+            } else if (postFandomDef) {
+              ch.outfit = '__fandom_default__';
+              if (ch.outfitOverride === undefined) { ch.outfitOverride = { add: [], remove: [] }; }
+            } else if (preActiveId && !postChar) {
+              ch.outfit = preActiveId;
+              if (ch.outfitOverride === undefined) { ch.outfitOverride = ppCloneOverride(preChar.outfitOverride); }
+            } else if (preFandomDef && !postChar) {
+              ch.outfit = '__fandom_default__';
+              if (ch.outfitOverride === undefined) { ch.outfitOverride = { add: [], remove: [] }; }
+            }
+          }
+        }
+        nextChars.push(ch);
+      }
+      nextItem.characters = nextChars;
+    }
+    out.push(nextItem);
+  }
+  return out;
 }
 
 export function extractSummarySnippet(rawText) {
@@ -646,6 +849,7 @@ function ppBuildDynamicProtocolText(opts) {
   var sampleChar = {
     ref: 'lin_yue',
     clothingMode: 'modified',
+    outfit: 'o_trench',
     tempAdd: ['1.3::wet coat::'],
     tempRemove: [],
     prompt: '1.4::source#wall slam::, leaning forward, looking at another, 1.3::narrowed eyes::',
@@ -721,7 +925,7 @@ export function buildIllustrationPromptMessages(opts) {
     var chatSnap = chatChars.map(function (c) {
       var v = c.visual || {};
       var n = c.narrative || {};
-      return {
+      var itemSnap = {
         id: c.id,
         name: n.name || v.name || c.id,
         aliases: Array.isArray(v.aliases) ? v.aliases : [],
@@ -734,6 +938,14 @@ export function buildIllustrationPromptMessages(opts) {
         traits: ppCompactTraitsSummary(v.traits),
         role: n.role || ''
       };
+      if (v.outfitOverride && typeof v.outfitOverride === 'object') {
+        var ovAdd = Array.isArray(v.outfitOverride.add) ? v.outfitOverride.add : [];
+        var ovRem = Array.isArray(v.outfitOverride.remove) ? v.outfitOverride.remove : [];
+        if (ovAdd.length || ovRem.length) {
+          itemSnap.outfitOverride = { add: ovAdd, remove: ovRem };
+        }
+      }
+      return itemSnap;
     });
     libSections.push('#### 当前聊天角色（详表，可直接使用 ref 或用 solve_ops 增量更新）\n' + JSON.stringify(chatSnap));
   } else {

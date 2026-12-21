@@ -359,4 +359,74 @@ await pvBr.uploadPreviewImage(pvBr.previewKey('artist', 'builtin-artist-default'
 eq(pvSlots.get('preview:artist:builtin-artist-default').history.length, 2, '本地上传封面追加到同一预览槽位');
 pvSvc.shutdown();
 
+/* 单楼多次换装 / 冻结快照 / UC 冲突剔除 / 同人默认常服隔离 */
+{
+  const visualOutfits = {
+    o_uniform: { id: 'o_uniform', name: '水手服', parts: { top: ['white sailor shirt'], bottom: ['pleated skirt'], accessories: ['ribbon'] }, uc: [] },
+    o_swimsuit: { id: 'o_swimsuit', name: '死库水', parts: { dress: ['navy school swimsuit'] }, uc: [] },
+    'builtin-outfit-nude': { id: 'builtin-outfit-nude', name: '全裸', parts: { extra: ['nude', 'bare breasts'] }, uc: ['shirt'] },
+    'builtin-outfit-topless': { id: 'builtin-outfit-topless', name: '无上衣', parts: { extra: ['topless', 'nipples'] }, uc: ['shirt', 'bra'] }
+  };
+  const liveChars = {
+    lin: { name: '林月', traits: { gender: ['girl'], hairColor: ['silver hair'] }, activeOutfitId: 'builtin-outfit-nude', outfitOverride: { add: ['sweat'], remove: ['ribbon'] } },
+    f1: { name: '芙宁娜', kind: 'fandom', nameTag: 'furina (genshin impact)', copyright: 'genshin impact', useDefaultOutfit: false, activeOutfitId: 'o_swimsuit' }
+  };
+
+  /* 1) modified 显式指定旧衣服时，不得混入当前 activeOutfitId 的 outfitOverride */
+  const earlyComp = composeNaiPrompt({
+    parsed: {
+      scene: '1girl, classroom',
+      negative: '',
+      characters: [{ ref: 'lin', clothingMode: 'modified', outfit: 'o_uniform', tempAdd: ['wet'], prompt: 'standing' }]
+    },
+    visualChars: liveChars,
+    visualOutfits,
+    useWardrobe: true
+  });
+  ok(earlyComp.charCaptions[0].prompt.includes('white sailor shirt') && earlyComp.charCaptions[0].prompt.includes('ribbon') && earlyComp.charCaptions[0].prompt.includes('wet'), '显式旧衣服保留自身部件与 tempAdd');
+  ok(!earlyComp.charCaptions[0].prompt.includes('nude') && !earlyComp.charCaptions[0].prompt.includes('sweat'), '显式旧衣服不串入楼尾 nude 与 outfitOverride');
+
+  /* 2) 同套装后来被修改了 outfitOverride，带冻结空 outfitOverride 的历史帧仍保持完整裙子 */
+  const laterSameOutfit = {
+    lin: { name: '林月', traits: { gender: ['girl'] }, activeOutfitId: 'o_uniform', outfitOverride: { add: ['torn clothes'], remove: ['pleated skirt'] } }
+  };
+  const frozenComp = composeNaiPrompt({
+    parsed: {
+      scene: '1girl',
+      negative: '',
+      characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_uniform', outfitOverride: { add: [], remove: [] }, prompt: 'walking' }]
+    },
+    visualChars: laterSameOutfit,
+    visualOutfits,
+    useWardrobe: true
+  });
+  ok(frozenComp.charCaptions[0].prompt.includes('pleated skirt') && !frozenComp.charCaptions[0].prompt.includes('torn clothes'), '冻结空 outfitOverride 隔离后续同套装改衣');
+
+  /* 3) stripOverriddenUc：tempAdd 显式加回 shirt 时，从 outfit uc 中剔除 shirt，保留 bra */
+  const ucComp = composeNaiPrompt({
+    parsed: {
+      scene: '1girl',
+      negative: '',
+      characters: [{ ref: 'lin', clothingMode: 'modified', outfit: 'builtin-outfit-topless', tempAdd: ['shirt'], prompt: 'holding collar' }]
+    },
+    visualChars: liveChars,
+    visualOutfits,
+    useWardrobe: true
+  });
+  ok(!/\bshirt\b/.test(ucComp.charCaptions[0].uc) && ucComp.charCaptions[0].uc.includes('bra'), 'tempAdd 显式添加的衣物从 uc 中移除，未添加的仍排除');
+
+  /* 4) 同人角色 __fandom_default__ 哨兵在后期换装后仍不拉取新泳装 */
+  const fanComp = composeNaiPrompt({
+    parsed: {
+      scene: '1girl',
+      negative: '',
+      characters: [{ ref: 'f1', clothingMode: 'wardrobe', outfit: '__fandom_default__', prompt: 'smiling' }]
+    },
+    visualChars: liveChars,
+    visualOutfits,
+    useWardrobe: true
+  });
+  ok(fanComp.charCaptions[0].prompt.includes('furina (genshin impact)') && !fanComp.charCaptions[0].prompt.includes('navy school swimsuit'), '__fandom_default__ 隔离后期泳装切换');
+}
+
 console.log('✓ NAI 纯引擎与解析器：' + count + ' 项通过');

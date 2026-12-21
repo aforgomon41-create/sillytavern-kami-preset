@@ -295,7 +295,7 @@ function makeHost(ls, fetchImpl) {
   eq(ppUpg.bridge().get().illustration.defaultWardrobePrompt, postprocPure.DEFAULT_POSTPROC_WARDROBE_PROMPT, 'bridge 暴露 defaultWardrobePrompt');
   ppUpg.shutdown();
 
-  /* rev2 的旧默认任务提示词升级到 rev3 后被新版替换；自定义提示词与自定义模板原样保留 */
+  /* rev2/rev3 的旧默认任务提示词升级到 rev4 后被新版替换；自定义提示词与自定义模板原样保留 */
   const lsUpg2 = makeMemLs();
   const oldTask = '你是「NovelAI V5 电影感视觉分镜导演」。\n【一、自适应导演美学与构图】\n旧版 rev2 默认任务';
   lsUpg2.setItem('kami-store-v1:local:postproc', JSON.stringify({
@@ -315,12 +315,37 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const ilUpg2 = ppUpg2.getState().illustration;
-  eq(ilUpg2.defaultPromptRev, 3, 'rev2 状态升级到当前默认提示词版本 3');
+  eq(ilUpg2.defaultPromptRev, 4, 'rev2 状态升级到当前默认提示词版本 4');
   eq(ilUpg2.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev2 旧默认任务提示词升级为新版');
   eq(ilUpg2.promptTpls.find(t => t.name === '默认').task, postprocPure.DEFAULT_POSTPROC_TASK, '「默认」模板同步换成新版');
   eq(ilUpg2.promptTpls.find(t => t.name === '我的模板').task, '保留我的自定义任务', '自定义任务模板不被升级覆盖');
   eq(ilUpg2.taskCustom, false, '未自定义的默认任务升级后继续跟随新版');
   ppUpg2.shutdown();
+
+  /* rev3（v0.94-11/v0.94-36）未自定义任务与默认衣柜提示词平滑升级到 rev4 */
+  const lsUpg3 = makeMemLs();
+  const rev3Task = '你是「NovelAI V5 电影感视觉分镜导演」。\n【一、自适应导演美学与叙事节奏】\nrev3 默认任务';
+  lsUpg3.setItem('kami-store-v1:local:postproc', JSON.stringify({
+    _ts: 2000, v2: true,
+    illustration: {
+      enabled: true, autoRun: false, minChars: 100, writeMode: 'solve', maintainWardrobe: true,
+      defaultPromptRev: 3, taskCustom: false, wardrobeCustom: false,
+      promptConfig: { modelAdapter: 'auto', wardrobePrompt: '' },
+      prompts: { head: [], taskRole: 'system', task: rev3Task, tail: [] },
+      promptTpls: [{ name: '默认', head: [], taskRole: 'system', task: rev3Task, tail: [] }, { name: '定制', head: [], taskRole: 'system', task: '保留定制模板', tail: [] }],
+      promptTplCurrent: '默认'
+    }
+  }));
+  const ppUpg3 = createKamiPostProcService({
+    host: makeHost(lsUpg3), localStorage: () => lsUpg3, llmPool: pool,
+    readVariables: () => ({}), writeVariables: () => {},
+    createLocalStore: createKamiLocalStore
+  });
+  const ilUpg3 = ppUpg3.getState().illustration;
+  eq(ilUpg3.defaultPromptRev, 4, 'rev3 状态平滑升级到 rev4');
+  eq(ilUpg3.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev3 未自定义默认任务同步更新至含换装提醒的新版');
+  eq(ilUpg3.promptTpls.find(t => t.name === '定制').task, '保留定制模板', 'rev3 升级保留自定义模板');
+  ppUpg3.shutdown();
 
   /* 主模型 <char_setting> 独立于二次处理开关落库、幂等去重与叙事注入解耦 */
   const submittedOps = [];
