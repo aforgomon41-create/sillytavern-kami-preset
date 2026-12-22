@@ -1147,9 +1147,11 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
           var strVal = typeof val === 'string' ? val : String(val);
           var leafPatch = {};
           leafPatch[cls.segs[3]] = strVal;
+          var haveCharacter = Object.prototype.hasOwnProperty.call(pendingNarr, cls.id);
           pendingNarr[cls.id] = Object.assign({}, pendingNarr[cls.id] || {}, leafPatch);
           var setLeaf = {};
-          setLeaf['narrative.characters.' + cls.id + '.' + cls.segs[3]] = strVal;
+          if (haveCharacter) { setLeaf['narrative.characters.' + cls.id + '.' + cls.segs[3]] = strVal; }
+          else { setLeaf['narrative.characters.' + cls.id] = leafPatch; }
           ops.push({ $set: setLeaf });
           touched[cls.id] = 1;
         } else {
@@ -1163,32 +1165,46 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
 
 var PP_THREAD_FIELDS = ['title', 'actor', 'status', 'progress', 'maxSteps', 'stage', 'trigger', 'visibility'];
 
-/* 提取主模型回复中最后一个有效 <world_threads>...</world_threads> 正文 */
-export function extractWorldThreadsBlock(mesText) {
-  var src = String(mesText === undefined || mesText === null ? '' : mesText);
-  if (!src || src.indexOf('<world_threads>') < 0) { return ''; }
-  var re = /<world_threads>([\s\S]*?)<\/world_threads>/gi, m, last = '';
+/* 只读取正文里闭合的暗线块，跳过思考中的草稿与未完成的流式输出。 */
+export function extractWorldThreadsBlocks(mesText) {
+  var src = ppStripThinking(mesText);
+  var re = /<(\/?)world_threads\s*>/gi, m, start = -1, blocks = [];
   while ((m = re.exec(src))) {
-    var inner = ppTrim(m[1]);
-    if (inner) { last = inner; }
+    if (!m[1]) { start = re.lastIndex; continue; }
+    if (start < 0) { continue; }
+    var inner = ppTrim(src.slice(start, m.index));
+    if (inner) { blocks.push(inner); }
+    start = -1;
   }
-  return last;
+  return blocks;
+}
+
+export function extractWorldThreadsBlock(mesText) {
+  var blocks = extractWorldThreadsBlocks(mesText);
+  return blocks[blocks.length - 1] || '';
 }
 
 function ppClassifyThreadPath(rawPath) {
   var p = ppTrim(rawPath);
   if (!p) { return { ok: false, path: '' }; }
-  var segs = p.split('.');
+  var segs = p.charAt(0) === '/' ? p.slice(1).split('/') : p.split('.');
+  segs = segs.map(ppTrim);
   if (segs[0] !== 'narrative' || segs[1] !== 'threads' || !segs[2]) {
     return { ok: false, path: p };
   }
   var id = ppTrim(segs[2]).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
-  if (!id) { return { ok: false, path: p }; }
+  if (!id || id === '__proto__' || id === 'prototype' || id === 'constructor') { return { ok: false, path: p }; }
   if (segs.length === 3) { return { ok: true, segs: ['narrative', 'threads', id], id: id, field: '', path: 'narrative.threads.' + id }; }
   if (segs.length === 4 && PP_THREAD_FIELDS.indexOf(segs[3]) >= 0) {
     return { ok: true, segs: ['narrative', 'threads', id, segs[3]], id: id, field: segs[3], path: 'narrative.threads.' + id + '.' + segs[3] };
   }
   return { ok: false, path: p };
+}
+
+function ppThreadNumber(val) {
+  if (typeof val === 'number') { return val; }
+  if (typeof val !== 'string' || !/^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$/.test(val.trim())) { return NaN; }
+  return Number(val);
 }
 
 function ppClampInt(val, min, max, fallback) {
@@ -1198,9 +1214,7 @@ function ppClampInt(val, min, max, fallback) {
 }
 
 /* 主模型 <world_threads> SOLVE 算子严格白名单校验：仅放行 narrative.threads.<id> 的 $set / $inc / $unset */
-export function sanitizeMainWorldThreadOps(rawTextOrOps, opts) {
-  opts = opts || {};
-  var existingThreads = opts.existingThreads && typeof opts.existingThreads === 'object' ? opts.existingThreads : {};
+function ppParseThreadOps(rawTextOrOps, parseOperations) {
   var parsed = rawTextOrOps;
   if (typeof rawTextOrOps === 'string') {
     var s = ppStripThinking(rawTextOrOps);
@@ -1216,7 +1230,13 @@ export function sanitizeMainWorldThreadOps(rawTextOrOps, opts) {
     try { parsed = JSON.parse(cand); }
     catch (e1) {
       try { parsed = JSON.parse(ppRepairJson(cand)); }
-      catch (e2) { return { ok: false, ops: [], touchedIds: [], warnings: ['JSON 解析失败：' + (e2 && e2.message ? e2.message : String(e2))] }; }
+      catch (e2) {
+        /* 借用内核修正常见的漏逗号、单引号等格式错误，修复后仍走暗线白名单。 */
+        try {
+          if (typeof parseOperations !== 'function') { throw e2; }
+          parsed = parseOperations(cand);
+        } catch (err) { return { ok: false, ops: [], warnings: ['暗线操作 JSON 解析失败'] }; }
+      }
     }
   }
   if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
@@ -1224,13 +1244,57 @@ export function sanitizeMainWorldThreadOps(rawTextOrOps, opts) {
     else if (Array.isArray(parsed.solve_ops)) { parsed = parsed.solve_ops; }
     else if (Array.isArray(parsed.threads)) { parsed = parsed.threads; }
   }
-  var flat = ppFlattenOps(parsed);
-  var ops = [], warnings = [], touched = Object.create(null);
-  var pendingState = Object.assign({}, existingThreads);
+  return { ok: true, ops: ppFlattenOps(parsed), warnings: [] };
+}
+
+/* 只展开暗线目录，展开后的每一个路径和字段仍须经过白名单。 */
+function ppThreadEntries(body) {
+  var result = [];
+  Object.keys(body).forEach(function (key) {
+    var value = body[key];
+    var path = ppTrim(key);
+    if (path === 'narrative' && value && typeof value === 'object' && !Array.isArray(value)) {
+      if (Object.prototype.hasOwnProperty.call(value, 'threads')) {
+        value = value.threads;
+        path = 'narrative.threads';
+      }
+    }
+    if ((path === 'narrative.threads' || path === '/narrative/threads') && value && typeof value === 'object' && !Array.isArray(value)) {
+      Object.keys(value).forEach(function (id) {
+        if (!/[./]/.test(id)) { result.push(['narrative.threads.' + id, value[id]]); }
+      });
+    } else { result.push([key, value]); }
+  });
+  /* 同一 $set 的格数先于进度生效，避免进度先按旧上限截断。 */
+  return result.sort(function (a, b) {
+    function rank(entry) {
+      var cls = ppClassifyThreadPath(entry[0]);
+      return !cls.field ? 0 : (cls.field === 'maxSteps' ? 1 : 2);
+    }
+    return rank(a) - rank(b);
+  });
+}
+
+export function sanitizeMainWorldThreadOps(rawTextOrOps, opts) {
+  return sanitizeMainWorldThreadBlocks([rawTextOrOps], opts);
+}
+
+export function sanitizeMainWorldThreadBlocks(blocks, opts) {
+  opts = opts || {};
+  var ops = [], warnings = [], touched = Object.create(null), flat = [], parsedAny = false;
+  var pendingState = Object.assign(Object.create(null), opts.existingThreads || {});
+  for (var bi = 0; bi < blocks.length; bi++) {
+    var parsed = ppParseThreadOps(blocks[bi], opts.parseOperations);
+    if (parsed.ok) { parsedAny = true; parsed.ops.forEach(function (item) { flat.push(item); }); }
+    parsed.warnings.forEach(function (warning) { warnings.push(warning); });
+  }
+  if (!parsedAny) { return { ok: false, ops: [], touchedIds: [], warnings: warnings }; }
 
   for (var i = 0; i < flat.length; i++) {
     var stmt = flat[i];
-    var keys = Object.keys(stmt);
+    /* 和 SOLVE 一样，同一对象先建档再推进，数组保持原顺序。 */
+    var order = ['$set', '$inc', '$unset'];
+    var keys = Object.keys(stmt).sort(function (a, b) { return order.indexOf(a) - order.indexOf(b); });
     for (var ki = 0; ki < keys.length; ki++) {
       var op = keys[ki];
       if (op !== '$set' && op !== '$inc' && op !== '$unset') {
@@ -1260,8 +1324,8 @@ export function sanitizeMainWorldThreadOps(rawTextOrOps, opts) {
         warnings.push(op + ' 参数必须是对象');
         continue;
       }
-      var paths = Object.keys(body);
       if (op === '$inc') {
+        var paths = Object.keys(body);
         for (var ii = 0; ii < paths.length; ii++) {
           var incPath = paths[ii];
           var clsI = ppClassifyThreadPath(incPath);
@@ -1269,7 +1333,7 @@ export function sanitizeMainWorldThreadOps(rawTextOrOps, opts) {
             warnings.push('暗线 $inc 仅允许 narrative.threads.<id>.progress：' + incPath);
             continue;
           }
-          var delta = Number(body[incPath]);
+          var delta = ppThreadNumber(body[incPath]);
           if (!Number.isFinite(delta)) {
             warnings.push('暗线 $inc 数值非法：' + incPath);
             continue;
@@ -1282,7 +1346,7 @@ export function sanitizeMainWorldThreadOps(rawTextOrOps, opts) {
           var maxI = ppClampInt(curObj.maxSteps, 2, 8, 4);
           var curP = ppClampInt(curObj.progress, 0, maxI, 0);
           var nextP = ppClampInt(curP + Math.round(delta), 0, maxI, curP);
-          pendingState[clsI.id] = Object.assign({}, curObj, { progress: nextP, maxSteps: maxI });
+          pendingState[clsI.id] = Object.assign({}, curObj, { progress: nextP });
           var setInc = {};
           setInc[clsI.path] = nextP;
           ops.push({ $set: setInc });
@@ -1291,80 +1355,57 @@ export function sanitizeMainWorldThreadOps(rawTextOrOps, opts) {
         continue;
       }
       /* $set */
-      for (var pi = 0; pi < paths.length; pi++) {
-        var rawPath = paths[pi];
-        var val = body[rawPath];
+      var entries = ppThreadEntries(body);
+      for (var pi = 0; pi < entries.length; pi++) {
+        var rawPath = entries[pi][0];
+        var val = entries[pi][1];
         var cls = ppClassifyThreadPath(rawPath);
         if (!cls.ok) {
           warnings.push('主模型暗线时钟禁止写入非白名单路径：' + rawPath);
           continue;
         }
-        if (cls.segs.length === 3 && val && typeof val === 'object' && !Array.isArray(val)) {
-          var prevT = (pendingState[cls.id] && typeof pendingState[cls.id] === 'object') ? pendingState[cls.id] : {};
-          var picked = ppPickFields(val, PP_THREAD_FIELDS);
-          if (!picked) { warnings.push('忽略空或非白名单暗线对象：' + cls.path); continue; }
-          var cleanObj = {};
-          var maxS = picked.maxSteps !== undefined
-            ? ppClampInt(picked.maxSteps, 2, 8, 4)
-            : ppClampInt(prevT.maxSteps, 2, 8, 4);
-          var fKeys = Object.keys(picked);
-          for (var fj = 0; fj < fKeys.length; fj++) {
-            var fk = fKeys[fj];
-            var fv = picked[fk];
-            if (fk === 'maxSteps') { cleanObj.maxSteps = maxS; }
-            else if (fk === 'progress') { cleanObj.progress = ppClampInt(fv, 0, maxS, 0); }
-            else if (fk === 'status') {
-              var st = ppTrim(fv);
-              if (st === 'active' || st === 'dormant' || st === 'resolved') { cleanObj.status = st; }
-            } else if (fk === 'visibility') {
-              var vs = ppTrim(fv);
-              if (vs === 'known' || vs === 'hidden') { cleanObj.visibility = vs; }
-            } else {
-              cleanObj[fk] = typeof fv === 'string' ? ppTrim(fv) : String(fv);
-            }
-          }
-          if (cleanObj.maxSteps !== undefined && cleanObj.progress === undefined && prevT.progress !== undefined) {
-            cleanObj.progress = ppClampInt(prevT.progress, 0, maxS, 0);
-          }
-          if (!Object.keys(cleanObj).length) { continue; }
-          pendingState[cls.id] = Object.assign({}, prevT, cleanObj);
-          var setObj = {};
-          setObj[cls.path] = cleanObj;
-          ops.push({ $set: setObj });
-          touched[cls.id] = 1;
-        } else if (cls.segs.length === 4) {
-          if (val === undefined || val === null) { continue; }
-          var prevLeaf = (pendingState[cls.id] && typeof pendingState[cls.id] === 'object') ? pendingState[cls.id] : {};
-          var maxL = ppClampInt(prevLeaf.maxSteps, 2, 8, 4);
-          var cleanVal = val;
-          if (cls.field === 'maxSteps') {
-            cleanVal = ppClampInt(val, 2, 8, 4);
-            maxL = cleanVal;
-          } else if (cls.field === 'progress') {
-            cleanVal = ppClampInt(val, 0, maxL, 0);
-          } else if (cls.field === 'status') {
-            var stL = ppTrim(val);
-            if (stL !== 'active' && stL !== 'dormant' && stL !== 'resolved') { warnings.push('非法暗线 status：' + stL); continue; }
-            cleanVal = stL;
-          } else if (cls.field === 'visibility') {
-            var vsL = ppTrim(val);
-            if (vsL !== 'known' && vsL !== 'hidden') { warnings.push('非法暗线 visibility：' + vsL); continue; }
-            cleanVal = vsL;
-          } else {
-            cleanVal = typeof val === 'string' ? ppTrim(val) : String(val);
-          }
-          var patchLeaf = {};
-          patchLeaf[cls.field] = cleanVal;
-          pendingState[cls.id] = Object.assign({}, prevLeaf, patchLeaf);
-          var setLeaf = {};
-          setLeaf[cls.path] = cleanVal;
-          ops.push({ $set: setLeaf });
-          touched[cls.id] = 1;
-        } else {
-          warnings.push('已拦截非白名单暗线字段：' + cls.path);
+        var prev = pendingState[cls.id];
+        var input = val;
+        if (cls.field) { input = {}; input[cls.field] = val; }
+        var picked = ppPickFields(input, PP_THREAD_FIELDS);
+        if (!picked) { warnings.push('忽略空或非白名单暗线对象：' + cls.path); continue; }
+        var patch = {};
+        var max = ppClampInt(prev && prev.maxSteps !== undefined ? prev.maxSteps : 4, 2, 8, 4);
+        if (picked.maxSteps !== undefined) {
+          var requested = ppThreadNumber(picked.maxSteps);
+          if (Number.isFinite(requested)) { max = patch.maxSteps = ppClampInt(requested, 2, 8, 4); }
+          else { warnings.push('忽略无效暗线格数：' + cls.id); }
         }
+        var fields = Object.keys(picked);
+        for (var fi = 0; fi < fields.length; fi++) {
+          var field = fields[fi], raw = picked[field];
+          if (field === 'maxSteps') { continue; }
+          if (field === 'progress') {
+            var progress = ppThreadNumber(raw);
+            if (Number.isFinite(progress)) { patch.progress = ppClampInt(progress, 0, max, 0); }
+            else { warnings.push('忽略无效暗线进度：' + cls.id); }
+          } else if (field === 'status' || field === 'visibility') {
+            var allowed = field === 'status' ? ['active', 'dormant', 'resolved'] : ['known', 'hidden'];
+            var choice = ppTrim(raw).toLowerCase();
+            if (allowed.indexOf(choice) >= 0) { patch[field] = choice; }
+            else { warnings.push('忽略无效暗线 ' + field + '：' + cls.id); }
+          } else if (typeof raw !== 'object') { patch[field] = ppTrim(raw); }
+        }
+        if (patch.maxSteps !== undefined && patch.progress === undefined && prev && prev.progress > max) {
+          patch.progress = max;
+        }
+        if (!Object.keys(patch).length) { continue; }
+        pendingState[cls.id] = Object.assign({}, prev, patch);
+        /* 旧版内核也支持整条新建，已有记录按字段合并。 */
+        var setObj = {};
+        setObj['narrative.threads.' + cls.id] = patch;
+        ops.push({ $set: setObj });
+        touched[cls.id] = 1;
       }
     }
   }
-  return { ok: true, ops: ops, touchedIds: Object.keys(touched), warnings: warnings };
+  var touchedIds = Object.keys(touched);
+  var expected = Object.create(null);
+  touchedIds.forEach(function (id) { expected[id] = pendingState[id] || null; });
+  return { ok: true, ops: ops, touchedIds: touchedIds, warnings: warnings, expected: expected };
 }

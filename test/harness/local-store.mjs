@@ -564,6 +564,7 @@ function makeHost(ls, fetchImpl) {
     status: () => ({ phase: 'ready', ready: true, dirty: false, mode: 'mock', version: '1', error: '', characterCount: 0 })
   };
   const lsT = makeMemLs();
+  const ctxT = { chatId: 'c-th', chat: [{ is_user: false, mes: rawMsg, swipe_id: 0 }] };
   const ppT = createKamiPostProcService({
     host: makeHost(lsT), localStorage: () => lsT,
     llmPool: createKamiLlmPool({ localStorage: () => lsT, onSave: () => {} }),
@@ -571,11 +572,28 @@ function makeHost(ls, fetchImpl) {
     presetSync: { getImageCountRange: () => null, setImageCountRange: () => false, isText2ImgEnabled: () => false, disableText2Img: () => ({ ok: true }), isCharArchiveEnabled: () => true, isWorldThreadsEnabled: () => threadOn },
     readVariables: () => ({}), writeVariables: () => {},
     createLocalStore: createKamiLocalStore,
-    context: () => ({ chatId: 'c-th', chat: [{ is_user: false, mes: rawMsg, swipe_id: 0 }] })
+    context: () => ctxT
   });
   const tIng = await ppT.ingestMainWorldThreads(-1);
   eq([tIng.ok, tIng.touchedIds.includes('audit')], [true, true], 'ingestMainWorldThreads 落库成功');
   ok(ppT.getThreadsInjection().includes('<kami_world_threads>'), 'getThreadsInjection 返回注入块');
+  const submitT = fakeSolveT.submitOps;
+  ctxT.chat[0].mes = '<world_threads>{"$set":{"narrative.threads.retry.title":"再试"}}</world_threads>';
+  fakeSolveT.submitOps = async () => {};
+  const rejected = await ppT.ingestMainWorldThreads(0);
+  ok(!rejected.ok && rejected.error.includes('retry'), '内核返回成功但未写入时能识别失败');
+  fakeSolveT.submitOps = submitT;
+  ok((await ppT.ingestMainWorldThreads(0)).ok && threadStore.retry?.title === '再试', '未写入的操作允许重试');
+  ctxT.chat[0].mes = '<world_threads>{"$inc":{"narrative.threads.retry.progress":1}}</world_threads>';
+  let connected = false;
+  fakeSolveT.ready = () => connected;
+  fakeSolveT.connect = async () => { connected = true; ctxT.chatId = 'other'; };
+  ok((await ppT.ingestMainWorldThreads(0)).skipped && !threadStore.retry.progress, '等待期间切换聊天不可串写');
+  ctxT.chatId = 'c-th';
+  connected = false;
+  fakeSolveT.connect = async () => { await Promise.resolve(); connected = true; };
+  await Promise.all([ppT.ingestMainWorldThreads(0), ppT.ingestMainWorldThreads(-1)]);
+  eq(threadStore.retry.progress, 1, '两个事件同时等内核就绪，完成后只推进一次');
   const api = ppT.threadsApi();
   let notified = 0;
   const off = api.subscribe(() => { notified++; });
@@ -639,7 +657,8 @@ function makeHost(ls, fetchImpl) {
   offSub();
   await errBridge.dispose();
 
-  const kernelPath = 'D:/solve项目/dist/kernel.min.js';
+  const kernelPath = process.env.SOLVE_KERNEL_PATH || '../面向LLM的酒馆变量框架/dist/kernel.min.js';
+  if (process.env.SOLVE_KERNEL_PATH) assert.ok(fs.existsSync(kernelPath), '指定的 SOLVE 内核不存在');
   if (fs.existsSync(kernelPath)) {
     const kernelCode = fs.readFileSync(kernelPath, 'utf8');
     const modUrl = 'data:text/javascript;base64,' + Buffer.from(kernelCode, 'utf8').toString('base64');
@@ -702,6 +721,43 @@ function makeHost(ls, fetchImpl) {
       };
       return { host, ctx };
     };
+
+    {
+      const { host, ctx } = makeRealHost('live-threads');
+      installKernel({ scope: host });
+      const bridge = createKamiSolveBridge({ host });
+      ok(await bridge.connect() && bridge.ready(), '真实内核连接成功');
+      const ls = makeMemLs();
+      const pp = createKamiPostProcService({
+        host, context: () => ctx, solve: bridge, localStorage: () => ls,
+        llmPool: createKamiLlmPool({ localStorage: () => ls, onSave: () => {} }),
+        createLocalStore: createKamiLocalStore
+      });
+      const raw = '<char_setting>{"$set":{"narrative.characters.lin.name":"林月"}}</char_setting>'
+        + '<think><world_threads>{"$set":{"narrative.threads.draft":{"title":"草稿"}}}</world_threads></think>'
+        + '<WORLD_THREADS >{"$set":{"narrative.threads.audit.title":"追查","narrative.threads.audit.progress":"1"}}</WORLD_THREADS>'
+        + '<world_threads>无</world_threads>'
+        + '<world_threads>[{"$inc":{"/narrative/threads/audit/progress":"+1"}},{"$set":{"narrative":{"threads":{"plan":{"title":"计划"}},"characters":{"bad":{}}}}}]</world_threads>'
+        + "<world_threads>{'$set':{'narrative.threads.plan.stage':'核对'}}</world_threads>";
+      ctx.chat[2].mes = ctx.chat[2].swipes[0] = raw;
+      const [character, result] = await Promise.all([pp.ingestMainCharSetting(2), pp.ingestMainWorldThreads(2), pp.ingestMainWorldThreads(-1)]);
+      ok(character.ok && bridge.getNarrativeCharacters().lin?.name === '林月', '同楼角色与暗线并发提交，分字段建档成功');
+      ok(result.ok, '真实内核入库成功 ' + JSON.stringify(result));
+      eq(Object.keys(bridge.getNarrativeThreads()).sort(), ['audit', 'plan'], '合并有效块，忽略草稿和无效块');
+      eq(Object.keys(bridge.getNarrativeCharacters()), ['lin'], '暗线嵌套写入不可越界');
+      ok(pp.getThreadsInjection().includes('进度：2/4'), '重复通知只推进一次，默认值正常注入');
+      pp.shutdown();
+      await bridge.dispose();
+      delete host.__SOLVE_KERNEL__;
+      installKernel({ scope: host });
+      const reopened = createKamiSolveBridge({ host });
+      ok(await reopened.connect() && reopened.ready(), '重开聊天就绪');
+      eq(reopened.getNarrativeCharacters().lin?.name, '林月', '重开保留同楼角色');
+      eq(reopened.getNarrativeThreads().audit?.progress, 2, '重开保留暗线进度');
+      eq(reopened.getNarrativeThreads().plan?.title, '计划', '重开保留第二条暗线');
+      eq(reopened.getNarrativeThreads().plan?.stage, '核对', '内核修复单引号后仍经过白名单并保留');
+      await reopened.dispose();
+    }
 
     const extractDefFn = (file) => {
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));

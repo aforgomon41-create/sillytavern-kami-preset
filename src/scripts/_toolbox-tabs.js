@@ -293,12 +293,21 @@ export function openToolbox(key) {
     if (SOLVE_BRIDGE) {
       Promise.resolve().then(function () { if (!disposed && SOLVE_BRIDGE) { SOLVE_BRIDGE.connect(); } });
     }
+    function ingestThreads(target) {
+      if (typeof POSTPROC.ingestMainWorldThreads !== 'function') { return; }
+      POSTPROC.ingestMainWorldThreads(target).then(function (result) {
+        if (disposed || result.skipped || result.dedup) { return; }
+        if (result.offline) { log('暗线未写入，SOLVE 尚未就绪'); }
+        else if (result.error) { log('暗线写入失败：' + result.error); }
+        else if (result.warnings && result.warnings.length) { log('暗线处理提示：' + result.warnings.join('、')); }
+      }).catch(function (err) { log('暗线处理失败：' + msgOf(err)); });
+    }
     if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined' && tavern_events.GENERATION_ENDED) {
       try {
         unsubs.push(eventOn(tavern_events.GENERATION_ENDED, function () {
           if (!disposed && POSTPROC) {
             if (typeof POSTPROC.ingestMainCharSetting === 'function') { POSTPROC.ingestMainCharSetting(-1).catch(function () { }); }
-            if (typeof POSTPROC.ingestMainWorldThreads === 'function') { POSTPROC.ingestMainWorldThreads(-1).catch(function () { }); }
+            ingestThreads(-1);
             POSTPROC.onGenerationEnded();
           }
         }));
@@ -310,7 +319,7 @@ export function openToolbox(key) {
           if (!disposed && POSTPROC) {
             var targetId = typeof mesId === 'number' ? mesId : -1;
             if (typeof POSTPROC.ingestMainCharSetting === 'function') { POSTPROC.ingestMainCharSetting(targetId).catch(function () { }); }
-            if (typeof POSTPROC.ingestMainWorldThreads === 'function') { POSTPROC.ingestMainWorldThreads(targetId).catch(function () { }); }
+            ingestThreads(targetId);
             if (typeof POSTPROC.refreshFloorButtons === 'function') { POSTPROC.refreshFloorButtons(); }
           }
         }));

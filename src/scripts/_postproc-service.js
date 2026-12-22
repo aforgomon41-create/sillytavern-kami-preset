@@ -1248,7 +1248,7 @@ export function createKamiPostProcService(env) {
   var ingestedThreadSigs = new Set();
 
   async function ingestMainWorldThreads(mesIndex) {
-    if (disposed || typeof extractWorldThreadsBlock !== 'function' || typeof sanitizeMainWorldThreadOps !== 'function') {
+    if (disposed || typeof extractWorldThreadsBlocks !== 'function' || typeof sanitizeMainWorldThreadBlocks !== 'function') {
       return { ok: false, skipped: true };
     }
     var ctx = contextFn();
@@ -1257,25 +1257,52 @@ export function createKamiPostProcService(env) {
     while (idx >= 0 && ctx.chat[idx] && (ctx.chat[idx].is_user || ctx.chat[idx].is_system)) { idx--; }
     if (idx < 0 || !ctx.chat[idx]) { return { ok: false, skipped: true }; }
     var msg = ctx.chat[idx];
-    var block = extractWorldThreadsBlock(msg.mes || '');
-    if (!block) { return { ok: true, skipped: true }; }
+    var blocks = extractWorldThreadsBlocks(msg.mes || '');
+    if (!blocks.length) { return { ok: true, skipped: true }; }
     var chatId = ctx.chatId || '';
     var fk = floorKeyOf(msg, idx);
-    var sig = chatId + ':' + fk + ':' + block;
+    var sig = JSON.stringify([chatId, fk, blocks]);
     if (ingestedThreadSigs.has(sig)) { return { ok: true, dedup: true }; }
+    function stillCurrent() {
+      var current = contextFn();
+      if (disposed || !current || (current.chatId || '') !== chatId || !Array.isArray(current.chat)) { return false; }
+      var last = current.chat.length - 1;
+      while (last >= 0 && current.chat[last] && (current.chat[last].is_user || current.chat[last].is_system)) { last--; }
+      var now = current.chat[idx];
+      return last === idx && now && floorKeyOf(now, idx) === fk
+        && JSON.stringify([chatId, fk, extractWorldThreadsBlocks(now.mes || '')]) === sig;
+    }
     if (solve && !solve.ready()) {
       try { await solve.connect(); } catch (e) { }
     }
     if (!solve || !solve.ready()) { return { ok: false, offline: true }; }
-    var existingThreads = typeof solve.getNarrativeThreads === 'function' ? solve.getNarrativeThreads() : {};
-    var cleaned = sanitizeMainWorldThreadOps(block, { existingThreads: existingThreads });
+    if (!stillCurrent()) { return { ok: false, skipped: true }; }
+    if (ingestedThreadSigs.has(sig)) { return { ok: true, dedup: true }; }
+    var existingThreads = solve.getNarrativeThreads();
+    var cleaned = sanitizeMainWorldThreadBlocks(blocks, { existingThreads: existingThreads, parseOperations: solve.parseOperations });
     if (!cleaned.ok || !cleaned.ops.length) {
-      if (cleaned.ok) { ingestedThreadSigs.add(sig); }
       return { ok: cleaned.ok, opsCount: 0, warnings: cleaned.warnings };
     }
     ingestedThreadSigs.add(sig);
     try {
       await solve.submitOps(cleaned.ops);
+      if (!stillCurrent()) { return { ok: false, skipped: true }; }
+      /* submit 完成也可能有单条操作被拒绝。按最终值核对，不能只看调用有没有抛错。 */
+      var actual = solve.getNarrativeThreads();
+      var missed = cleaned.touchedIds.filter(function (id) {
+        var want = cleaned.expected[id], got = actual[id];
+        if (!want) { return Object.prototype.hasOwnProperty.call(actual, id); }
+        return !got || Object.keys(want).some(function (key) {
+          return JSON.stringify(got[key]) !== JSON.stringify(want[key]);
+        });
+      });
+      if (missed.length) {
+        /* 部分成功时保留去重标记，避免已成功的 $inc 再加一次。 */
+        if (missed.length === cleaned.touchedIds.length && JSON.stringify(actual) === JSON.stringify(existingThreads)) {
+          ingestedThreadSigs.delete(sig);
+        }
+        return { ok: false, error: '暗线写入后未对齐：' + missed.join('、'), warnings: cleaned.warnings };
+      }
     } catch (err) {
       ingestedThreadSigs.delete(sig);
       return { ok: false, error: (err && err.message) || String(err) };

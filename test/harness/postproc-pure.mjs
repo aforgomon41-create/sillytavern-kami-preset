@@ -4,12 +4,30 @@ import {
   detectPostProcModelAdapter, sanitizeIllustrationSolveOps, cleanChatMessageForPostProc,
   numberParagraphsForPostProc, buildIllustrationPromptMessages,
   DEFAULT_POSTPROC_WARDROBE_PROMPT, POSTPROC_DEFAULT_PROMPT_REV,
-  extractCharSettingBlock, sanitizeMainNarrativeSolveOps
+  extractCharSettingBlock, sanitizeMainNarrativeSolveOps,
+  extractWorldThreadsBlocks, sanitizeMainWorldThreadOps
 } from '../../src/scripts/_postproc-pure.js';
 
 let count = 0;
 const eq = (a, b, label) => { assert.deepEqual(a, b, label); count++; };
 const ok = (v, label) => { assert.ok(v, label); count++; };
+
+eq(extractWorldThreadsBlocks('<thinking><world_threads>草稿</world_threads></thinking><World_Threads >A</World_Threads ><world_threads>B'),
+  ['A'], '只读正文中闭合的暗线块，允许大小写和空格');
+const thread = sanitizeMainWorldThreadOps([
+  { $set: { 'narrative.threads.a.title': '追查', 'narrative.threads.a.progress': '3' } },
+  { $set: { 'narrative.threads.a': { progress: '错误', stage: '跟踪', status: 'ACTIVE' } } },
+  { $set: { 'narrative.threads.__proto__.title': '错', '/narrative/threads/constructor': { title: '错' }, 'visual.threads.bad.title': '错' } },
+  { $unset: ['narrative.threads.a.title'] }
+]);
+eq(thread.ops[0], { $set: { 'narrative.threads.a': { title: '追查' } } }, '分字段起步兼容没有父对象补建能力的旧内核');
+eq(thread.touchedIds, ['a'], '禁止危险键和跨域写入');
+eq(thread.expected.a, { title: '追查', progress: 3, stage: '跟踪', status: 'active' }, '坏进度不清空原值，也不影响其他字段');
+const ordered = sanitizeMainWorldThreadOps({
+  $inc: { 'narrative.threads.a.progress': 1 },
+  $set: { 'narrative.threads.a.progress': 6, 'narrative.threads.a.maxSteps': 8 }
+});
+eq(ordered.expected.a, { maxSteps: 8, progress: 7 }, '同一对象按新上限计算进度，建档后再递增');
 
 /* 容错解析 ```json 围栏 + 尾逗号 + 中文引号 */
 const raw = '好的，结果如下：\n```json\n{"imagetags":[{"id":"i1","title":"雨夜推门","anchor":{"p":2,"quote":"雨夜推开木门"},"scene":"rain, tavern, night","size":"landscape","characters":[{"ref":"alice","name":"Alice","center":"b3","clothingMode":"wardrobe","prompt":"smiling, waving",}],}],"characters":[{"id":"alice","narrative":{"name":"爱丽丝","role":"核心","personality":"冷静"},"visual":{"name":"Alice","base":"silver hair","wardrobe":"blue cloak","outfits":{"casual":"white shirt"}}}],}\n```';

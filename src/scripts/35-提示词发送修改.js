@@ -262,20 +262,20 @@
   var KAMI_THREAD_BLOCK_RE = /(?:^|\n)[ \t]*<kami_world_threads>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_world_threads>(?=\n|$)/;
   var CHAT_HISTORY_END_RE = /(^|\n)([ \t]*<\/CHAT_HISTORY>[ \t]*)(?=\n|$)/;
   function stripTagBlockText(txt, tag) {
-    var re = new RegExp('<' + tag + '>[\\s\\S]*?<\\/' + tag + '>', 'gi');
+    var re = new RegExp('<' + tag + '\\s*>[\\s\\S]*?<\\/' + tag + '\\s*>', 'gi');
     return String(txt || '').replace(re, '').replace(/\n{3,}/g, '\n\n');
   }
   function stripAssistantTag(chat, tag) {
-    var needle = '<' + tag + '>';
+    var needle = new RegExp('<' + tag + '\\s*>', 'i');
     for (var si = 0; si < chat.length; si++) {
       var sm = chat[si];
       if (!sm || sm.role !== 'assistant') { continue; }
-      if (typeof sm.content === 'string' && sm.content.indexOf(needle) >= 0) {
+      if (typeof sm.content === 'string' && needle.test(sm.content)) {
         sm.content = stripTagBlockText(sm.content, tag);
       } else if (Array.isArray(sm.content)) {
         for (var sj = 0; sj < sm.content.length; sj++) {
           var sp = sm.content[sj];
-          if (sp && sp.type === 'text' && typeof sp.text === 'string' && sp.text.indexOf(needle) >= 0) {
+          if (sp && sp.type === 'text' && typeof sp.text === 'string' && needle.test(sp.text)) {
             sp.text = stripTagBlockText(sp.text, tag);
           }
         }

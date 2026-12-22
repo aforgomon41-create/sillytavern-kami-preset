@@ -487,7 +487,13 @@ export function createKamiSolveBridge(env) {
 
   function connect() {
     if (disposed) { return Promise.resolve(false); }
-    if (lease && state.phase === 'ready') { return Promise.resolve(true); }
+    if (lease && state.phase === 'ready') {
+      /* 切换聊天时内核已经加载，但新聊天仍在恢复。 */
+      if (!ready() && typeof lease.sessions.settled === 'function') {
+        return lease.sessions.settled().then(function () { return ready(); });
+      }
+      return Promise.resolve(true);
+    }
     if (connectTask) { return connectTask; }
     state.phase = 'loading';
     state.error = '';
@@ -836,6 +842,7 @@ export function createKamiSolveBridge(env) {
 
   return {
     connect: connect,
+    parseOperations: function (text) { return host[KAMI_KERNEL_REG_KEY].engine.parseOperations(text); },
     ready: ready,
     status: status,
     getNarrativeCharacters: getNarrativeCharacters,
