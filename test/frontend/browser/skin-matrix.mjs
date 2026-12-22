@@ -89,6 +89,20 @@ try {
               return Math.round(100 * parseFloat(style.textIndent) / parseFloat(style.fontSize));
             }));
           assert.deepEqual(indents, [200, 200], manifest.id + ' 正文首行应缩进两字');
+          if (manifest.id === 'horizon') {
+            const radii = await page.evaluate(() => {
+              const out = {};
+              const walk = (root) => {
+                for (const el of root.querySelectorAll('*')) {
+                  if (el.getAttribute && el.getAttribute('data-k') === 'msg-view') { out[el.getAttribute('data-k-kind')] = getComputedStyle(el).borderTopLeftRadius; }
+                  if (el.shadowRoot) { walk(el.shadowRoot); }
+                }
+              };
+              walk(document);
+              return out;
+            });
+            assert.deepEqual(radii, { think: '18px', body: '18px', options: '18px' }, manifest.id + ' 消息前端各块共用 18px 圆角');
+          }
         } else if (dense) {
           const info = page.locator('[data-role="choice"][data-state="selected"] [data-k="info-button"]').first();
           assert.ok(await info.evaluate((el) => {
@@ -230,7 +244,7 @@ try {
 
     // 代表皮肤中按实际点击顺序验证开关、列表回退与宽窄分栏。
     {
-      const trial = styles.find(({ manifest }) => manifest.id === 'horizon');
+      const trial = skins.find(({ manifest }) => manifest.id === 'horizon');
       assert.ok(trial);
       const byTab = (name) => page.getByRole('tab', { name, exact: true }).click();
       const toggle = (name) => page.getByRole('switch', { name, exact: true });

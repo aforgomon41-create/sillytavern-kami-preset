@@ -1,6 +1,6 @@
 {
   "//": "内置皮肤的顺序与系列分组（唯一真相）。default 是没选过皮肤的用户落到的那一套，打包时排第一；系列按这里的顺序列在显示面板里。目录里有、这里没登记的皮肤构建会报错。",
-  "default": "suiguang",
+  "default": "horizon",
   "series": [
     {
       "id": "worlds",
@@ -54,7 +54,7 @@
       "id": "styles",
       "name": "风格",
       "skins": [
-        "horizon",
+        "suiguang",
         "swiss",
         "folio",
         "glass",

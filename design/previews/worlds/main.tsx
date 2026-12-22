@@ -31,19 +31,21 @@ if (!skinId) { gallery(); } else { single(skinId, q.get('scheme') || '', q.get('
 function gallery(): void {
   /* ?series=<id> 只看一个系列（例如 ?series=ai-chan）；不给就按系列分组全部列出 */
   const only = q.get('series');
-  const list = entries.map((e) => e.manifest).filter((m) => m.series && (!only || m.series.id === only));
+  const groupName = (m: { series?: { name: string } }): string => m.series?.name || '默认';
+  const list = entries.map((e) => e.manifest).filter((m) => !only || (only === 'default' ? !m.series : m.series?.id === only));
   const root = document.createElement('div');
   root.id = 'gallery';
-  const names = [...new Set(list.map((m) => m.series!.name))];
-  root.innerHTML = '<h1>' + (names.length === 1 ? names[0] + '系列' : '内置皮肤') + ' · ' + list.length + ' 款</h1><p class="lead">审阅用预览，不是验证（能不能用以实机为准）。每款左浅色、右深色；缩略窗里左边是消息正文，右边是部件样张。点「单独打开」看大图、在真的显示面板里切皮肤 / 开关特效 / 调动效档。点「▶ 动效演示」会在两个缩略窗里依次播放：打开面板 → 按下按钮 → 切换页签 → 展开折叠 → 展开思维链（系统开了「减少动态效果」时不播）。</p>' +
+  const names = [...new Set(list.map(groupName))];
+  root.innerHTML = '<h1>' + (names.length === 1 ? (names[0] === '默认' ? '默认皮肤' : names[0] + '系列') : '内置皮肤') + ' · ' + list.length + ' 款</h1><p class="lead">审阅用预览，不是验证（能不能用以实机为准）。每款左浅色、右深色；缩略窗里左边是消息正文，右边是部件样张。点「单独打开」看大图、在真的显示面板里切皮肤 / 开关特效 / 调动效档。点「▶ 动效演示」会在两个缩略窗里依次播放：打开面板 → 按下按钮 → 切换页签 → 展开折叠 → 展开思维链（系统开了「减少动态效果」时不播）。</p>' +
     '<div class="bar"><span>显示：</span><button data-v="both" aria-pressed="true">浅色 + 深色</button><button data-v="light">只看浅色</button><button data-v="dark">只看深色</button></div>';
   document.body.appendChild(root);
   const rows: HTMLElement[] = [];
   let lastSeries = '';
   for (const m of list) {
-    if (names.length > 1 && m.series!.name !== lastSeries) {
-      lastSeries = m.series!.name;
-      const sh = document.createElement('h1'); sh.className = 'series'; sh.textContent = lastSeries + '系列'; root.appendChild(sh);
+    const gn = groupName(m);
+    if (names.length > 1 && gn !== lastSeries) {
+      lastSeries = gn;
+      const sh = document.createElement('h1'); sh.className = 'series'; sh.textContent = gn === '默认' ? '默认皮肤' : gn + '系列'; root.appendChild(sh);
     }
     const row = document.createElement('section');
     row.className = 'row';

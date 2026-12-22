@@ -145,8 +145,8 @@
     unsubs.forEach(function (u) { try { if (typeof u === 'function') { u(); } else if (u && typeof u.stop === 'function') { u.stop(); } } catch (e) { } });
     unsubs = [];
     if (cf) { try { cf.stop(); } catch (e) { } cf = null; }
-    /* 皮肤归「🎨 显示」管（它记住用户选的皮肤）；它没在运行、运行库还是兜底皮肤时，才先套内置的「碎光」 */
-    var skin = (SKINS_NEXT || [])[0];   /* 构建只内联默认皮肤（碎光） */
+    /* 皮肤归「🎨 显示」管（它记住用户选的皮肤）；它没在运行、运行库还是兜底皮肤时，才先套内置的默认皮肤（series.json 的 default） */
+    var skin = (SKINS_NEXT || [])[0];   /* 构建只内联默认皮肤（series.json 的 default） */
     var managed = false;
     try { managed = !!(HOST.KamiDisplay && HOST.KamiDisplay.alive()) || rt.current().attrs['data-k-skin'] !== 'fallback'; } catch (e) { managed = false; }
     if (skin && !managed) {

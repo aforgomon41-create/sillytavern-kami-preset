@@ -156,6 +156,20 @@ for (const s of todo) {
       return { q: q && getComputedStyle(q).color, qWant: v('--k-msg-dialogue') && norm(v('--k-msg-dialogue')), t: t && getComputedStyle(t).color, tWant: v('--k-msg-thought') && norm(v('--k-msg-thought')) };
     });
     ok((!col.q || col.q === col.qWant) && (!col.t || col.t === col.tWant), tag + '：对白 / 心理描写用了皮肤的颜色', col);
+    /* 四个消息前端同一条对齐轴、同一档圆角（契约 / 消息前端方案第三节）：正文有圆角时，思维链 / 搜索资料 / 行动选项不能是直角 */
+    const radii = await page.evaluate(() => {
+      const out = [];
+      const walk = (root) => {
+        for (const el of root.querySelectorAll('*')) {
+          if (el.getAttribute && el.getAttribute('data-k') === 'msg-view') { out.push({ kind: el.getAttribute('data-k-kind'), radius: getComputedStyle(el).borderTopLeftRadius }); }
+          if (el.shadowRoot) { walk(el.shadowRoot); }
+        }
+      };
+      walk(document.querySelector('#chat'));
+      return out;
+    });
+    const kinds = [...new Set(radii.map((v) => v.kind))].join(' / ');
+    ok(radii.length >= 2 && radii.every((v) => v.radius === radii[0].radius), tag + '：消息前端各块共用同一档圆角（' + kinds + ' 均 ' + (radii[0] ? radii[0].radius : '?') + '）', radii);
 
     if (s.modules.includes('ambient')) {
       const amb = await layer((r) => { const p = r.querySelector('[data-k="panel"] > [data-k-ornament="surface-backdrop"] > [data-k-fx-layer="ambient"]'); return p ? p.children.length : 0; });
