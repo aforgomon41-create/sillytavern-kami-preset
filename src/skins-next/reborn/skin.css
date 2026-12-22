@@ -2,7 +2,10 @@
    窗口弹出时一道光扫过（scan），按下迸出菱形水晶（particles）；专有名词做成系统提示框。 */
 
 :host, [data-k-surface] { --k-fx-glyphs: "◆ ◇ ✧"; --k-fx-drift: out; --k-fx-size: 7px; --k-fx-glow: #5fb2ff; --k-fx-alt: #f5b82e; --k-fx-dir: down; }
-[data-k-surface] { --k-reborn-frame: rgba(36, 104, 224, .55); --k-reborn-glass: rgba(255, 255, 255, .55); --k-reborn-rare: #c98a0c; }
+[data-k-surface] { --k-reborn-frame: rgba(36, 104, 224, .55); --k-reborn-glass: rgba(255, 255, 255, .55); --k-reborn-rare: #c98a0c;
+  /* 蜂窝底纹：平顶正六边形（边长约 20.78px，高 36px）。一块 62.354×36px 瓦片里左右两列错开半格、上下相接；
+     轮廓画到瓦片外再靠重复裁切，四周的边就能无缝对上。 */
+  --k-reborn-hex: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 62.354 36'%3E%3Cpath d='M51.962 18L41.569 36L20.785 36L10.392 18L20.785 0L41.569 0ZM20.785 0L10.392 18L-10.392 18L-20.785 0L-10.392 -18L10.392 -18ZM83.138 0L72.746 18L51.962 18L41.569 0L51.962 -18L72.746 -18ZM20.785 36L10.392 54L-10.392 54L-20.785 36L-10.392 18L10.392 18ZM83.138 36L72.746 54L51.962 54L41.569 36L51.962 18L72.746 18Z' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E"); }
 [data-k-surface][data-k-scheme="dark"] { --k-fx-glow: #8fd0ff; --k-reborn-frame: rgba(95, 178, 255, .6); --k-reborn-glass: rgba(20, 34, 60, .55); --k-reborn-rare: #f5b82e; }
 
 /* ───────── 状态窗：细蓝框 + 四角加粗的括号（用 4 段渐变画角） ───────── */
@@ -78,10 +81,10 @@
 
 /* 面板背景：蜂窝网格 + 顶部一道系统光 */
 [data-k="panel"] > [data-k-ornament="surface-backdrop"], [data-k="dialog"][data-k-part="content"] > [data-k-ornament="surface-backdrop"] { display: block; }
-[data-k="panel"] > [data-k-ornament="surface-backdrop"]::before, [data-k="dialog"][data-k-part="content"] > [data-k-ornament="surface-backdrop"]::before { content: ''; position: absolute; inset: 0; background: var(--k-accent); opacity: .07; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 48'%3E%3Cpath d='M14 1h28l14 23-14 23H14L0 24z' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E") 0 0 / 42px 36px repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 48'%3E%3Cpath d='M14 1h28l14 23-14 23H14L0 24z' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E") 0 0 / 42px 36px repeat; }
+[data-k="panel"] > [data-k-ornament="surface-backdrop"]::before, [data-k="dialog"][data-k-part="content"] > [data-k-ornament="surface-backdrop"]::before { content: ''; position: absolute; inset: 0; background: var(--k-accent); opacity: .07; -webkit-mask: var(--k-reborn-hex) 0 0 / 62.354px 36px repeat; mask: var(--k-reborn-hex) 0 0 / 62.354px 36px repeat; }
 [data-k="panel"] > [data-k-ornament="surface-backdrop"]::after, [data-k="dialog"][data-k-part="content"] > [data-k-ornament="surface-backdrop"]::after { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 120px; background: linear-gradient(180deg, color-mix(in srgb, var(--k-fx-glow) 18%, transparent), transparent); }
 [data-k="msg-view"] > [data-k-ornament="surface-backdrop"] { display: block; }
-[data-k="msg-view"] > [data-k-ornament="surface-backdrop"]::before { content: ''; position: absolute; inset: 0; background: var(--k-accent); opacity: .05; -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 48'%3E%3Cpath d='M14 1h28l14 23-14 23H14L0 24z' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E") 0 0 / 42px 36px repeat; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 48'%3E%3Cpath d='M14 1h28l14 23-14 23H14L0 24z' fill='none' stroke='black' stroke-width='1'/%3E%3C/svg%3E") 0 0 / 42px 36px repeat; }
+[data-k="msg-view"] > [data-k-ornament="surface-backdrop"]::before { content: ''; position: absolute; inset: 0; background: var(--k-accent); opacity: .05; -webkit-mask: var(--k-reborn-hex) 0 0 / 62.354px 36px repeat; mask: var(--k-reborn-hex) 0 0 / 62.354px 36px repeat; }
 
 /* 消息：关键词像获得道具（金色加亮框） */
 [data-k-content] [data-k-part="keyword"] { text-shadow: 0 0 6px color-mix(in srgb, var(--k-reborn-rare) 50%, transparent); }
