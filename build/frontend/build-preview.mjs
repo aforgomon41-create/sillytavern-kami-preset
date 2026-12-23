@@ -17,7 +17,7 @@ const previewManifest = {
     });
   }
 };
-for (const name of ['suiguang', 'preset-panel', 'message', 'display-panel', 'toolbox', 'guide', 'worlds']) {
+for (const name of ['suiguang', 'preset-panel', 'message', 'display-panel', 'toolbox', 'guide', 'worlds', 'clock']) {
   const dir = path.join(ROOT, 'design/previews', name);
   const r = await esbuild.build(withRadixPatches({
     plugins: [previewManifest], entryPoints: [path.join(dir, 'main.tsx')], outfile: path.join(dir, 'preview.js'), bundle: true, format: 'iife', minify: true,
