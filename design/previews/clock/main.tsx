@@ -97,7 +97,7 @@ function App(): React.JSX.Element {
   };
 
   return (
-    <div className="pv">
+    <div className="pv" data-k-level="bg">
       <style>{clockCss}</style>
       <div className="pv-bar" data-k-level="surface-1">
         <div className="pv-bar-in">
@@ -154,9 +154,9 @@ function App(): React.JSX.Element {
         <div className="pv-note">
           <span className="pv-note-dot" aria-hidden="true" />
           {layout === 'embed' ? (
-            <><b>正文前端 · 开启</b><span>时计嵌在正文头部下方，随这条楼层自己的 introduction JSON 显示</span></>
+            <><b>正文前端 · 开启</b><span>时计像题记一样融在正文开头，取自本楼自己的 introduction JSON</span></>
           ) : (
-            <><b>正文前端 · 关闭</b><span>同一组件作为兜底时计，独立挂在正文上方；不依赖正文外壳</span></>
+            <><b>正文前端 · 关闭</b><span>同一题记作为兜底，独立浮在正文上方；没有卡片底和边框</span></>
           )}
         </div>
 
@@ -188,7 +188,7 @@ function App(): React.JSX.Element {
         <div className="pv-gallery">
           <div className="pv-gallery-head">
             <h2 className="pv-gallery-title">字段样张</h2>
-            <span className="pv-gallery-sub">点击任意样张切换上方对话；空字段、数字、字符串都按可用内容自适应排版。</span>
+            <span className="pv-gallery-sub">点击任意样张切换上方对话；三种画面语言随历法与时刻切换，无卡片底，直接融进背景。</span>
           </div>
           <div className="pv-fields"><b>12 个字段</b>：历法 · 年 · 月 · 日 · 星期 · 节日 · 时 · 分 · 区域 · 地点 · 天气 · 温度；均可为空或字符串，数字也可直接写。</div>
           <div className="pv-grid">
@@ -208,7 +208,7 @@ function App(): React.JSX.Element {
             <summary>查看当前样张的 <b>introduction JSON</b>（{hasClock ? '12 字段 · 部分可空' : '全部为空'}）</summary>
             <pre>{JSON.stringify(sample.data, null, 2)}</pre>
           </details>
-          <div className="pv-foot">预览稿 · 尚未接入正式预设与消息前端。真实接入时，这段 JSON 写在每条 AI 回复的 &lt;introduction&gt; 里，由前端直接解析本楼原文；不经过 SOLVE。</div>
+          <div className="pv-foot">预览稿 · 尚未接入正式预设与消息前端。真实接入时，这段 JSON 写在每条 AI 回复的 &lt;introduction&gt; 里，由前端直接解析本楼原文；不经过 SOLVE。时计本身不画卡片底，直接融进所在消息或皮肤的底色、纹理与环境光。</div>
         </div>
       </div>
     </div>
