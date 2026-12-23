@@ -65,7 +65,7 @@ export function createKamiPostProcService(env) {
     };
   }
 
-  var PROMPT_REV = typeof POSTPROC_DEFAULT_PROMPT_REV === 'number' ? POSTPROC_DEFAULT_PROMPT_REV : 2;
+  var PROMPT_REV = typeof POSTPROC_DEFAULT_PROMPT_REV === 'number' ? POSTPROC_DEFAULT_PROMPT_REV : 3;
   var DEFAULT_WARDROBE_PROMPT = typeof DEFAULT_POSTPROC_WARDROBE_PROMPT === 'string' ? DEFAULT_POSTPROC_WARDROBE_PROMPT : '';
   function looksLikeBuiltinPostProcTask(text) {
     var s = String(text === undefined || text === null ? '' : text).trim();

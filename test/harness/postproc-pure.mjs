@@ -3,7 +3,7 @@ import {
   parsePostProcJson, buildSolveOpsFromPostProc, formatImagetagBlock, insertImagetagsIntoText,
   detectPostProcModelAdapter, sanitizeIllustrationSolveOps, cleanChatMessageForPostProc,
   numberParagraphsForPostProc, buildIllustrationPromptMessages,
-  DEFAULT_POSTPROC_WARDROBE_PROMPT, POSTPROC_DEFAULT_PROMPT_REV,
+  DEFAULT_POSTPROC_TASK, DEFAULT_POSTPROC_WARDROBE_PROMPT, POSTPROC_DEFAULT_PROMPT_REV,
   extractCharSettingBlock, sanitizeMainNarrativeSolveOps,
   extractWorldThreadsBlocks, sanitizeMainWorldThreadOps
 } from '../../src/scripts/_postproc-pure.js';
@@ -130,6 +130,7 @@ const offTask = offBuilt.messages.find(m => m.section === 'task_protocol').conte
 ok(!offTask.includes('画幅自选规则') && !offTask.includes('"size"'), '关闭自选画幅时不注入 size 规则与字段');
 ok(!offTask.includes('solve_ops'), '关闭维护角色衣柜时不注入 solve_ops');
 ok(offBuilt.messages.some(m => m.section === 'adapter_cot'), 'Gemini 默认附带卡原生思维链');
+ok(offTask.includes('电影级景别节奏铁律') && offTask.includes('只要本次规划 ≥ 2 帧'), '任务正文使用新版导演提示词（景别节奏 / 特写铁律）');
 
 const onBuilt = buildIllustrationPromptMessages({
   activeModelName: 'claude-3-7-sonnet',
@@ -144,7 +145,11 @@ ok(onTask.includes('solve_ops'), '开启维护角色衣柜时注入 SOLVE 算子
 ok(onBuilt.messages.some(m => m.section === 'adapter_prefill' && m.content === '{'), 'Claude 开启预填时末尾加 assistant {');
 
 /* 角色/衣柜管理提示词独立导出 + 自定义覆写 + 裸露部位规则 + 关闭时严格排除 */
-ok(POSTPROC_DEFAULT_PROMPT_REV >= 2, 'POSTPROC_DEFAULT_PROMPT_REV 已递增');
+ok(POSTPROC_DEFAULT_PROMPT_REV === 3, 'POSTPROC_DEFAULT_PROMPT_REV = 3：旧版默认任务提示词升级时会被新版替换');
+ok(DEFAULT_POSTPROC_TASK.startsWith('你是「NovelAI V5 电影感视觉分镜导演」。请仅针对 <target_message> 中带 [P1][P2]... 编号的最新正文，规划一组具有电影剪辑质感与画面张力的决定性瞬间插图分镜。'), '新版任务提示词首句正确');
+for (const h of ['【一、自适应导演美学与叙事节奏】', '【二、电影感构图、视线与光影语法】', '【三、纯 NovelAI V5 语法与视口自洽规范】', '【四、精准段落锚点】']) { ok(DEFAULT_POSTPROC_TASK.includes(h), '新版任务提示词含章节：' + h); }
+for (const k of ['彻底打破中景惯性', '至少包含 1 帧特写或局部特写', '严禁默认使用 `looking at viewer`', '1.4::close-up::', 'cropped head', 'negative space', 'dramatic shadow', 'source#', 'tempRemove', 'Text: ...', '-1.5::full body::', '4~12 字']) { ok(DEFAULT_POSTPROC_TASK.includes(k), '新版任务提示词含规则：' + k); }
+ok(!DEFAULT_POSTPROC_TASK.includes('取消一切镜头禁忌') && !DEFAULT_POSTPROC_TASK.includes('【一、自适应导演美学与构图】'), '旧版默认任务提示词已完全替换');
 ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('topless') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('bare breasts') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('nipples') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('uc'), '默认衣柜管理提示词包含裸露部位标签与 uc 排除规则');
 const customWpBuilt = buildIllustrationPromptMessages({
   allowModelSize: false,
