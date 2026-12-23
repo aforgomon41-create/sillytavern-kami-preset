@@ -56,7 +56,7 @@ ok(bt.filter((x) => x.startsWith('🧰')).length === 1, '按钮条只有一颗 �
 ok(await clickBtn('🧰 工具箱'), '找到「🧰 工具箱」按钮');
 await page.waitForTimeout(900);
 const panel = await inLayer((r) => { const p = r.querySelector('[data-k="panel"]'); return p ? { title: p.querySelector('[data-k-part="title"]').textContent, tabs: [...p.querySelectorAll('[data-k="tabs"] > [data-k-part="list"] [data-k-part="tab"]')].map((t) => t.textContent) } : null; });
-ok(panel && panel.title.includes('工具箱') && panel.tabs.length === 4 && panel.tabs.join() === '压缩,网络搜索,其他功能,更新', '点按钮打开新工具箱：四个页签带图标', panel);
+ok(panel && panel.title.includes('工具箱') && panel.tabs.length === 6 && panel.tabs.join() === '压缩,网络搜索,二次处理,生图,其他功能,更新', '点按钮打开新工具箱：六个页签带图标', panel);
 const st0 = await page.evaluate(() => ({ open: window.KamiToolbox.status().open, oldDom: !!document.getElementById('kami-compress-panel'), oldCss: !!document.getElementById('kami-compress-css') }));
 ok(st0.open === true && !st0.oldDom && !st0.oldCss, 'KamiToolbox.status() 反映新面板已打开；页面上没有旧面板的节点与样式', st0);
 
@@ -111,6 +111,13 @@ await page.keyboard.press('Backspace');
 await page.waitForTimeout(300);
 const typed = await inLayer((r) => { const t = r.querySelector('textarea[aria-label="本次搜索要求"]'); return { v: t && t.value, focus: r.activeElement === t }; });
 ok(typed.v === 'Rome 罗马的地理 cit' && typed.focus, '手动搜索输入框能连续打字（键盘 + 输入法），焦点一直在输入框', typed);
+const closeInfo = await inLayer((r) => { const d = [...r.querySelectorAll('[role="dialog"]')].find((x) => x.textContent.includes('这次想查什么')); const c = d && d.querySelector(':scope > [data-k-part="head"] > [data-k-part="close"]'); if (!c) { return null; } const b = c.getBoundingClientRect(); return { label: c.getAttribute('aria-label'), visible: b.width > 0 && b.height > 0 }; });
+ok(closeInfo && closeInfo.label === '关闭' && closeInfo.visible, '手动搜索窗口头部有可见的「关闭」按钮', closeInfo);
+/* 点弹窗外不能关闭 / 取消（用户反馈：手动搜索时点到遮罩会把窗口关掉、中断搜索） */
+const outsidePt = await page.evaluate(() => { const r = document.querySelector('kami-layer').shadowRoot; const d = [...r.querySelectorAll('[role="dialog"]')].find((x) => x.textContent.includes('这次想查什么')); const b = d.getBoundingClientRect(); return { x: b.left > 24 ? Math.max(4, b.left - 12) : Math.min(innerWidth - 4, b.right + 12), y: b.top > 24 ? Math.max(4, b.top - 12) : Math.min(innerHeight - 4, b.bottom + 12) }; });
+await page.mouse.click(outsidePt.x, outsidePt.y); await page.waitForTimeout(350);
+const kept = await inLayer((r) => { const d = [...r.querySelectorAll('[role="dialog"]')].find((x) => x.textContent.includes('这次想查什么')); const t = r.querySelector('textarea[aria-label="本次搜索要求"]'); return { open: !!d, v: t && t.value }; });
+ok(kept.open && kept.v === 'Rome 罗马的地理 cit', '点手动搜索弹窗外不会关闭，已输入的要求还在', kept);
 const goBtn = await inLayer((r) => { const b = [...r.querySelectorAll('[role="dialog"] button')].find((x) => x.textContent.trim() === '确认并搜索'); return b ? !b.disabled : null; });
 ok(goBtn === true, '打了字之后「确认并搜索」可以点', goBtn);
 await inLayer((r) => { const b = [...r.querySelectorAll('[role="dialog"] button')].find((x) => x.textContent.trim() === '取消'); b && b.click(); });

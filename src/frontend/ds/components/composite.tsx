@@ -289,11 +289,14 @@ export function CollapseCard({ title, meta, children, open, defaultOpen, onOpenC
 
 /* ───────── 对话框 ───────── */
 
-export function Dialog({ open, onOpenChange, title, description, children, footer, size, trigger, closeLabel = '关闭', clean = false }: {
+export function Dialog({ open, onOpenChange, title, description, children, footer, size, trigger, closeLabel = '关闭', clean = false, dismissOnOutsideClick = false }: {
   open?: boolean; onOpenChange?: (v: boolean) => void; title: React.ReactNode; description?: React.ReactNode;
   children?: React.ReactNode; footer?: React.ReactNode; size?: 'sm' | 'md' | 'lg'; trigger?: React.ReactNode; closeLabel?: string;
   /** 干净弹窗：不画皮肤背景装饰图、不给底部留立绘空位（用于大图预览、编辑标签等紧凑弹窗） */
   clean?: boolean;
+  /** 点遮罩是否关闭。默认 false：只能点弹窗里的关闭 / 取消按钮或按 Esc 关，免得点外面误关表单、误中断正在进行的操作。
+   *  只有纯查看、没有未保存内容的预览 / 大图弹窗才显式打开。 */
+  dismissOnOutsideClick?: boolean;
 }): React.JSX.Element {
   const portal = usePortal();
   const ctl = { ...(open !== undefined ? { open } : {}), ...(onOpenChange ? { onOpenChange } : {}) };
@@ -318,9 +321,10 @@ export function Dialog({ open, onOpenChange, title, description, children, foote
       {trigger ? <RDialog.Trigger asChild>{trigger}</RDialog.Trigger> : null}
       <RDialog.Portal container={portal}>
         {cross
-          ? <div {...k('dialog')} {...part('overlay')} data-state="open" aria-hidden="true" onClick={() => { if (onOpenChange) { onOpenChange(false); } }} />
+          ? <div {...k('dialog')} {...part('overlay')} data-state="open" aria-hidden="true" onClick={() => { if (dismissOnOutsideClick && onOpenChange) { onOpenChange(false); } }} />
           : <RDialog.Overlay {...k('dialog')} {...part('overlay')} />}
-        <RDialog.Content {...k('dialog', { size })} {...part('content')} data-k-level="surface-1" data-clean={clean ? '' : undefined} {...(description ? {} : { 'aria-describedby': undefined })}>
+        <RDialog.Content {...k('dialog', { size })} {...part('content')} data-k-level="surface-1" data-clean={clean ? '' : undefined} {...(description ? {} : { 'aria-describedby': undefined })}
+          onInteractOutside={(event) => { if (!dismissOnOutsideClick) { event.preventDefault(); } }}>
           <LevelProvider level="surface-1">
             {clean ? null : <span {...ornament('surface-backdrop')} />}
             <div {...part('head')}>

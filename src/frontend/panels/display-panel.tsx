@@ -193,7 +193,7 @@ function PreviewDialog({ mgr, st, m, notify }: Ctx): React.JSX.Element {
     if (next) { setScheme(st.perSkin[m.id]?.scheme ?? 'auto'); }
     setOpen(next);
   };
-  return <Dialog open={open} onOpenChange={toggle} clean size="md" title={m.name}
+  return <Dialog open={open} onOpenChange={toggle} clean dismissOnOutsideClick size="md" title={m.name}
     trigger={<IconButton label={'放大预览「' + m.name + '」'} size="sm"><Maximize2 width={16} height={16} /></IconButton>}
     footer={<Button variant="primary" onClick={() => {
       const undo = mgr.applyPreview(m.id, scheme);

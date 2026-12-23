@@ -506,7 +506,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
       ) : null}
 
       {preview ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setPreview(null); } }}
+        <Dialog clean open dismissOnOutsideClick onOpenChange={(o) => { if (!o) { setPreview(null); } }}
           title={'Prompt 预览（约 ' + preview.stats.approxTokens + ' tokens · ' + preview.stats.totalChars + ' 字）'} size="lg"
           footer={<>
             <span style={{ marginRight: 'auto', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>

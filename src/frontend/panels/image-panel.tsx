@@ -470,7 +470,7 @@ function PreviewStrip({ api, slotKey, label, onGenerate, beforeControls, notify 
       </div>
 
       {lightOpen && hasImg ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setLightOpen(false); } }} title={label + ' · 预览图'} size="lg"
+        <Dialog clean open dismissOnOutsideClick onOpenChange={(o) => { if (!o) { setLightOpen(false); } }} title={label + ' · 预览图'} size="lg"
           footer={<>
             {ps.history.length > 1 ? (
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, marginRight: 'auto', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>
@@ -2154,7 +2154,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
 
       {/* 大图预览 */}
       {previewImg ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setPreviewId(''); } }}
+        <Dialog clean open dismissOnOutsideClick onOpenChange={(o) => { if (!o) { setPreviewId(''); } }}
           title={previewImg.width + '×' + previewImg.height + ' · ' + fmtBytes(previewImg.bytes)} size="lg"
           footer={<>
             {shownItems.length > 1 ? (

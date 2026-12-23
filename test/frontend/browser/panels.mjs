@@ -22,6 +22,15 @@ const b = await chromium.launch();
 const inLayer = (page, fn, arg) => page.evaluate(([src, arg]) => (0, eval)('(' + src + ')')(document.querySelector('kami-layer').shadowRoot, arg), [fn.toString(), arg]);
 const text = (page) => inLayer(page, (r) => r.querySelector('[data-k="panel"]').textContent);
 const clickText = (page, sel, re) => inLayer(page, (r, [sel, re]) => { const el = [...r.querySelectorAll(sel)].find((x) => new RegExp(re).test(x.textContent)); if (el) { el.click(); } return !!el; }, [sel, re]);
+/* 最上层对话框的关闭按钮与一个弹窗外的落点（避开内容框；按不同视口算到屏幕边缘附近） */
+const dlgInfo = (page) => inLayer(page, (r) => {
+  const d = [...r.querySelectorAll('[role="dialog"]')].filter((x) => !x.matches('[data-k="panel"]')).pop();
+  if (!d) { return null; }
+  const b = d.getBoundingClientRect();
+  const close = d.querySelector(':scope > [data-k-part="head"] > [data-k-part="close"]');
+  return { close: !!close && close.getAttribute('aria-label') === '关闭', x: b.left > 16 ? Math.max(2, b.left - 8) : Math.min(innerWidth - 2, b.right + 8), y: b.top > 16 ? Math.max(2, b.top - 8) : Math.min(innerHeight - 2, b.bottom + 8) };
+});
+const clickOutside = async (page, info) => { await page.mouse.click(info.x, info.y); await page.waitForTimeout(280); };
 const audit = async (page, label, bad) => { const a = await page.evaluate(auditInPage, null); if (a.failures.length) { bad.push(label + ': ' + JSON.stringify(a.failures.slice(0, 2))); } return a.checked; };
 const overflow = (page) => inLayer(page, (r) => { const p = r.querySelector('[data-k="panel"]'); const bd = p.querySelector(':scope > [data-k-part="body"]'); return bd.scrollWidth > bd.clientWidth + 1 || p.getBoundingClientRect().right > innerWidth + 1; });
 const PROVIDERS = webSearchProviders();
@@ -87,23 +96,40 @@ for (const [label, opts] of [["电脑 1280", { viewport: { width: 1280, height: 
   await page.goto(URL0 + '?tab=search'); await page.waitForTimeout(600);
   await clickText(page, '[data-k="button"]', '^手动搜索$'); await page.waitForTimeout(300);
   const dlgText = () => inLayer(page, (r) => { const d = [...r.querySelectorAll('[role="dialog"]')].filter((x) => !x.matches('[data-k="panel"]')).pop(); return d ? d.textContent : ''; });
+  const msDlg = await dlgInfo(page);
+  ok(msDlg && msDlg.close, '手动搜索弹窗有明确的「关闭」按钮', msDlg);
   const confirmDisabled = await inLayer(page, (r) => [...r.querySelectorAll('[data-k="button"]')].find((b) => b.textContent === '确认并搜索').disabled);
   ok(confirmDisabled && /这次想查什么/.test(await dlgText()), '手动搜索：没填要求时「确认并搜索」点不了');
   await inLayer(page, (r) => { const ta = [...r.querySelectorAll('textarea')].find((t) => t.getAttribute('aria-label') === '本次搜索要求'); ta.focus(); });
   await page.keyboard.type('港口城市的地理'); await page.waitForTimeout(100);
+  await clickOutside(page, msDlg);
+  const kept = await inLayer(page, (r) => { const d = [...r.querySelectorAll('[role="dialog"]')].filter((x) => !x.matches('[data-k="panel"]')).pop(); const ta = r.querySelector('textarea[aria-label="本次搜索要求"]'); return { open: !!d, v: ta ? ta.value : '' }; });
+  ok(kept.open && kept.v === '港口城市的地理', '手动搜索：点弹窗外不会关闭，已输入的要求还在', kept);
   await clickText(page, '[data-k="button"]', '^确认并搜索$'); await page.waitForTimeout(400);
   const ms1 = await inLayer(page, (r) => [...r.querySelectorAll('[data-k="steps"] > [data-k-part="item"]')].map((i) => i.getAttribute('data-state')));
   ok(ms1[0] === 'current' && /手动搜索进行中/.test(await dlgText()), '开始后按四个步骤走', ms1);
+  await clickOutside(page, msDlg);
+  ok(/手动搜索进行中/.test(await dlgText()), '手动搜索进行中：点弹窗外不会取消或关闭', await dlgText());
   await page.waitForTimeout(4200);
   ok(/手动搜索已完成/.test(await dlgText()), '跑完显示「手动搜索已完成」');
   await clickText(page, '[data-k="button"]', '^关闭$'); await page.waitForTimeout(200);
+  ok(!(await dlgInfo(page)), '手动搜索：点「关闭」按钮能关掉弹窗');
+  await clickText(page, '[data-k="button"]', '^手动搜索$'); await page.waitForTimeout(300);
+  const msDlg2 = await dlgInfo(page);
+  await inLayer(page, (r) => { const d = [...r.querySelectorAll('[role="dialog"]')].filter((x) => !x.matches('[data-k="panel"]')).pop(); d.querySelector(':scope > [data-k-part="head"] > [data-k-part="close"]').click(); });
+  await page.waitForTimeout(250);
+  ok(msDlg2 && msDlg2.close && !(await dlgInfo(page)), '手动搜索：头部「关闭」按钮能关掉弹窗');
 
   /* 更新页：检查更新 → 进度弹窗（预览默认第一次下载失败）→ 重试 → 完成 */
   await page.goto(URL0 + '?tab=update'); await page.waitForTimeout(600);
   t = await text(page);
   ok(['酒馆版本', '酒馆助手', '预设版本', '检查更新', '继承旧预设设置'].every((x) => t.includes(x)), '更新页：版本信息、检查更新、继承旧预设');
   await clickText(page, '[data-k="button"]', '^检查更新$'); await page.waitForTimeout(900);
-  await clickText(page, '[data-k="button"]', '^立即更新$'); await page.waitForTimeout(2600);
+  await clickText(page, '[data-k="button"]', '^立即更新$'); await page.waitForTimeout(500);
+  const upDlg = await dlgInfo(page);
+  await clickOutside(page, upDlg);
+  ok(upDlg && upDlg.close && !!(await dlgInfo(page)), '更新进度弹窗有「关闭」按钮；更新进行中点弹窗外不会关闭', upDlg);
+  await page.waitForTimeout(2200);
   let up = await dlgText();
   ok(/更新失败/.test(up) || /几条下载通道都试不通/.test(up), '下载失败：弹窗留在原地说原因', up.slice(0, 80));
   await clickText(page, '[data-k="button"]', '^重试$'); await page.waitForTimeout(4500);
@@ -111,6 +137,9 @@ for (const [label, opts] of [["电脑 1280", { viewport: { width: 1280, height: 
   ok(/更新完成/.test(up) && /第1次重试/.test(up), '重试后完成，标出第几次重试', up.slice(0, 120));
   await clickText(page, '[data-k="button"]', '^关闭$'); await page.waitForTimeout(200);
   await clickText(page, '[data-k="button"]', '^继承$'); await page.waitForTimeout(300);
+  const judgeDlg = await dlgInfo(page);
+  await clickOutside(page, judgeDlg);
+  ok(judgeDlg && judgeDlg.close && !!(await dlgInfo(page)), '逐条裁决弹窗有「关闭」按钮；点弹窗外不会关闭', judgeDlg);
   const doneBtn = () => inLayer(page, (r) => [...r.querySelectorAll('[data-k="button"]')].find((b) => b.textContent === '完成').disabled);
   ok(await doneBtn(), '逐条裁决：没选完不能完成');
   await clickText(page, '[data-k="button"]', '^全部保留我的$'); await page.waitForTimeout(150);
@@ -121,9 +150,9 @@ for (const [label, opts] of [["电脑 1280", { viewport: { width: 1280, height: 
   /* 其他功能 */
   await page.goto(URL0 + '?tab=other'); await page.waitForTimeout(600);
   t = await text(page);
-  ok(['自动标签处理', '常驻附加指令', '导出纯净正文'].every((x) => t.includes(x)), '其他功能：三项都在');
+  ok(['自动标签处理', '清八股', '常驻附加指令', '导出纯净正文'].every((x) => t.includes(x)), '其他功能：四项都在');
   const folds = await inLayer(page, (r) => [...r.querySelectorAll('[data-k="card"][data-role="collapse"]')].map((c) => c.getAttribute('data-state')));
-  ok(folds.length === 3 && folds.every((x) => x === 'closed'), '其他功能：三个互不相干的小工具各是一张折叠卡片，默认收起', folds);
+  ok(folds.length === 4 && folds.every((x) => x === 'closed'), '其他功能：四个互不相干的小工具各是一张折叠卡片，默认收起', folds);
   const unfold = () => inLayer(page, (r) => { [...r.querySelectorAll('[data-k="card"][data-role="collapse"]:not([data-state="open"]) > [data-k-part="head"]')].forEach((h) => h.click()); });
   await unfold(); await page.waitForTimeout(300);
   await inLayer(page, (r) => [...r.querySelectorAll('[data-k="switch"]')].find((s) => /常驻附加指令/.test(s.getAttribute('aria-label'))).click()); await page.waitForTimeout(150);
@@ -158,7 +187,7 @@ for (const [label, opts] of [["电脑 1280", { viewport: { width: 1280, height: 
   const navT = await inLayer(page, (r) => [...r.querySelectorAll('[data-k="nav"] [data-k-part="item"], [data-k="tabs"] > [data-k-part="list"] [data-k-part="tab"]')].map((x) => x.textContent));
   ok(!navT.some((x) => /关于/.test(x)) && navT.some((x) => /写作指导/.test(x)), '预设设置不再有「关于」', navT);
   if (opts.isMobile) { await inLayer(page, (r) => [...r.querySelectorAll('[data-k="tabs"] > [data-k-part="list"] [data-k-part="tab"]')].find((x) => /写作指导/.test(x.textContent)).focus()); }
-  else { await clickText(page, '[data-k="nav"] [data-k-part="item"]', '写作指导'); }
+  else { await inLayer(page, (r) => { const x = [...r.querySelectorAll('[data-k="nav"] [data-k-part="item"]')].find((it) => /写作指导/.test(it.textContent)); x.focus(); x.click(); }); }
   await page.waitForTimeout(300);
   ok((await text(page)).includes('自定义文风') && (await text(page)).includes('冷硬派'), '写作指导页有自定义文风');
   await clickText(page, '[data-k="setting-section"] [data-k="button"]', '^新增$'); await page.waitForTimeout(300);

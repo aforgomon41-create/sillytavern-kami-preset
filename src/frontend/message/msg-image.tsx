@@ -713,7 +713,7 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
       ) : null}
 
       {lightOpen && hasImg ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setLightOpen(false); } }}
+        <Dialog clean open dismissOnOutsideClick onOpenChange={(o) => { if (!o) { setLightOpen(false); } }}
           title={(cleanTitle ? (orderLabel + ' · ' + cleanTitle) : orderLabel) + (meta?.width ? (' · ' + meta.width + '×' + meta.height) : '')} size="lg"
           footer={<>
             {st.history.length > 1 ? (
