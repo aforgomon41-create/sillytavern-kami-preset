@@ -243,10 +243,9 @@ function OverviewTab({ api, notify, onJumpPostProc }: { api: VarsHubBridge; noti
 function CharactersTab({ api, notify }: { api: VarsHubBridge; notify: (m: string) => void }): React.JSX.Element {
   const [query, setQuery] = React.useState('');
   const [filter, setFilter] = React.useState<'all' | 'narr' | 'vis'>('all');
-  const [editing, setEditing] = React.useState<{ isNew: boolean; id: string; name: string; narrative: Record<string, unknown>; visual: Record<string, unknown> | null; log: Array<{ event: string; note: string; _round?: number }> } | null>(null);
+  const [editing, setEditing] = React.useState<{ isNew: boolean; id: string; name: string; narrative: Record<string, unknown>; visual: Record<string, unknown> | null; log: Array<{ round?: number; text: string }> } | null>(null);
   const [delTarget, setDelTarget] = React.useState<VarsCharEntry | null>(null);
-  const [newLogEv, setNewLogEv] = React.useState('');
-  const [newLogNote, setNewLogNote] = React.useState('');
+  const [newLogText, setNewLogText] = React.useState('');
 
   const chars = api.characters.list();
   const presentSet = new Set(api.scene.getCurrent()?.present || []);
@@ -264,17 +263,31 @@ function CharactersTab({ api, notify }: { api: VarsHubBridge; notify: (m: string
     } else {
       const n = c.narrative ? { ...c.narrative } : {};
       const rawLog = Array.isArray(n.log) ? n.log : [];
-      const log = rawLog.map((x) => (x && typeof x === 'object' ? { event: String((x as Record<string, unknown>).event || ''), note: String((x as Record<string, unknown>).note || ''), ...(typeof (x as Record<string, unknown>)._round === 'number' ? { _round: (x as Record<string, unknown>)._round as number } : {}) } : { event: String(x || ''), note: '' }));
+      const log = rawLog.map((x) => {
+        if (x && typeof x === 'object') {
+          const obj = x as Record<string, unknown>;
+          const round = typeof obj.round === 'number' ? obj.round : (typeof obj._round === 'number' ? obj._round : undefined);
+          const text = typeof obj.text === 'string' && obj.text.trim()
+            ? obj.text.trim()
+            : [String(obj.event || '').trim(), String(obj.note || '').trim()].filter(Boolean).join(' — ');
+          return { text, ...(round !== undefined ? { round } : {}) };
+        }
+        return { text: String(x || '').trim() };
+      }).filter((it) => it.text);
       setEditing({ isNew: false, id: c.id, name: c.name || c.id, narrative: n, visual: c.visual, log });
     }
-    setNewLogEv(''); setNewLogNote('');
+    setNewLogText('');
   };
 
   const saveEdit = (): void => {
     if (!editing) { return; }
     const id = editing.id.trim().replace(/^@/, '').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
     if (!id) { notify('请填写有效的角色 ID'); return; }
-    const narr: Record<string, unknown> = { ...editing.narrative, log: editing.log.filter((l) => l.event.trim() || l.note.trim()) };
+    const curRound = api.getRound();
+    const narr: Record<string, unknown> = {
+      ...editing.narrative,
+      log: editing.log.filter((l) => l.text.trim()).map((l) => ({ round: l.round ?? curRound, text: l.text.trim() }))
+    };
     void api.characters.upsert(id, narr, editing.visual, { name: editing.name.trim() || id })
       .then(() => { setEditing(null); notify('已保存角色「' + (editing.name.trim() || id) + '」'); }, (e: unknown) => notify('保存失败：' + String(e)));
   };
@@ -358,18 +371,17 @@ function CharactersTab({ api, notify }: { api: VarsHubBridge; notify: (m: string
               <div style={{ display: 'grid', gap: 6 }}>
                 {editing.log.map((item, idx) => (
                   <Row key={idx}>
-                    {item._round !== undefined ? <Badge tone="info">{'R' + item._round}</Badge> : null}
-                    <span style={{ flex: 1, fontSize: 'var(--k-fs-xs)' }}><strong>{item.event}</strong>{item.note ? (' — ' + item.note) : ''}</span>
+                    {item.round !== undefined ? <Badge tone="info">{'R' + item.round}</Badge> : null}
+                    <span style={{ flex: 1, fontSize: 'var(--k-fs-xs)' }}>{item.text}</span>
                     <Button size="sm" variant="ghost" onClick={() => setEditing({ ...editing, log: editing.log.filter((_, i) => i !== idx) })}>删</Button>
                   </Row>
                 ))}
                 <Row>
-                  <span style={{ flex: '1 1 120px' }}><TextField size="sm" placeholder="事件" value={newLogEv} onChange={(e) => setNewLogEv(e.target.value)} /></span>
-                  <span style={{ flex: '1 1 140px' }}><TextField size="sm" placeholder="补充备注" value={newLogNote} onChange={(e) => setNewLogNote(e.target.value)} /></span>
+                  <span style={{ flex: '1 1 200px' }}><TextField size="sm" placeholder="关键经历短句（自动附带轮次）" value={newLogText} onChange={(e) => setNewLogText(e.target.value)} /></span>
                   <Button size="sm" onClick={() => {
-                    if (!newLogEv.trim()) { return; }
-                    setEditing({ ...editing, log: [...editing.log, { event: newLogEv.trim(), note: newLogNote.trim() }] });
-                    setNewLogEv(''); setNewLogNote('');
+                    if (!newLogText.trim()) { return; }
+                    setEditing({ ...editing, log: [...editing.log, { round: api.getRound(), text: newLogText.trim() }] });
+                    setNewLogText('');
                   }}>添加</Button>
                 </Row>
               </div>
@@ -572,7 +584,8 @@ function DebugTab({ api, notify }: { api: VarsHubBridge; notify: (m: string) => 
   else if (viewMode === 'feedback') { previewText = inj.feedbackBlock || '（空）'; }
   else {
     const pv = api.getContextPreview({ view: 'postproc_visual' });
-    previewText = pv ? (typeof pv === 'string' ? pv : JSON.stringify(pv, null, 2)) : '（空或未就绪）';
+    const pvObj = pv && typeof pv === 'object' ? (pv as { toon?: string; json?: string }) : null;
+    previewText = pvObj ? (pvObj.toon || pvObj.json || '（空）') : (typeof pv === 'string' && pv ? pv : '（空或未就绪）');
   }
 
   const runSandbox = (commit: boolean): void => {

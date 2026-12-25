@@ -244,6 +244,13 @@ function svClone(v) {
   if (v === null || v === undefined || typeof v !== 'object') { return v; }
   try { return JSON.parse(JSON.stringify(v)); } catch (e) { return Array.isArray(v) ? v.slice() : Object.assign({}, v); }
 }
+function svToHostJson(val, host) {
+  if (val === null || val === undefined || typeof val !== 'object') { return val; }
+  try {
+    var parse = (host && host.JSON && typeof host.JSON.parse === 'function') ? host.JSON.parse : JSON.parse;
+    return parse(JSON.stringify(val));
+  } catch (e) { return val; }
+}
 function svNormFolders(arr) {
   var out = [], seen = Object.create(null);
   if (!Array.isArray(arr)) { return out; }
@@ -640,7 +647,7 @@ export function attachOutfitOverrideResets(ops, curData) {
   return ops;
 }
 
-export function buildKamiSolveDefinition(z, engineApi) {
+export function buildKamiSolveDefinition(z, engineApi, host) {
   var SolveErrCtor = (engineApi && typeof engineApi.SolveError === 'function') ? engineApi.SolveError : null;
   var stampLogEntry = z.object({
     round: z.number().optional().default(0),
@@ -853,7 +860,7 @@ export function buildKamiSolveDefinition(z, engineApi) {
         text: '【在场同步】当前角色库已有档案但在场列表为空，请在 <scene_state> 的「在场」或 scene.current.present 中填入当前场景在场角色的 ID。'
       }
     ],
-    templates: {
+    templates: svToHostJson({
       tpl_npc_minor: {
         type: 'character',
         data: {
@@ -886,10 +893,10 @@ export function buildKamiSolveDefinition(z, engineApi) {
           uc: []
         }
       }
-    },
+    }, host),
     views: {
       main_narrative: function (data) {
-        if (!svIsObj(data)) { return {}; }
+        if (!svIsObj(data)) { return svToHostJson({}, host); }
         var next = {};
         var presentArr = (svIsObj(data.scene) && svIsObj(data.scene.current) && Array.isArray(data.scene.current.present))
           ? data.scene.current.present
@@ -918,21 +925,26 @@ export function buildKamiSolveDefinition(z, engineApi) {
           var sc = svPruneEmpty(data.scene.current);
           if (sc) { next.scene = { current: sc }; }
         }
-        return next;
+        return svToHostJson(next, host);
       },
       postproc_all: function (data) {
+        if (!svIsObj(data)) { return svToHostJson({}, host); }
         var out = {};
         if (svIsObj(data.characters) && Object.keys(data.characters).length) { out.characters = data.characters; }
         if (svIsObj(data.threads) && Object.keys(data.threads).length) { out.threads = data.threads; }
-        if (svIsObj(data.scene) && svIsObj(data.scene.current) && Object.keys(data.scene.current).length) {
-          out.scene = { current: data.scene.current };
+        if (svIsObj(data.scene) && svIsObj(data.scene.current)) {
+          var psc = svPruneEmpty(data.scene.current);
+          if (psc) { out.scene = { current: psc }; }
         }
         if (svIsObj(data.outfits) && Object.keys(data.outfits).length) { out.outfits = data.outfits; }
-        if (svIsObj(data.folders) && Object.keys(data.folders).length) { out.folders = data.folders; }
-        return out;
+        if (svIsObj(data.folders)) {
+          var pf = svPruneEmpty(data.folders);
+          if (pf) { out.folders = pf; }
+        }
+        return svToHostJson(out, host);
       },
       postproc_visual: function (data) {
-        if (!svIsObj(data)) { return {}; }
+        if (!svIsObj(data)) { return svToHostJson({}, host); }
         var vNext = {};
         if (svIsObj(data.characters)) {
           var vChars = {};
@@ -959,11 +971,11 @@ export function buildKamiSolveDefinition(z, engineApi) {
           var f = svPruneEmpty(data.folders);
           if (f) { vNext.folders = f; }
         }
-        return vNext;
+        return svToHostJson(vNext, host);
       }
     },
     display: svBuildDisplayMeta(),
-    initialData: {
+    initialData: svToHostJson({
       meta: { schemaVersion: KAMI_SOLVE_SCHEMA_VERSION, round: 0 },
       characters: {},
       threads: {},
@@ -971,7 +983,7 @@ export function buildKamiSolveDefinition(z, engineApi) {
       scene: { current: svEmptyScene(true), floors: {} },
       folders: { characters: [], outfits: [] },
       imagetags: {}
-    }
+    }, host)
   };
 }
 
@@ -1201,7 +1213,7 @@ export function createKamiSolveBridge(env) {
           enableStatusBar: false,
           enableLauncher: false
         });
-        var def = buildKamiSolveDefinition(kernel.engine.z, kernel.engine);
+        var def = buildKamiSolveDefinition(kernel.engine.z, kernel.engine, host);
         compiledDef = (typeof kernel.engine.compile === 'function') ? await kernel.engine.compile(def) : def;
         await lease.sessions.register(compiledDef, { attach: { mode: 'in-band', adopt: true } });
         if (disposed || !lease) { return false; }
@@ -1722,7 +1734,10 @@ export function createKamiSolveBridge(env) {
     var st = getLogicalState();
     if (!eng || typeof eng.toToon !== 'function' || !st || !compiledDef) { return ''; }
     var opts = typeof viewOrOpts === 'string' ? { view: viewOrOpts } : (viewOrOpts || { view: 'main_narrative' });
-    try { return eng.toToon(compiledDef, st, opts) || ''; } catch (e) { return ''; }
+    try {
+      var out = eng.toToon(compiledDef, st, opts) || '';
+      return out === 'null' ? '' : out;
+    } catch (e) { return ''; }
   }
   function projectJson(viewOrOpts) {
     if (!ready()) { return ''; }
@@ -1874,13 +1889,14 @@ export function createKamiSolveBridge(env) {
     var cs = (state.phase === 'ready' && lease && lease.controller) ? controllerStatus() : null;
     var dirty = !!(cs && !cs.ready);
     var d = getData();
-    var svVer = (d && svIsObj(d.meta) && typeof d.meta.schemaVersion === 'number') ? d.meta.schemaVersion : (d ? 0 : KAMI_SOLVE_SCHEMA_VERSION);
+    var archiveVer = (d && svIsObj(d.meta) && typeof d.meta.schemaVersion === 'number') ? d.meta.schemaVersion : KAMI_SOLVE_SCHEMA_VERSION;
     return {
       phase: state.phase,
       sessionPhase: sessionPhase,
       mode: state.mode,
       version: state.version,
-      schemaVersion: svVer,
+      schemaVersion: KAMI_SOLVE_SCHEMA_VERSION,
+      archiveSchemaVersion: archiveVer,
       defId: KAMI_SOLVE_DEF_ID,
       round: getRound(),
       error: state.error || (dirty ? (cs.reason || 'SOLVE 历史状态未对齐') : '') || sessionErr,

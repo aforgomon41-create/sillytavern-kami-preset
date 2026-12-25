@@ -906,14 +906,14 @@ function ppBuildDynamicProtocolText(opts) {
     lines.push('### 角色档案维护（`characters`）');
     lines.push('- 新建角色用 `$createEntity`: `{ "characters.<id>": { "$from": "@tpl_npc_minor", "name": "中文名", "narrative": { "role": "...", "status": "..." } } }`。');
     lines.push('- 更新现有角色用 `$set` 改 `characters.<id>.name` 或 `characters.<id>.narrative.*`（`role/tier/status/ageGender/appearanceText/personality/background/relationships/speech/motivation/nsfwModel/nsfwTraits`）。');
-    lines.push('- 关键经历用 `$push` 向 `characters.<id>.narrative.log` 追加对象 `{ "event": "...", "note": "..." }`（引擎自动打 `_round` 轮次戳）。');
+    lines.push('- 关键经历用 `$push` 向 `@<id>.narrative.log` 追加纯中文短句字符串（引擎自动附带当前轮次 `round`）。');
   }
 
   if (hasThread) {
     lines.push('');
     lines.push('### 暗线时钟维护（`threads`）');
     lines.push('- 新建暗线用 `$createEntity`: `{ "threads.<id>": { "$from": "@tpl_thread_clock", "title": "...", "actor": "...", "maxSteps": 4, "stage": "...", "trigger": "..." } }`（上限 8 条）。');
-    lines.push('- 推进暗线用 `$inc`: `{ "@<id>.progress": 1 }`（单次变化上限 ±2）；状态变更用 `$set` 改 `status`（`active`/`dormant`/`resolved`）、`stage`、`visibility`（`known`/`hidden`）。');
+    lines.push('- 推进暗线用 `$inc`: `{ "@<id>.progress": 1 }`（单次变化上限 ±2）；推进日志用 `$push` 向 `@<id>.log` 追加纯中文短句字符串（引擎自动附带 `round`）；状态变更用 `$set` 改 `status`（`active`/`dormant`/`resolved`）、`stage`、`visibility`（`known`/`hidden`）。');
   }
 
   if (hasScene) {

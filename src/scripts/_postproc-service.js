@@ -589,6 +589,7 @@ export function createKamiPostProcService(env) {
     var activeMods = getActivePostProcModules();
     if (opts.isPastFloor) { activeMods = activeMods.indexOf('illustration') >= 0 ? ['illustration'] : []; }
     if (!activeMods.length) { activeMods = ['illustration']; }
+    var hasChar = activeMods.indexOf('characters') >= 0;
     var hasIllust = activeMods.indexOf('illustration') >= 0;
     var hasThread = activeMods.indexOf('threads') >= 0;
     var hasScene = activeMods.indexOf('scene') >= 0;
@@ -618,7 +619,10 @@ export function createKamiPostProcService(env) {
     var solveToon = '', solveSchema = '', solveGuide = '', solveFeedback = [], currentScene = null;
     if (solve && solve.ready()) {
       try {
-        if (typeof solve.projectToon === 'function') { solveToon = solve.projectToon(hasIllust ? 'postproc_visual' : 'main_narrative') || ''; }
+        var toonView = hasIllust
+          ? ((hasChar || hasThread || hasScene) ? 'postproc_all' : 'postproc_visual')
+          : 'main_narrative';
+        if (typeof solve.projectToon === 'function') { solveToon = solve.projectToon(toonView) || ''; }
         if (typeof solve.getSchemaText === 'function') { solveSchema = solve.getSchemaText({ onlyModules: activeMods, includeInternal: hasIllust }) || ''; }
         if (typeof solve.getGuide === 'function') { solveGuide = solve.getGuide({ onlyModules: activeMods, includeListWarnings: hasThread }) || ''; }
         if (typeof solve.getLastFeedback === 'function') { solveFeedback = solve.getLastFeedback() || []; }

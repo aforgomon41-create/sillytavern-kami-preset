@@ -13,12 +13,14 @@
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import vm from 'node:vm';
 import { pathToFileURL } from 'node:url';
 import {
   KAMI_SOLVE_SCHEMA_VERSION,
   KAMI_SOLVE_DEF_ID,
   KAMI_SOLVE_BLOCK_TAGS,
   buildKamiSolveDefinition,
+  createKamiSolveBridge,
   attachOutfitOverrideResets,
   normalizeSceneState,
   formatKamiSceneContext,
@@ -299,6 +301,74 @@ ok(solveCalls.some(([n, on]) => n === 'scene' && on === false), '模块切 off �
 // extractSceneStateBlock 支持可选第 13 键「在场」
 const scExtracted = extractSceneStateBlock('<introduction><scene_state>{"历法":"公历","地点":"天台","天气":"晴","在场":["lin_yue","@lu_shen"]}</scene_state></introduction>');
 eq(scExtracted.present, ['lin_yue', 'lu_shen'], 'extractSceneStateBlock 解析「在场」数组并去 @');
+
+// 跨 iframe Realm 回归测试：视图对象必须用 host.JSON.parse 分配，避免 @toon-format/toon isPlainObject 误判为 null
+{
+  const foreignDef = vm.runInNewContext(`
+    ${fs.readFileSync(new URL('../../src/scripts/_solve-kami.js', import.meta.url), 'utf8').replace(/^export /gm, '')}
+    buildKamiSolveDefinition(__z, __eng, __host);
+  `, { __z: eng.z, __eng: eng, __host: globalThis, URL, Blob, TextDecoder, AbortController, setTimeout, clearTimeout, console });
+  const foreignCompiled = await eng.compile(foreignDef);
+  const sampleSt = {
+    data: {
+      meta: { schemaVersion: 4, round: 1 },
+      characters: {
+        lin_yue: {
+          name: '林月', aliases: [], folder: '',
+          narrative: { role: '主角', tier: '核心', status: '在场', log: [{ round: 1, text: '踏入雨巷' }] },
+          visual: { kind: 'oc', traits: { hairColor: ['silver hair'] }, activeOutfitId: 'o_rain', outfitOverride: { add: [], remove: [] }, defaultUc: [] }
+        }
+      },
+      threads: {
+        t_rain: { title: '雨夜伏笔', actor: '神秘人', status: 'active', progress: 1, maxSteps: 4, stage: '起步', trigger: '', visibility: 'hidden', log: [] }
+      },
+      outfits: { o_rain: { id: 'o_rain', name: '雨衣', folder: '', parts: { outer: ['raincoat'] }, uc: [] } },
+      scene: { current: { calendar: '公历', year: '2026', month: '', day: '', weekday: '', festival: '', hour: '', minute: '', region: '', place: '雨巷', weather: '小雨', temperature: '16', present: ['lin_yue'] }, floors: {} },
+      folders: { characters: [], outfits: [] },
+      imagetags: {}
+    },
+    engineState: { activeModules: { characters: true, threads: true, scene: true, illustration: true }, prefabLifecycle: {} }
+  };
+  for (const vName of ['main_narrative', 'postproc_all', 'postproc_visual']) {
+    const tOut = eng.toToon(foreignCompiled, sampleSt, { view: vName });
+    ok(tOut && tOut !== 'null' && tOut.includes('lin_yue'), '跨 realm toToon(' + vName + ') 输出正常且不为 null');
+  }
+  const emptySt = {
+    data: foreignCompiled.initialData,
+    engineState: { activeModules: { characters: true, threads: true, scene: true, illustration: true }, prefabLifecycle: {} }
+  };
+  eq(eng.toToon(foreignCompiled, emptySt, { view: 'postproc_all' }), '', 'postproc_all 空聊天不输出 12 个空场景字段');
+}
+
+// status().schemaVersion 始终报告当前运行时 Schema v4，同时保留 archiveSchemaVersion
+{
+  const fakeCtrl = {
+    getStatus: () => ({ ready: true, reason: '' }),
+    getState: () => ({ data: { meta: { schemaVersion: 2, round: 3 }, characters: {}, threads: {}, outfits: {}, scene: { current: { present: [] }, floors: {} }, folders: { characters: [], outfits: [] }, imagetags: {} }, engineState: { activeModules: {} } }),
+    subscribe: () => () => {}
+  };
+  const fakeSess = {
+    register: async () => {},
+    settled: async () => {},
+    subscribe: () => () => {},
+    getStatus: () => ({ chatId: 'legacy-chat', phase: 'ready', reason: '' })
+  };
+  const fakeHost = {
+    __SOLVE_KERNEL__: {
+      abiVersion: 1,
+      version: '0.9.0-test',
+      isNative: true,
+      engine: eng,
+      openNamespace: () => ({ controller: fakeCtrl, sessions: fakeSess, dispose: async () => {} })
+    }
+  };
+  const br = createKamiSolveBridge({ host: fakeHost });
+  await br.connect();
+  const s = br.status();
+  eq(s.schemaVersion, 4, 'status().schemaVersion 报告活跃运行时 Schema v4');
+  eq(s.archiveSchemaVersion, 2, 'status().archiveSchemaVersion 保留旧档案 meta.schemaVersion');
+  await br.dispose();
+}
 
 // 清理全局注入
 for (const k of injectedKeys) {

@@ -357,13 +357,18 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
         meta={hasIllust ? '已启用插图二次处理' : '未启用插图二次处理'}
         defaultOpen={hasIllust}>
         <div style={{ display: 'grid', gap: 10 }}>
-          <Row>
-            <Switch size="sm" aria-label="启用插图二次处理" checked={il.enabled} onCheckedChange={toggleIllustration} />
-            <span style={{ fontSize: 'var(--k-fs-xs)' }}>插图二次处理开关</span>
-            <Button size="sm" variant="ghost" onClick={() => jumpImg('overview')}>
-              前往生图设置 {External ? <External width={13} height={13} aria-hidden="true" /> : null}
-            </Button>
-          </Row>
+          <SettingRow
+            label="启用插图二次处理"
+            description="开启后将在统一二次处理请求中生成插图分镜"
+            control={
+              <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                <Button size="sm" variant="ghost" onClick={() => jumpImg('overview')}>
+                  前往生图设置 {External ? <External width={13} height={13} aria-hidden="true" /> : null}
+                </Button>
+                <Switch size="sm" aria-label="启用插图二次处理" checked={il.enabled} onCheckedChange={toggleIllustration} />
+              </div>
+            }
+          />
           <SettingRow
             label="插图数量范围"
             description="与预设变量联动，修改会同步写回预设"
