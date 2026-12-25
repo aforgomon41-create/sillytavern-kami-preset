@@ -189,7 +189,8 @@ function ToolSection({ st, stt, write }: Ctx): React.JSX.Element {
         control={<Switch checked={st.tool} aria-label="工具调用反截断" onCheckedChange={(v) => write({ tool: v }, v ? '已开启工具调用反截断' : '已关闭工具调用反截断')} />} />
       <Status>{phase(st.tool, stt, 'tool') ?? toolText(stt)}</Status>
       <SettingRow label="断点续写"
-        description="最新 AI 回复的 <out_body> 等标签未闭合时，在楼层底部显示「断点续写」按钮，附带本楼思维链从断点继续。"
+        description="标签未闭合时在最新楼层底部显示续写按钮。"
+        help="点击后附带本楼思维链从断点继续，支持撤销。"
         control={<Switch checked={st.resume !== false} aria-label="断点续写" onCheckedChange={(v) => write({ resume: v }, v ? '已开启断点续写' : '已关闭断点续写')} />} />
       {stt.resumeHits && stt.resumeHits > 0 ? <Status>{'累计断点续写 ' + stt.resumeHits + ' 次'}</Status> : null}
     </SettingSection>

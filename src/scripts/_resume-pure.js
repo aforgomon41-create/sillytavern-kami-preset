@@ -7,6 +7,7 @@ var RESUME_STRUCT_TAGS = [
   'nyaruko_think',
   'out_body',
   'introduction',
+  'scene_state',
   'content',
   'appendix',
   'options',
@@ -273,7 +274,7 @@ export function stitchResumedOutput(beforeMes, afterMes, opts) {
         continue;
       }
       if (beforeHasIntro) {
-        var mIntroBlock = /^<introduction(?:\s[^<>]*)?>\s*(?:<!--[\s\S]*?-->\s*)*<\/introduction>/i.exec(rest);
+        var mIntroBlock = /^<introduction(?:\s[^<>]*)?>\s*(?:(?:<!--[\s\S]*?-->|<scene_state(?:\s[^<>]*)?>[\s\S]*?<\/scene_state>)\s*)*<\/introduction>/i.exec(rest);
         if (mIntroBlock) {
           delta = rest.slice(mIntroBlock[0].length).replace(/^[ \t]*\r?\n?/, '');
           notes.push('strip_dup_intro');

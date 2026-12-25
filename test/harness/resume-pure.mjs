@@ -138,6 +138,15 @@ const ok = (cond, label) => { assert.ok(cond, label); count++; };
 
   const s6 = stitchResumedOutput('<out_body><content>正文。</content>', '<out_body><content>正文。</content><appendix><options>[]</options></appendix></out_body>');
   eq(s6.text, '<out_body><content>正文。</content><appendix><options>[]</options></appendix></out_body>', '合法的后续 appendix/options 原样保留');
+
+  const s7 = analyzeTruncation('<out_body><introduction><!-- 奈亚子做前锋了~ --><scene_state>{"天气":"小雨"}</scene_state></introduction><content>她推开窗');
+  eq([s7.truncated, s7.reason, s7.missingTag], [true, 'unclosed_out_body', '</out_body>'], '含 scene_state 但未闭合 out_body 时正常判定截断');
+
+  const s8 = stitchResumedOutput(
+    '<out_body><introduction><!-- ok --><scene_state>{"天气":"小雨"}</scene_state></introduction><content>前半句。',
+    '<out_body><introduction><!-- ok --><scene_state>{"天气":"小雨"}</scene_state></introduction><content>前半句。<out_body><introduction><!-- 奈亚子做前锋了~ --><scene_state>{"天气":"小雨"}</scene_state></introduction><content>后半句。</content></out_body>'
+  );
+  eq(s8.text, '<out_body><introduction><!-- ok --><scene_state>{"天气":"小雨"}</scene_state></introduction><content>前半句。后半句。</content></out_body>', '续写时自动剥离模型重复输出的含 scene_state 的 introduction');
 }
 
 /* ⑤ mergeResumedReasoning */
