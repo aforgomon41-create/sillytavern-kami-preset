@@ -891,6 +891,8 @@ function renderFrostSheet(doc: Document, s: SceneState): HTMLCanvasElement | nul
     g.globalAlpha = heavy ? 1 : 0.82;
     g.drawImage(noiseCanvas, 0, 0, w, h);
     g.restore();
+    noiseCanvas.width = 0;
+    noiseCanvas.height = 0;
   }
 
   /* 2–4. 随机形核 + 竞争生长的羽状枝晶（六出冰花由其中的 flower 种子长成） */
@@ -1120,7 +1122,7 @@ export class WeatherFx {
   private readonly doc: Document;
   private readonly win: Window & typeof globalThis;
   private readonly shadow: ShadowRoot;
-  private readonly ctx: CanvasRenderingContext2D | null;
+  private ctx: CanvasRenderingContext2D | null = null;
   private readonly sprites = new Map<string, HTMLCanvasElement>();
   private scene: SceneState | null = null;
   private key = '';
@@ -1138,6 +1140,7 @@ export class WeatherFx {
   private readonly mqlReduce: MediaQueryList | null;
   private readonly onReduce = (): void => { this.sync(); };
   private ro: ResizeObserver | null = null;
+  private roTimer = 0;
 
   constructor(shadow: ShadowRoot, private readonly o: WeatherFxOptions) {
     this.shadow = shadow;
@@ -1146,32 +1149,80 @@ export class WeatherFx {
     this.box = this.doc.createElement('div');
     this.box.setAttribute('data-k-fx-layer', 'weather');
     this.box.setAttribute('aria-hidden', 'true');
-    this.box.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:0;display:none;contain:strict;';
-    /* 磨砂玻璃层：在 canvas 下方，只让屏幕外缘的背景微微虚化；霜晶 / 冷息时才显示 */
+    /* 移除 contain:strict 避免部分移动浏览器全屏合成层异常 */
+    this.box.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;overflow:hidden;pointer-events:none;z-index:0;display:none;';
+    /* 磨砂玻璃层：仅桌面端霜晶 / 冷息时显示，移动端关闭以避免全屏遮罩 backdrop-filter 触发合成层黑屏 */
     this.frostGlass = this.doc.createElement('div');
     this.frostGlass.setAttribute('data-kami-frost-glass', '');
     this.frostGlass.setAttribute('aria-hidden', 'true');
     const glassMask = 'radial-gradient(ellipse 86% 82% at 50% 50%, transparent 46%, rgba(0,0,0,.5) 76%, #000 100%)';
     this.frostGlass.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none;display:none;background:transparent;-webkit-mask-image:' + glassMask + ';mask-image:' + glassMask + ';';
+    /* 惰性创建与挂载 2D 上下文（且禁用 desynchronized:true，避免安卓 Chromium/WebView 透明覆盖层合成黑屏） */
     this.canvas = this.doc.createElement('canvas');
     this.canvas.setAttribute('data-kami-weather-canvas', '');
+    this.canvas.width = 0;
+    this.canvas.height = 0;
     this.canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;';
     this.box.appendChild(this.frostGlass);
-    this.box.appendChild(this.canvas);
     if (shadow.firstChild) { shadow.insertBefore(this.box, shadow.firstChild); } else { shadow.appendChild(this.box); }
-    try { this.ctx = this.canvas.getContext('2d', { alpha: true, desynchronized: true }) as CanvasRenderingContext2D | null; } catch (e) { this.ctx = null; }
     try { this.mqlReduce = this.win.matchMedia ? this.win.matchMedia('(prefers-reduced-motion: reduce)') : null; } catch (e) { this.mqlReduce = null; }
     this.doc.addEventListener(WEATHER_SIGNAL_EVENT, this.onSignal);
     this.doc.addEventListener(WEATHER_FX_EVENT, this.onPrefs);
     this.doc.addEventListener('visibilitychange', this.onVisibility);
     this.win.addEventListener('resize', this.onResize);
     try { this.mqlReduce?.addEventListener('change', this.onReduce); } catch (e) { /* 旧 Safari 用 addListener */ try { (this.mqlReduce as unknown as { addListener?: (f: () => void) => void })?.addListener?.(this.onReduce); } catch (e2) { /* 无 */ } }
-    /* 视口 / 宿主高度变化（手机地址栏伸缩、窗口缩放、旋转）：重算画布像素尺寸，不靠 CSS 拉伸 */
+    /* 视口 / 宿主高度变化防抖（避免手机地址栏/原生下拉伸缩逐帧重建全屏画布） */
     try {
       const RO = (this.win as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
-      if (typeof RO === 'function') { this.ro = new RO(() => { this.sync(); }); this.ro.observe(this.shadow.host as Element); }
+      if (typeof RO === 'function') {
+        this.ro = new RO(() => {
+          if (this.roTimer) { try { this.win.clearTimeout(this.roTimer); } catch (e) { /* ignore */ } }
+          this.roTimer = this.win.setTimeout(() => { this.roTimer = 0; this.sync(); }, 180);
+        });
+        this.ro.observe(this.shadow.host as Element);
+      }
     } catch (e) { this.ro = null; }
     this.sync();
+  }
+
+  private isMobile(w: number, coarse: boolean): boolean {
+    if (coarse || w < 720) { return true; }
+    try {
+      const ua = this.win.navigator && this.win.navigator.userAgent ? this.win.navigator.userAgent : '';
+      return /Android|iPhone|iPad|iPod|Mobile|HarmonyOS/i.test(ua);
+    } catch (e) { return false; }
+  }
+
+  private releaseScene(): void {
+    if (this.scene && this.scene.frostSheet) {
+      this.scene.frostSheet.width = 0;
+      this.scene.frostSheet.height = 0;
+      this.scene.frostSheet = null;
+    }
+    this.scene = null;
+  }
+
+  private clearSprites(): void {
+    for (const sp of this.sprites.values()) {
+      sp.width = 0;
+      sp.height = 0;
+    }
+    this.sprites.clear();
+  }
+
+  private clearFrostGlass(): void {
+    this.frostGlass.style.display = 'none';
+    this.frostGlass.style.removeProperty('backdrop-filter');
+    this.frostGlass.style.removeProperty('-webkit-backdrop-filter');
+  }
+
+  private detachCanvas(): void {
+    if (this.ctx && this.canvas.width > 0 && this.canvas.height > 0) {
+      try { this.ctx.setTransform(1, 0, 0, 1, 0, 0); this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); } catch (e) { /* 忽略 */ }
+    }
+    this.canvas.width = 0;
+    this.canvas.height = 0;
+    if (this.canvas.parentNode) { this.canvas.remove(); }
   }
 
   /** 当前状态（排障 / 测试用） */
@@ -1227,32 +1278,42 @@ export class WeatherFx {
     this.box.setAttribute('data-kami-weather-state', state);
     this.box.setAttribute('data-kami-weather-level', level);
     if (sig) { this.box.setAttribute('data-kami-weather', sig.kind); } else { this.box.removeAttribute('data-kami-weather'); }
-    const frosty = !!sig && (sig.kind === 'frost' || sig.kind === 'cold') && state === 'playing';
-    this.frostGlass.style.display = frosty ? 'block' : 'none';
-    if (frosty && sig) {
-      const blur = sig.kind === 'frost' ? 3.2 : 1.8;
-      const bf = 'blur(' + blur + 'px) saturate(.94)';
-      this.frostGlass.style.setProperty('backdrop-filter', bf);
-      this.frostGlass.style.setProperty('-webkit-backdrop-filter', bf);
-    }
     if (state !== 'playing' || !sig) {
       this.stopLoop();
-      if (this.ctx) { try { this.ctx.setTransform(1, 0, 0, 1, 0, 0); this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height); } catch (e) { /* 忽略 */ } }
-      this.scene = null;
+      this.releaseScene();
+      this.clearSprites();
+      this.detachCanvas();
+      this.clearFrostGlass();
       this.key = '';
       this.box.style.display = 'none';
       this.box.setAttribute('data-kami-weather-particles', '0');
       return;
     }
-    this.box.style.display = 'block';
     const host = this.shadow.host as HTMLElement;
-    const w = Math.max(1, host.clientWidth || this.win.innerWidth || 1);
-    const h = Math.max(1, host.clientHeight || this.win.innerHeight || 1);
+    const w = Math.min(4096, Math.max(1, host.clientWidth || this.win.innerWidth || 1));
+    const h = Math.min(4096, Math.max(1, host.clientHeight || this.win.innerHeight || 1));
     const coarse = !!(this.win.matchMedia && this.win.matchMedia('(pointer: coarse)').matches);
+    const mobile = this.isMobile(w, coarse);
+    const frosty = !mobile && (sig.kind === 'frost' || sig.kind === 'cold');
+    if (frosty) {
+      const blur = sig.kind === 'frost' ? 3.2 : 1.8;
+      const bf = 'blur(' + blur + 'px) saturate(.94)';
+      this.frostGlass.style.setProperty('backdrop-filter', bf);
+      this.frostGlass.style.setProperty('-webkit-backdrop-filter', bf);
+      this.frostGlass.style.display = 'block';
+    } else {
+      this.clearFrostGlass();
+    }
+    if (this.canvas.parentNode !== this.box) { this.box.appendChild(this.canvas); }
+    if (!this.ctx) {
+      try { this.ctx = this.canvas.getContext('2d', { alpha: true }); } catch (e) { this.ctx = null; }
+    }
+    this.box.style.display = 'block';
     const palette = this.readPalette(sig);
-    const dpr = Math.min(1.5, Math.max(1, this.win.devicePixelRatio || 1));
+    const dpr = mobile ? 1 : Math.min(1.5, Math.max(1, this.win.devicePixelRatio || 1));
     const key = [sig.kind, level, w, h, dpr, palette.mode, palette.ink.r, palette.ink.g, palette.ink.b, palette.accent.r, palette.accent.g, palette.accent.b, palette.tint.r, palette.tint.g, palette.tint.b].join('|');
     if (key !== this.key) {
+      this.releaseScene();
       this.key = key;
       this.w = w; this.h = h;
       this.canvas.width = Math.max(1, Math.round(w * dpr));
@@ -1292,6 +1353,7 @@ export class WeatherFx {
     if (this.disposed) { return; }
     this.disposed = true;
     this.stopLoop();
+    if (this.roTimer) { try { this.win.clearTimeout(this.roTimer); } catch (e) { /* ignore */ } this.roTimer = 0; }
     try { this.ro?.disconnect(); } catch (e) { /* 已释放 */ }
     this.ro = null;
     this.doc.removeEventListener(WEATHER_SIGNAL_EVENT, this.onSignal);
@@ -1300,9 +1362,10 @@ export class WeatherFx {
     this.win.removeEventListener('resize', this.onResize);
     try { this.mqlReduce?.removeEventListener('change', this.onReduce); } catch (e) { /* 旧浏览器 */ }
     try { (this.mqlReduce as unknown as { removeListener?: (f: () => void) => void })?.removeListener?.(this.onReduce); } catch (e) { /* 无 */ }
-    this.sprites.clear();
-    this.scene = null;
-    this.frostGlass.style.display = 'none';
+    this.releaseScene();
+    this.clearSprites();
+    this.detachCanvas();
+    this.clearFrostGlass();
     this.box.remove();
   }
 }

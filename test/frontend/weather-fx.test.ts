@@ -212,3 +212,62 @@ test('视口变化：按新尺寸重建 canvas（像素尺寸匹配宿主，不�
   assert.ok(c1 > c0, '面积变大后粒子数随之增加：' + c0 + ' → ' + c1);
   wx.dispose();
 });
+
+test('移动端黑屏回归防护：禁用 desynchronized、惰性挂载并释放画布、移动端禁用遮罩磨砂并限 DPR=1', () => {
+  const { win, doc } = makeDom();
+  const calls: Array<{ type: string; opts: unknown }> = [];
+  win.HTMLCanvasElement.prototype.getContext = function (type: string, opts?: unknown) {
+    calls.push({ type, opts });
+    return null;
+  } as unknown as typeof win.HTMLCanvasElement.prototype.getContext;
+
+  const { shadow } = mount(win);
+  const wx = new WeatherFx(shadow, { motion: () => 'full', reducedMotion: () => false });
+  assert.equal(wx.box.style.contain, '', '容器不再设置 contain:strict');
+  assert.equal(calls.length, 0, 'idle 构造阶段不提前创建 2D 上下文');
+  assert.equal(wx.canvas.isConnected, false, 'idle 阶段 canvas 不挂入 DOM');
+  assert.equal(wx.canvas.width, 0);
+  assert.equal(wx.canvas.height, 0);
+
+  // 桌面播放：懒创建 ctx 且绝不传入 desynchronized:true
+  publishSceneWeather(doc, sig('rain', '雨'));
+  assert.equal(wx.getState(), 'playing');
+  assert.equal(wx.canvas.isConnected, true, 'playing 阶段挂载 canvas');
+  assert.ok(calls.length > 0, 'playing 阶段才请求 2D 上下文');
+  for (const c of calls) {
+    const o = (c.opts || {}) as Record<string, unknown>;
+    assert.notEqual(o.desynchronized, true, '绝不使用 desynchronized:true');
+  }
+
+  // 关闭天气：卸载 canvas 并把 backing-store 清零
+  win.localStorage.setItem(WEATHER_FX_KEY, '0');
+  doc.dispatchEvent(new win.Event(WEATHER_FX_EVENT));
+  assert.equal(wx.getState(), 'disabled');
+  assert.equal(wx.canvas.isConnected, false, 'disabled 阶段卸载 canvas');
+  assert.equal(wx.canvas.width, 0);
+  assert.equal(wx.canvas.height, 0);
+  assert.equal(wx.box.style.display, 'none');
+
+  // 重新开启 + 切到手机视口（390×844, dpr=3）+ 霜晶/冷息：禁用磨砂玻璃并锁 DPR=1
+  Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+  Object.defineProperty(win, 'innerHeight', { value: 844, configurable: true });
+  Object.defineProperty(win, 'devicePixelRatio', { value: 3, configurable: true });
+  win.localStorage.setItem(WEATHER_FX_KEY, '1');
+  publishSceneWeather(doc, sig('frost', '霜'));
+  doc.dispatchEvent(new win.Event(WEATHER_FX_EVENT));
+  assert.equal(wx.getState(), 'playing');
+  assert.equal(wx.canvas.isConnected, true, '重新开启后重新挂载 canvas');
+  assert.equal(wx.canvas.width, 390, '移动端 DPR 锁定为 1');
+  assert.equal(wx.canvas.height, 844, '移动端画布高度按逻辑像素计算');
+  const glass = wx.box.querySelector('[data-kami-frost-glass]') as HTMLElement;
+  assert.equal(glass.style.display, 'none', '移动端霜晶禁用全屏遮罩磨砂玻璃');
+  assert.equal(glass.style.getPropertyValue('backdrop-filter'), '', '移动端不设置 backdrop-filter');
+
+  publishSceneWeather(doc, sig('cold', '冷息'));
+  assert.equal(glass.style.display, 'none', '移动端冷息同样禁用全屏遮罩磨砂玻璃');
+
+  wx.dispose();
+  assert.equal(wx.canvas.isConnected, false, 'dispose 后卸载 canvas');
+  assert.equal(wx.canvas.width, 0);
+  assert.equal(wx.canvas.height, 0);
+});

@@ -121,8 +121,8 @@ const HOST_CSS = [
   '#chat .mes[' + NATIVE_THINK + ']:not([' + THINK_EDIT + ']) .mes_reasoning_details { display: none !important; }',
   '#chat .mes[' + THINK_EDIT + '] [' + HOST_ATTR + '="think"] { display: none !important; }',
   '#chat [' + HOST_ATTR + '] { display: block; margin: 4px var(--mes-right-spacing, 0) 4px 0; text-indent: 0; }',
-  /* 兜底时计直接浮在酒馆的 .mes_block 背景上（不铺底色块，避免独立卡片感与边界）：,
-     字色跟随酒馆正文色 SmartThemeBodyColor，保证在任何酒馆主题/皮肤配色组合下字与背景配对 */,
+  /* 兜底时计直接浮在酒馆的 .mes_block 背景上（不铺底色块，避免独立卡片感与边界）：
+     字色跟随酒馆正文色 SmartThemeBodyColor，保证在任何酒馆主题/皮肤配色组合下字与背景配对 */
   '#chat [' + HOST_ATTR + '="clock"] { margin: 6px var(--mes-right-spacing, 0) 4px 0; }',
 
   '#chat [' + HOST_ATTR + '="threads"] { margin-top: 6px; }',
