@@ -278,6 +278,7 @@
      且紧贴最新对话与规则；自动剥离历史消息中的旧 <char_setting> / <world_threads> 去重。 */
   var KAMI_CHAR_BLOCK_RE = /(?:^|\n)[ \t]*<kami_characters>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_characters>(?=\n|$)/;
   var KAMI_THREAD_BLOCK_RE = /(?:^|\n)[ \t]*<kami_world_threads>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_world_threads>(?=\n|$)/;
+  var KAMI_SCENE_BLOCK_RE = /(?:^|\n)[ \t]*<kami_scene_state>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_scene_state>(?=\n|$)/;
   var CHAT_HISTORY_END_RE = /(^|\n)([ \t]*<\/CHAT_HISTORY>[ \t]*)(?=\n|$)/;
   function stripTagBlockText(txt, tag) {
     var re = new RegExp('<' + tag + '\\s*>[\\s\\S]*?<\\/' + tag + '\\s*>', 'gi');
@@ -310,17 +311,33 @@
   }
   function injectNarrativeCharacters(data) {
     try {
-      var pp = HOST && HOST.KamiPostProc;
-      if (!pp) { return; }
       var chat = data && data.chat;
       if (!Array.isArray(chat) || !chat.length) { return; }
-      var charBlock = typeof pp.getNarrativeInjection === 'function' ? pp.getNarrativeInjection() : '';
-      var threadBlock = typeof pp.getThreadsInjection === 'function' ? pp.getThreadsInjection() : '';
+      var vh = HOST && HOST.KamiVars;
+      var pp = HOST && HOST.KamiPostProc;
+      var charBlock = '', threadBlock = '', sceneBlock = '', extraStripTags = [];
+      if (vh && typeof vh.getPromptInjections === 'function') {
+        var inj = vh.getPromptInjections() || {};
+        charBlock = inj.charBlock || '';
+        threadBlock = inj.threadBlock || '';
+        sceneBlock = inj.sceneBlock || '';
+        extraStripTags = Array.isArray(inj.stripTags) ? inj.stripTags : [];
+      } else if (pp) {
+        charBlock = typeof pp.getNarrativeInjection === 'function' ? pp.getNarrativeInjection() : '';
+        threadBlock = typeof pp.getThreadsInjection === 'function' ? pp.getThreadsInjection() : '';
+      } else {
+        return;
+      }
       if (charBlock) { stripAssistantTag(chat, 'char_setting'); }
       if (threadBlock) { stripAssistantTag(chat, 'world_threads'); }
+      for (var ti = 0; ti < extraStripTags.length; ti++) {
+        var stTag = extraStripTags[ti];
+        if (stTag && stTag !== 'char_setting' && stTag !== 'world_threads') { stripAssistantTag(chat, stTag); }
+      }
       var toInject = [];
       if (charBlock && !chatHasBlock(chat, KAMI_CHAR_BLOCK_RE)) { toInject.push(charBlock); }
       if (threadBlock && !chatHasBlock(chat, KAMI_THREAD_BLOCK_RE)) { toInject.push(threadBlock); }
+      if (sceneBlock && !chatHasBlock(chat, KAMI_SCENE_BLOCK_RE)) { toInject.push(sceneBlock); }
       if (!toInject.length) { return; }
       var block = toInject.join('\n\n');
       /* 优先紧贴独立的 </CHAT_HISTORY> 行之后原地插入（跳过 assistant 引用与正文内行内提及） */

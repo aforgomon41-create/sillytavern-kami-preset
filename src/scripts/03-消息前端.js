@@ -219,11 +219,13 @@
         };
         HDOC.addEventListener('kami:image-slots-changed', onImgEv);
         HDOC.addEventListener('kami:solve-changed', onSolveEv);
+        HDOC.addEventListener('kami:vars-ready', onSolveEv);
         HDOC.addEventListener('kami:resume-changed', onResumeEv);
         unsubs.push(function () {
           if (imgRescanTimer) { try { clearTimeout(imgRescanTimer); } catch (e) { } imgRescanTimer = null; }
           try { HDOC.removeEventListener('kami:image-slots-changed', onImgEv); } catch (e) { }
           try { HDOC.removeEventListener('kami:solve-changed', onSolveEv); } catch (e) { }
+          try { HDOC.removeEventListener('kami:vars-ready', onSolveEv); } catch (e) { }
           try { HDOC.removeEventListener('kami:resume-changed', onResumeEv); } catch (e) { }
         });
       } catch (e) { }
@@ -257,7 +259,12 @@
          拿事件记状态会一直卡在「生成中」（2026-10-28 实测）。事件只用来叫一次重画 */
       generating: stopVisible,
       imageSlots: function () { try { return HOST.KamiImageGen && typeof HOST.KamiImageGen.slotApi === 'function' ? HOST.KamiImageGen.slotApi() : null; } catch (e) { return null; } },
-      worldThreads: function () { try { return HOST.KamiPostProc && typeof HOST.KamiPostProc.threadsApi === 'function' ? HOST.KamiPostProc.threadsApi() : null; } catch (e) { return null; } },
+      worldThreads: function () {
+        try {
+          if (HOST.KamiVars && typeof HOST.KamiVars.threadsApi === 'function') { return HOST.KamiVars.threadsApi(); }
+          return HOST.KamiPostProc && typeof HOST.KamiPostProc.threadsApi === 'function' ? HOST.KamiPostProc.threadsApi() : null;
+        } catch (e) { return null; }
+      },
       resumeBar: function () { try { return HOST.KamiGuard && typeof HOST.KamiGuard.resumeApi === 'function' ? HOST.KamiGuard.resumeApi() : null; } catch (e) { return null; } },
       onPick: function (item, mode, meta) { return mode === 'send' ? send(item.content) : fill(item.content, meta); }
     });

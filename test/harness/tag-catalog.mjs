@@ -143,7 +143,7 @@ ok(tc.BUILTIN_GLOBAL_OUTFITS.every(o => typeof o.folder === 'string' && o.folder
 eq(tc.normalizeVisualChar({ id: 'c1', name: '测试', folder: ' 主角组 ' }).folder, '主角组', 'normalizeVisualChar 规整并保留 folder');
 eq(tc.normalizeOutfitRecord({ id: 'o1', name: '测试装', folder: ' 礼服 ' }).folder, '礼服', 'normalizeOutfitRecord 规整并保留 folder');
 
-/* 验证 SOLVE schema 包含 visual.folders */
+/* 验证 SOLVE schema v3 包含统一 folders */
 const fakeZ = {
   object: (shape) => ({ _shape: shape, optional: function () { return this; }, default: function (v) { this._def = v; return this; }, passthrough: function () { return this; } }),
   string: () => ({ optional: function () { return this; }, default: function () { return this; } }),
@@ -156,7 +156,7 @@ const fakeZ = {
   any: () => ({ optional: function () { return this; } })
 };
 const svDef = buildKamiSolveDefinition(fakeZ);
-ok(svDef.initialData.visual && svDef.initialData.visual.folders && Array.isArray(svDef.initialData.visual.folders.characters) && Array.isArray(svDef.initialData.visual.folders.outfits), 'SOLVE 初始结构含 visual.folders');
+ok(svDef.initialData.folders && Array.isArray(svDef.initialData.folders.characters) && Array.isArray(svDef.initialData.folders.outfits), 'SOLVE v3 初始结构含 folders');
 
 /* 验证 _image-service 全局模板文件夹 create / rename / delete + 重载持久化 */
 Object.assign(globalThis, naiPure, tc);
@@ -208,29 +208,32 @@ let solveData = {
 const fakeCtrl = {
   getState: () => ({ data: solveData }),
   subscribe: () => () => {},
-  submit: async (op) => {
-    const sets = op.$set || {};
-    for (const [path, val] of Object.entries(sets)) {
-      const segs = path.split('.');
-      let cur = solveData;
-      for (let i = 0; i < segs.length - 1; i++) { cur = cur[segs[i]] || (cur[segs[i]] = {}); }
-      cur[segs[segs.length - 1]] = val;
-    }
-    const unsets = Array.isArray(op.$unset) ? op.$unset : [];
-    for (const path of unsets) {
-      const segs = path.split('.');
-      let cur = solveData;
-      for (let i = 0; i < segs.length - 1; i++) {
-        if (!cur || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, segs[i])) {
+  submit: async (batch) => {
+    const ops = batch && Array.isArray(batch.$group) ? batch.$group : (Array.isArray(batch) ? batch : [batch]);
+    for (const op of ops) {
+      const sets = op.$set || {};
+      for (const [path, val] of Object.entries(sets)) {
+        const segs = path.split('.');
+        let cur = solveData;
+        for (let i = 0; i < segs.length - 1; i++) { cur = cur[segs[i]] || (cur[segs[i]] = {}); }
+        cur[segs[segs.length - 1]] = val;
+      }
+      const unsets = Array.isArray(op.$unset) ? op.$unset : [];
+      for (const path of unsets) {
+        const segs = path.split('.');
+        let cur = solveData;
+        for (let i = 0; i < segs.length - 1; i++) {
+          if (!cur || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, segs[i])) {
+            throw new Error('PATH_NOT_FOUND: ' + path);
+          }
+          cur = cur[segs[i]];
+        }
+        const leaf = segs[segs.length - 1];
+        if (!cur || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, leaf)) {
           throw new Error('PATH_NOT_FOUND: ' + path);
         }
-        cur = cur[segs[i]];
+        delete cur[leaf];
       }
-      const leaf = segs[segs.length - 1];
-      if (!cur || typeof cur !== 'object' || !Object.prototype.hasOwnProperty.call(cur, leaf)) {
-        throw new Error('PATH_NOT_FOUND: ' + path);
-      }
-      delete cur[leaf];
     }
   }
 };
@@ -262,9 +265,9 @@ await svBridge.deleteVisualFolder('outfits', '旧衣');
 eq(svBridge.getVisualOutfits().o1.folder, '', 'SOLVE 删除文件夹仅清空衣服 folder 不删条目');
 
 /* 回归：旧存档中 id:'' 的衣服自动回填 map 键、removeOutfit 真实删除并解绑角色、removeCharacter 仅删除存在路径 */
-solveData.visual.outfits.o_legacy_empty = { id: '', name: '逆兔测试', folder: '', parts: {}, uc: [] };
-solveData.visual.characters.c_wearer = { name: '白石凛', activeOutfitId: 'o_legacy_empty' };
-solveData.visual.characters.c_visual_only = { name: '无叙事角色', activeOutfitId: '' };
+solveData.outfits.o_legacy_empty = { id: '', name: '逆兔测试', folder: '', parts: {}, uc: [] };
+solveData.characters.c_wearer = { name: '白石凛', visual: { activeOutfitId: 'o_legacy_empty' } };
+solveData.characters.c_visual_only = { name: '无叙事角色', visual: { activeOutfitId: '' } };
 eq(svBridge.getVisualOutfits().o_legacy_empty.id, 'o_legacy_empty', 'getVisualOutfits 自动回填缺失的 id 为 map 键');
 await svBridge.removeOutfit('o_legacy_empty');
 eq(svBridge.getVisualOutfits().o_legacy_empty, undefined, 'removeOutfit 真实删除目标衣服');

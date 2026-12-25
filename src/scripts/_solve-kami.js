@@ -196,26 +196,158 @@ async function svExecModule(scope, code) {
   }
 }
 
+export var KAMI_SOLVE_SCHEMA_VERSION = 3;
+
+var KAMI_SCENE_FIELD_MAP = [
+  ['calendar', '历法'],
+  ['year', '年'],
+  ['month', '月'],
+  ['day', '日'],
+  ['weekday', '星期'],
+  ['festival', '节日'],
+  ['hour', '时'],
+  ['minute', '分'],
+  ['region', '区域'],
+  ['place', '地点'],
+  ['weather', '天气'],
+  ['temperature', '温度']
+];
+var KAMI_NARR_FIELDS = [
+  'role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality',
+  'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits'
+];
+var KAMI_VIS_FIELDS = [
+  'kind', 'nameTag', 'copyright', 'useDefaultOutfit', 'traits',
+  'activeOutfitId', 'outfitOverride', 'base', 'wardrobe', 'outfits', 'defaultUc'
+];
+var KAMI_SHARED_CHAR_FIELDS = ['name', 'aliases', 'folder'];
+
+function svEmptyScene() {
+  return {
+    calendar: '', year: '', month: '', day: '', weekday: '', festival: '',
+    hour: '', minute: '', region: '', place: '', weather: '', temperature: ''
+  };
+}
+function svIsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+function svClone(v) {
+  if (v === null || v === undefined || typeof v !== 'object') { return v; }
+  try { return JSON.parse(JSON.stringify(v)); } catch (e) { return Array.isArray(v) ? v.slice() : Object.assign({}, v); }
+}
+function svNormFolders(arr) {
+  var out = [], seen = Object.create(null);
+  if (!Array.isArray(arr)) { return out; }
+  for (var i = 0; i < arr.length; i++) {
+    var nm = svTrim(arr[i]);
+    if (!nm || seen[nm]) { continue; }
+    seen[nm] = 1;
+    out.push(nm);
+  }
+  return out;
+}
+function svCleanSceneVal(v) {
+  if (v === undefined || v === null) { return ''; }
+  if (typeof v === 'number') { return Number.isFinite(v) ? String(v) : ''; }
+  if (typeof v === 'string') { return v.trim().slice(0, 80); }
+  return '';
+}
+export function normalizeSceneState(raw, prev) {
+  var out = svEmptyScene();
+  if (svIsObj(prev)) {
+    for (var p = 0; p < KAMI_SCENE_FIELD_MAP.length; p++) {
+      var pk = KAMI_SCENE_FIELD_MAP[p][0];
+      if (prev[pk] !== undefined) { out[pk] = svCleanSceneVal(prev[pk]); }
+    }
+  }
+  if (!svIsObj(raw)) { return out; }
+  for (var i = 0; i < KAMI_SCENE_FIELD_MAP.length; i++) {
+    var en = KAMI_SCENE_FIELD_MAP[i][0];
+    var cn = KAMI_SCENE_FIELD_MAP[i][1];
+    if (Object.prototype.hasOwnProperty.call(raw, cn)) { out[en] = svCleanSceneVal(raw[cn]); }
+    else if (Object.prototype.hasOwnProperty.call(raw, en)) { out[en] = svCleanSceneVal(raw[en]); }
+  }
+  return out;
+}
+function svSceneHasAny(s) {
+  if (!svIsObj(s)) { return false; }
+  for (var i = 0; i < KAMI_SCENE_FIELD_MAP.length; i++) {
+    if (svTrim(s[KAMI_SCENE_FIELD_MAP[i][0]])) { return true; }
+  }
+  return false;
+}
+export function formatKamiSceneContext(sceneObj) {
+  if (!svIsObj(sceneObj)) { return ''; }
+  var norm = normalizeSceneState(sceneObj, null);
+  if (!svSceneHasAny(norm)) { return ''; }
+  var lines = ['<kami_scene_state>'];
+  for (var i = 0; i < KAMI_SCENE_FIELD_MAP.length; i++) {
+    var en = KAMI_SCENE_FIELD_MAP[i][0];
+    var cn = KAMI_SCENE_FIELD_MAP[i][1];
+    var val = svTrim(norm[en]);
+    if (val) { lines.push('- ' + cn + '：' + val); }
+  }
+  lines.push('</kami_scene_state>');
+  return lines.length > 2 ? lines.join('\n') : '';
+}
+
 export function buildKamiSolveDefinition(z) {
-  /* SOLVE schema 演化契约：
+  /* SOLVE schema v3 演化契约：
    * 1) z.record(...) 内部对象字段必须使用 .optional().default(...)：SOLVE storedProjection 会剥离外层 .default(...)
    *    但保留 .optional()，这样旧聊天平滑迁移时缺少新字段仍能通过 validateStored，新写入时仍自动补全默认值。
-   * 2) 后续若仅为既有角色/衣服/暗线对象新增可选属性，依赖 .passthrough() 即可持久化，无需修改 schema 指纹；
-   *    若确需变更顶层结构，递增 meta.schemaVersion 以确保 SOLVE controller.adopt() 判定 schemaChanged === true 进入平滑迁移。 */
-  var narrativeChar = z.object({
+   * 2) 零损耗迁移红线：旧顶层 narrative / visual 保留为纯 .optional()（不加 .default()）只读兼容槽位，
+   *    防止 SOLVE adopt.ts compatibleAdoption 丢弃未声明的旧顶层键；首次写入时通过 buildV2ToV3MigrationOps 原子迁移并 $unset。
+   * 3) 后续若仅为既有对象新增可选属性，依赖 .passthrough() 即可持久化；顶层结构变化需递增 meta.schemaVersion。 */
+  var makeNarrShape = function () {
+    return {
+      role: z.string().optional().default(''),
+      tier: z.string().optional().default('配角'),
+      status: z.string().optional().default(''),
+      ageGender: z.string().optional().default(''),
+      appearanceText: z.string().optional().default(''),
+      personality: z.string().optional().default(''),
+      background: z.string().optional().default(''),
+      relationships: z.string().optional().default(''),
+      speech: z.string().optional().default(''),
+      motivation: z.string().optional().default(''),
+      nsfwModel: z.string().optional().default(''),
+      nsfwTraits: z.string().optional().default('')
+    };
+  };
+  var makeVisShape = function () {
+    return {
+      kind: z.enum(['oc', 'fandom']).optional().default('oc'),
+      nameTag: z.string().optional().default(''),
+      copyright: z.string().optional().default(''),
+      useDefaultOutfit: z.boolean().optional().default(false),
+      traits: z.record(z.string(), z.array(z.string())).optional().default({}),
+      activeOutfitId: z.string().optional().default(''),
+      outfitOverride: z.object({
+        add: z.array(z.string()).optional().default([]),
+        remove: z.array(z.string()).optional().default([])
+      }).passthrough().optional().default({ add: [], remove: [] }),
+      base: z.string().optional().default(''),
+      wardrobe: z.string().optional().default(''),
+      outfits: z.record(z.string(), z.string()).optional().default({}),
+      defaultUc: z.union([z.string(), z.array(z.string())]).optional().default([])
+    };
+  };
+  var defaultNarr = {
+    role: '', tier: '配角', status: '', ageGender: '', appearanceText: '',
+    personality: '', background: '', relationships: '', speech: '',
+    motivation: '', nsfwModel: '', nsfwTraits: ''
+  };
+  var defaultVis = {
+    kind: 'oc', nameTag: '', copyright: '', useDefaultOutfit: false, traits: {},
+    activeOutfitId: '', outfitOverride: { add: [], remove: [] },
+    base: '', wardrobe: '', outfits: {}, defaultUc: []
+  };
+  var narrativeCharFields = z.object(makeNarrShape()).passthrough();
+  var visualCharFields = z.object(makeVisShape()).passthrough();
+  var unifiedChar = z.object({
     name: z.string().optional().default(''),
-    role: z.string().optional().default(''),
-    tier: z.string().optional().default('配角'),
-    status: z.string().optional().default(''),
-    ageGender: z.string().optional().default(''),
-    appearanceText: z.string().optional().default(''),
-    personality: z.string().optional().default(''),
-    background: z.string().optional().default(''),
-    relationships: z.string().optional().default(''),
-    speech: z.string().optional().default(''),
-    motivation: z.string().optional().default(''),
-    nsfwModel: z.string().optional().default(''),
-    nsfwTraits: z.string().optional().default('')
+    aliases: z.array(z.string()).optional().default([]),
+    folder: z.string().optional().default(''),
+    narrative: narrativeCharFields.optional().default(defaultNarr),
+    visual: visualCharFields.optional().default(defaultVis)
   }).passthrough();
   var narrativeThread = z.object({
     title: z.string().optional().default(''),
@@ -227,24 +359,12 @@ export function buildKamiSolveDefinition(z) {
     trigger: z.string().optional().default(''),
     visibility: z.enum(['known', 'hidden']).optional().default('hidden')
   }).passthrough();
-  var visualChar = z.object({
-    name: z.string().optional().default(''),
-    folder: z.string().optional().default(''),
-    aliases: z.array(z.string()).optional().default([]),
-    kind: z.enum(['oc', 'fandom']).optional().default('oc'),
-    nameTag: z.string().optional().default(''),
-    copyright: z.string().optional().default(''),
-    useDefaultOutfit: z.boolean().optional().default(false),
-    traits: z.record(z.string(), z.array(z.string())).optional().default({}),
-    activeOutfitId: z.string().optional().default(''),
-    outfitOverride: z.object({
-      add: z.array(z.string()).optional().default([]),
-      remove: z.array(z.string()).optional().default([])
-    }).passthrough().optional().default({ add: [], remove: [] }),
-    base: z.string().optional().default(''),
-    wardrobe: z.string().optional().default(''),
-    outfits: z.record(z.string(), z.string()).optional().default({}),
-    defaultUc: z.union([z.string(), z.array(z.string())]).optional().default([])
+  var sceneStr = function () { return z.string().optional().default(''); };
+  var sceneFlex = function () { return z.union([z.string(), z.number()]).optional().default(''); };
+  var sceneState = z.object({
+    calendar: sceneStr(), year: sceneFlex(), month: sceneFlex(), day: sceneFlex(),
+    weekday: sceneStr(), festival: sceneStr(), hour: sceneFlex(), minute: sceneFlex(),
+    region: sceneStr(), place: sceneStr(), weather: sceneStr(), temperature: sceneFlex()
   }).passthrough();
   var visualOutfit = z.object({
     id: z.string().optional().default(''),
@@ -257,45 +377,451 @@ export function buildKamiSolveDefinition(z) {
     characters: z.array(z.string()).optional().default([]),
     outfits: z.array(z.string()).optional().default([])
   }).passthrough().default({ characters: [], outfits: [] });
+  var visualFoldersOpt = z.object({
+    characters: z.array(z.string()).optional(),
+    outfits: z.array(z.string()).optional()
+  }).passthrough();
+  var legacyNarrativeChar = z.object(Object.assign({ name: z.string().optional().default('') }, makeNarrShape())).passthrough();
+  var legacyVisualChar = z.object(Object.assign({
+    name: z.string().optional().default(''),
+    folder: z.string().optional().default(''),
+    aliases: z.array(z.string()).optional().default([])
+  }, makeVisShape())).passthrough();
   return {
     id: 'kami-state-v1',
     version: '1.0.0',
     schema: z.object({
       meta: z.object({
-        schemaVersion: z.number().default(2)
-      }).passthrough().default({ schemaVersion: 2 }),
-      narrative: z.object({
-        characters: z.record(z.string(), narrativeChar).default({}),
-        threads: z.record(z.string(), narrativeThread).default({})
-      }).passthrough().default({ characters: {}, threads: {} }),
-      visual: z.object({
-        characters: z.record(z.string(), visualChar).default({}),
-        outfits: z.record(z.string(), visualOutfit).default({}),
-        folders: visualFolders
-      }).passthrough().default({ characters: {}, outfits: {}, folders: { characters: [], outfits: [] } }),
+        schemaVersion: z.number().default(KAMI_SOLVE_SCHEMA_VERSION)
+      }).passthrough().default({ schemaVersion: KAMI_SOLVE_SCHEMA_VERSION }),
+      characters: z.record(z.string(), unifiedChar).default({}),
+      threads: z.record(z.string(), narrativeThread).default({}),
+      scene: z.object({
+        current: sceneState.optional().default(svEmptyScene()),
+        floors: z.record(z.string(), sceneState).optional().default({})
+      }).passthrough().default({ current: svEmptyScene(), floors: {} }),
+      outfits: z.record(z.string(), visualOutfit).default({}),
+      folders: visualFolders,
       imagetags: z.record(z.string(), z.object({
         items: z.array(z.any()).optional().default([])
-      }).passthrough()).default({})
+      }).passthrough()).default({}),
+      /* 仅用于兼容读取并无损迁移 v2 旧聊天（严禁加 .default()，新聊天 initialData 不含这两项） */
+      narrative: z.object({
+        characters: z.record(z.string(), legacyNarrativeChar).optional(),
+        threads: z.record(z.string(), narrativeThread).optional()
+      }).passthrough().optional(),
+      visual: z.object({
+        characters: z.record(z.string(), legacyVisualChar).optional(),
+        outfits: z.record(z.string(), visualOutfit).optional(),
+        folders: visualFoldersOpt.optional()
+      }).passthrough().optional()
     }),
-    internal: ['meta', 'visual', 'imagetags'],
+    internal: ['meta', 'outfits', 'folders', 'imagetags', 'visual'],
     initialData: {
-      meta: { schemaVersion: 2 },
-      narrative: { characters: {}, threads: {} },
-      visual: { characters: {}, outfits: {}, folders: { characters: [], outfits: [] } },
+      meta: { schemaVersion: KAMI_SOLVE_SCHEMA_VERSION },
+      characters: {},
+      threads: {},
+      scene: { current: svEmptyScene(), floors: {} },
+      outfits: {},
+      folders: { characters: [], outfits: [] },
       imagetags: {}
     }
   };
 }
 
-export function formatKamiNarrativeContext(narrativeChars) {
-  if (!narrativeChars || typeof narrativeChars !== 'object') { return ''; }
-  var keys = Object.keys(narrativeChars);
+function svPickFields(src, keys) {
+  var out = {};
+  if (!svIsObj(src)) { return out; }
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    if (Object.prototype.hasOwnProperty.call(src, k) && src[k] !== undefined) {
+      out[k] = svClone(src[k]);
+    }
+  }
+  return out;
+}
+function svHasAnyKey(obj, keys) {
+  if (!svIsObj(obj)) { return false; }
+  for (var i = 0; i < keys.length; i++) {
+    var v = obj[keys[i]];
+    if (v === undefined || v === null || v === '') { continue; }
+    if (Array.isArray(v) && !v.length) { continue; }
+    if (svIsObj(v) && !Object.keys(v).length) { continue; }
+    return true;
+  }
+  return false;
+}
+function svMergeNonEmpty(base, overlay) {
+  var out = svClone(svIsObj(base) ? base : {});
+  if (!svIsObj(overlay)) { return out; }
+  var keys = Object.keys(overlay);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    var v = overlay[k];
+    if (v === undefined) { continue; }
+    if (svIsObj(v) && svIsObj(out[k])) {
+      out[k] = svMergeNonEmpty(out[k], v);
+    } else if (out[k] === undefined || out[k] === '' || out[k] === null || (Array.isArray(out[k]) && !out[k].length)) {
+      out[k] = svClone(v);
+    } else if (k === 'name' && !svTrim(out[k]) && svTrim(v)) {
+      out[k] = svClone(v);
+    }
+  }
+  return out;
+}
+function svBuildUnifiedCharRecord(id, v3Rec, legacyNarr, legacyVis) {
+  var rec = svIsObj(v3Rec) ? svClone(v3Rec) : {};
+  var narr = svIsObj(rec.narrative) ? svClone(rec.narrative) : {};
+  var vis = svIsObj(rec.visual) ? svClone(rec.visual) : {};
+  var name = svTrim(rec.name);
+  var aliases = Array.isArray(rec.aliases) ? svClone(rec.aliases) : [];
+  var folder = svTrim(rec.folder);
+  if (svIsObj(legacyNarr)) {
+    if (!name && svTrim(legacyNarr.name)) { name = svTrim(legacyNarr.name); }
+    narr = svMergeNonEmpty(narr, svPickFields(legacyNarr, KAMI_NARR_FIELDS));
+    var lnKeys = Object.keys(legacyNarr);
+    for (var ni = 0; ni < lnKeys.length; ni++) {
+      var nk = lnKeys[ni];
+      if (nk === 'name' || KAMI_NARR_FIELDS.indexOf(nk) >= 0) { continue; }
+      if (narr[nk] === undefined) { narr[nk] = svClone(legacyNarr[nk]); }
+    }
+  }
+  if (svIsObj(legacyVis)) {
+    if (!name && svTrim(legacyVis.name)) { name = svTrim(legacyVis.name); }
+    if (!aliases.length && Array.isArray(legacyVis.aliases)) { aliases = svClone(legacyVis.aliases); }
+    if (!folder && svTrim(legacyVis.folder)) { folder = svTrim(legacyVis.folder); }
+    vis = svMergeNonEmpty(vis, svPickFields(legacyVis, KAMI_VIS_FIELDS));
+    var lvKeys = Object.keys(legacyVis);
+    for (var vi = 0; vi < lvKeys.length; vi++) {
+      var vk = lvKeys[vi];
+      if (KAMI_SHARED_CHAR_FIELDS.indexOf(vk) >= 0 || KAMI_VIS_FIELDS.indexOf(vk) >= 0) { continue; }
+      if (vis[vk] === undefined) { vis[vk] = svClone(legacyVis[vk]); }
+    }
+  }
+  return {
+    id: id,
+    name: name,
+    aliases: aliases,
+    folder: folder,
+    narrative: Object.keys(narr).length ? narr : null,
+    visual: Object.keys(vis).length ? vis : null
+  };
+}
+function svMergeUnifiedCharactersMap(data) {
+  var out = {};
+  if (!svIsObj(data)) { return out; }
+  var v3Chars = svIsObj(data.characters) ? data.characters : {};
+  var legNarr = (svIsObj(data.narrative) && svIsObj(data.narrative.characters)) ? data.narrative.characters : {};
+  var legVis = (svIsObj(data.visual) && svIsObj(data.visual.characters)) ? data.visual.characters : {};
+  var idByName = Object.create(null);
+  function regName(id, nm) {
+    var k = svTrim(nm).toLowerCase();
+    if (k && !idByName[k]) { idByName[k] = id; }
+  }
+  var v3Ids = Object.keys(v3Chars);
+  for (var a = 0; a < v3Ids.length; a++) {
+    var vid = v3Ids[a];
+    if (svIsObj(v3Chars[vid])) { regName(vid, v3Chars[vid].name); }
+  }
+  var lnIds = Object.keys(legNarr);
+  for (var b = 0; b < lnIds.length; b++) {
+    var nid = lnIds[b];
+    if (svIsObj(legNarr[nid])) { regName(nid, legNarr[nid].name); }
+  }
+  var targetOfVis = Object.create(null);
+  var lvIds = Object.keys(legVis);
+  for (var c = 0; c < lvIds.length; c++) {
+    var oldVid = lvIds[c];
+    var vObj = legVis[oldVid];
+    if (Object.prototype.hasOwnProperty.call(v3Chars, oldVid) || Object.prototype.hasOwnProperty.call(legNarr, oldVid)) {
+      targetOfVis[oldVid] = oldVid;
+    } else {
+      var match = vObj && svTrim(vObj.name) ? idByName[svTrim(vObj.name).toLowerCase()] : '';
+      targetOfVis[oldVid] = match || oldVid;
+    }
+  }
+  var allIds = Object.create(null);
+  for (var i = 0; i < v3Ids.length; i++) { allIds[v3Ids[i]] = 1; }
+  for (var j = 0; j < lnIds.length; j++) { allIds[lnIds[j]] = 1; }
+  for (var k = 0; k < lvIds.length; k++) { allIds[targetOfVis[lvIds[k]]] = 1; }
+  var visByTarget = Object.create(null);
+  for (var m = 0; m < lvIds.length; m++) {
+    var srcId = lvIds[m];
+    var dstId = targetOfVis[srcId];
+    visByTarget[dstId] = visByTarget[dstId] ? svMergeNonEmpty(visByTarget[dstId], legVis[srcId]) : legVis[srcId];
+  }
+  var keys = Object.keys(allIds);
+  for (var q = 0; q < keys.length; q++) {
+    var cid = keys[q];
+    out[cid] = svBuildUnifiedCharRecord(cid, v3Chars[cid], legNarr[cid], visByTarget[cid]);
+  }
+  return out;
+}
+function svMergeThreadsMap(data) {
+  var out = {};
+  if (!svIsObj(data)) { return out; }
+  var leg = (svIsObj(data.narrative) && svIsObj(data.narrative.threads)) ? data.narrative.threads : {};
+  var cur = svIsObj(data.threads) ? data.threads : {};
+  var lKeys = Object.keys(leg);
+  for (var i = 0; i < lKeys.length; i++) {
+    if (svIsObj(leg[lKeys[i]])) { out[lKeys[i]] = svClone(leg[lKeys[i]]); }
+  }
+  var cKeys = Object.keys(cur);
+  for (var j = 0; j < cKeys.length; j++) {
+    if (svIsObj(cur[cKeys[j]])) { out[cKeys[j]] = svClone(cur[cKeys[j]]); }
+  }
+  return out;
+}
+function svMergeOutfitsMap(data) {
+  var out = {};
+  if (!svIsObj(data)) { return out; }
+  var leg = (svIsObj(data.visual) && svIsObj(data.visual.outfits)) ? data.visual.outfits : {};
+  var cur = svIsObj(data.outfits) ? data.outfits : {};
+  var lKeys = Object.keys(leg);
+  for (var i = 0; i < lKeys.length; i++) {
+    var lk = lKeys[i];
+    if (svIsObj(leg[lk])) { out[lk] = Object.assign(svClone(leg[lk]), { id: lk }); }
+  }
+  var cKeys = Object.keys(cur);
+  for (var j = 0; j < cKeys.length; j++) {
+    var ck = cKeys[j];
+    if (svIsObj(cur[ck])) { out[ck] = Object.assign(svClone(cur[ck]), { id: ck }); }
+  }
+  return out;
+}
+function svMergeFoldersObj(data) {
+  var lf = (svIsObj(data) && svIsObj(data.visual) && svIsObj(data.visual.folders)) ? data.visual.folders : {};
+  var cf = (svIsObj(data) && svIsObj(data.folders)) ? data.folders : {};
+  return {
+    characters: svNormFolders((Array.isArray(cf.characters) ? cf.characters : []).concat(Array.isArray(lf.characters) ? lf.characters : [])),
+    outfits: svNormFolders((Array.isArray(cf.outfits) ? cf.outfits : []).concat(Array.isArray(lf.outfits) ? lf.outfits : []))
+  };
+}
+
+export function hasLegacyV2Data(data) {
+  if (!svIsObj(data)) { return false; }
+  if (Object.prototype.hasOwnProperty.call(data, 'narrative') && svIsObj(data.narrative)) {
+    if (svIsObj(data.narrative.characters) && Object.keys(data.narrative.characters).length) { return true; }
+    if (svIsObj(data.narrative.threads) && Object.keys(data.narrative.threads).length) { return true; }
+    if (Object.keys(data.narrative).length) { return true; }
+  }
+  if (Object.prototype.hasOwnProperty.call(data, 'visual') && svIsObj(data.visual)) {
+    if (svIsObj(data.visual.characters) && Object.keys(data.visual.characters).length) { return true; }
+    if (svIsObj(data.visual.outfits) && Object.keys(data.visual.outfits).length) { return true; }
+    if (svIsObj(data.visual.folders)) {
+      if ((Array.isArray(data.visual.folders.characters) && data.visual.folders.characters.length)
+        || (Array.isArray(data.visual.folders.outfits) && data.visual.folders.outfits.length)) { return true; }
+    }
+    if (Object.keys(data.visual).length) { return true; }
+  }
+  return false;
+}
+
+export function buildV2ToV3MigrationOps(data) {
+  if (!svIsObj(data)) { return []; }
+  var hasNarr = Object.prototype.hasOwnProperty.call(data, 'narrative') && data.narrative !== undefined;
+  var hasVis = Object.prototype.hasOwnProperty.call(data, 'visual') && data.visual !== undefined;
+  var curVer = (svIsObj(data.meta) && typeof data.meta.schemaVersion === 'number') ? data.meta.schemaVersion : 0;
+  if (!hasNarr && !hasVis && curVer >= KAMI_SOLVE_SCHEMA_VERSION) { return []; }
+  var setMap = { 'meta.schemaVersion': KAMI_SOLVE_SCHEMA_VERSION };
+  var chars = svMergeUnifiedCharactersMap(data);
+  var cIds = Object.keys(chars);
+  for (var i = 0; i < cIds.length; i++) {
+    var cid = cIds[i];
+    var u = chars[cid];
+    setMap['characters.' + cid] = {
+      name: u.name || '',
+      aliases: Array.isArray(u.aliases) ? u.aliases : [],
+      folder: u.folder || '',
+      narrative: u.narrative || {},
+      visual: u.visual || {}
+    };
+  }
+  var threads = svMergeThreadsMap(data);
+  var tIds = Object.keys(threads);
+  for (var j = 0; j < tIds.length; j++) {
+    setMap['threads.' + tIds[j]] = threads[tIds[j]];
+  }
+  var outfits = svMergeOutfitsMap(data);
+  var oIds = Object.keys(outfits);
+  for (var k = 0; k < oIds.length; k++) {
+    setMap['outfits.' + oIds[k]] = outfits[oIds[k]];
+  }
+  var folders = svMergeFoldersObj(data);
+  if (folders.characters.length || folders.outfits.length) {
+    setMap['folders.characters'] = folders.characters;
+    setMap['folders.outfits'] = folders.outfits;
+  }
+  var unsets = [];
+  if (hasNarr) { unsets.push('narrative'); }
+  if (hasVis) { unsets.push('visual'); }
+  var ops = [{ $set: setMap }];
+  if (unsets.length) { ops.push({ $unset: unsets }); }
+  return ops;
+}
+
+function svNormPathStr(rawPath) {
+  var p = svTrim(rawPath);
+  if (p.charAt(0) === '/') { p = p.slice(1).replace(/\//g, '.'); }
+  return p;
+}
+function svRewriteSinglePath(rawPath) {
+  var p = svNormPathStr(rawPath);
+  if (p === 'narrative.threads') { return 'threads'; }
+  if (p.indexOf('narrative.threads.') === 0) { return 'threads.' + p.slice(18); }
+  if (p === 'visual.outfits') { return 'outfits'; }
+  if (p.indexOf('visual.outfits.') === 0) { return 'outfits.' + p.slice(15); }
+  if (p === 'visual.folders') { return 'folders'; }
+  if (p.indexOf('visual.folders.') === 0) { return 'folders.' + p.slice(15); }
+  if (p.indexOf('narrative.characters.') === 0) {
+    var nRest = p.slice(21);
+    var nDot = nRest.indexOf('.');
+    if (nDot < 0) { return 'characters.' + nRest + '.narrative'; }
+    var nId = nRest.slice(0, nDot);
+    var nSub = nRest.slice(nDot + 1);
+    if (nSub === 'name') { return 'characters.' + nId + '.name'; }
+    return 'characters.' + nId + '.narrative.' + nSub;
+  }
+  if (p.indexOf('visual.characters.') === 0) {
+    var vRest = p.slice(18);
+    var vDot = vRest.indexOf('.');
+    if (vDot < 0) { return 'characters.' + vRest + '.visual'; }
+    var vId = vRest.slice(0, vDot);
+    var vSub = vRest.slice(vDot + 1);
+    if (KAMI_SHARED_CHAR_FIELDS.indexOf(vSub) >= 0) { return 'characters.' + vId + '.' + vSub; }
+    return 'characters.' + vId + '.visual.' + vSub;
+  }
+  return p;
+}
+function svExpandLegacySetEntry(setMap, rawKey, val) {
+  var key = svNormPathStr(rawKey);
+  if (key === 'narrative' && svIsObj(val)) {
+    if (svIsObj(val.characters)) {
+      var nIds = Object.keys(val.characters);
+      for (var i = 0; i < nIds.length; i++) {
+        svExpandLegacySetEntry(setMap, 'narrative.characters.' + nIds[i], val.characters[nIds[i]]);
+      }
+    }
+    if (svIsObj(val.threads)) {
+      var tIds = Object.keys(val.threads);
+      for (var j = 0; j < tIds.length; j++) {
+        setMap['threads.' + tIds[j]] = val.threads[tIds[j]];
+      }
+    }
+    return;
+  }
+  if (key === 'visual' && svIsObj(val)) {
+    if (svIsObj(val.characters)) {
+      var vIds = Object.keys(val.characters);
+      for (var vi = 0; vi < vIds.length; vi++) {
+        svExpandLegacySetEntry(setMap, 'visual.characters.' + vIds[vi], val.characters[vIds[vi]]);
+      }
+    }
+    if (svIsObj(val.outfits)) {
+      var oIds = Object.keys(val.outfits);
+      for (var oi = 0; oi < oIds.length; oi++) {
+        setMap['outfits.' + oIds[oi]] = val.outfits[oIds[oi]];
+      }
+    }
+    if (svIsObj(val.folders)) {
+      var fKeys = Object.keys(val.folders);
+      for (var fi = 0; fi < fKeys.length; fi++) {
+        setMap['folders.' + fKeys[fi]] = val.folders[fKeys[fi]];
+      }
+    }
+    return;
+  }
+  if (key.indexOf('narrative.characters.') === 0) {
+    var nRest = key.slice(21);
+    if (nRest.indexOf('.') < 0 && svIsObj(val)) {
+      var nKeys = Object.keys(val);
+      for (var nk = 0; nk < nKeys.length; nk++) {
+        var nf = nKeys[nk];
+        if (nf === 'name') { setMap['characters.' + nRest + '.name'] = val[nf]; }
+        else { setMap['characters.' + nRest + '.narrative.' + nf] = val[nf]; }
+      }
+      return;
+    }
+  }
+  if (key.indexOf('visual.characters.') === 0) {
+    var vRest = key.slice(18);
+    if (vRest.indexOf('.') < 0 && svIsObj(val)) {
+      var vKeys = Object.keys(val);
+      for (var vk = 0; vk < vKeys.length; vk++) {
+        var vf = vKeys[vk];
+        if (KAMI_SHARED_CHAR_FIELDS.indexOf(vf) >= 0) { setMap['characters.' + vRest + '.' + vf] = val[vf]; }
+        else { setMap['characters.' + vRest + '.visual.' + vf] = val[vf]; }
+      }
+      return;
+    }
+  }
+  setMap[svRewriteSinglePath(key)] = val;
+}
+function svRewriteSingleOp(op) {
+  if (!svIsObj(op)) { return op; }
+  var out = {};
+  var keys = Object.keys(op);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    var v = op[k];
+    if (k === '$group' && Array.isArray(v)) {
+      out.$group = v.map(svRewriteSingleOp);
+    } else if (k === '$set' && svIsObj(v)) {
+      var nextSet = {};
+      var sk = Object.keys(v);
+      for (var si = 0; si < sk.length; si++) { svExpandLegacySetEntry(nextSet, sk[si], v[sk[si]]); }
+      out.$set = nextSet;
+    } else if ((k === '$push' || k === '$pull' || k === '$inc') && svIsObj(v)) {
+      var nextMap = {};
+      var mk = Object.keys(v);
+      for (var mi = 0; mi < mk.length; mi++) { nextMap[svRewriteSinglePath(mk[mi])] = v[mk[mi]]; }
+      out[k] = nextMap;
+    } else if (k === '$unset') {
+      var arr = Array.isArray(v) ? v : (typeof v === 'string' ? [v] : []);
+      var hasNarrChar = Object.create(null);
+      var hasVisChar = Object.create(null);
+      for (var ui = 0; ui < arr.length; ui++) {
+        var up = svNormPathStr(arr[ui]);
+        if (up.indexOf('narrative.characters.') === 0 && up.slice(21).indexOf('.') < 0) { hasNarrChar[up.slice(21)] = 1; }
+        if (up.indexOf('visual.characters.') === 0 && up.slice(18).indexOf('.') < 0) { hasVisChar[up.slice(18)] = 1; }
+      }
+      var nextUnset = [];
+      var seenU = Object.create(null);
+      for (var uj = 0; uj < arr.length; uj++) {
+        var rp = svNormPathStr(arr[uj]);
+        var mapped = rp;
+        if (rp.indexOf('narrative.characters.') === 0 && rp.slice(21).indexOf('.') < 0 && hasVisChar[rp.slice(21)]) {
+          mapped = 'characters.' + rp.slice(21);
+        } else if (rp.indexOf('visual.characters.') === 0 && rp.slice(18).indexOf('.') < 0 && hasNarrChar[rp.slice(18)]) {
+          mapped = 'characters.' + rp.slice(18);
+        } else {
+          mapped = svRewriteSinglePath(rp);
+        }
+        if (!seenU[mapped]) { seenU[mapped] = 1; nextUnset.push(mapped); }
+      }
+      out.$unset = nextUnset;
+    } else {
+      out[k] = v;
+    }
+  }
+  return out;
+}
+export function rewriteLegacySolveOps(ops) {
+  if (Array.isArray(ops)) { return ops.map(svRewriteSingleOp); }
+  return svRewriteSingleOp(ops);
+}
+
+export function formatKamiNarrativeContext(charsInput) {
+  if (!charsInput || typeof charsInput !== 'object') { return ''; }
+  var keys = Object.keys(charsInput);
   if (!keys.length) { return ''; }
   var lines = ['<kami_characters>'];
   for (var i = 0; i < keys.length; i++) {
-    var ch = narrativeChars[keys[i]];
-    if (!ch || typeof ch !== 'object') { continue; }
-    var name = svTrim(ch.name) || keys[i];
+    var raw = charsInput[keys[i]];
+    if (!raw || typeof raw !== 'object') { continue; }
+    /* 同时兼容扁平旧叙事对象与 v3 统一角色对象（严格零 visual 标签泄漏） */
+    var ch = svIsObj(raw.narrative) ? raw.narrative : raw;
+    var name = svTrim(raw.name) || svTrim(ch.name) || keys[i];
     var parts = [];
     if (ch.role) { parts.push('定位：' + ch.role); }
     if (ch.tier) { parts.push('评级：' + ch.tier); }
@@ -311,7 +837,7 @@ export function formatKamiNarrativeContext(narrativeChars) {
     if (ch.nsfwTraits) { parts.push('NSFW设定：' + ch.nsfwTraits); }
     if (parts.length) {
       lines.push('- [id: ' + keys[i] + '] ' + name + '｜' + parts.join('；'));
-    } else {
+    } else if (svTrim(raw.name) || svTrim(ch.name) || !svIsObj(raw.visual)) {
       lines.push('- [id: ' + keys[i] + '] ' + name);
     }
   }
@@ -565,49 +1091,107 @@ export function createKamiSolveBridge(env) {
       return st && st.data ? st.data : null;
     } catch (e) { return null; }
   }
+  function getUnifiedCharacters() {
+    return svMergeUnifiedCharactersMap(getData());
+  }
   function getNarrativeCharacters() {
-    var d = getData();
-    return (d && d.narrative && d.narrative.characters) ? d.narrative.characters : {};
+    var uni = getUnifiedCharacters();
+    var out = {};
+    var ids = Object.keys(uni);
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      var u = uni[id];
+      if (!u) { continue; }
+      var hasNarr = u.narrative && svHasAnyKey(u.narrative, KAMI_NARR_FIELDS.concat(Object.keys(u.narrative)));
+      var hasVis = u.visual && svHasAnyKey(u.visual, KAMI_VIS_FIELDS.concat(Object.keys(u.visual)));
+      /* 纯视觉且没有任何叙事字段的角色，不混入旧 getNarrativeCharacters 视图以免污染旧调用方 */
+      if (!hasNarr && hasVis) { continue; }
+      var flat = svClone(u.narrative || {});
+      if (u.name && !flat.name) { flat.name = u.name; }
+      out[id] = flat;
+    }
+    return out;
   }
   function getNarrativeThreads() {
-    var d = getData();
-    return (d && d.narrative && d.narrative.threads && typeof d.narrative.threads === 'object') ? d.narrative.threads : {};
+    return svMergeThreadsMap(getData());
   }
   function getVisualCharacters() {
-    var d = getData();
-    return (d && d.visual && d.visual.characters) ? d.visual.characters : {};
+    var uni = getUnifiedCharacters();
+    var out = {};
+    var ids = Object.keys(uni);
+    for (var i = 0; i < ids.length; i++) {
+      var id = ids[i];
+      var u = uni[id];
+      if (!u) { continue; }
+      var hasVis = u.visual && svHasAnyKey(u.visual, KAMI_VIS_FIELDS.concat(Object.keys(u.visual)));
+      var hasNarr = u.narrative && svHasAnyKey(u.narrative, KAMI_NARR_FIELDS.concat(Object.keys(u.narrative)));
+      if (!hasVis && hasNarr && !u.folder && !(u.aliases && u.aliases.length)) { continue; }
+      var flat = svClone(u.visual || {});
+      if (u.name !== undefined && flat.name === undefined) { flat.name = u.name; }
+      if (u.aliases && u.aliases.length && (!flat.aliases || !flat.aliases.length)) { flat.aliases = svClone(u.aliases); }
+      if (u.folder && !flat.folder) { flat.folder = u.folder; }
+      out[id] = flat;
+    }
+    return out;
   }
   function getVisualOutfits() {
-    var d = getData();
-    var raw = (d && d.visual && d.visual.outfits && typeof d.visual.outfits === 'object') ? d.visual.outfits : {};
-    var out = {};
-    var keys = Object.keys(raw);
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      var item = raw[k];
-      if (!item || typeof item !== 'object') { continue; }
-      out[k] = Object.assign({}, item, { id: k });
-    }
-    return out;
-  }
-  function svNormFolders(arr) {
-    var out = [], seen = Object.create(null);
-    if (!Array.isArray(arr)) { return out; }
-    for (var i = 0; i < arr.length; i++) {
-      var nm = svTrim(arr[i]);
-      if (!nm || seen[nm]) { continue; }
-      seen[nm] = 1;
-      out.push(nm);
-    }
-    return out;
+    return svMergeOutfitsMap(getData());
   }
   function getVisualFolders() {
+    return svMergeFoldersObj(getData());
+  }
+  function getSceneCurrent() {
     var d = getData();
-    var f = (d && d.visual && d.visual.folders && typeof d.visual.folders === 'object') ? d.visual.folders : {};
-    return {
-      characters: svNormFolders(f.characters),
-      outfits: svNormFolders(f.outfits)
-    };
+    var sc = (d && svIsObj(d.scene) && svIsObj(d.scene.current)) ? d.scene.current : null;
+    return normalizeSceneState(sc, null);
+  }
+  function getFloorScene(floorKey) {
+    var d = getData();
+    if (!d || !svIsObj(d.scene) || !svIsObj(d.scene.floors)) { return null; }
+    var raw = d.scene.floors[floorKey];
+    if (!svIsObj(raw)) { return null; }
+    var norm = normalizeSceneState(raw, null);
+    return svSceneHasAny(norm) ? norm : null;
+  }
+  function hasLegacyData() {
+    return hasLegacyV2Data(getData());
+  }
+  function ensureAssistantExists() {
+    var ctx = host.SillyTavern && host.SillyTavern.getContext ? host.SillyTavern.getContext() : null;
+    var hasAssistant = false;
+    if (ctx && Array.isArray(ctx.chat)) {
+      for (var ci = ctx.chat.length - 1; ci >= 0; ci--) {
+        var cm = ctx.chat[ci];
+        if (cm && !cm.is_user && !cm.is_system) { hasAssistant = true; break; }
+      }
+    }
+    if (!hasAssistant) { throw new Error('当前聊天尚无 AI 回复，无法写入聊天变量'); }
+  }
+  var migPromise = null;
+  async function ensureMigrated() {
+    if (!ready()) { return false; }
+    if (migPromise) { return migPromise; }
+    var d = getData();
+    if (!hasLegacyV2Data(d)) { return false; }
+    var migOps = buildV2ToV3MigrationOps(d);
+    if (!migOps.length) { return false; }
+    ensureAssistantExists();
+    migPromise = (async function () {
+      try {
+        var batch = migOps.length === 1 ? migOps[0] : { $group: migOps };
+        await lease.controller.submit(batch);
+        var postSt = controllerStatus();
+        if (!postSt.ready) {
+          notify();
+          throw new Error('SOLVE v2→v3 迁移后状态未对齐：' + (postSt.reason || '历史存在分叉'));
+        }
+        notify();
+        return true;
+      } finally {
+        migPromise = null;
+      }
+    })();
+    return migPromise;
   }
   async function createVisualFolder(kind, name) {
     var k = kind === 'outfits' ? 'outfits' : 'characters';
@@ -617,7 +1201,7 @@ export function createKamiSolveBridge(env) {
     if (cur.indexOf(nm) >= 0) { return cur; }
     var next = cur.concat([nm]);
     var setMap = {};
-    setMap['visual.folders.' + k] = next;
+    setMap['folders.' + k] = next;
     await submitOps({ $set: setMap });
     return next;
   }
@@ -629,13 +1213,24 @@ export function createKamiSolveBridge(env) {
     var cur = getVisualFolders()[k];
     var next = svNormFolders(cur.map(function (x) { return x === from ? to : x; }).concat([to]));
     var setMap = {};
-    setMap['visual.folders.' + k] = next;
-    var items = k === 'outfits' ? getVisualOutfits() : getVisualCharacters();
-    var ids = Object.keys(items);
-    for (var i = 0; i < ids.length; i++) {
-      var it = items[ids[i]];
-      if (it && svTrim(it.folder) === from) {
-        setMap['visual.' + k + '.' + ids[i]] = Object.assign({}, it, { folder: to });
+    setMap['folders.' + k] = next;
+    if (k === 'outfits') {
+      var outs = getVisualOutfits();
+      var oids = Object.keys(outs);
+      for (var i = 0; i < oids.length; i++) {
+        var ot = outs[oids[i]];
+        if (ot && svTrim(ot.folder) === from) {
+          setMap['outfits.' + oids[i] + '.folder'] = to;
+        }
+      }
+    } else {
+      var chars = getUnifiedCharacters();
+      var cids = Object.keys(chars);
+      for (var j = 0; j < cids.length; j++) {
+        var ch = chars[cids[j]];
+        if (ch && svTrim(ch.folder) === from) {
+          setMap['characters.' + cids[j] + '.folder'] = to;
+        }
       }
     }
     await submitOps({ $set: setMap });
@@ -647,13 +1242,24 @@ export function createKamiSolveBridge(env) {
     if (!target) { return getVisualFolders()[k]; }
     var next = getVisualFolders()[k].filter(function (x) { return x !== target; });
     var setMap = {};
-    setMap['visual.folders.' + k] = next;
-    var items = k === 'outfits' ? getVisualOutfits() : getVisualCharacters();
-    var ids = Object.keys(items);
-    for (var i = 0; i < ids.length; i++) {
-      var it = items[ids[i]];
-      if (it && svTrim(it.folder) === target) {
-        setMap['visual.' + k + '.' + ids[i]] = Object.assign({}, it, { folder: '' });
+    setMap['folders.' + k] = next;
+    if (k === 'outfits') {
+      var outs = getVisualOutfits();
+      var oids = Object.keys(outs);
+      for (var i = 0; i < oids.length; i++) {
+        var ot = outs[oids[i]];
+        if (ot && svTrim(ot.folder) === target) {
+          setMap['outfits.' + oids[i] + '.folder'] = '';
+        }
+      }
+    } else {
+      var chars = getUnifiedCharacters();
+      var cids = Object.keys(chars);
+      for (var j = 0; j < cids.length; j++) {
+        var ch = chars[cids[j]];
+        if (ch && svTrim(ch.folder) === target) {
+          setMap['characters.' + cids[j] + '.folder'] = '';
+        }
       }
     }
     await submitOps({ $set: setMap });
@@ -664,15 +1270,14 @@ export function createKamiSolveBridge(env) {
     if (!id) { throw new Error('衣服 ID 不能为空'); }
     if (!outfit || typeof outfit !== 'object') { return id; }
     var payload = {};
-    payload['visual.outfits.' + id] = Object.assign({}, outfit, { id: id });
+    payload['outfits.' + id] = Object.assign({}, outfit, { id: id });
     await submitOps({ $set: payload });
     return id;
   }
   async function removeOutfit(outfitId) {
     var target = svTrim(outfitId);
     if (!target) { return; }
-    var d = getData();
-    var raw = (d && d.visual && d.visual.outfits && typeof d.visual.outfits === 'object') ? d.visual.outfits : {};
+    var raw = getVisualOutfits();
     var realKey = Object.prototype.hasOwnProperty.call(raw, target) ? target : '';
     if (!realKey) {
       var keys = Object.keys(raw);
@@ -682,18 +1287,18 @@ export function createKamiSolveBridge(env) {
       }
     }
     if (!realKey) { return; }
-    var chars = getVisualCharacters();
+    var chars = getUnifiedCharacters();
     var cids = Object.keys(chars);
     var clearMap = {};
     for (var j = 0; j < cids.length; j++) {
       var cid = cids[j];
       var ch = chars[cid];
-      var aid = ch && typeof ch === 'object' ? svTrim(ch.activeOutfitId) : '';
+      var aid = (ch && svIsObj(ch.visual)) ? svTrim(ch.visual.activeOutfitId) : '';
       if (aid && (aid === realKey || aid === target)) {
-        clearMap['visual.characters.' + cid + '.activeOutfitId'] = '';
+        clearMap['characters.' + cid + '.visual.activeOutfitId'] = '';
       }
     }
-    var op = { $unset: ['visual.outfits.' + realKey] };
+    var op = { $unset: ['outfits.' + realKey] };
     if (Object.keys(clearMap).length) { op.$set = clearMap; }
     await submitOps(op);
   }
@@ -703,29 +1308,40 @@ export function createKamiSolveBridge(env) {
     return Array.isArray(d.imagetags[floorKey].items) ? d.imagetags[floorKey].items : [];
   }
   function getAllCharacters() {
-    var n = getNarrativeCharacters(), v = getVisualCharacters();
-    var keys = Array.from(new Set(Object.keys(n).concat(Object.keys(v))));
-    return keys.map(function (id) {
+    var uni = getUnifiedCharacters();
+    return Object.keys(uni).map(function (id) {
+      var u = uni[id];
+      var nOut = null;
+      if (u.narrative && svHasAnyKey(u.narrative, KAMI_NARR_FIELDS.concat(Object.keys(u.narrative)))) {
+        nOut = Object.assign({ name: u.name || '' }, u.narrative);
+      } else if (u.name && !u.visual) {
+        nOut = { name: u.name };
+      }
+      var vOut = null;
+      if (u.visual && svHasAnyKey(u.visual, KAMI_VIS_FIELDS.concat(Object.keys(u.visual)))) {
+        vOut = Object.assign({ name: u.name || '', aliases: u.aliases || [], folder: u.folder || '' }, u.visual);
+      } else if (u.folder || (u.aliases && u.aliases.length)) {
+        vOut = { name: u.name || '', aliases: u.aliases || [], folder: u.folder || '' };
+      }
       return {
         id: id,
-        narrative: n[id] || null,
-        visual: v[id] || null
+        name: u.name || '',
+        aliases: Array.isArray(u.aliases) ? u.aliases : [],
+        folder: u.folder || '',
+        narrative: nOut,
+        visual: vOut
       };
     });
   }
   async function submitOps(ops, opts) {
     if (!ready()) { throw new Error('SOLVE 内核未就绪：' + (status().error || state.phase)); }
-    var ctx = host.SillyTavern && host.SillyTavern.getContext ? host.SillyTavern.getContext() : null;
-    var hasAssistant = false;
-    if (ctx && Array.isArray(ctx.chat)) {
-      for (var ci = ctx.chat.length - 1; ci >= 0; ci--) {
-        var cm = ctx.chat[ci];
-        if (cm && !cm.is_user && !cm.is_system) { hasAssistant = true; break; }
-      }
+    ensureAssistantExists();
+    if (!(opts && opts.skipMigrate)) {
+      await ensureMigrated();
     }
-    if (!hasAssistant) { throw new Error('当前聊天尚无 AI 回复，无法写入聊天变量'); }
+    var rewritten = rewriteLegacySolveOps(ops);
     var atomic = !!(opts && typeof opts === 'object' && opts.atomic === true);
-    var batch = Array.isArray(ops) ? (ops.length === 1 ? ops[0] : (atomic ? { $group: ops } : ops)) : ops;
+    var batch = Array.isArray(rewritten) ? (rewritten.length === 1 ? rewritten[0] : (atomic ? { $group: rewritten } : rewritten)) : rewritten;
     await lease.controller.submit(batch);
     var postSt = controllerStatus();
     if (!postSt.ready) {
@@ -739,12 +1355,35 @@ export function createKamiSolveBridge(env) {
     obj['imagetags.' + floorKey] = { items: Array.isArray(items) ? items : [] };
     await submitOps({ $set: obj });
   }
-  async function upsertCharacter(charId, narrative, visual) {
+  async function upsertCharacter(charId, narrative, visual, meta) {
     var id = svTrim(charId).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
     if (!id) { throw new Error('角色 ID 不能为空'); }
     var payload = {};
-    if (narrative && typeof narrative === 'object') { payload['narrative.characters.' + id] = narrative; }
-    if (visual && typeof visual === 'object') { payload['visual.characters.' + id] = visual; }
+    var m = svIsObj(meta) ? meta : {};
+    var name = svTrim(m.name) || svTrim(narrative && narrative.name) || svTrim(visual && visual.name);
+    if (name) { payload['characters.' + id + '.name'] = name; }
+    if (Array.isArray(m.aliases)) { payload['characters.' + id + '.aliases'] = m.aliases; }
+    else if (visual && Array.isArray(visual.aliases)) { payload['characters.' + id + '.aliases'] = visual.aliases; }
+    if (m.folder !== undefined) { payload['characters.' + id + '.folder'] = svTrim(m.folder); }
+    else if (visual && visual.folder !== undefined) { payload['characters.' + id + '.folder'] = svTrim(visual.folder); }
+    if (narrative && typeof narrative === 'object') {
+      var nClean = svClone(narrative);
+      delete nClean.name;
+      var nKeys = Object.keys(nClean);
+      for (var ni = 0; ni < nKeys.length; ni++) {
+        payload['characters.' + id + '.narrative.' + nKeys[ni]] = nClean[nKeys[ni]];
+      }
+    }
+    if (visual && typeof visual === 'object') {
+      var vClean = svClone(visual);
+      delete vClean.name;
+      delete vClean.aliases;
+      delete vClean.folder;
+      var vKeys = Object.keys(vClean);
+      for (var vi = 0; vi < vKeys.length; vi++) {
+        payload['characters.' + id + '.visual.' + vKeys[vi]] = vClean[vKeys[vi]];
+      }
+    }
     if (!Object.keys(payload).length) { return id; }
     await submitOps({ $set: payload });
     return id;
@@ -752,13 +1391,9 @@ export function createKamiSolveBridge(env) {
   async function removeCharacter(charId) {
     var id = svTrim(charId);
     if (!id) { return; }
-    var narr = getNarrativeCharacters();
-    var vis = getVisualCharacters();
-    var unsets = [];
-    if (Object.prototype.hasOwnProperty.call(narr, id)) { unsets.push('narrative.characters.' + id); }
-    if (Object.prototype.hasOwnProperty.call(vis, id)) { unsets.push('visual.characters.' + id); }
-    if (!unsets.length) { return; }
-    await submitOps({ $unset: unsets });
+    var uni = getUnifiedCharacters();
+    if (!Object.prototype.hasOwnProperty.call(uni, id)) { return; }
+    await submitOps({ $unset: ['characters.' + id] });
   }
   function formatNarrativeContext() {
     if (!ready()) { return ''; }
@@ -771,7 +1406,7 @@ export function createKamiSolveBridge(env) {
     var next = svNormThreadObj(patch, existing);
     if (!next.title) { throw new Error('暗线标题不能为空'); }
     var payload = {};
-    payload['narrative.threads.' + id] = next;
+    payload['threads.' + id] = next;
     await submitOps({ $set: payload });
     return id;
   }
@@ -786,7 +1421,7 @@ export function createKamiSolveBridge(env) {
     var nextProg = Math.max(0, Math.min(norm.maxSteps, norm.progress + Math.round(d)));
     if (nextProg === norm.progress) { return; }
     var payload = {};
-    payload['narrative.threads.' + id + '.progress'] = nextProg;
+    payload['threads.' + id + '.progress'] = nextProg;
     await submitOps({ $set: payload });
   }
   async function removeThread(threadId) {
@@ -794,11 +1429,34 @@ export function createKamiSolveBridge(env) {
     if (!id) { return; }
     var threads = getNarrativeThreads();
     if (!Object.prototype.hasOwnProperty.call(threads, id)) { return; }
-    await submitOps({ $unset: ['narrative.threads.' + id] });
+    await submitOps({ $unset: ['threads.' + id] });
   }
   function formatThreadsContext() {
     if (!ready()) { return ''; }
     return formatKamiThreadsContext(getNarrativeThreads());
+  }
+  async function setFloorScene(floorKey, scenePatch, opts) {
+    var fk = svTrim(floorKey);
+    if (!fk) { throw new Error('楼层键不能为空'); }
+    var prev = getFloorScene(fk) || getSceneCurrent();
+    var next = normalizeSceneState(scenePatch, prev);
+    var payload = {};
+    payload['scene.floors.' + fk] = next;
+    if (!opts || opts.updateCurrent !== false) {
+      payload['scene.current'] = next;
+    }
+    await submitOps({ $set: payload });
+    return next;
+  }
+  async function updateSceneCurrent(scenePatch) {
+    var prev = getSceneCurrent();
+    var next = normalizeSceneState(scenePatch, prev);
+    await submitOps({ $set: { 'scene.current': next } });
+    return next;
+  }
+  function formatSceneContext() {
+    if (!ready()) { return ''; }
+    return formatKamiSceneContext(getSceneCurrent());
   }
   function status() {
     var chatId = '', sessionPhase = state.phase, sessionErr = '';
@@ -810,16 +1468,22 @@ export function createKamiSolveBridge(env) {
     }
     var cs = (state.phase === 'ready' && lease && lease.controller) ? controllerStatus() : null;
     var dirty = !!(cs && !cs.ready);
+    var d = getData();
+    var svVer = (d && svIsObj(d.meta) && typeof d.meta.schemaVersion === 'number') ? d.meta.schemaVersion : (d ? 0 : KAMI_SOLVE_SCHEMA_VERSION);
     return {
       phase: state.phase,
       sessionPhase: sessionPhase,
       mode: state.mode,
       version: state.version,
+      schemaVersion: svVer,
+      hasLegacyData: hasLegacyV2Data(d),
       error: state.error || (dirty ? (cs.reason || 'SOLVE 历史状态未对齐') : '') || sessionErr,
       dirty: dirty,
       chatId: chatId,
       ready: ready(),
-      characterCount: getAllCharacters().length
+      characterCount: getAllCharacters().length,
+      threadCount: Object.keys(getNarrativeThreads()).length,
+      outfitCount: Object.keys(getVisualOutfits()).length
     };
   }
   function subscribe(fn) {
@@ -842,12 +1506,17 @@ export function createKamiSolveBridge(env) {
 
   return {
     connect: connect,
+    ensureMigrated: ensureMigrated,
+    hasLegacyData: hasLegacyData,
     parseOperations: function (text) { return host[KAMI_KERNEL_REG_KEY].engine.parseOperations(text); },
     ready: ready,
     status: status,
+    getUnifiedCharacters: getUnifiedCharacters,
     getNarrativeCharacters: getNarrativeCharacters,
     getVisualCharacters: getVisualCharacters,
+    getOutfits: getVisualOutfits,
     getVisualOutfits: getVisualOutfits,
+    getFolders: getVisualFolders,
     getVisualFolders: getVisualFolders,
     createVisualFolder: createVisualFolder,
     renameVisualFolder: renameVisualFolder,
@@ -860,12 +1529,18 @@ export function createKamiSolveBridge(env) {
     upsertOutfit: upsertOutfit,
     removeOutfit: removeOutfit,
     submitOps: submitOps,
+    getThreads: getNarrativeThreads,
     getNarrativeThreads: getNarrativeThreads,
     upsertThread: upsertThread,
     stepThread: stepThread,
     removeThread: removeThread,
+    getSceneCurrent: getSceneCurrent,
+    getFloorScene: getFloorScene,
+    setFloorScene: setFloorScene,
+    updateSceneCurrent: updateSceneCurrent,
     formatNarrativeContext: formatNarrativeContext,
     formatThreadsContext: formatThreadsContext,
+    formatSceneContext: formatSceneContext,
     subscribe: subscribe,
     dispose: dispose
   };

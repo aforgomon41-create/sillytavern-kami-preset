@@ -188,6 +188,22 @@
     ]
   },
   {
+    "file": "55-变量.js",
+    "name": "🧬 变量 v1.0",
+    "id": "55d7a9c0-8e4b-4c2f-9a1e-6f3b0d2c5501",
+    "enabled": true,
+    "info": "卡密预设 SOLVE 变量状态中枢：托管统一的 Schema v3 聊天变量（角色双域档案、暗线时钟、场景时钟、衣柜与插图元数据）、四模块三态开关与主模型标签入库注入。关闭或删除后不影响历史聊天数据。",
+    "button": {
+      "enabled": false,
+      "buttons": []
+    },
+    "data": {},
+    "export_with": {
+      "data": true,
+      "button": true
+    }
+  },
+  {
     "file": "60-工具箱.js",
     "name": "🧰 工具箱 v2.0",
     "id": "3f8a1c72-9d4e-4b6a-8c15-2e7d9b04f6a3",

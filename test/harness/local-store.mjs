@@ -561,9 +561,11 @@ function makeHost(ls, fetchImpl) {
     any: () => ({ optional() { return this; } })
   };
   const def = buildKamiSolveDefinition(fakeZ);
-  ok(def.initialData.narrative && def.initialData.narrative.threads && typeof def.initialData.narrative.threads === 'object', 'SOLVE initialData 含 narrative.threads');
-  eq(def.initialData.meta?.schemaVersion, 2, 'SOLVE initialData 含 meta.schemaVersion === 2');
-  ok(Array.isArray(def.internal) && def.internal.includes('meta'), 'SOLVE internal 包含 meta（主模型不可见）');
+  ok(def.initialData.threads && typeof def.initialData.threads === 'object', 'SOLVE v3 initialData 含 threads');
+  ok(def.initialData.characters && typeof def.initialData.characters === 'object', 'SOLVE v3 initialData 含 characters');
+  ok(def.initialData.scene && def.initialData.scene.current && typeof def.initialData.scene.floors === 'object', 'SOLVE v3 initialData 含 scene');
+  eq(def.initialData.meta?.schemaVersion, 3, 'SOLVE initialData 含 meta.schemaVersion === 3');
+  ok(Array.isArray(def.internal) && def.internal.includes('meta') && def.internal.includes('outfits') && def.internal.includes('imagetags'), 'SOLVE v3 internal 包含 meta / outfits / imagetags（主模型不可见）');
 
   const rawMsg = '正文。<world_threads>[{"$set":{"narrative.threads.audit":{"title":"旧校舍追查","actor":"风纪部","progress":3,"maxSteps":4,"stage":"逼近","trigger":"封锁活动室","visibility":"hidden"},"visual.characters.hack":{"name":"越界"}}},{"$inc":{"narrative.threads.audit.progress":5}},{"$set":{"narrative.threads.done_t":{"title":"已完结","status":"resolved","progress":2,"maxSteps":2}}}]</world_threads>';
   const blk = postprocPure.extractWorldThreadsBlock(rawMsg);
@@ -1254,7 +1256,7 @@ function makeHost(ls, fetchImpl) {
           fakeHostSwr.__SOLVE_KERNEL__ = {
             abiVersion: 1,
             isNative: false,
-            engine: { z: { object: () => ({ passthrough: () => ({}) }), string: () => ({ optional: () => ({ default: () => ({}) }) }), array: () => ({ optional: () => ({ default: () => ({}) }) }), record: () => ({ optional: () => ({ default: () => ({}) }) }), enum: () => ({ optional: () => ({ default: () => ({}) }) }), number: () => ({ optional: () => ({ default: () => ({}) }) }), boolean: () => ({ optional: () => ({ default: () => ({}) }) }), union: () => ({ optional: () => ({ default: () => ({}) }) }) } },
+            engine: { z: { object: () => ({ optional() { return this; }, default() { return this; }, passthrough() { return this; } }), string: () => ({ optional() { return this; }, default() { return this; } }), array: () => ({ optional() { return this; }, default() { return this; } }), record: () => ({ optional() { return this; }, default() { return this; } }), enum: () => ({ optional() { return this; }, default() { return this; } }), number: () => ({ optional() { return this; }, default() { return this; } }), boolean: () => ({ optional() { return this; }, default() { return this; } }), union: () => ({ optional() { return this; }, default() { return this; } }), any: () => ({ optional() { return this; }, default() { return this; } }) } },
             openNamespace: () => ({
               sessions: {
                 register: async () => {},
