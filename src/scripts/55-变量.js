@@ -193,9 +193,15 @@
       }).catch(function () { });
     }
 
-    /* 连接 SOLVE Kernel v1 'kami' 命名空间 */
+    /* 连接 SOLVE Kernel v1 'kami' 命名空间并同步原生模块开关 */
     Promise.resolve().then(function () {
-      if (!disposed && SOLVE_BRIDGE) { SOLVE_BRIDGE.connect(); }
+      if (!disposed && SOLVE_BRIDGE) {
+        return SOLVE_BRIDGE.connect().then(function (ok) {
+          if (ok && !disposed && VARS_HUB) {
+            return VARS_HUB.syncModulesToSolve();
+          }
+        }).catch(function () { });
+      }
     });
 
     /* 监听主模型回复完成与预设变更 */

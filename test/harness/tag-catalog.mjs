@@ -132,9 +132,9 @@ const ops = buildSolveOpsFromPostProc({
   characterOps: [{ id: 'oc_alice', narrative: null, visual: { traits: { hairStyle: ['ponytail'] } } }],
   outfitOps: { test_dress: { name: '测试裙', parts: { dress: ['red dress'] }, uc: [] } }
 });
-eq(ops[0].$set['visual.characters.oc_alice'].traits.hairColor, ['silver hair'], '增量合并保留未改动发色字段');
-eq(ops[0].$set['visual.characters.oc_alice'].traits.hairStyle, ['ponytail'], '更新目标发型字段');
-eq(ops[0].$set['visual.outfits.test_dress'].name, '测试裙', '支持增量写入共享衣柜');
+eq(ops[0].$set['characters.oc_alice.visual'].traits.hairColor, ['silver hair'], '增量合并保留未改动发色字段');
+eq(ops[0].$set['characters.oc_alice.visual'].traits.hairStyle, ['ponytail'], '更新目标发型字段');
+eq(ops[0].$set['outfits.test_dress'].name, '测试裙', '支持增量写入共享衣柜');
 
 /* ⑥ 文件夹字段保留、内置默认文件夹、全局模板文件夹管理与持久化 */
 eq(faceless.folder, '常用路人', '内置无脸男带有默认文件夹');
@@ -147,7 +147,7 @@ eq(tc.normalizeOutfitRecord({ id: 'o1', name: '测试装', folder: ' 礼服 ' })
 const fakeZ = {
   object: (shape) => ({ _shape: shape, optional: function () { return this; }, default: function (v) { this._def = v; return this; }, passthrough: function () { return this; } }),
   string: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  number: () => ({ optional: function () { return this; }, default: function () { return this; } }),
+  number: () => ({ int() { return this; }, min() { return this; }, optional: function () { return this; }, default: function () { return this; } }),
   boolean: () => ({ optional: function () { return this; }, default: function () { return this; } }),
   array: () => ({ optional: function () { return this; }, default: function () { return this; } }),
   record: () => ({ optional: function () { return this; }, default: function () { return this; } }),
@@ -195,14 +195,14 @@ ok(br2.get().outfitFolders.includes('私服收藏'), '重载后 outfitFolders �
 eq(br2.get().outfitTemplates.find(x => x.id === 'tmp-o1').folder, '私服收藏', '重载后衣服 folder 完整持久化');
 svc2.shutdown();
 
-/* 验证 createKamiSolveBridge 文件夹 create / rename / delete 原子更新 */
+/* 验证 createKamiSolveBridge 文件夹 create / rename / delete 原子更新（Schema v4） */
 let solveData = {
-  narrative: { characters: {} },
-  visual: {
-    characters: { c1: { name: '艾莉', folder: '旧组' } },
-    outfits: { o1: { id: 'o1', name: '制服', folder: '旧衣', parts: {}, uc: [] } },
-    folders: { characters: ['旧组'], outfits: ['旧衣'] }
-  },
+  meta: { schemaVersion: 4, round: 0 },
+  characters: { c1: { name: '艾莉', aliases: [], folder: '旧组', narrative: {}, visual: {} } },
+  threads: {},
+  outfits: { o1: { id: 'o1', name: '制服', folder: '旧衣', parts: {}, uc: [] } },
+  scene: { current: {}, floors: {} },
+  folders: { characters: ['旧组'], outfits: ['旧衣'] },
   imagetags: {}
 };
 const fakeCtrl = {
@@ -212,11 +212,19 @@ const fakeCtrl = {
     const ops = batch && Array.isArray(batch.$group) ? batch.$group : (Array.isArray(batch) ? batch : [batch]);
     for (const op of ops) {
       const sets = op.$set || {};
-      for (const [path, val] of Object.entries(sets)) {
+      for (const [rawPath, val] of Object.entries(sets)) {
+        const path = rawPath.startsWith('@') ? 'characters.' + rawPath.slice(1) : rawPath;
         const segs = path.split('.');
         let cur = solveData;
         for (let i = 0; i < segs.length - 1; i++) { cur = cur[segs[i]] || (cur[segs[i]] = {}); }
         cur[segs[segs.length - 1]] = val;
+      }
+      const dels = Array.isArray(op.$deleteEntity) ? op.$deleteEntity : [];
+      for (const ent of dels) {
+        const id = ent.replace(/^@/, '');
+        if (solveData.characters[id]) delete solveData.characters[id];
+        if (solveData.outfits[id]) delete solveData.outfits[id];
+        if (solveData.threads[id]) delete solveData.threads[id];
       }
       const unsets = Array.isArray(op.$unset) ? op.$unset : [];
       for (const path of unsets) {

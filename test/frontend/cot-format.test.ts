@@ -391,4 +391,28 @@ test('活世界推进、暗线时钟、陈述式收尾与占卜升级结构完�
   assert.ok(!charArchive.includes('{{getvar::genesis_char_task}}'), '角色存档不应保留失效的前向宏引用');
   assert.ok(charArchive.includes('<char_maintenance_task>') && charArchive.includes('status'), '角色存档应自包含 <char_maintenance_task> 与 status 字段');
   assert.ok(!clear.includes('genesis_char_task'), '清空变量不应残留废弃的 genesis_char_task');
+
+  /* 🧬 [变量直出] 统一分组与共享 <solve_ops_protocol> */
+  const extraTab = parsed.tabs.find((t: { name: string }) => t.name.includes('额外任务'));
+  assert.ok(extraTab, '应存在 🧪 额外任务 页签');
+  const varsCard = extraTab.cards.find((c: { name: string }) => c.name.includes('变量直出'));
+  assert.ok(varsCard, '🧪 额外任务 应包含 🧬 [变量直出] 卡片');
+  const varIds = varsCard.items.map((it: { identifier: string }) => it.identifier);
+  for (const expectedId of [
+    'prompt_kami_solve_ops_protocol',
+    '3ef16a01-56ce-4c5a-ba6c-4310361bbdda',
+    'prompt_kami_world_threads_task',
+    'prompt_kami_scene_clock',
+    'prompt_1789310982400_v7fihu3',
+  ]) {
+    assert.ok(varIds.includes(expectedId), `🧬 [变量直出] 缺少条目 ${expectedId}`);
+  }
+  const proto = byId.get('prompt_kami_solve_ops_protocol')?.content || '';
+  assert.ok(proto.includes('<solve_ops_protocol') && proto.includes('<kami_vars>'), '共享算子协议应包含 <solve_ops_protocol> 与 <kami_vars>');
+  assert.ok(!cmContent.includes('<kami_vars>'), '🎭 角色数据维护 思考条严禁写出 <kami_vars> 尖括号字面量');
+  const wtThinkContent = byId.get('prompt_kami_world_threads_think')?.content || '';
+  assert.ok(!wtThinkContent.includes('<kami_vars>'), '⏳ 暗线推演 思考条严禁写出 <kami_vars> 尖括号字面量');
+  assert.ok(!charArchive.includes('<kami_vars>'), '👥 角色存档 不应直接写出 <kami_vars> 尖括号字面量（统一由协议声明）');
+  const wtTaskContent = byId.get('prompt_kami_world_threads_task')?.content || '';
+  assert.ok(!wtTaskContent.includes('<kami_vars>'), '⏳ 暗线时钟 不应直接写出 <kami_vars> 尖括号字面量（统一由协议声明）');
 });

@@ -16,17 +16,17 @@ const ok = (v, label) => { assert.ok(v, label); count++; };
 eq(extractWorldThreadsBlocks('<thinking><world_threads>草稿</world_threads></thinking><World_Threads >A</World_Threads ><world_threads>B'),
   ['A'], '只读正文中闭合的暗线块，允许大小写和空格');
 const thread = sanitizeMainWorldThreadOps([
-  { $set: { 'narrative.threads.a.title': '追查', 'narrative.threads.a.progress': '3' } },
-  { $set: { 'narrative.threads.a': { progress: '错误', stage: '跟踪', status: 'ACTIVE' } } },
-  { $set: { 'narrative.threads.__proto__.title': '错', '/narrative/threads/constructor': { title: '错' }, 'visual.threads.bad.title': '错' } },
-  { $unset: ['narrative.threads.a.title'] }
+  { $set: { 'threads.a.title': '追查', 'threads.a.progress': '3' } },
+  { $set: { 'threads.a': { progress: '错误', stage: '跟踪', status: 'ACTIVE' } } },
+  { $set: { 'threads.__proto__.title': '错', '/threads/constructor': { title: '错' }, 'visual.threads.bad.title': '错' } },
+  { $unset: ['threads.a.title'] }
 ]);
-eq(thread.ops[0], { $set: { 'narrative.threads.a': { title: '追查' } } }, '分字段起步兼容没有父对象补建能力的旧内核');
+eq(thread.ops[0], { $set: { 'threads.a': { title: '追查' } } }, '分字段起步兼容没有父对象补建能力的旧内核');
 eq(thread.touchedIds, ['a'], '禁止危险键和跨域写入');
 eq(thread.expected.a, { title: '追查', progress: 3, stage: '跟踪', status: 'active' }, '坏进度不清空原值，也不影响其他字段');
 const ordered = sanitizeMainWorldThreadOps({
-  $inc: { 'narrative.threads.a.progress': 1 },
-  $set: { 'narrative.threads.a.progress': 6, 'narrative.threads.a.maxSteps': 8 }
+  $inc: { '@a.progress': 1 },
+  $set: { 'threads.a.progress': 6, 'threads.a.maxSteps': 8 }
 });
 eq(ordered.expected.a, { maxSteps: 8, progress: 7 }, '同一对象按新上限计算进度，建档后再递增');
 
@@ -53,11 +53,12 @@ const ops = buildSolveOpsFromPostProc({
 });
 eq(ops.length, 1);
 const setMap = ops[0].$set;
-eq(setMap['narrative.characters.alice'].background, '旧背景', '增量保留旧 narrative 字段');
-eq(setMap['narrative.characters.alice'].personality, '冷静');
-eq(setMap['visual.characters.alice'].outfits, { battle: 'black armor', casual: 'white shirt' }, '增量合并衣柜 outfits');
+eq(setMap['characters.alice.name'], '爱丽丝', '共享姓名写入 characters.<id>.name');
+eq(setMap['characters.alice.narrative'].background, '旧背景', '增量保留旧 narrative 字段');
+eq(setMap['characters.alice.narrative'].personality, '冷静');
+eq(setMap['characters.alice.visual'].outfits, { battle: 'black armor', casual: 'white shirt' }, '增量合并衣柜 outfits');
 eq(setMap['imagetags.f3_s0'].items.length, 1);
-ok(!JSON.stringify(setMap['narrative.characters.alice']).includes('silver hair'), 'narrative 域不含生图 tags');
+ok(!JSON.stringify(setMap['characters.alice.narrative']).includes('silver hair'), 'narrative 域不含生图 tags');
 
 /* 兜底直接改原文插入包裹符号 */
 const block = formatImagetagBlock(parsed.imagetags[0], 'image###', '###');
@@ -79,22 +80,22 @@ let upstreamErr = null;
 try { parsePostProcJson('[API 错误] Google Gemini endpoint failed with status 405: Method Not Allowed'); } catch (e) { upstreamErr = e; }
 ok(upstreamErr && upstreamErr.code === 'UPSTREAM_API_ERROR' && upstreamErr.message.includes('405') && upstreamErr.message.includes('/v1beta'), '识别上游 [API 错误] 405 并附带排查建议');
 
-/* SOLVE 原生算子安全白名单与容错展开 */
+/* SOLVE 原生算子安全白名单与容错展开（Schema v4） */
 const san = sanitizeIllustrationSolveOps([
   { $group: [
-    { $set: { 'visual.characters.lin': { name: '林月', traits: { hairColor: '1.4::silver hair::, long hair' }, narrativeHint: '冷静侦探' } } },
-    { $push: { 'visual.characters.lin.traits.accessories': ['silver ring', 'mole under eye'] } },
+    { $set: { 'characters.lin.visual': { traits: { hairColor: '1.4::silver hair::, long hair' }, narrativeHint: '冷静侦探' } } },
+    { $push: { 'characters.lin.visual.traits.accessories': ['silver ring', 'mole under eye'] } },
     { $set: { 'imagetags.f1_s0': { items: [] } } },
-    { $unset: ['visual.characters'] },
-    { $inc: { 'visual.characters.lin.age': 1 } }
+    { $unset: ['characters'] },
+    { $inc: { 'characters.lin.visual.age': 1 } }
   ] }
 ], { existingNarrative: {} });
-ok(san.ops.length === 3, '拍平 $group 并展开双元素 $push（1 条 $set + 2 条 $push）');
-eq(san.ops[0].$set['visual.characters.lin'].traits.hairColor, ['1.4::silver hair::', 'long hair'], '权重感知拆词保留 1.4::silver hair::');
-eq(san.ops[0].$set['narrative.characters.lin'].appearanceText, '冷静侦探', 'narrativeHint 自动写入最小叙事提示');
-ok(!Object.prototype.hasOwnProperty.call(san.ops[0].$set['visual.characters.lin'], 'narrativeHint'), 'visual 域不含 narrativeHint');
-eq(san.ops[1], { $push: { 'visual.characters.lin.traits.accessories': 'silver ring' } }, '数组 $push 拆为单元素操作 1');
-eq(san.ops[2], { $push: { 'visual.characters.lin.traits.accessories': 'mole under eye' } }, '数组 $push 拆为单元素操作 2');
+ok(san.ops.length === 3, '拍平 $group 并展开双元素 $push');
+eq(san.ops[0].$set['characters.lin.visual'].traits.hairColor, ['1.4::silver hair::', 'long hair'], '权重感知拆词保留 1.4::silver hair::');
+eq(san.ops[0].$set['characters.lin.narrative'].appearanceText, '冷静侦探', 'narrativeHint 自动写入最小叙事提示');
+ok(!Object.prototype.hasOwnProperty.call(san.ops[0].$set['characters.lin.visual'], 'narrativeHint'), 'visual 域不含 narrativeHint');
+eq(san.ops[1], { $push: { 'characters.lin.visual.traits.accessories': 'silver ring' } }, '数组 $push 拆为单元素操作 1');
+eq(san.ops[2], { $push: { 'characters.lin.visual.traits.accessories': 'mole under eye' } }, '数组 $push 拆为单元素操作 2');
 ok(san.warnings.length >= 3, '硬拦 imagetags.*、容器根节点覆写与 $inc 算子');
 
 /* 正文清洗与段落编号 */
@@ -175,12 +176,12 @@ ok(!!offCustomWpPayload && offCustomWpPayload.content.includes('林月'), '过�
 
 /* sanitizeIllustrationSolveOps 自动为新建/更新的衣服补齐 id */
 const outfitSan = sanitizeIllustrationSolveOps([
-  { $set: { 'visual.outfits.o_bunny': { name: '逆兔女郎', parts: { top: 'black velvet shrug' }, uc: [] } } }
+  { $set: { 'outfits.o_bunny': { name: '逆兔女郎', parts: { top: 'black velvet shrug' }, uc: [] } } }
 ]);
-eq(outfitSan.ops[0].$set['visual.outfits.o_bunny'].id, 'o_bunny', 'visual.outfits.<id> 自动补齐对象内 id');
+eq(outfitSan.ops[0].$set['outfits.o_bunny'].id, 'o_bunny', 'outfits.<id> 自动补齐对象内 id');
 
 /* 主模型 <char_setting> 提取 + SOLVE 叙事域白名单 + 同名对齐视觉域 ID + 旧 Markdown 兼容 */
-const mainReply = '<out_body><content>正文</content><appendix><char_setting>\n[{"$set":{"narrative.characters.lin_new":{"name":"林月","role":"侦探","tier":"核心","appearanceText":"银发"},"visual.characters.lin_new":{"nameTag":"bad"}}},{"$unset":["narrative.characters.ghost","visual.characters.alice"]}]\n</char_setting></appendix></out_body>';
+const mainReply = '<out_body><content>正文</content><appendix><char_setting>\n[{"$set":{"characters.lin_new.narrative":{"name":"林月","role":"侦探","tier":"核心","appearanceText":"银发"},"characters.lin_new.visual":{"nameTag":"bad"}}},{"$unset":["characters.ghost.narrative","characters.alice.visual"]}]\n</char_setting></appendix></out_body>';
 const extractedCs = extractCharSettingBlock(mainReply);
 ok(extractedCs.startsWith('[') && extractedCs.includes('lin_new'), 'extractCharSettingBlock 提取最后一个有效块');
 const mainSan = sanitizeMainNarrativeSolveOps(extractedCs, {
@@ -190,7 +191,7 @@ const mainSan = sanitizeMainNarrativeSolveOps(extractedCs, {
 eq(mainSan.ok, true);
 eq(mainSan.touchedIds, ['lin_yue'], '按姓名与 existingVisual 对齐为同一个 id');
 eq(mainSan.ops.length, 1, '仅保留合法叙事域 $set，拦截 visual.* 与不存在角色的 $unset');
-eq(mainSan.ops[0].$set['narrative.characters.lin_yue'].role, '侦探');
+eq(mainSan.ops[0].$set['characters.lin_yue.narrative'].role, '侦探');
 ok(mainSan.warnings.length >= 2, '越界路径产生警告');
 const legacyCs = sanitizeMainNarrativeSolveOps('- **旧角色**：定位：路人', {});
 eq([legacyCs.ok, legacyCs.legacy], [false, true], '旧版 Markdown <char_setting> 安全识别为 legacy');
@@ -238,17 +239,17 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
     keep: { id: 'keep', activeOutfitId: 'o_uniform', outfitOverride: { add: ['wet'], remove: [] } }
   };
   const swAuto = sanitizeIllustrationSolveOps([
-    { $set: { 'visual.characters.lin.activeOutfitId': 'builtin-outfit-nude' } },
-    { $set: { 'visual.characters.keep.activeOutfitId': 'o_uniform' } }
+    { $set: { 'characters.lin.visual.activeOutfitId': 'builtin-outfit-nude' } },
+    { $set: { 'characters.keep.visual.activeOutfitId': 'o_uniform' } }
   ], { existingVisual: existingVis });
-  ok(swAuto.ops.some(op => op.$set && op.$set['visual.characters.lin.outfitOverride'] && op.$set['visual.characters.lin.outfitOverride'].add.length === 0 && op.$set['visual.characters.lin.outfitOverride'].remove.length === 0), '切换 activeOutfitId 且未指定覆盖时自动清空旧 outfitOverride');
-  ok(!swAuto.ops.some(op => op.$set && op.$set['visual.characters.keep.outfitOverride']), '未更换 activeOutfitId 时保留原 outfitOverride');
+  ok(swAuto.ops.some(op => op.$set && op.$set['characters.lin.visual.outfitOverride'] && op.$set['characters.lin.visual.outfitOverride'].add.length === 0 && op.$set['characters.lin.visual.outfitOverride'].remove.length === 0), '切换 activeOutfitId 且未指定覆盖时自动清空旧 outfitOverride');
+  ok(!swAuto.ops.some(op => op.$set && op.$set['characters.keep.visual.outfitOverride']), '未更换 activeOutfitId 时保留原 outfitOverride');
 
   const swExplicit = sanitizeIllustrationSolveOps([
-    { $set: { 'visual.characters.lin': { activeOutfitId: 'o_swimsuit', outfitOverride: { add: ['goggles'], remove: [] } } } }
+    { $set: { 'characters.lin.visual': { activeOutfitId: 'o_swimsuit', outfitOverride: { add: ['goggles'], remove: [] } } } }
   ], { existingVisual: existingVis });
-  ok(!swExplicit.ops.some(op => op.$set && op.$set['visual.characters.lin.outfitOverride']), '显式指定新 outfitOverride 时不追加清空算子');
-  eq(swExplicit.ops[0].$set['visual.characters.lin'].outfitOverride.add, ['goggles'], '保留显式传入的新 outfitOverride');
+  ok(!swExplicit.ops.some(op => op.$set && op.$set['characters.lin.visual.outfitOverride']), '显式指定新 outfitOverride 时不追加清空算子');
+  eq(swExplicit.ops[0].$set['characters.lin.visual'].outfitOverride.add, ['goggles'], '保留显式传入的新 outfitOverride');
 }
 
 /* freezeImagetagOutfits 冻结单楼多套换装、中文名归一、tempRemove 救援与同人默认常服 */

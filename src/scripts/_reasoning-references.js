@@ -54,7 +54,7 @@ export function createReasoningReferenceStream() {
       } else if (boundary && /^(medium|medium_content|details|script|style|pre|code|template)$/.test(tag || '')) {
         if (!close && !self) { html.push(tag); }
         else if (close && html.indexOf(tag) >= 0) { html.length = html.lastIndexOf(tag); }
-      } else if (boundary && !html.length && /^(content|appendix|options|summary|char_setting|search_results)$/.test(tag || '')) {
+      } else if (boundary && !html.length && /^(content|appendix|options|summary|kami_vars|kami_vars_mutual|char_setting|search_results)$/.test(tag || '')) {
         if (!close && !self) { data.push(tag); }
         else if (close && data.indexOf(tag) >= 0) { data.length = data.lastIndexOf(tag); }
       }

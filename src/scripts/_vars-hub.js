@@ -1,11 +1,13 @@
-/* 卡密统一变量中枢（领域模块三态注册表 + 主模型标签入库 + 上下文注入聚合 + 领域 API）：
+/* 卡密统一变量中枢（领域模块三态注册表 + SOLVE 高级能力联动 + TOON/Schema/Guide/Feedback 注入聚合 + 领域 API）：
  * - 四大模块：characters（角色档案）/ threads（暗线时钟）/ scene（场景时钟）/ illustration（插图与衣柜）
- * - 每个模块统一支持三态：'off'（关闭） / 'inline'（随正文直出） / 'postproc'（统一二次处理）
- * - 托管权威 solveCustomSource 配置，并平滑继承旧 kami-nai-store-v1 中的值
+ * - 每个模块统一支持三态：'off'（关闭·SOLVE原生模块休眠） / 'inline'（随正文直出） / 'postproc'（统一二次处理）
+ * - 自动联动：共享算子说明条目（prompt_kami_solve_ops_protocol）与伴生推理工具随 inline 状态自动启停
  * - 零外部依赖，行首 export，供 55-变量.js 内联与 Node 离线单测共用。 */
 
 export var KAMI_VAR_MODULE_IDS = ['characters', 'threads', 'scene', 'illustration'];
 export var KAMI_VAR_MODES = ['off', 'inline', 'postproc'];
+export var KAMI_SOLVE_OP_MODULE_IDS = ['characters', 'threads'];
+export var KAMI_SOLVE_PROTOCOL_PROMPT_ID = 'prompt_kami_solve_ops_protocol';
 
 export var KAMI_VAR_MODULES = {
   characters: {
@@ -18,7 +20,7 @@ export var KAMI_VAR_MODULES = {
   threads: {
     id: 'threads',
     label: '暗线时钟',
-    defaultMode: 'off',
+    defaultMode: 'inline',
     primaryPromptId: 'prompt_kami_world_threads_task',
     companionPromptIds: ['prompt_kami_world_threads_think']
   },
@@ -51,7 +53,8 @@ function vhHasAnySceneField(obj) {
   if (!vhIsObj(obj)) { return false; }
   var keys = Object.keys(obj);
   for (var i = 0; i < keys.length; i++) {
-    if (vhTrim(obj[keys[i]])) { return true; }
+    var v = obj[keys[i]];
+    if (Array.isArray(v) ? v.length > 0 : !!vhTrim(v)) { return true; }
   }
   return false;
 }
@@ -84,6 +87,23 @@ function vhDefaultModes() {
     out[id] = KAMI_VAR_MODULES[id].defaultMode;
   }
   return out;
+}
+
+function vhStripToonSection(toon, sectionName) {
+  if (!toon || !sectionName) { return toon; }
+  var lines = String(toon).split('\n');
+  var out = [];
+  var skipping = false;
+  var headerRe = new RegExp('^' + sectionName + '(?:\\s*:|\\s*\\[|\\s*\\{|$)');
+  for (var i = 0; i < lines.length; i++) {
+    var ln = lines[i];
+    var isTop = ln.length > 0 && ln.charAt(0) !== ' ' && ln.charAt(0) !== '\t';
+    if (isTop) {
+      skipping = headerRe.test(ln);
+    }
+    if (!skipping) { out.push(ln); }
+  }
+  return out.join('\n').trim();
 }
 
 export function createKamiVarsHub(env) {
@@ -135,7 +155,7 @@ export function createKamiVarsHub(env) {
 
   function defaultState() {
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       modes: vhDefaultModes(),
       solveCustomSource: '',
       forceInjectNarrative: false
@@ -181,8 +201,7 @@ export function createKamiVarsHub(env) {
   var subs = [];
   var threadSubs = [];
   var sceneSubs = [];
-  var ingestedCharSigs = new Set();
-  var ingestedThreadSigs = new Set();
+  var ingestedVarsSigs = new Set();
   var ingestedSceneSigs = new Set();
 
   function emitList(arr) {
@@ -212,7 +231,7 @@ export function createKamiVarsHub(env) {
 
   function buildPayload() {
     return {
-      schemaVersion: 1,
+      schemaVersion: 2,
       modes: Object.assign({}, state.modes),
       solveCustomSource: state.solveCustomSource,
       forceInjectNarrative: !!state.forceInjectNarrative
@@ -256,21 +275,64 @@ export function createKamiVarsHub(env) {
     if (prev !== store.getScope()) { syncFromScope(); }
   }
 
+  function getInlineSolveModules() {
+    var out = [];
+    for (var i = 0; i < KAMI_SOLVE_OP_MODULE_IDS.length; i++) {
+      var id = KAMI_SOLVE_OP_MODULE_IDS[i];
+      if (state.modes[id] === 'inline') { out.push(id); }
+    }
+    return out;
+  }
+
+  function syncSolveProtocolPrompt() {
+    if (disposed || !presetSync || typeof presetSync.setPromptEnabled !== 'function') { return false; }
+    var want = getInlineSolveModules().length > 0;
+    try {
+      var cur = typeof presetSync.isPromptEnabled === 'function'
+        ? presetSync.isPromptEnabled(KAMI_SOLVE_PROTOCOL_PROMPT_ID)
+        : null;
+      if (cur === want) { return false; }
+      return !!presetSync.setPromptEnabled(KAMI_SOLVE_PROTOCOL_PROMPT_ID, want);
+    } catch (e) { return false; }
+  }
+
+  function syncCompanionsForModule(mod, isInline) {
+    if (!presetSync || typeof presetSync.setPromptEnabled !== 'function' || !mod || !Array.isArray(mod.companionPromptIds)) { return; }
+    for (var i = 0; i < mod.companionPromptIds.length; i++) {
+      var cid = mod.companionPromptIds[i];
+      if (!cid) { continue; }
+      try { presetSync.setPromptEnabled(cid, !!isInline); } catch (e) { }
+    }
+  }
+
+  async function syncModulesToSolve() {
+    if (disposed || !solve || !solve.ready() || typeof solve.setModule !== 'function') { return false; }
+    var currentList = typeof solve.getModules === 'function' ? (solve.getModules() || []) : [];
+    var curMap = {};
+    for (var i = 0; i < currentList.length; i++) {
+      if (currentList[i] && currentList[i].name) { curMap[currentList[i].name] = !!currentList[i].enabled; }
+    }
+    var changed = false;
+    for (var j = 0; j < KAMI_VAR_MODULE_IDS.length; j++) {
+      var id = KAMI_VAR_MODULE_IDS[j];
+      var want = state.modes[id] !== 'off';
+      if (Object.prototype.hasOwnProperty.call(curMap, id) && curMap[id] === want) { continue; }
+      try {
+        await solve.setModule(id, want);
+        changed = true;
+      } catch (e) {
+        log('同步模块休眠状态失败（' + id + '）：' + ((e && e.message) || e));
+      }
+    }
+    return changed;
+  }
+
   function presetEnabledOf(mod) {
     if (!presetSync || !mod || !mod.primaryPromptId) { return null; }
     try {
       if (typeof presetSync.isPromptEnabled === 'function') {
         var r = presetSync.isPromptEnabled(mod.primaryPromptId);
         return (r === true || r === false) ? r : null;
-      }
-      if (mod.id === 'characters' && typeof presetSync.isCharArchiveEnabled === 'function') {
-        return !!presetSync.isCharArchiveEnabled();
-      }
-      if (mod.id === 'threads' && typeof presetSync.isWorldThreadsEnabled === 'function') {
-        return !!presetSync.isWorldThreadsEnabled();
-      }
-      if (mod.id === 'illustration' && typeof presetSync.isText2ImgEnabled === 'function') {
-        return !!presetSync.isText2ImgEnabled();
       }
     } catch (e) { }
     return null;
@@ -286,19 +348,26 @@ export function createKamiVarsHub(env) {
       if (on === null) { continue; }
       var cur = state.modes[id];
       if (on && cur !== 'inline') {
-        /* 预设里直接打开了直出条目 → 自动切回 inline */
         state.modes[id] = 'inline';
+        syncCompanionsForModule(mod, true);
         changed = true;
         if (id === 'illustration' && onIllustrationModeChange) {
           try { onIllustrationModeChange('inline'); } catch (e) { }
         }
       } else if (!on && cur === 'inline') {
-        /* 预设里手动关掉了直出条目 → 从 inline 变为 off（postproc 状态下条目本就关着，不动！） */
         state.modes[id] = 'off';
+        syncCompanionsForModule(mod, false);
         changed = true;
       }
     }
-    if (changed) { save(); notify(); }
+    var protoChanged = syncSolveProtocolPrompt();
+    if (changed) {
+      save();
+      if (solve && solve.ready()) { syncModulesToSolve().catch(function () { }); }
+      notify();
+    } else if (protoChanged) {
+      notify();
+    }
     return changed;
   }
 
@@ -324,12 +393,22 @@ export function createKamiVarsHub(env) {
     var prev = state.modes[id];
     if (prev === mode && !opts.force) { return { ok: true, mode: mode, changed: false }; }
     state.modes[id] = mode;
-    if (!opts.skipPreset && presetSync && typeof presetSync.setPromptEnabled === 'function' && mod.primaryPromptId) {
-      var wantOn = mode === 'inline';
-      try { presetSync.setPromptEnabled(mod.primaryPromptId, wantOn); } catch (e) { }
+    if (!opts.skipPreset && presetSync && typeof presetSync.setPromptEnabled === 'function') {
+      var wantInline = mode === 'inline';
+      if (mod.primaryPromptId) {
+        try { presetSync.setPromptEnabled(mod.primaryPromptId, wantInline); } catch (e) { }
+      }
+      syncCompanionsForModule(mod, wantInline);
+      syncSolveProtocolPrompt();
     }
     if (id === 'illustration' && !opts.skipIllustSync && onIllustrationModeChange) {
       try { onIllustrationModeChange(mode); } catch (e) { }
+    }
+    if (solve && solve.ready() && typeof solve.setModule === 'function') {
+      var wantActive = mode !== 'off';
+      Promise.resolve(solve.setModule(id, wantActive)).catch(function (e) {
+        log('切换模块状态失败（' + id + '）：' + ((e && e.message) || e));
+      });
     }
     save();
     notify();
@@ -361,8 +440,8 @@ export function createKamiVarsHub(env) {
     return (idx >= 0 && chat[idx]) ? idx : -1;
   }
 
-  async function ingestMainCharSetting(mesIndex) {
-    if (disposed || typeof extractCharSettingBlock !== 'function' || typeof sanitizeMainNarrativeSolveOps !== 'function') {
+  async function ingestMainKamiVars(mesIndex) {
+    if (disposed || typeof extractKamiVarsBlock !== 'function' || typeof sanitizeMainKamiVarsOps !== 'function') {
       return { ok: false, skipped: true };
     }
     var ctx = contextFn();
@@ -370,93 +449,43 @@ export function createKamiVarsHub(env) {
     var idx = resolveLatestAiIndex(ctx.chat, mesIndex);
     if (idx < 0) { return { ok: false, skipped: true }; }
     var msg = ctx.chat[idx];
-    var block = extractCharSettingBlock(msg.mes || '');
+    /* 若 SOLVE 原生控制器已通过 blockTags 自动归档该楼，跳过重复提交 */
+    if (msg && msg.extra && msg.extra.kami && msg.extra.kami.headId) {
+      return { ok: true, handledByKernel: true };
+    }
+    var block = extractKamiVarsBlock(msg.mes || '');
     if (!block) { return { ok: true, skipped: true }; }
     var chatId = ctx.chatId || '';
     var fk = vhFloorKeyOf(msg, idx);
     var sig = chatId + ':' + fk + ':' + block;
-    if (ingestedCharSigs.has(sig)) { return { ok: true, dedup: true }; }
+    if (ingestedVarsSigs.has(sig)) { return { ok: true, dedup: true }; }
     if (solve && !solve.ready()) {
       try { await solve.connect(); } catch (e) { }
     }
     if (!solve || !solve.ready()) { return { ok: false, offline: true }; }
-    var existingNarr = solve.getNarrativeCharacters ? solve.getNarrativeCharacters() : {};
-    var existingVis = solve.getVisualCharacters ? solve.getVisualCharacters() : {};
-    var cleaned = sanitizeMainNarrativeSolveOps(block, { existingNarrative: existingNarr, existingVisual: existingVis });
-    if (!cleaned.ok || !cleaned.ops.length) {
-      if (cleaned.ok || cleaned.legacy) { ingestedCharSigs.add(sig); }
-      return { ok: cleaned.ok, legacy: !!cleaned.legacy, opsCount: 0, warnings: cleaned.warnings };
-    }
-    ingestedCharSigs.add(sig);
-    try {
-      await solve.submitOps(cleaned.ops);
-    } catch (err) {
-      ingestedCharSigs.delete(sig);
-      return { ok: false, error: (err && err.message) || String(err) };
-    }
-    try { onNarrativeUpdated(cleaned.touchedIds); } catch (e) { }
-    notify();
-    return { ok: true, opsCount: cleaned.ops.length, touchedIds: cleaned.touchedIds, warnings: cleaned.warnings };
-  }
-
-  async function ingestMainWorldThreads(mesIndex) {
-    if (disposed || typeof extractWorldThreadsBlocks !== 'function' || typeof sanitizeMainWorldThreadBlocks !== 'function') {
-      return { ok: false, skipped: true };
-    }
-    var ctx = contextFn();
-    if (!ctx || !Array.isArray(ctx.chat) || !ctx.chat.length) { return { ok: false, skipped: true }; }
-    var idx = resolveLatestAiIndex(ctx.chat, mesIndex);
-    if (idx < 0) { return { ok: false, skipped: true }; }
-    var msg = ctx.chat[idx];
-    var blocks = extractWorldThreadsBlocks(msg.mes || '');
-    if (!blocks.length) { return { ok: true, skipped: true }; }
-    var chatId = ctx.chatId || '';
-    var fk = vhFloorKeyOf(msg, idx);
-    var sig = JSON.stringify([chatId, fk, blocks]);
-    if (ingestedThreadSigs.has(sig)) { return { ok: true, dedup: true }; }
-    function stillCurrent() {
-      var current = contextFn();
-      if (disposed || !current || (current.chatId || '') !== chatId || !Array.isArray(current.chat)) { return false; }
-      var last = resolveLatestAiIndex(current.chat, -1);
-      var now = current.chat[idx];
-      return last === idx && now && vhFloorKeyOf(now, idx) === fk
-        && JSON.stringify([chatId, fk, extractWorldThreadsBlocks(now.mes || '')]) === sig;
-    }
-    if (solve && !solve.ready()) {
-      try { await solve.connect(); } catch (e) { }
-    }
-    if (!solve || !solve.ready()) { return { ok: false, offline: true }; }
-    if (!stillCurrent()) { return { ok: false, skipped: true }; }
-    if (ingestedThreadSigs.has(sig)) { return { ok: true, dedup: true }; }
+    var existingChars = solve.getUnifiedCharacters ? solve.getUnifiedCharacters() : {};
     var existingThreads = solve.getNarrativeThreads ? solve.getNarrativeThreads() : {};
-    var cleaned = sanitizeMainWorldThreadBlocks(blocks, { existingThreads: existingThreads, parseOperations: solve.parseOperations });
+    var cleaned = sanitizeMainKamiVarsOps(block, {
+      existingCharacters: existingChars,
+      existingThreads: existingThreads,
+      allowCharacters: state.modes.characters === 'inline',
+      allowThreads: state.modes.threads === 'inline',
+      parseOperations: solve.parseOperations
+    });
     if (!cleaned.ok || !cleaned.ops.length) {
+      if (cleaned.ok) { ingestedVarsSigs.add(sig); }
       return { ok: cleaned.ok, opsCount: 0, warnings: cleaned.warnings };
     }
-    ingestedThreadSigs.add(sig);
+    ingestedVarsSigs.add(sig);
     try {
       await solve.submitOps(cleaned.ops);
-      if (!stillCurrent()) { return { ok: false, skipped: true }; }
-      var actual = solve.getNarrativeThreads ? solve.getNarrativeThreads() : {};
-      var missed = cleaned.touchedIds.filter(function (id) {
-        var want = cleaned.expected[id], got = actual[id];
-        if (!want) { return Object.prototype.hasOwnProperty.call(actual, id); }
-        return !got || Object.keys(want).some(function (key) {
-          return JSON.stringify(got[key]) !== JSON.stringify(want[key]);
-        });
-      });
-      if (missed.length) {
-        if (missed.length === cleaned.touchedIds.length && JSON.stringify(actual) === JSON.stringify(existingThreads)) {
-          ingestedThreadSigs.delete(sig);
-        }
-        return { ok: false, error: '暗线写入后未对齐：' + missed.join('、'), warnings: cleaned.warnings };
-      }
     } catch (err) {
-      ingestedThreadSigs.delete(sig);
+      ingestedVarsSigs.delete(sig);
       return { ok: false, error: (err && err.message) || String(err) };
     }
+    try { onNarrativeUpdated(); } catch (e) { }
     notify();
-    return { ok: true, opsCount: cleaned.ops.length, touchedIds: cleaned.touchedIds, warnings: cleaned.warnings };
+    return { ok: true, opsCount: cleaned.ops.length, warnings: cleaned.warnings };
   }
 
   async function ingestMainSceneState(mesIndex, opts) {
@@ -492,40 +521,91 @@ export function createKamiVarsHub(env) {
   }
 
   async function ingestAssistantMessage(mesIndex) {
-    var rChar = await ingestMainCharSetting(mesIndex);
-    var rThread = await ingestMainWorldThreads(mesIndex);
     var rScene = syncInlineScene ? await ingestMainSceneState(mesIndex) : { ok: true, skipped: true };
-    if (rThread && rThread.error) { log('暗线写入失败：' + rThread.error); }
-    return { characters: rChar, threads: rThread, scene: rScene };
+    /* 当 SOLVE 内核启用 blockTags.model 时，由内核 GENERATION_ENDED 独占解析 <kami_vars>，避免与 MESSAGE_RECEIVED 双写竞态 */
+    var kernelOwnsBlocks = !!(solve && solve.blockTags && solve.blockTags.model);
+    var rVars = kernelOwnsBlocks ? { ok: true, handledByKernel: true } : await ingestMainKamiVars(mesIndex);
+    if (rVars && rVars.error) { log('变量入库失败：' + rVars.error); }
+    return { vars: rVars, scene: rScene };
+  }
+
+  function formatFeedbackBlock(fb) {
+    if (!Array.isArray(fb) || !fb.length) { return ''; }
+    var lines = ['<kami_vars_feedback>'];
+    for (var i = 0; i < fb.length; i++) {
+      var item = fb[i];
+      if (!item || typeof item !== 'object') { continue; }
+      var lv = item.level || 'L2';
+      var code = item.code ? '[' + item.code + '] ' : '';
+      var p = item.path ? ' (' + item.path + ')' : '';
+      lines.push('- ' + lv + ' ' + code + (item.message || '') + p);
+    }
+    lines.push('</kami_vars_feedback>');
+    return lines.length > 2 ? lines.join('\n') : '';
   }
 
   function getPromptInjections() {
-    var empty = { charBlock: '', threadBlock: '', sceneBlock: '', blocks: [], stripTags: [] };
+    var empty = {
+      stateBlock: '', schemaBlock: '', guideBlock: '', feedbackBlock: '',
+      charBlock: '', threadBlock: '', sceneBlock: '',
+      blocks: [], stripTags: []
+    };
     if (!solve || !solve.ready()) { return empty; }
-    var charOn = state.modes.characters !== 'off' || !!state.forceInjectNarrative;
-    var threadOn = state.modes.threads !== 'off';
-    var sceneOn = state.modes.scene === 'postproc';
-    var charBlock = (charOn && typeof solve.formatNarrativeContext === 'function') ? solve.formatNarrativeContext() : '';
-    var threadBlock = (threadOn && typeof solve.formatThreadsContext === 'function') ? solve.formatThreadsContext() : '';
-    var sceneBlock = (sceneOn && typeof solve.formatSceneContext === 'function') ? solve.formatSceneContext() : '';
+    var inlineSolveMods = getInlineSolveModules();
+    var anyActive = state.modes.characters !== 'off' || state.modes.threads !== 'off' || state.modes.scene === 'postproc' || !!state.forceInjectNarrative;
+    var stateBlock = '';
+    if (anyActive && typeof solve.projectToon === 'function') {
+      var rawToon = vhTrim(solve.projectToon('main_narrative'));
+      if (state.modes.scene !== 'postproc' && rawToon) {
+        rawToon = vhStripToonSection(rawToon, 'scene');
+      }
+      if (rawToon) {
+        stateBlock = '<kami_state format="toon">\n' + rawToon + '\n</kami_state>';
+      }
+    }
+    var schemaBlock = '';
+    if (inlineSolveMods.length && typeof solve.getSchemaText === 'function') {
+      var schemaText = vhTrim(solve.getSchemaText({ onlyModules: inlineSolveMods }));
+      if (schemaText) {
+        schemaBlock = '<kami_vars_schema>\n' + schemaText + '\n</kami_vars_schema>';
+      }
+    }
+    var guideBlock = '';
+    if (inlineSolveMods.length && typeof solve.getGuide === 'function') {
+      var gText = vhTrim(solve.getGuide({ onlyModules: inlineSolveMods, includeListWarnings: inlineSolveMods.indexOf('threads') >= 0 }));
+      if (gText) {
+        guideBlock = '<kami_vars_guide>\n' + gText + '\n</kami_vars_guide>';
+      }
+    }
+    var feedbackBlock = '';
+    if (inlineSolveMods.length && typeof solve.getLastFeedback === 'function') {
+      var fb = solve.getLastFeedback() || [];
+      if (fb.length) {
+        feedbackBlock = formatFeedbackBlock(fb);
+      }
+    }
     var blocks = [];
-    var stripTags = [];
-    if (charBlock) { blocks.push(charBlock); stripTags.push('char_setting'); }
-    if (threadBlock) { blocks.push(threadBlock); stripTags.push('world_threads'); }
-    if (sceneBlock) { blocks.push(sceneBlock); }
+    if (stateBlock) { blocks.push(stateBlock); }
+    if (schemaBlock) { blocks.push(schemaBlock); }
+    if (guideBlock) { blocks.push(guideBlock); }
+    if (feedbackBlock) { blocks.push(feedbackBlock); }
     return {
-      charBlock: charBlock,
-      threadBlock: threadBlock,
-      sceneBlock: sceneBlock,
+      stateBlock: stateBlock,
+      schemaBlock: schemaBlock,
+      guideBlock: guideBlock,
+      feedbackBlock: feedbackBlock,
+      charBlock: '',
+      threadBlock: '',
+      sceneBlock: '',
       blocks: blocks,
-      stripTags: stripTags
+      stripTags: ['kami_vars', 'kami_vars_mutual']
     };
   }
 
   function solveStatus() {
     return solve && typeof solve.status === 'function'
       ? solve.status()
-      : { phase: 'offline', ready: false, dirty: false, mode: 'none', version: '', schemaVersion: 3, hasLegacyData: false, error: 'SOLVE 未挂载', characterCount: 0, threadCount: 0, outfitCount: 0 };
+      : { phase: 'offline', ready: false, dirty: false, mode: 'none', version: '', schemaVersion: 4, defId: 'kami-state-v2', round: 0, error: 'SOLVE 未挂载', characterCount: 0, threadCount: 0, outfitCount: 0 };
   }
 
   var threadsApiCache = null;
@@ -559,7 +639,8 @@ export function createKamiVarsHub(env) {
             maxSteps: maxSteps,
             stage: String(t.stage || ''),
             trigger: String(t.trigger || ''),
-            visibility: vis
+            visibility: vis,
+            log: Array.isArray(t.log) ? t.log.slice() : []
           });
         }
         var rank = { active: 0, dormant: 1, resolved: 2 };
@@ -688,27 +769,43 @@ export function createKamiVarsHub(env) {
     modules: KAMI_VAR_MODULES,
     getModes: getModes,
     getModuleMode: getModuleMode,
+    getInlineSolveModules: getInlineSolveModules,
     getPostProcEnabledModules: getPostProcEnabledModules,
     setModuleMode: setModuleMode,
     syncFromPreset: syncFromPreset,
+    syncSolveProtocolPrompt: syncSolveProtocolPrompt,
+    syncModulesToSolve: syncModulesToSolve,
     getSolveCustomSource: getSolveCustomSource,
     setSolveCustomSource: setSolveCustomSource,
     getForceInjectNarrative: function () { return !!state.forceInjectNarrative; },
     setForceInjectNarrative: setForceInjectNarrative,
-    ingestMainCharSetting: ingestMainCharSetting,
-    ingestMainWorldThreads: ingestMainWorldThreads,
+    ingestMainKamiVars: ingestMainKamiVars,
     ingestMainSceneState: ingestMainSceneState,
     ingestAssistantMessage: ingestAssistantMessage,
     getPromptInjections: getPromptInjections,
-    getNarrativeInjection: function () { return getPromptInjections().charBlock; },
-    getThreadsInjection: function () { return getPromptInjections().threadBlock; },
-    getSceneInjection: function () { return getPromptInjections().sceneBlock; },
+    getNarrativeInjection: function () { return getPromptInjections().stateBlock; },
+    getThreadsInjection: function () { return ''; },
+    getSceneInjection: function () { return ''; },
     status: solveStatus,
     reconnect: reconnect,
     threadsApi: threadsApi,
     sceneApi: sceneApi,
     charactersApi: charactersApi,
     outfitsApi: outfitsApi,
+    /* SOLVE 一/二梯队高级能力透传（供阶段 3 🧬 变量 面板直接使用） */
+    previewOps: function (ops) { return solve && solve.previewOps ? solve.previewOps(ops) : Promise.reject(new Error('SOLVE 未就绪')); },
+    getHistory: function () { return solve && solve.getHistory ? solve.getHistory() : []; },
+    inspectCommit: function (cid) { return solve && solve.inspectCommit ? solve.inspectCommit(cid) : Promise.reject(new Error('SOLVE 未就绪')); },
+    compareCommits: function (a, b) { return solve && solve.compareCommits ? solve.compareCommits(a, b) : Promise.reject(new Error('SOLVE 未就绪')); },
+    undoUser: function (opts) { return solve && solve.undoUser ? solve.undoUser(opts) : Promise.reject(new Error('SOLVE 未就绪')); },
+    replayMessage: function (i) { return solve && solve.replayMessage ? solve.replayMessage(i) : Promise.reject(new Error('SOLVE 未就绪')); },
+    rebuild: function () { return solve && solve.rebuild ? solve.rebuild() : Promise.reject(new Error('SOLVE 未就绪')); },
+    getLastFeedback: function () { return solve && solve.getLastFeedback ? solve.getLastFeedback() : []; },
+    getContextPreview: function (opts) { return solve && solve.getContextPreview ? solve.getContextPreview(opts) : null; },
+    getSettings: function () { return solve && solve.getSettings ? solve.getSettings() : null; },
+    setSettings: function (p) { return solve && solve.setSettings ? solve.setSettings(p) : Promise.reject(new Error('SOLVE 未就绪')); },
+    getModules: function () { return solve && solve.getModules ? solve.getModules() : []; },
+    getRound: function () { return solve && solve.getRound ? solve.getRound() : 0; },
     setScope: setScope,
     subscribe: function (fn) {
       if (typeof fn !== 'function') { return function () { }; }

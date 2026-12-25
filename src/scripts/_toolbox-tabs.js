@@ -174,13 +174,13 @@ export function openToolbox(key) {
       return ownedSolve;
     }
     function offlineStatus() {
-      return { phase: 'offline', sessionPhase: 'offline', mode: 'none', version: '', schemaVersion: 3, hasLegacyData: false, error: '变量中枢尚未就绪', dirty: false, chatId: '', ready: false, characterCount: 0, threadCount: 0, outfitCount: 0 };
+      return { phase: 'offline', sessionPhase: 'offline', mode: 'none', version: '', schemaVersion: 4, defId: 'kami-state-v2', round: 0, error: '变量中枢尚未就绪', dirty: false, chatId: '', ready: false, characterCount: 0, threadCount: 0, outfitCount: 0 };
     }
     SOLVE_BRIDGE = {
       __isProxy: true,
       connect: function () { var t = ensureFallbackSolve(); return t ? t.connect() : Promise.resolve(false); },
-      ensureMigrated: function () { var t = targetSolve(); return t && t.ensureMigrated ? t.ensureMigrated() : Promise.resolve(false); },
-      hasLegacyData: function () { var t = targetSolve(); return !!(t && t.hasLegacyData && t.hasLegacyData()); },
+      ensureMigrated: function () { return Promise.resolve(false); },
+      hasLegacyData: function () { return false; },
       parseOperations: function (text) { var t = targetSolve(); if (!t || !t.parseOperations) { throw new Error('SOLVE 内核未就绪'); } return t.parseOperations(text); },
       ready: function () { var t = targetSolve(); return !!(t && t.ready()); },
       status: function () { var t = targetSolve(); return t ? t.status() : offlineStatus(); },

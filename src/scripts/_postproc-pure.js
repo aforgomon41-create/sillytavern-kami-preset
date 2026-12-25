@@ -109,10 +109,10 @@ export var DEFAULT_POSTPROC_WARDROBE_PROMPT = [
   '### 角色视觉域与共享衣柜操作（SOLVE 原生算子 `solve_ops`）',
   '- 你通过输出 JSON 中的 `solve_ops` 数组直接调用 SOLVE 原生算子维护**当前聊天**的角色与衣柜（引擎会先执行 `solve_ops`，再渲染本楼 `imagetags`，所以新角色/新衣服建好后可立即在本楼分镜 `ref` / `activeOutfitId` 中引用）。',
   '- 仅允许 4 个算子：`$set`（对象自动递归深合并，不会覆盖未写字段）、`$push`（向数组追加**单个**元素）、`$pull`（移除数组匹配元素）、`$unset`（删除键，数组形式）。',
-  '- 路径白名单：`visual.characters.<id>`、`visual.outfits.<id>`、`visual.folders.characters`、`visual.folders.outfits`（严禁操作 `imagetags.*` 或容器根节点）。',
+  '- 路径白名单：`characters.<id>.visual.*`、`outfits.<id>`、`folders.characters`、`folders.outfits`（严禁操作 `imagetags.*` 或容器根节点）。',
   '- **分层铁律**：',
-  '  - **永久外貌变更**（剪发/染发/新伤疤等）→ `$set` 改 `visual.characters.<id>.traits.<维度>` 或 `$push/$pull`；',
-  '  - **正式换装 / 持续脱衣或全脱**（延续到后续楼层）→ `$set` 改 `visual.characters.<id>.activeOutfitId`（**设为本楼正文结束时**角色的最终穿着；切换 `activeOutfitId` 时引擎会自动清空旧衣服的 `outfitOverride`，无需手动重置，除非新衣服本身也要永久增减部件）；',
+  '  - **永久外貌变更**（剪发/染发/新伤疤等）→ `$set` 改 `characters.<id>.visual.traits.<维度>` 或 `$push/$pull`；',
+  '  - **正式换装 / 持续脱衣或全脱**（延续到后续楼层）→ `$set` 改 `characters.<id>.visual.activeOutfitId`（**设为本楼正文结束时**角色的最终穿着；切换 `activeOutfitId` 时引擎会自动清空旧衣服的 `outfitOverride`，无需手动重置，除非新衣服本身也要永久增减部件）；',
   '  - **【硬规则】单楼多次换装 / 逐帧穿搭独立绑定**：`imagetags[].characters[]` 中**每一帧都必须按该帧对应段落（`anchor.p`）那一刻的实际穿着显式填写 `outfit` 字段**，严禁省略 `outfit` 依赖楼尾最终 `activeOutfitId`！若同一回复内 P1 穿旧衣 `o_uniform` → P3 换 `o_swimsuit` → P5 全脱 `builtin-outfit-nude`，必须先把中途出现的新衣服用 `solve_ops` 建档（或在该帧用 `clothingMode: "new"` + `clothing`），然后 P1 填 `outfit: "o_uniform"`、P3 填 `outfit: "o_swimsuit"`、P5 填 `outfit: "builtin-outfit-nude"`，而 `solve_ops` 只把 `activeOutfitId` 更新为 P5 结束时的 `builtin-outfit-nude`。同人角色某帧穿原作常服时填 `outfit: "__fandom_default__"`。',
   '  - **单帧临时状态**（掀裙、湿衣、解扣、半脱、拨开内裤、乳头滑出等）→ 不调 `solve_ops`，只在 `imagetags[].characters[]` 用 `clothingMode: "modified"` + 显式 `outfit` + `tempRemove`（**必须移除冲突的遮挡衣物词**）+ `tempAdd`（**必须写全暴露出的身体部位与状态词**）；',
   '  - **优先复用全局库**：全局角色（如 `builtin-faceless-male`）和全局衣柜（如 `builtin-outfit-nude` / `builtin-outfit-topless` / `builtin-outfit-naked-apron` / `builtin-outfit-naked-shirt` / `builtin-outfit-sailor`）可直接被 `ref` / `activeOutfitId` 引用，无需用 `solve_ops` 重复抄入当前聊天。',
@@ -124,7 +124,7 @@ export var DEFAULT_POSTPROC_WARDROBE_PROMPT = [
   '- **角色建档细则**：',
   '  - 原创：`kind: "oc"`、`nameTag: ""`，在 10 维 `traits`（`gender / age / body / hairColor / hairStyle / eyes / face / species / accessories / extra`）中填入丰富英文标签，核心辨识特征大胆加权（如 `1.4::silver hair::`、`1.3::mole under eye::`）；`gender` 写 `girl` / `boy`（不带数字，防干扰总人数）；可附带 `narrativeHint`（一句中文简述，仅当角色无叙事记录时落入 `narrative`）。',
   '  - 同人：`kind: "fandom"`、`nameTag` 填标准 Danbooru 角色 Tag（如 `furina (genshin impact)`），`copyright` 填作品 Tag；穿原作常服时 `useDefaultOutfit: true`。',
-  '- **新衣服签名细则**：`visual.outfits.<id>` 含 `name`、`parts`（`top / bottom / dress / outer / legwear / footwear / accessories / extra`）、`uc`；每件服装写明颜色 + 款式 + 长度（裙/靴/袜/外套必标长度），核心材质与主色大胆加权 `1.2~1.5::...::`。',
+  '- **新衣服签名细则**：`outfits.<id>` 含 `name`、`parts`（`top / bottom / dress / outer / legwear / footwear / accessories / extra`）、`uc`；每件服装写明颜色 + 款式 + 长度（裙/靴/袜/外套必标长度），核心材质与主色大胆加权 `1.2~1.5::...::`。',
   '- 无任何新增或永久变更时，`solve_ops` 返回 `[]`。'
 ].join('\n');
 
@@ -346,7 +346,7 @@ function ppPickFields(src, allowed) {
   return has ? out : null;
 }
 
-var PP_NARRATIVE_FIELDS = ['name', 'role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits'];
+var PP_NARRATIVE_FIELDS = ['name', 'role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits', 'log'];
 var PP_VISUAL_FIELDS = ['kind', 'name', 'folder', 'aliases', 'nameTag', 'copyright', 'useDefaultOutfit', 'traits', 'activeOutfitId', 'outfitOverride', 'base', 'wardrobe', 'outfits', 'defaultUc'];
 var PP_ALLOWED_SOLVE_OPS = ['$set', '$push', '$pull', '$unset'];
 var PP_ALLOWED_NARR_HINT_FIELDS = ['name', 'role', 'appearanceText', 'tier'];
@@ -357,22 +357,56 @@ function ppIsSafeId(seg) {
 }
 
 function ppClassifyPath(rawPath) {
-  var p = ppTrim(rawPath).replace(/^\//, '').replace(/\//g, '.');
+  var p = ppTrim(rawPath);
   if (!p) { return { ok: false, reason: '空路径' }; }
+  if (p.charAt(0) === '@') {
+    var aSegs = p.slice(1).split('.');
+    if (!ppIsSafeId(aSegs[0])) { return { ok: false, reason: '非法实体 ID：' + aSegs[0] }; }
+    var id = aSegs[0];
+    if (aSegs.length === 1) { return { ok: true, kind: 'entity', id: id, path: '@' + id, segs: ['characters', id] }; }
+    if (aSegs[1] === 'narrative') {
+      return { ok: true, kind: 'narrative', id: id, path: 'characters.' + id + '.' + aSegs.slice(1).join('.'), segs: ['characters', id].concat(aSegs.slice(1)) };
+    }
+    if (aSegs[1] === 'visual') {
+      return { ok: true, kind: 'characters', id: id, path: 'characters.' + id + '.' + aSegs.slice(1).join('.'), segs: ['characters', id].concat(aSegs.slice(1)) };
+    }
+    if (aSegs[1] === 'name' || aSegs[1] === 'aliases' || aSegs[1] === 'folder') {
+      return { ok: true, kind: 'shared', id: id, path: 'characters.' + id + '.' + aSegs[1], segs: ['characters', id, aSegs[1]] };
+    }
+    if (PP_THREAD_FIELDS.indexOf(aSegs[1]) >= 0) {
+      return { ok: true, kind: 'threads', id: id, field: aSegs[1], path: 'threads.' + id + '.' + aSegs[1], segs: ['threads', id, aSegs[1]] };
+    }
+    if (aSegs[1] === 'parts' || aSegs[1] === 'uc') {
+      return { ok: true, kind: 'outfits', id: id, path: 'outfits.' + id + '.' + aSegs.slice(1).join('.'), segs: ['outfits', id].concat(aSegs.slice(1)) };
+    }
+    return { ok: false, reason: '路径不在白名单内：' + p };
+  }
+  p = p.replace(/^\//, '').replace(/\//g, '.');
   var segs = p.split('.');
-  if (segs[0] === 'imagetags') { return { ok: false, reason: '禁止直接操作 imagetags.*' }; }
-  if (segs[0] === 'visual' && segs[1] === 'folders' && (segs[2] === 'characters' || segs[2] === 'outfits') && segs.length === 3) {
+  if (segs[0] === 'imagetags' || segs[0] === 'meta') { return { ok: false, reason: '禁止直接操作 ' + segs[0] + '.*' }; }
+  if (segs[0] === 'folders' && (segs[1] === 'characters' || segs[1] === 'outfits') && segs.length === 2) {
     return { ok: true, kind: 'folders', path: p, segs: segs };
   }
-  if (segs[0] === 'visual' && (segs[1] === 'characters' || segs[1] === 'outfits')) {
-    if (segs.length < 3) { return { ok: false, reason: '禁止覆写或删除容器根节点 ' + p }; }
-    if (!ppIsSafeId(segs[2])) { return { ok: false, reason: '非法实体 ID：' + segs[2] }; }
-    return { ok: true, kind: segs[1], id: segs[2], path: p, segs: segs };
+  if (segs[0] === 'outfits') {
+    if (segs.length < 2) { return { ok: false, reason: '禁止覆写或删除容器根节点 outfits' }; }
+    if (!ppIsSafeId(segs[1])) { return { ok: false, reason: '非法衣服 ID：' + segs[1] }; }
+    return { ok: true, kind: 'outfits', id: segs[1], path: p, segs: segs };
   }
-  if (segs[0] === 'narrative' && segs[1] === 'characters') {
-    if (segs.length < 3) { return { ok: false, reason: '禁止覆写或删除容器根节点 ' + p }; }
-    if (!ppIsSafeId(segs[2])) { return { ok: false, reason: '非法实体 ID：' + segs[2] }; }
-    return { ok: true, kind: 'narrative', id: segs[2], path: p, segs: segs };
+  if (segs[0] === 'threads') {
+    if (segs.length < 2) { return { ok: false, reason: '禁止覆写或删除容器根节点 threads' }; }
+    if (!ppIsSafeId(segs[1])) { return { ok: false, reason: '非法暗线 ID：' + segs[1] }; }
+    return { ok: true, kind: 'threads', id: segs[1], field: segs[2] || '', path: p, segs: segs };
+  }
+  if (segs[0] === 'characters') {
+    if (segs.length < 2) { return { ok: false, reason: '禁止覆写或删除容器根节点 characters' }; }
+    if (!ppIsSafeId(segs[1])) { return { ok: false, reason: '非法角色 ID：' + segs[1] }; }
+    if (segs.length >= 3 && segs[2] === 'narrative') {
+      return { ok: true, kind: 'narrative', id: segs[1], path: p, segs: segs };
+    }
+    if (segs.length >= 3 && (segs[2] === 'name' || segs[2] === 'aliases' || segs[2] === 'folder')) {
+      return { ok: true, kind: 'shared', id: segs[1], path: p, segs: segs };
+    }
+    return { ok: true, kind: 'characters', id: segs[1], path: p, segs: segs };
   }
   return { ok: false, reason: '路径不在白名单内：' + p };
 }
@@ -402,7 +436,10 @@ function ppNormalizeSetLeafValue(segs, val) {
   if ((prev === 'traits' || prev === 'parts' || prev === 'outfitOverride' || PP_TAG_ARRAY_LEAF_KEYS[last]) && (typeof val === 'string' || Array.isArray(val))) {
     return ppSplitWeightedTags(val);
   }
-  if (segs.length === 3 && (segs[1] === 'characters' || segs[1] === 'outfits') && val && typeof val === 'object' && !Array.isArray(val)) {
+  if (segs.length === 2 && (segs[0] === 'characters' || segs[0] === 'outfits') && val && typeof val === 'object' && !Array.isArray(val)) {
+    return ppNormalizeTagArraysInObject(val, '');
+  }
+  if (segs.length === 3 && segs[0] === 'characters' && segs[2] === 'visual' && val && typeof val === 'object' && !Array.isArray(val)) {
     return ppNormalizeTagArraysInObject(val, '');
   }
   if ((last === 'traits' || last === 'parts' || last === 'outfitOverride') && val && typeof val === 'object' && !Array.isArray(val)) {
@@ -489,7 +526,7 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
             }
             continue;
           }
-          if (cls.kind === 'characters' && cls.segs.length === 3 && val && typeof val === 'object' && !Array.isArray(val)) {
+          if (cls.kind === 'characters' && cls.segs.length === 3 && cls.segs[2] === 'visual' && val && typeof val === 'object' && !Array.isArray(val)) {
             var vObj = Object.assign({}, val);
             var hint = typeof vObj.narrativeHint === 'string' ? ppTrim(vObj.narrativeHint) : '';
             delete vObj.narrativeHint;
@@ -505,8 +542,7 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
             }
             var setC = {}; setC[cls.path] = normV;
             if (hint && !existingNarr[cls.id]) {
-              setC['narrative.characters.' + cls.id] = {
-                name: ppTrim(normV.name) || cls.id,
+              setC['characters.' + cls.id + '.narrative'] = {
                 role: '',
                 appearanceText: hint
               };
@@ -514,14 +550,14 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
             ops.push({ $set: setC });
             continue;
           }
-          if (cls.kind === 'outfits' && cls.segs.length === 3 && val && typeof val === 'object' && !Array.isArray(val)) {
+          if (cls.kind === 'outfits' && cls.segs.length === 2 && val && typeof val === 'object' && !Array.isArray(val)) {
             var normO = ppNormalizeSetLeafValue(cls.segs, val);
             normO.id = cls.id;
             var setO = {}; setO[cls.path] = normO;
             ops.push({ $set: setO });
             continue;
           }
-          if (cls.kind === 'characters' && cls.segs.length >= 4) {
+          if (cls.kind === 'characters' && cls.segs.length >= 4 && cls.segs[2] === 'visual') {
             if (cls.segs[3] === 'outfitOverride') {
               charOverrideTouched[cls.id] = true;
             } else if (cls.segs.length === 4 && cls.segs[3] === 'activeOutfitId') {
@@ -563,7 +599,7 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
     var cid = changedIds[ci];
     if (!charOverrideTouched[cid]) {
       var resetOv = {};
-      resetOv['visual.characters.' + cid + '.outfitOverride'] = { add: [], remove: [] };
+      resetOv['characters.' + cid + '.visual.outfitOverride'] = { add: [], remove: [] };
       ops.push({ $set: resetOv });
     }
   }
@@ -1157,10 +1193,14 @@ export function buildSolveOpsFromPostProc(opts) {
       if (!op || !op.id) { continue; }
       if (op.narrative) {
         var curN = existingNarr[op.id] || {};
-        setMap['narrative.characters.' + op.id] = Object.assign({
-          name: op.id, role: '', tier: '配角', status: '', ageGender: '', appearanceText: '',
-          personality: '', background: '', relationships: '', speech: '', motivation: '', nsfwModel: '', nsfwTraits: ''
+        var nName = ppTrim(op.narrative.name) || ppTrim(curN.name) || op.id;
+        var nCopy = Object.assign({
+          role: '', tier: '配角', status: '', ageGender: '', appearanceText: '',
+          personality: '', background: '', relationships: '', speech: '', motivation: '', nsfwModel: '', nsfwTraits: '', log: []
         }, curN, op.narrative);
+        delete nCopy.name;
+        setMap['characters.' + op.id + '.name'] = nName;
+        setMap['characters.' + op.id + '.narrative'] = nCopy;
       }
       if (op.visual) {
         var curV = existingVis[op.id] || {};
@@ -1174,13 +1214,19 @@ export function buildSolveOpsFromPostProc(opts) {
           }
         }
         var merged = Object.assign({
-          name: op.id, aliases: [], kind: 'oc', nameTag: '', copyright: '', useDefaultOutfit: false,
+          kind: 'oc', nameTag: '', copyright: '', useDefaultOutfit: false,
           traits: {}, activeOutfitId: '', outfitOverride: { add: [], remove: [] },
           base: '', wardrobe: '', outfits: {}, defaultUc: []
         }, curV, op.visual);
+        if (merged.name) {
+          if (!setMap['characters.' + op.id + '.name']) { setMap['characters.' + op.id + '.name'] = merged.name; }
+          delete merged.name;
+        }
+        if (merged.aliases) { setMap['characters.' + op.id + '.aliases'] = merged.aliases; delete merged.aliases; }
+        if (merged.folder !== undefined) { setMap['characters.' + op.id + '.folder'] = merged.folder; delete merged.folder; }
         merged.outfits = mergedOutfits;
         if (Object.keys(mergedTraits).length) { merged.traits = mergedTraits; }
-        setMap['visual.characters.' + op.id] = merged;
+        setMap['characters.' + op.id + '.visual'] = merged;
       }
     }
   }
@@ -1189,7 +1235,7 @@ export function buildSolveOpsFromPostProc(opts) {
     for (var oi = 0; oi < oIds.length; oi++) {
       var oid = oIds[oi];
       if (oid && opts.outfitOps[oid] && typeof opts.outfitOps[oid] === 'object') {
-        setMap['visual.outfits.' + oid] = Object.assign({ id: oid }, opts.outfitOps[oid]);
+        setMap['outfits.' + oid] = Object.assign({ id: oid }, opts.outfitOps[oid]);
       }
     }
   }
@@ -1347,11 +1393,11 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
               continue;
             }
             delete pendingNarr[clsU.id];
-            ops.push({ $unset: ['narrative.characters.' + clsU.id] });
+            ops.push({ $unset: ['characters.' + clsU.id + '.narrative'] });
             touched[clsU.id] = 1;
           } else if (clsU.segs.length === 4 && PP_NARRATIVE_FIELDS.indexOf(clsU.segs[3]) >= 0) {
             if (!Object.prototype.hasOwnProperty.call(pendingNarr, clsU.id)) { continue; }
-            ops.push({ $unset: ['narrative.characters.' + clsU.id + '.' + clsU.segs[3]] });
+            ops.push({ $unset: ['characters.' + clsU.id + '.narrative.' + clsU.segs[3]] });
             touched[clsU.id] = 1;
           } else {
             warnings.push('已拦截非白名单叙事删除路径：' + clsU.path);
@@ -1368,35 +1414,52 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
         var rawPath = paths[pi];
         var val = body[rawPath];
         var cls = ppClassifyPath(rawPath);
-        if (!cls.ok || cls.kind !== 'narrative') {
+        if (!cls.ok || (cls.kind !== 'narrative' && !(cls.kind === 'shared' && cls.segs[2] === 'name'))) {
           warnings.push('主模型禁止写入非叙事域路径：' + rawPath);
           continue;
         }
-        if (cls.segs.length === 3 && val && typeof val === 'object' && !Array.isArray(val)) {
+        if (cls.kind === 'shared' && cls.segs[2] === 'name') {
+          if (val === undefined || val === null) { continue; }
+          var sName = ppTrim(val);
+          if (!sName) { continue; }
+          var alignedByName = ppFindAlignedCharId(cls.id, sName, pendingNarr, existingVisual);
+          var existsForName = Object.prototype.hasOwnProperty.call(pendingNarr, alignedByName) || Object.prototype.hasOwnProperty.call(existingVisual, alignedByName);
+          pendingNarr[alignedByName] = Object.assign({}, pendingNarr[alignedByName] || {}, { name: sName });
+          var setNameObj = {};
+          if (existsForName) { setNameObj['characters.' + alignedByName + '.name'] = sName; }
+          else { setNameObj['characters.' + alignedByName] = { name: sName }; }
+          ops.push({ $set: setNameObj });
+          touched[alignedByName] = 1;
+        } else if (cls.segs.length === 3 && val && typeof val === 'object' && !Array.isArray(val)) {
           var picked = ppPickFields(val, PP_NARRATIVE_FIELDS);
           if (!picked) { warnings.push('忽略空或非白名单叙事对象：' + cls.path); continue; }
           var cleanObj = {};
           var pKeys = Object.keys(picked);
+          var nName = '';
           for (var pj = 0; pj < pKeys.length; pj++) {
             var pk = pKeys[pj];
-            cleanObj[pk] = typeof picked[pk] === 'string' ? picked[pk] : String(picked[pk]);
+            if (pk === 'name') { nName = ppTrim(picked[pk]); continue; }
+            cleanObj[pk] = pk === 'log' ? picked[pk] : (typeof picked[pk] === 'string' ? picked[pk] : String(picked[pk]));
           }
-          var alignedId = ppFindAlignedCharId(cls.id, cleanObj.name, pendingNarr, existingVisual);
-          pendingNarr[alignedId] = Object.assign({}, pendingNarr[alignedId] || {}, cleanObj);
+          var alignedId = ppFindAlignedCharId(cls.id, nName, pendingNarr, existingVisual);
+          pendingNarr[alignedId] = Object.assign({}, pendingNarr[alignedId] || {}, cleanObj, nName ? { name: nName } : {});
           var setObj = {};
-          setObj['narrative.characters.' + alignedId] = cleanObj;
+          if (nName) { setObj['characters.' + alignedId + '.name'] = nName; }
+          if (Object.keys(cleanObj).length) { setObj['characters.' + alignedId + '.narrative'] = cleanObj; }
           ops.push({ $set: setObj });
           touched[alignedId] = 1;
         } else if (cls.segs.length === 4 && PP_NARRATIVE_FIELDS.indexOf(cls.segs[3]) >= 0) {
           if (val === undefined || val === null) { continue; }
-          var strVal = typeof val === 'string' ? val : String(val);
+          var isNameField = cls.segs[3] === 'name';
+          var strVal = cls.segs[3] === 'log' ? val : (typeof val === 'string' ? val : String(val));
           var leafPatch = {};
           leafPatch[cls.segs[3]] = strVal;
           var haveCharacter = Object.prototype.hasOwnProperty.call(pendingNarr, cls.id);
           pendingNarr[cls.id] = Object.assign({}, pendingNarr[cls.id] || {}, leafPatch);
           var setLeaf = {};
-          if (haveCharacter) { setLeaf['narrative.characters.' + cls.id + '.' + cls.segs[3]] = strVal; }
-          else { setLeaf['narrative.characters.' + cls.id] = leafPatch; }
+          if (isNameField) { setLeaf['characters.' + cls.id + '.name'] = strVal; }
+          else if (haveCharacter) { setLeaf['characters.' + cls.id + '.narrative.' + cls.segs[3]] = strVal; }
+          else { setLeaf['characters.' + cls.id + '.narrative'] = leafPatch; }
           ops.push({ $set: setLeaf });
           touched[cls.id] = 1;
         } else {
@@ -1408,7 +1471,136 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
   return { ok: true, ops: ops, touchedIds: Object.keys(touched), warnings: warnings };
 }
 
-var PP_THREAD_FIELDS = ['title', 'actor', 'status', 'progress', 'maxSteps', 'stage', 'trigger', 'visibility'];
+var PP_THREAD_FIELDS = ['title', 'actor', 'status', 'progress', 'maxSteps', 'stage', 'trigger', 'visibility', 'log'];
+
+/* 提取并校验主模型 <kami_vars>...</kami_vars> 统一 SOLVE 算子块（Schema v4） */
+export function extractKamiVarsBlocks(mesText) {
+  var src = ppStripThinking(mesText);
+  var re = /<(\/?)kami_vars\s*>/gi, m, start = -1, blocks = [];
+  while ((m = re.exec(src))) {
+    if (!m[1]) { start = re.lastIndex; continue; }
+    if (start < 0) { continue; }
+    var inner = ppTrim(src.slice(start, m.index));
+    if (inner) { blocks.push(inner); }
+    start = -1;
+  }
+  return blocks;
+}
+
+export function extractKamiVarsBlock(mesText) {
+  var blocks = extractKamiVarsBlocks(mesText);
+  return blocks[blocks.length - 1] || '';
+}
+
+function ppIsBlockedMainPath(rawPath) {
+  var p = ppTrim(rawPath).replace(/^@/, '').replace(/^\//, '').replace(/\//g, '.');
+  if (!p) { return true; }
+  var segs = p.split('.');
+  if (segs[0] === 'meta' || segs[0] === 'outfits' || segs[0] === 'folders' || segs[0] === 'imagetags') { return true; }
+  if (segs[0] === 'scene' && segs[1] === 'floors') { return true; }
+  if (segs[0] === 'characters' && segs[2] === 'visual') { return true; }
+  if (segs[0] === 'characters' && segs[2] === 'folder') { return true; }
+  if (segs.indexOf('visual') >= 0 && segs.length >= 2) { return true; }
+  return false;
+}
+
+export function sanitizeMainKamiVarsOps(rawTextOrOps, opts) {
+  opts = opts || {};
+  var existingChars = opts.existingCharacters && typeof opts.existingCharacters === 'object' ? opts.existingCharacters : {};
+  var existingThreads = opts.existingThreads && typeof opts.existingThreads === 'object' ? opts.existingThreads : {};
+  var allowChars = opts.allowCharacters !== false;
+  var allowThreads = opts.allowThreads !== false;
+  var parsed = rawTextOrOps;
+  if (typeof rawTextOrOps === 'string') {
+    var s = ppStripThinking(rawTextOrOps);
+    if (!s) { return { ok: true, ops: [], warnings: [] }; }
+    var fenceM = /```(?:json)?\s*([\s\S]*?)```/i.exec(s);
+    if (fenceM) { s = ppTrim(fenceM[1]); }
+    try {
+      parsed = typeof opts.parseOperations === 'function' ? opts.parseOperations(s) : JSON.parse(ppRepairJson(s));
+    } catch (e1) {
+      return { ok: false, ops: [], warnings: ['<kami_vars> JSON 解析失败：' + (e1 && e1.message ? e1.message : String(e1))] };
+    }
+  }
+  var list = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? [parsed] : []);
+  var warnings = [];
+  function filterObj(stmt) {
+    if (!stmt || typeof stmt !== 'object' || Array.isArray(stmt)) { return null; }
+    var out = {};
+    var keys = Object.keys(stmt);
+    for (var ki = 0; ki < keys.length; ki++) {
+      var op = keys[ki];
+      var body = stmt[op];
+      if (op === '$group') {
+        if (!Array.isArray(body)) { continue; }
+        var gOut = [];
+        for (var gi = 0; gi < body.length; gi++) {
+          var sub = filterObj(body[gi]);
+          if (sub) { gOut.push(sub); }
+        }
+        if (gOut.length) { out.$group = gOut; }
+        continue;
+      }
+      if (op === '$deleteEntity' || op === '$unset') {
+        var targets = typeof body === 'string' ? [body] : (Array.isArray(body) ? body : []);
+        var kept = [];
+        for (var ti = 0; ti < targets.length; ti++) {
+          var tRaw = ppTrim(targets[ti]);
+          if (ppIsBlockedMainPath(tRaw)) { warnings.push('主模型禁止删除内部路径：' + tRaw); continue; }
+          var tid = tRaw.charAt(0) === '@' ? tRaw.slice(1).split('.')[0] : '';
+          var cRec = tid ? existingChars[tid] : null;
+          var isFullCharDel = (tRaw.charAt(0) === '@' && tRaw.indexOf('.') < 0 && !!cRec) || /^characters\.[^.]+$/.test(tRaw);
+          var delId = tid || (isFullCharDel ? tRaw.split('.')[1] : '');
+          var hasVis = !!(delId && existingChars[delId] && existingChars[delId].visual && Object.keys(existingChars[delId].visual).some(function (vk) {
+            var vv = existingChars[delId].visual[vk];
+            return vv && (typeof vv === 'string' ? !!vv : (Array.isArray(vv) ? vv.length > 0 : (typeof vv === 'object' ? Object.keys(vv).length > 0 : true)));
+          }));
+          if (isFullCharDel && hasVis) {
+            /* 保护视觉资产：有 visual 的角色被主模型删除时，仅清空 narrative 域 */
+            warnings.push('已保护角色视觉资产，删除降级为仅清理 narrative：' + delId);
+            out.$unset = (out.$unset || []).concat(['characters.' + delId + '.narrative']);
+            continue;
+          }
+          if (!allowChars && (tRaw.indexOf('characters.') === 0 || (tid && existingChars[tid]))) { continue; }
+          if (!allowThreads && (tRaw.indexOf('threads.') === 0 || (tid && existingThreads[tid]))) { continue; }
+          kept.push(tRaw);
+        }
+        if (kept.length) { out[op] = (out[op] || []).concat(kept); }
+        continue;
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) { continue; }
+      if (op === '$createEntity' || op === '$set' || op === '$inc' || op === '$push' || op === '$pull') {
+        var mapOut = {};
+        var bKeys = Object.keys(body);
+        for (var bi = 0; bi < bKeys.length; bi++) {
+          var kp = bKeys[bi];
+          if (ppIsBlockedMainPath(kp)) { warnings.push('主模型禁止写入内部路径：' + kp); continue; }
+          var isCharPath = kp.indexOf('characters.') === 0 || (kp.charAt(0) === '@' && kp.indexOf('.narrative') > 0);
+          var isThreadPath = kp.indexOf('threads.') === 0 || (kp.charAt(0) === '@' && existingThreads[kp.slice(1).split('.')[0]]);
+          if (!allowChars && isCharPath) { warnings.push('角色存档未处于直出模式，已跳过：' + kp); continue; }
+          if (!allowThreads && isThreadPath) { warnings.push('暗线时钟未处于直出模式，已跳过：' + kp); continue; }
+          var val = body[kp];
+          if (op === '$createEntity' && val && typeof val === 'object' && !Array.isArray(val) && kp.indexOf('characters.') === 0 && Object.prototype.hasOwnProperty.call(val, 'visual')) {
+            val = Object.assign({}, val);
+            delete val.visual;
+            warnings.push('已剥离主模型新建角色中的 visual 字段：' + kp);
+          }
+          mapOut[kp] = val;
+        }
+        if (Object.keys(mapOut).length) { out[op] = mapOut; }
+        continue;
+      }
+      warnings.push('主模型忽略不支持的算子：' + op);
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  var cleanOps = [];
+  for (var i = 0; i < list.length; i++) {
+    var filtered = filterObj(list[i]);
+    if (filtered) { cleanOps.push(filtered); }
+  }
+  return { ok: true, ops: cleanOps, warnings: warnings };
+}
 
 /* 只读取正文里闭合的暗线块，跳过思考中的草稿与未完成的流式输出。 */
 export function extractWorldThreadsBlocks(mesText) {
@@ -1432,16 +1624,26 @@ export function extractWorldThreadsBlock(mesText) {
 function ppClassifyThreadPath(rawPath) {
   var p = ppTrim(rawPath);
   if (!p) { return { ok: false, path: '' }; }
-  var segs = p.charAt(0) === '/' ? p.slice(1).split('/') : p.split('.');
-  segs = segs.map(ppTrim);
-  if (segs[0] !== 'narrative' || segs[1] !== 'threads' || !segs[2]) {
+  if (p.charAt(0) === '@') {
+    var aSegs = p.slice(1).split('.').map(ppTrim);
+    var aid = aSegs[0].replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
+    if (!aid || aid === '__proto__' || aid === 'prototype' || aid === 'constructor') { return { ok: false, path: p }; }
+    if (aSegs.length === 1) { return { ok: true, segs: ['threads', aid], id: aid, field: '', path: 'threads.' + aid }; }
+    if (aSegs.length === 2 && PP_THREAD_FIELDS.indexOf(aSegs[1]) >= 0) {
+      return { ok: true, segs: ['threads', aid, aSegs[1]], id: aid, field: aSegs[1], path: 'threads.' + aid + '.' + aSegs[1] };
+    }
     return { ok: false, path: p };
   }
-  var id = ppTrim(segs[2]).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
+  var segs = p.charAt(0) === '/' ? p.slice(1).split('/') : p.split('.');
+  segs = segs.map(ppTrim);
+  if (segs[0] !== 'threads' || !segs[1]) {
+    return { ok: false, path: p };
+  }
+  var id = ppTrim(segs[1]).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
   if (!id || id === '__proto__' || id === 'prototype' || id === 'constructor') { return { ok: false, path: p }; }
-  if (segs.length === 3) { return { ok: true, segs: ['narrative', 'threads', id], id: id, field: '', path: 'narrative.threads.' + id }; }
-  if (segs.length === 4 && PP_THREAD_FIELDS.indexOf(segs[3]) >= 0) {
-    return { ok: true, segs: ['narrative', 'threads', id, segs[3]], id: id, field: segs[3], path: 'narrative.threads.' + id + '.' + segs[3] };
+  if (segs.length === 2) { return { ok: true, segs: ['threads', id], id: id, field: '', path: 'threads.' + id }; }
+  if (segs.length === 3 && PP_THREAD_FIELDS.indexOf(segs[2]) >= 0) {
+    return { ok: true, segs: ['threads', id, segs[2]], id: id, field: segs[2], path: 'threads.' + id + '.' + segs[2] };
   }
   return { ok: false, path: p };
 }
@@ -1504,9 +1706,9 @@ function ppThreadEntries(body) {
         path = 'narrative.threads';
       }
     }
-    if ((path === 'narrative.threads' || path === '/narrative/threads') && value && typeof value === 'object' && !Array.isArray(value)) {
+    if ((path === 'threads' || path === '/threads') && value && typeof value === 'object' && !Array.isArray(value)) {
       Object.keys(value).forEach(function (id) {
-        if (!/[./]/.test(id)) { result.push(['narrative.threads.' + id, value[id]]); }
+        if (!/[./]/.test(id)) { result.push(['threads.' + id, value[id]]); }
       });
     } else { result.push([key, value]); }
   });
@@ -1551,7 +1753,7 @@ export function sanitizeMainWorldThreadBlocks(blocks, opts) {
         var targets = typeof body === 'string' ? [body] : (Array.isArray(body) ? body : []);
         for (var ti = 0; ti < targets.length; ti++) {
           var clsU = ppClassifyThreadPath(targets[ti]);
-          if (!clsU.ok || clsU.segs.length !== 3) {
+          if (!clsU.ok || clsU.segs.length !== 2) {
             warnings.push('已拦截非白名单暗线删除路径：' + String(targets[ti]));
             continue;
           }
@@ -1575,7 +1777,7 @@ export function sanitizeMainWorldThreadBlocks(blocks, opts) {
           var incPath = paths[ii];
           var clsI = ppClassifyThreadPath(incPath);
           if (!clsI.ok || clsI.field !== 'progress') {
-            warnings.push('暗线 $inc 仅允许 narrative.threads.<id>.progress：' + incPath);
+            warnings.push('暗线 $inc 仅允许 threads.<id>.progress：' + incPath);
             continue;
           }
           var delta = ppThreadNumber(body[incPath]);
@@ -1643,7 +1845,7 @@ export function sanitizeMainWorldThreadBlocks(blocks, opts) {
         pendingState[cls.id] = Object.assign({}, prev, patch);
         /* 旧版内核也支持整条新建，已有记录按字段合并。 */
         var setObj = {};
-        setObj['narrative.threads.' + cls.id] = patch;
+        setObj['threads.' + cls.id] = patch;
         ops.push({ $set: setObj });
         touched[cls.id] = 1;
       }

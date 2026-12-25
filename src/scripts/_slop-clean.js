@@ -90,7 +90,7 @@ function findContentSpans(text, lower) {
   var spans = [], pos = 0;
   var skipOuter = {
     think: 1, thought: 1, thinking: 1, nyaruko_think: 1,
-    options: 1, summary: 1, char_setting: 1, character_archive: 1,
+    options: 1, summary: 1, kami_vars: 1, kami_vars_mutual: 1, char_setting: 1, character_archive: 1,
     medium: 1, medium_content: 1, details: 1, style: 1, script: 1
   };
   while (pos < text.length) {
@@ -136,7 +136,7 @@ function findContentSpans(text, lower) {
 function splitEditableSegments(slice, lowerSlice, offset) {
   var skipBlocks = {
     think: 1, thought: 1, thinking: 1, nyaruko_think: 1,
-    options: 1, summary: 1, char_setting: 1, character_archive: 1,
+    options: 1, summary: 1, kami_vars: 1, kami_vars_mutual: 1, char_setting: 1, character_archive: 1,
     medium: 1, medium_content: 1, details: 1, style: 1, script: 1,
     pre: 1, code: 1
   };

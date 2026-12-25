@@ -32,14 +32,14 @@ if (pr) {
   ok(String(pr.content).includes('其他：现象名') && String(pr.content).includes('否则写「其他」') && String(pr.content).includes('同类词可直写'), '① 提示词含天气范围与兜底规则');
   ok(String(pr.content).includes('保留哨兵') && String(pr.content).includes('未知留空不编造'), '① 提示词含保留哨兵与缺失留空规则');
   ok(String(pr.content).includes('公历') && String(pr.content).includes('农历') && String(pr.content).includes('禁写公元年') && String(pr.content).includes('奇幻用自定历法'), '① 历法规则随世界观');
-  ok(String(pr.content).length < 690, '① 提示词精简（<690 字符；gpt-tokenizer 实测 667 字符 / 487 token，cl100k 与 o200k 一致）', 'chars=' + String(pr.content).length);
+  ok(String(pr.content).length < 780, '① 提示词精简（<780 字符，含可选「在场」第 13 键）', 'chars=' + String(pr.content).length);
 }
 
 const ord = ((preset.prompt_order || []).find((x) => x.character_id === 100001) || {}).order || [];
-const iHead = ord.findIndex((x) => x.identifier === 'prompt_1789213927315_4s0dsfk');
-const iBody = ord.findIndex((x) => x.identifier === '92d8d108-bff1-4f46-88d3-97875f765f76');
+const iVarsHead = ord.findIndex((x) => x.identifier === 'prompt_kami_vars_inline_head');
+const iExtraEnd = ord.findIndex((x) => x.identifier === '26f0f7e1-c954-4f54-9b03-1918b87ba35d');
 const iClock = ord.findIndex((x) => x.identifier === 'prompt_kami_scene_clock');
-ok(iClock > iHead && (iBody < 0 || iClock < iBody), '① 条目排在 🔝 [头部任务] 分组内', 'idx=' + iClock + ' head=' + iHead + ' body=' + iBody);
+ok(iClock > iVarsHead && (iExtraEnd < 0 || iClock < iExtraEnd), '① 条目排在 🧬 [变量直出] 分组内', 'idx=' + iClock + ' varsHead=' + iVarsHead + ' extraEnd=' + iExtraEnd);
 ok(iClock >= 0 && ord[iClock].enabled === true, '① order 默认开启');
 
 const regs = preset.extensions?.regex_scripts || [];

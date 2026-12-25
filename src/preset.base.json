@@ -2478,7 +2478,7 @@
       "enabled": true,
       "marker": false,
       "role": "system",
-      "content": "{{//开启后在正文前输出场景时计；不开则不显示。}}\n<scene_clock_task note=\"在<introduction>中输出场景时计JSON\">\n## 目标与格式\n在`<introduction>`内哨兵后输出时计块，保留哨兵：\n<scene_state>{\"历法\":\"公历\",\"年\":2026,\"月\":12,\"日\":24,\"星期\":\"\",\"节日\":\"\",\"时\":22,\"分\":47,\"区域\":\"\",\"地点\":\"旧校舍\",\"天气\":\"小雨\",\"温度\":14}</scene_state>\n\n## 天气范围\n天气只填一个短标准词，优先从下列选（同类词可直写）：晴/多云/阴；雨/暴雨/雷暴；雪/暴雪/冰雹/霜冻；雾/霾/沙尘暴；微风/大风/台风；严寒/酷热/潮湿；极光/彩虹/日食/血月/流星雨；魔潮/灵潮/灵雾/圣光；裂隙/阴煞/诡雾/永夜；毒雾/酸雨/血雨/辐射尘/孢子雨；室内温暖/地下潮湿/洞穴阴冷。\n范围外写「其他：现象名」（≤8字）；否则写「其他」。\n\n## 硬性规则\n- 12 个键：历法、年、月、日、星期、节日、时、分、区域、地点、天气、温度；值仅字符串/数字/空串`\"\"`，未知留空不编造。\n- 历法按世界观：现代用公历数字年月日时分；古代用农历、年号、农历月日、时辰刻数（如景和三年冬月廿三戌时三刻），禁写公元年；奇幻用自定历法。\n- 区域写大区域、地点写具体位置（可只填一）；与本轮正文一致并推进。\n- 严禁块内包代码围栏或注释；标签成对闭合；无内容不输出。\n</scene_clock_task>",
+      "content": "{{//开启后在正文前输出场景时计；不开则不显示。}}\n<scene_clock_task note=\"在<introduction>中输出场景时计JSON\">\n## 目标与格式\n在`<introduction>`内哨兵后输出时计块，保留哨兵：\n<scene_state>{\"历法\":\"公历\",\"年\":2026,\"月\":12,\"日\":24,\"星期\":\"\",\"节日\":\"\",\"时\":22,\"分\":47,\"区域\":\"\",\"地点\":\"旧校舍\",\"天气\":\"小雨\",\"温度\":14,\"在场\":[\"lin_yue\"]}</scene_state>\n\n## 天气范围\n天气只填一个短标准词，优先从下列选（同类词可直写）：晴/多云/阴；雨/暴雨/雷暴；雪/暴雪/冰雹/霜冻；雾/霾/沙尘暴；微风/大风/台风；严寒/酷热/潮湿；极光/彩虹/日食/血月/流星雨；魔潮/灵潮/灵雾/圣光；裂隙/阴煞/诡雾/永夜；毒雾/酸雨/血雨/辐射尘/孢子雨；室内温暖/地下潮湿/洞穴阴冷。\n范围外写「其他：现象名」（≤8字）；否则写「其他」。\n\n## 硬性规则\n- 12 个基础键：历法、年、月、日、星期、节日、时、分、区域、地点、天气、温度；值仅字符串/数字/空串`\"\"`，未知留空不编造。可选第 13 键 `在场` 为当前场景在场角色的档案 ID 字符串数组（无则留 `[]`）。\n- 历法按世界观：现代用公历数字年月日时分；古代用农历、年号、农历月日、时辰刻数（如景和三年冬月廿三戌时三刻），禁写公元年；奇幻用自定历法。\n- 区域写大区域、地点写具体位置（可只填一）；与本轮正文一致并推进。\n- 严禁块内包代码围栏或注释；标签成对闭合；无内容不输出。\n</scene_clock_task>",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -2493,7 +2493,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//控制正文中嵌入的富媒体卡片与配图标签，任选，默认开启 HTML 美化。可自动渲染精美道具卡片或规划分镜插图。}}",
+      "content": "{{//控制正文中嵌入的富媒体卡片，任选，默认开启 HTML 美化。可自动渲染精美道具卡片。}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2532,7 +2532,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//控制每次回复末尾附加的辅助模块，任选，默认全部开启。提供剧情摘要、快捷行动选项与角色档案维护。}}",
+      "content": "{{//控制每次回复末尾附加的辅助模块，任选，默认全部开启。提供剧情摘要与快捷行动选项。}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2571,7 +2571,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "<char_maintenance_task>\n# 角色叙事域数据全生命周期维护（SOLVE 原生算子）\n对照系统在 `</CHAT_HISTORY>` 后注入的 `<kami_characters>` 现有档案（每行带 `[id: xxx]`），统筹维护当前聊天中所有角色叙事域数据的完整生命周期。仅当本轮确实产生**建档、演进、升格、归档、合并或退场**时，才在 `<appendix>` 内输出 `<char_setting>...</char_setting>` 提交 SOLVE 原生算子 JSON 数组；**无任何实质变动时直接省略 `<char_setting>`**。\n\n## 五段全生命周期规则\n1. **初次收编与新建**：开局或角色卡/世界书中已登场但未入库的重要角色应首次收编建档；剧情新引入 NPC 时一并建档并注意生态位差异化（性格、立场或功能与已有角色拉开反差）。\n2. **持续增量演进**：已有角色在互动中出现关系变化、信任升温/破裂、动机更新、秘密揭露、外貌常态变化、说话方式微调或 `status` 改变时，仅提交发生变动的字段（禁止重复全量重写）。\n3. **升格补完与纠偏**：龙套戏份变重时升格 `tier` 为 `配角` 或 `核心` 并逐步补全人设字段；发现旧字段与最新正史冲突时及时纠偏更新。\n4. **暂离状态归档**：角色暂时离场、远行、昏迷、失联或转入幕后时，保留档案并更新 `status`（如 `暂离` / `失联` / `休养`）及最新动机去向。\n5. **去重合并与彻底退场清理**：发现同一角色存在重复 ID 时，将关键信息合并至主 ID 并用 `$unset` 删除冗余 ID；一次性龙套或彻底退场无后续戏份的角色可用 `$unset` 清理，或按剧情需要改为 `status: \"已故\"` / `\"已退场\"`。\n\n## 职责边界（严格执行）\n- **路径白名单**：仅允许操作 `narrative.characters.<id>` 及其 13 个中文字段：`name`（姓名）、`role`（定位）、`tier`（龙套/配角/核心）、`status`（当前状态，如在场/活跃/暂离/失联/重伤/已故）、`ageGender`（年龄/性别）、`appearanceText`（中文外貌概述）、`personality`（性格特质）、`background`（背景故事）、`relationships`（人际关系）、`speech`（说话方式）、`motivation`（当前动机）、`nsfwModel`（NSFW建模，按需）、`nsfwTraits`（NSFW设定，按需）。\n- **严禁越界**：严禁写入 `visual.*`、`imagetags.*`、`narrative.threads.*` 或任何英文 Danbooru 生图标签。\n- **同 ID 复用**：更新已有角色必须沿用 `<kami_characters>` 中的 `[id: xxx]`；新建角色使用简洁小写英文/拼音加下划线 ID（如 `lin_yue`）。\n- **算子白名单**：`$set`（新建或局部深合并）与 `$unset`（清理冗余字段、合并去重旧 ID、彻底退场删除）。\n- **梯度详略与 NSFW 按需**：龙套仅填 `name / role / tier / status / appearanceText / motivation`；配角与核心按剧情展开逐步补全；仅当剧情明确涉及亲密互动、私密暴露或成人场景时填写 `nsfwModel` 与 `nsfwTraits`。\n\n## 输出格式（严禁在 `<char_setting>` 内包 ```json 围栏）\n<char_setting>\n[\n  {\n    \"$set\": {\n      \"narrative.characters.lin_yue\": {\n        \"name\": \"林月\",\n        \"role\": \"私家侦探\",\n        \"tier\": \"核心\",\n        \"status\": \"活跃\",\n        \"ageGender\": \"26岁/女\",\n        \"appearanceText\": \"银色长发、琥珀色眼眸、眼角有泪痣，常穿米色长风衣\",\n        \"personality\": \"冷静毒舌、外冷内热\",\n        \"motivation\": \"追查三年前的失踪案\",\n        \"relationships\": \"与主角曾为搭档\",\n        \"speech\": \"简短克制，偶带反讽\"\n      }\n    }\n  },\n  {\n    \"$set\": {\n      \"narrative.characters.baishi_rin.status\": \"暂离\",\n      \"narrative.characters.baishi_rin.relationships\": \"对主角产生依赖，临走前留下联络方式\"\n    }\n  },\n  {\n    \"$unset\": [\"narrative.characters.dup_lin_yue\"]\n  }\n]\n</char_setting>\n</char_maintenance_task>",
+      "content": "{{//开启后通过 SOLVE 算子维护角色中文叙事档案（与「🧬 变量」双向联动）；遵循「🧬 SOLVE算子说明」，输出至附录变量块。}}\n<char_maintenance_task>\n# 角色叙事域维护（SOLVE 算子 · Schema v4）\n遵循 `<solve_ops_protocol>`，对照 `<kami_state>` 中的 `characters` 实体，统筹角色中文叙事域的全生命周期。仅在有实质变动时，将操作写入附录变量块的 JSON 数组；无变动则不写。\n\n## 五段全生命周期规则\n1. **初次收编与新建**：开局或角色卡/世界书中已登场但未入库的重要角色首次建档；新登场 NPC 注意生态位差异化。新建用 `$createEntity`（龙套可带 `\"$from\": \"@tpl_npc_minor\"`），ID 取简洁小写英文或拼音下划线（如 `lin_yue`）。\n2. **持续增量演进**：已有角色的关系、信任、动机、秘密、外貌常态、说话方式或 `status` 改变时，仅用 `$set` 提交变动字段（如 `@lin_yue.narrative.status`）；发生重要转折时可向 `@lin_yue.narrative.log` `$push` 一句简短中文记录（引擎自动打轮次戳）。\n3. **升格补完与纠偏**：龙套戏份变重时升格 `tier` 为 `配角` 或 `核心` 并补齐字段；发现旧字段与正史冲突及时纠偏。\n4. **暂离状态归档**：角色暂离、远行、昏迷、失联或转入幕后时保留档案，仅更新 `status`（如 `暂离`/`失联`/`休养`）及动机去向。\n5. **去重合并与退场清理**：同一角色存在重复 ID 时，用 `$group` 原子合并关键字段至主 ID 并 `$deleteEntity` 删除冗余 ID；一次性龙套或彻底退场角色用 `$deleteEntity` 清理（会自动移出在场列表），或标为 `status: \"已故\"` / `\"已退场\"`。\n\n## 路径与字段白名单\n- 新建：`characters.<id>`（含 `name` 与 `narrative`）；更新：`@<id>.name`、`@<id>.aliases`、`@<id>.narrative.<字段>`。\n- `narrative` 仅允许 13 个中文字段：`role`、`tier`（龙套/配角/核心）、`status`（在场/活跃/暂离/失联/休养/重伤/已故）、`ageGender`、`appearanceText`、`personality`、`background`、`relationships`、`speech`、`motivation`、`nsfwModel`（按需）、`nsfwTraits`（按需）、`log`（经历日志数组，`$push` 纯文字）。\n- 算子白名单：`$createEntity`、`$set`、`$push`、`$unset`、`$deleteEntity`、`$group`；严禁写入 `visual.*` 或英文生图标签。\n- 梯度详略：龙套仅填 `name / role / tier / status / appearanceText / motivation`；NSFW 字段仅在剧情明确涉及亲密/成人场景时填写。\n\n## 算子片段示例（合入附录变量块，勿单独成块）\n```json\n{ \"$createEntity\": { \"characters.lin_yue\": { \"name\": \"林月\", \"narrative\": { \"role\": \"私家侦探\", \"tier\": \"核心\", \"status\": \"在场\", \"ageGender\": \"26岁/女\", \"appearanceText\": \"银色长发、琥珀色眼眸，常穿米色长风衣\", \"personality\": \"冷静毒舌、外冷内热\", \"motivation\": \"追查三年前失踪案\" } } } },\n{ \"$set\": { \"@baishi_rin.narrative.status\": \"暂离\" }, \"$push\": { \"@lin_yue.narrative.log\": \"雨夜与主角约定共同追查旧校舍\" } },\n{ \"$group\": [ { \"$set\": { \"@lin_yue.narrative.background\": \"合并自旧档\" } }, { \"$deleteEntity\": [\"@dup_lin_yue\"] } ] }\n```\n</char_maintenance_task>",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2882,7 +2882,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{trim}}\n{{//开启后在思考中统筹叙事域角色数据的全生命周期（初次收编/新建、增量演进、升格补完、暂离归档、去重合并与退场清理），与「👥 角色存档」配合通过 SOLVE 算子维护。}}\n\n{{setvar::genesis_char::### 角色数据维护\n- **生命周期核对**：【对照对话历史后注入的 `<kami_characters>`（含 `[id: xxx]`），检查本轮是否触发任意一项维护动作：① **初次收编/新建**（开局或角色卡/世界书中已登场但未入库的重要角色首次建档，或新登场 NPC 建档并注意生态位差异化）；② **增量演进**（已有角色的关系、信任、动机、秘密、外貌常态、说话方式、`status` 现状或 NSFW 阶段发生实质变化）；③ **升格补完与纠偏**（龙套戏份变重升格为配角/核心并补齐字段，或修正过时设定）；④ **暂离归档**（角色暂时离场/远行/失联时保留档案并更新 `status` 与去向）；⑤ **去重合并与退场清理**（合并重复 ID 并清理冗余项，或一次性龙套/彻底退场角色 `$unset` 移除）。若本轮无任何实质变动，单行略写“无”并在 `<appendix>` 省略 `<char_setting>`】\n- **拟维护清单**（仅列有变动者）：\n  - `[id: xxx]` / 角色名：【沿用已有 ID；新建取简洁小写英文或拼音下划线 ID】\n  - 维护动作：【新建 / 收编 / 演进 / 升格 / 暂离 / 合并 / 退场】\n  - 评级与状态：【龙套 / 配角 / 核心；`status` 如在场/活跃/暂离/失联/重伤/已故】\n  - 变动字段：【仅列新建项或本轮发生变化的中文叙事字段，不写英文生图标签】}}",
+      "content": "{{trim}}\n{{//开启后在思考中统筹叙事域角色数据的全生命周期（初次收编/新建、增量演进、升格补完、暂离归档、去重合并与退场清理），与「👥 角色存档」配合维护。}}\n\n{{setvar::genesis_char::### 角色数据维护\n- **生命周期核对**：【对照对话历史后注入的 `<kami_state>`（`characters` 实体，含 `@id`）及 `<kami_vars_guide>`/`<kami_vars_feedback>`，检查本轮是否触发：① **初次收编/新建**（开局或角色卡/世界书中已登场但未入库的重要角色首次建档，或新登场 NPC 建档）；② **增量演进**（已有角色的关系、信任、动机、秘密、外貌常态、说话方式、`status` 或 NSFW 阶段发生实质变化，必要时追加经历日志）；③ **升格补完与纠偏**（龙套戏份变重升格为配角/核心并补齐字段，或修正过时设定）；④ **暂离归档**（暂离/远行/失联时保留档案并更新 `status` 与去向）；⑤ **去重合并与退场清理**（原子合并重复 ID 并删除冗余项，或彻底退场角色清理）。若无实质变动，单行写“无”】\n- **拟维护清单**（仅列有变动者）：\n  - `@id` / 角色名：【沿用已有 ID；新建取简洁小写英文或拼音下划线 ID】\n  - 维护动作：【新建 / 收编 / 演进 / 升格 / 暂离 / 合并 / 退场】\n  - 评级与状态：【龙套 / 配角 / 核心；`status` 如在场/活跃/暂离/失联/重伤/已故】\n  - 变动字段：【仅列本轮新增或变化的中文叙事字段与简要经历记录，合入附录变量块，勿写英文生图标签】}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false,
@@ -3480,10 +3480,10 @@
       "identifier": "prompt_kami_world_threads_task",
       "name": "⏳ 暗线时钟",
       "system_prompt": false,
-      "enabled": false,
+      "enabled": true,
       "marker": false,
       "role": "system",
-      "content": "<world_threads_task>\n# 世界暗线时钟（SOLVE 原生算子）\n对照系统在 `</CHAT_HISTORY>` 后注入的 `<kami_world_threads>`（每行带 `[id: xxx]`），管理正在后台发酵或倒计时的明线约定与场外暗流。仅当本轮确实产生**新开、推进、阶段变化、结案或移除**时，才在 `<appendix>` 内输出 `<world_threads>...</world_threads>` 提交 SOLVE 原生算子 JSON 数组；**无任何变动时直接省略 `<world_threads>`**。\n\n## 职责边界（严格执行）\n- **路径白名单**：仅允许操作 `narrative.threads.<id>` 及其 8 个字段：`title`（简短标题）、`actor`（主导 NPC 或势力）、`status`（`active` 进行中 / `dormant` 休眠 / `resolved` 已结案）、`progress`（整数进度 `0..maxSteps`）、`maxSteps`（满格格数 `2..8`，默认 `4`）、`stage`（当前阶段简述）、`trigger`（满格后自然发生的事件或转变）、`visibility`（`known` 明线 / `hidden` 暗线）。\n- **数量控制**：活跃（`active`）条目维持 **1–4 条**，只登记真正有后续张力的约定、筹谋、隐患或时限，不把鸡毛蒜皮塞进时钟。\n- **算子白名单**：`$set`（新建或局部更新字段）、`$inc`（仅限 `narrative.threads.<id>.progress` 拨动进度，如 `1`）、`$unset`（仅用于清理彻底作废或已结案的条目）。\n- **满格落地**：当 `progress >= maxSteps` 时，顺应当前剧情基调让 `trigger` 自然兑现（日常轻巧、悬疑凌厉），兑现后将 `status` 改为 `resolved` 或 `$unset` 退场。\n- **严禁越界**：严禁写入 `narrative.characters.*`、`visual.*` 或 `imagetags.*`；遵循防全知原则，`hidden` 暗线未暴露前主角不可凭空察觉。\n\n## 输出格式（严禁在 `<world_threads>` 内包 ```json 围栏）\n<world_threads>\n[\n  {\n    \"$set\": {\n      \"narrative.threads.student_council_audit\": {\n        \"title\": \"旧校舍失窃案追查\",\n        \"actor\": \"学生会风纪部\",\n        \"status\": \"active\",\n        \"progress\": 1,\n        \"maxSteps\": 4,\n        \"stage\": \"酝酿：风纪部正在核对上周钥匙借还登记\",\n        \"trigger\": \"满格后风纪部直接封锁活动室并上门盘问\",\n        \"visibility\": \"hidden\"\n      }\n    }\n  },\n  { \"$inc\": { \"narrative.threads.night_meeting.progress\": 1 } }\n]\n</world_threads>\n</world_threads_task>",
+      "content": "{{//开启后通过 SOLVE 算子管理明线约定与场外暗流（与「🧬 变量」双向联动）；遵循「🧬 SOLVE算子说明」，输出至附录变量块。}}\n<world_threads_task>\n# 世界暗线时钟（SOLVE 算子 · Schema v4）\n遵循 `<solve_ops_protocol>`，对照 `<kami_state>` 中的 `threads` 实体，管理正在后台发酵或倒计时的明线约定与场外暗流。仅在新开、推进、阶段变化、结案或移除时，将操作写入附录变量块；无变动则不写。\n\n## 路径、数量与满格规则\n- **路径与命名**：建议 `t_` 前缀（如 `threads.t_student_audit`），避免与角色 ID 冲突；新建用 `$createEntity`（可带 `\"$from\": \"@tpl_thread_clock\"`），更新用 `@t_<id>.<字段>`。\n- **字段白名单（9 项）**：`title`（简短标题）、`actor`（主导方）、`status`（`active`/`dormant`/`resolved`）、`progress`（整数 `0..maxSteps`）、`maxSteps`（`2..8`，默认 `4`）、`stage`（当前阶段）、`trigger`（满格触发事件）、`visibility`（`known` 明线 / `hidden` 暗线）、`log`（推进日志数组，`$push` 纯文字）。\n- **数量控制**：活跃（`active`）条目维持 **1–4 条**（内核上限 8 条），只登记有后续张力的约定、筹谋、隐患或时限。\n- **算子白名单**：`$createEntity`、`$set`、`$inc`（仅限 `@<id>.progress`，单次 ±2 内）、`$push`（仅限 `@<id>.log`）、`$unset`、`$deleteEntity`。\n- **满格落地**：`progress >= maxSteps` 时，顺应基调让 `trigger` 自然兑现，兑现后改为 `status: \"resolved\"` 或 `$deleteEntity` 退场。\n\n## 算子片段示例（合入附录变量块，勿单独成块）\n```json\n{ \"$createEntity\": { \"threads.t_audit\": { \"$from\": \"@tpl_thread_clock\", \"title\": \"旧校舍失窃案追查\", \"actor\": \"学生会风纪部\", \"progress\": 1, \"stage\": \"核对钥匙借还登记\", \"trigger\": \"封锁活动室并上门盘问\", \"visibility\": \"hidden\" } } },\n{ \"$inc\": { \"@t_night_meeting.progress\": 1 }, \"$push\": { \"@t_night_meeting.log\": \"收到匿名纸条确认时间\" } }\n```\n</world_threads_task>",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -3494,13 +3494,40 @@
       "identifier": "prompt_kami_world_threads_think",
       "name": "⏳ 暗线推演",
       "system_prompt": false,
-      "enabled": false,
+      "enabled": true,
       "marker": false,
       "role": "system",
-      "content": "{{trim}}\n{{//开启后在思考中核对 SOLVE 世界暗线时钟（<kami_world_threads>），规划本轮推进、新开或满格兑现。}}\n{{setvar::world_threads_think::### 暗线推演\n- **在途核对**：【对照 `<kami_world_threads>` 检查当前活跃明暗线（保持 1–4 条），判断本轮是否有线随时间或行动自然推进 +1、临近满格兑现或需要结案；若本轮无暗线变动则单行写“无”并在 `<appendix>` 省略 `<world_threads>`】\n- **本轮变动**（仅列有变动者）：【列出拟新开/拨动进度/落地结案的 `[id: xxx]`、明暗属性与变动理由】}}",
+      "content": "{{trim}}\n{{//开启后在思考中核对 SOLVE 世界暗线时钟（<kami_state> 中的 threads），规划本轮推进、新开或满格兑现。}}\n{{setvar::world_threads_think::### 暗线推演\n- **在途核对**：【对照 `<kami_state>` 中的 `threads` 检查当前活跃明暗线（保持 1–4 条）及满格提醒，判断本轮是否有线随时间或行动自然推进 +1、临近满格兑现或需要结案；若本轮无暗线变动则单行写“无”】\n- **本轮变动**（仅列有变动者）：【列出拟新开（建议 `t_` 前缀）/拨动进度/落地结案的 `@id`、明暗属性与变动理由，合入附录变量块】}}",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
+      "forbid_overrides": false,
+      "injection_trigger": []
+    },
+    {
+      "identifier": "prompt_kami_vars_inline_head",
+      "name": "🧬 [变量直出] 任选",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "{{//统一管理随正文直出的变量任务（角色存档、暗线时钟、场景时钟、文生图）。与「🧬 变量」面板双向联动；SOLVE 算子说明随算子任务自动启停。}}",
+      "system_prompt": false,
+      "marker": false,
+      "forbid_overrides": false
+    },
+    {
+      "identifier": "prompt_kami_solve_ops_protocol",
+      "name": "🧬 SOLVE算子说明",
+      "enabled": true,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "role": "system",
+      "content": "{{//所有 SOLVE 算子直出任务（角色存档、暗线时钟）共享的协议规范；随对应直出条目自动启停，全部关闭或切至二次处理时自动关闭以实现零 token 占用。}}\n<solve_ops_protocol note=\"所有 SOLVE 算子直出任务共享的语法、寻址与边界规范\">\n# SOLVE 变量算子通用规范\n凡标明「SOLVE 算子」的直出任务，均遵守以下统一规则：\n- **状态参照与寻址**：对照 `</CHAT_HISTORY>` 后系统注入的 TOON 状态 `<kami_state>`（实体键带 `@` 前缀，如 `@lin_yue`、`@t_audit`）。字段约束与动态提醒以按需附带的 `<kami_vars_schema>`、`<kami_vars_guide>` 与 `<kami_vars_feedback>` 为准。\n- **唯一输出块**：将本轮所有 SOLVE 算子任务的变更合并到 `<appendix>` 内**唯一一个** `<kami_vars>...</kami_vars>` JSON 数组中；**无任何变动时完全省略该块**。严禁包 ```json 代码围栏、严禁夹带注释或额外文字。\n- **防误触铁律**：严禁在思考块或正文自然文本中写出 `<kami_vars>` 尖括号字面量（思考中统一称「附录变量块」），仅在实际输出时写唯一一对 `<kami_vars>...</kami_vars>`。\n- **算子与模板**：\n  - `$createEntity`：新建实体（集合路径不含 `@`，如 `characters.lin_yue`、`threads.t_audit`）；可带 `\"$from\": \"@tpl_*\"` 继承预设模板。\n  - `$set`：局部深合并写入（更新已有实体优先用 `@ID.路径`，只写变动字段，严禁整条重写）。\n  - `$inc`：数值增减（如暗线进度 `@t_audit.progress`）。\n  - `$push` / `$pull`：数组增删；向 `log` 日志数组 `$push` 纯中文短句时，引擎自动附带当前轮次 `round`。\n  - `$unset` / `$deleteEntity`：删除字段或实体（如 `[\"@old_id\"]`）；删除角色会自动级联清理在场列表。\n  - `$group`：原子事务数组（如角色去重合并时保证搬移与清理同时成功或同时撤回）。\n  - `$valueOf`：读取现有值（可选 `$mul` 系数）。\n- **硬边界与反馈闭环**：严禁写入 `visual`、`outfits`、`folders`、`imagetags`、`meta` 或任何英文生图标签；隐藏暗线未暴露前角色不可凭空察觉。若本轮出现 `<kami_vars_feedback>`（截断或报错），须按提示修正。\n</solve_ops_protocol>",
+      "system_prompt": false,
+      "marker": false,
       "forbid_overrides": false,
       "injection_trigger": []
     }
@@ -4042,20 +4069,12 @@
           "enabled": false
         },
         {
-          "identifier": "prompt_kami_scene_clock",
-          "enabled": true
-        },
-        {
           "identifier": "92d8d108-bff1-4f46-88d3-97875f765f76",
           "enabled": true
         },
         {
           "identifier": "d1087e89-87e4-4390-8e3c-a0120473dc1c",
           "enabled": true
-        },
-        {
-          "identifier": "prompt_1789310982400_v7fihu3",
-          "enabled": false
         },
         {
           "identifier": "eac324bd-b9ba-4623-97f6-e35ffc20ca15",
@@ -4070,12 +4089,28 @@
           "enabled": true
         },
         {
+          "identifier": "prompt_kami_vars_inline_head",
+          "enabled": true
+        },
+        {
+          "identifier": "prompt_kami_solve_ops_protocol",
+          "enabled": true
+        },
+        {
           "identifier": "3ef16a01-56ce-4c5a-ba6c-4310361bbdda",
           "enabled": true
         },
         {
           "identifier": "prompt_kami_world_threads_task",
           "enabled": true
+        },
+        {
+          "identifier": "prompt_kami_scene_clock",
+          "enabled": true
+        },
+        {
+          "identifier": "prompt_1789310982400_v7fihu3",
+          "enabled": false
         },
         {
           "identifier": "26f0f7e1-c954-4f54-9b03-1918b87ba35d",
