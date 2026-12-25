@@ -188,7 +188,7 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
     mountSurface(el, render, opts = {}) {
       const doc = opts.doc || doc0;
       const colorsOf = opts.colors || (() => 'skin' as const);
-      const m = mountSurface(el, { doc, hub: hub(doc), attrs: () => composed.attrs, onRoot, icons: skinStrings });
+      const m = mountSurface(el, { doc, hub: hub(doc), attrs: () => composed.attrs, onRoot: onSurfaceRoot, icons: skinStrings });
       const surface = m.shadow.querySelector('[data-k-surface]');
       const applyAttrs = (): void => {
         if (surface) {
