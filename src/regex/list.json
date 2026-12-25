@@ -256,5 +256,22 @@
     "scriptName": "隐藏|摘要/设定",
     "substituteRegex": 0,
     "trimStrings": []
+  },
+  {
+    "disabled": false,
+    "findRegex": "/<scene_state>[\\s\\S]*?<\\/scene_state>/g",
+    "id": "7c9e4b2a-3d81-4f6c-a5b7-1e8d2f6c9a40",
+    "markdownOnly": true,
+    "maxDepth": null,
+    "minDepth": null,
+    "placement": [
+      2
+    ],
+    "promptOnly": false,
+    "replaceString": "",
+    "runOnEdit": false,
+    "scriptName": "隐藏|场景时计数据",
+    "substituteRegex": 0,
+    "trimStrings": []
   }
 ]

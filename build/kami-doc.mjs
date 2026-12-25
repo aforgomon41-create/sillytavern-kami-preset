@@ -1,3 +1,4 @@
+import { minifyCssWhitespace, minifyHtmlPayload } from './minify.mjs';
 import { migrateComponentSelectors } from './css-scope.mjs';
 /**
  * 卡密预设 · 正则前端文档展开器
@@ -268,8 +269,16 @@ export function expandSkinsNext(root, code) {
   const p = path.join(root, '.cache', 'frontend', 'skins.json');
   if (!fs.existsSync(p)) { throw new Error('找不到新前端内置皮肤 .cache/frontend/skins.json —— 先运行 node build/frontend-build.mjs'); }
   const json = fs.readFileSync(p, 'utf8').trim();
-  const first = JSON.stringify(JSON.parse(json).slice(0, 1));
-  return code.replace(SKINS_NEXT_MARK, () => 'var SKINS_NEXT = ' + json + ';').replace(SKINS_NEXT_DEFAULT_MARK, () => 'var SKINS_NEXT = ' + first + ';');
+  /* 体积优化：皮肤 CSS 只去注释 / 空白 / 末尾分号（不改选择器、自定义属性与值），打包进预设后不变功能 */
+  const shrink = (s) => {
+    if (s && typeof s.css === 'string' && s.css.trim()) {
+      try { return { ...s, css: minifyCssWhitespace(s.css) }; } catch (e) { return s; }
+    }
+    return s;
+  };
+  const full = JSON.parse(json).map(shrink);
+  const first = JSON.stringify(full.slice(0, 1));
+  return code.replace(SKINS_NEXT_MARK, () => 'var SKINS_NEXT = ' + JSON.stringify(full) + ';').replace(SKINS_NEXT_DEFAULT_MARK, () => 'var SKINS_NEXT = ' + first + ';');
 }
 
 
@@ -624,7 +633,10 @@ export function expandRegexList(root, list) {
     const rs = String(r.replaceString || '');
     if (rs.slice(0, 11) !== '@@FRONTEND:') { return r; }
     const name = rs.slice(11, -2);
-    return Object.assign({}, r, { replaceString: expandForRegex(root, name) });
+    /* 体积优化：三份 iframe 前端只做「样式/脚本去注释空白 + 去 HTML 注释」，选择器、文案、脚本标识符与逻辑不变 */
+    let doc = expandForRegex(root, name);
+    try { doc = minifyHtmlPayload(doc); } catch (e) { /* 解析失败保留原样 */ }
+    return Object.assign({}, r, { replaceString: doc });
   });
 }
 

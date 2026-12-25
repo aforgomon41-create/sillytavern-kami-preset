@@ -18,6 +18,7 @@ import { FALLBACK_SKIN } from './fallback-skin';
 import { Fracture } from '../fx/fracture';
 import { Motifs } from '../fx/motifs';
 import { Ambient } from '../fx/ambient';
+import { WeatherFx, publishSceneWeather } from '../fx/weather';
 import { loadFonts, probeImage, type LoadState } from './remote';
 import { SkinManager } from '../skin-engine/manager';
 import { DisplayPanel, SkinChoices } from '../panels/display-panel';
@@ -68,19 +69,29 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
     return !hasToggle || composed.attrs['data-k-effects']!.split(' ').includes(id);
   };
   const ambients = new Set<Ambient>();
+  const weathers = new Set<WeatherFx>();
   /* 皮肤给组件的映射表：emoji → 图标（契约 6.7），外加「风格文案」槽位（契约第 11 节，键前缀 flavor:） */
   const skinStrings = (): Record<string, string> => {
     const out: Record<string, string> = { ...(manifest.icons || {}) };
     for (const [k, v] of Object.entries(manifest.flavor || {})) { out['flavor:' + k] = v; }
     return out;
   };
-  const onRoot = (root: ShadowRoot): (() => void) => {
+  /* 消息渲染面（.mes_text / 思维链宿主 / 行动选项宿主 / 图片卡……）共用的挂载：只建皮肤自己的碎光、纹样、环境层。
+     ⚠️ 全屏天气绝不能放这里：onRoot 会被每个消息渲染面各调一次，天气层挂进楼层后会跟着楼层高度被拉伸、且与整屏层重复。 */
+  const onSurfaceRoot = (root: ShadowRoot): (() => void) => {
     const motion = (): 'full' | 'calm' | 'off' => composed.attrs['data-k-motion'] as 'full' | 'calm' | 'off';
     const fx = new Fracture(root, { enabled: () => moduleOn('fracture'), motion });
     const mf = new Motifs(root, { enabled: moduleOn, motion });
     const amb = new Ambient(root, { enabled: () => moduleOn('ambient'), motion });
     ambients.add(amb);
     return () => { fx.dispose(); mf.dispose(); amb.dispose(); ambients.delete(amb); };
+  };
+  /* 只给唯一的整面浮层 <kami-layer> 用：皮肤自己的三层 + 全屏天气（全场只有这一份 canvas；在面板/弹窗下面、酒馆界面上面） */
+  const onLayerRoot = (root: ShadowRoot): (() => void) => {
+    const offSurface = onSurfaceRoot(root);
+    const wx = new WeatherFx(root, { motion: () => composed.attrs['data-k-motion'] as 'full' | 'calm' | 'off' });
+    weathers.add(wx);
+    return () => { wx.dispose(); weathers.delete(wx); offSurface(); };
   };
   let revision = 0;
   let remoteStatus: Promise<{ fonts: Record<string, LoadState>; assets: Record<string, 'remote' | 'fallback'> }> = Promise.resolve({ fonts: {}, assets: {} });
@@ -123,7 +134,7 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
          于是 createLayer 又把新运行库刚建好的图层删掉重建 —— 用户看到的面板挂在已销毁的 React 树上，
          点不动（「我已阅读勾不上」）。销毁之后一律不再新建图层。 */
       if (dead) { return l || deadLayer(doc); }
-      if (!l || !l.host.isConnected) { l = createLayer(doc, hub(doc), composed.attrs, onRoot, skinStrings); layers.set(doc, l); }
+      if (!l || !l.host.isConnected) { l = createLayer(doc, hub(doc), composed.attrs, onLayerRoot, skinStrings); layers.set(doc, l); }
       return l;
     },
     applySkin(m, settings = {}, opts = {}) {
@@ -150,6 +161,7 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
       for (const l of layers.values()) { l.setAttrs(composed.attrs); l.refresh(); }
       for (const mm of mounts) { mm.refreshAttrs(); }
       for (const a of ambients) { a.refresh(); }
+      for (const w of weathers) { w.refresh(); }
       revision++;
       if (composed.corrections.length) { try { host.console.warn('[运行库] 皮肤 ' + m.id + ' 有 ' + composed.corrections.length + ' 处自动校正', composed.corrections); } catch (e) { /* 无控制台 */ } }
       try { doc0.dispatchEvent(new host.CustomEvent('kami:skin-changed', { detail: { revision, skin: m.id, mode: composed.mode } })); } catch (e) { /* 旧浏览器 */ }
@@ -159,13 +171,13 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
     remote: () => remoteStatus,
     messages(o) {
       const doc = o.doc || doc0;
-      const mm = wrapMount(new MessageMounts({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot, icons: skinStrings }));
+      const mm = wrapMount(new MessageMounts({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot: onSurfaceRoot, icons: skinStrings }));
       mounts.add(mm);
       return mm;
     },
     chatFrontend(o) {
       const doc = o.doc || doc0;
-      const cf = wrapMount(new ChatFrontend({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot, icons: skinStrings, dialogPortal: () => rt.layer(doc).portal }));
+      const cf = wrapMount(new ChatFrontend({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot: onSurfaceRoot, icons: skinStrings, dialogPortal: () => rt.layer(doc).portal, onSceneWeather: (s) => { publishSceneWeather(doc, s); if (s) { try { rt.layer(doc); } catch (e) { /* 图层起不来时只影响天气展示 */ } } } }));
       mounts.add(cf);
       return cf;
     },
@@ -177,8 +189,9 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
       dead = true;
       for (const mm of Array.from(mounts)) { mm.stop(); }
       for (const a of Array.from(ambients)) { try { a.dispose(); } catch (e) { /* 已释放 */ } }
+      for (const w of Array.from(weathers)) { try { w.dispose(); } catch (e) { /* 已释放 */ } }
       for (const l of layers.values()) { l.dispose(); }
-      mounts.clear(); ambients.clear(); layers.clear(); hubs.clear();
+      mounts.clear(); ambients.clear(); weathers.clear(); layers.clear(); hubs.clear();
     }
   };
   return rt;

@@ -14,6 +14,8 @@
   var ENABLE_KEY = 'kami.msgfe';   /* localStorage：'0' = 关（显示面板「消息前端」开关） */
   var PARTS_KEY = 'kami.msgfe.parts';   /* localStorage：分块开关 {"body":false,…}，只记关掉的；显示面板「消息前端」下面那一组 */
   var PART_IDS = ['body', 'think', 'search', 'options'];
+  var SCENE_CLOCK_ID = 'prompt_kami_scene_clock';   /* 预设头部任务「🕰️ 场景时钟」：开时显示，关时内嵌与兜底一起消失 */
+
   function looksLikeTavern(w) {
     try {
       var d = w.document;
@@ -49,6 +51,29 @@
     try { ctxCache = SillyTavern.getContext(); } catch (e) { return null; }
     Promise.resolve().then(function () { ctxCache = null; });
     return ctxCache;
+  }
+  /* 读「🕰️ 场景时钟」条目的实时开关：只认 prompt_order（character_id 100001，酒馆原生开关与「🌟 预设设置」改的就是它）；
+     条目本身不存在（例如旧预设没更新过来）时默认关——不凭空显示时计。 */
+  function sceneClockEntryEnabled() {
+    try {
+      var c = ctx();
+      var s = (c && c.chatCompletionSettings) || HOST.oai_settings;
+      if (!s) { return false; }
+      var list = (s.prompts || []).some(function (p) { return p && p.identifier === SCENE_CLOCK_ID; });
+      if (!list) { return false; }
+      var po = s.prompt_order || [], order = null, i;
+      for (i = 0; i < po.length; i++) {
+        if (po[i] && po[i].character_id === 100001 && po[i].order) { order = po[i].order; break; }
+      }
+      if (!order) {
+        for (i = 0; i < po.length; i++) { if (po[i] && po[i].order && (!order || po[i].order.length > order.length)) { order = po[i].order; } }
+      }
+      if (!order) { return false; }
+      for (i = 0; i < order.length; i++) {
+        if (order[i] && order[i].identifier === SCENE_CLOCK_ID) { return order[i].enabled === true; }
+      }
+      return false;
+    } catch (e) { return false; }
   }
   function enabledPref() { try { return HOST.localStorage.getItem(ENABLE_KEY) !== '0'; } catch (e) { return true; } }
   /* 分块开关：缺省全开；只有明确写了 false 的那块交回酒馆 */
@@ -160,6 +185,7 @@
       /* 事件只叫一次全部重查（rescan：内容没变的不重画）；旧版运行库没有 rescan 时退回 refresh */
       var again = function () { if (cf) { if (typeof cf.rescan === 'function') { cf.rescan(); } else { cf.refresh(); } } };
       on('GENERATION_STARTED', again);
+      ['OAI_PRESET_CHANGED_AFTER', 'SETTINGS_UPDATED'].forEach(function (n) { on(n, function () { if (cf) { cf.refresh(); } }); });
       var nearTimer, lateTimer;
       var cancelFollowups = function () { clearTimeout(nearTimer); clearTimeout(lateTimer); };
       unsubs.push(cancelFollowups);
@@ -217,6 +243,7 @@
         try { var m = c.chat[o.id]; return String(c.messageFormatting(md, m ? m.name : '', false, false, o.id, {}, !!o.reasoning)); } catch (e) { return null; }
       },
       parts: partsPref,
+      sceneClockEnabled: sceneClockEntryEnabled,
       skinColors: function () { try { return HOST.localStorage.getItem('kami.msg.skincolors') !== '0'; } catch (e) { return true; } },
       liveThink: function () { try { return HOST.KamiCot && typeof HOST.KamiCot.live === 'function' ? HOST.KamiCot.live() : null; } catch (e) { return null; } },
       count: function () { var c = ctx(); return c ? c.chat.length : 0; },

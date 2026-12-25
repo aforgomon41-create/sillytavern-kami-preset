@@ -504,13 +504,15 @@ export function MsgOptions({ items, pending, mode, onMode, onPick, defaultOpen =
  * 外壳只加一个头部（字数 / 看原文 / 复制）。正文节点留在页面的 DOM 里，通过 <slot> 显示在这里，
  * 所以字体、颜色（对白、心理描写）都跟酒馆的设置走（用户 2026-10-29：直接用酒馆的字体颜色设置）。
  */
-export function MsgBodyShell({ raw, copy, streaming }: {
+export function MsgBodyShell({ raw, copy, streaming, clock }: {
   /** 正文原文（<content> 里的那段，字数与「看原文」用） */
   raw: string;
   /** 生成中：头部只显示字数 */
   streaming?: boolean;
   /** 复制：取渲染后的干净正文（由调用方从页面 DOM 里取） */
   copy: () => string;
+  /** 场景时计（只读装饰，放在字数工具行下方；「看原文」时不显示） */
+  clock?: React.ReactNode;
 }): React.JSX.Element {
   const [showRaw, setShowRaw] = React.useState(false);
   const ref = React.useRef<HTMLButtonElement>(null);
@@ -527,6 +529,7 @@ export function MsgBodyShell({ raw, copy, streaming }: {
           </IconButton>
         </span>}
       </div>
+      {!showRaw ? clock : null}
       {showRaw ? <pre {...part('raw')}>{raw.trim()}</pre> : null}
       <div {...part('slot')} hidden={showRaw}><slot /></div>
     </section>

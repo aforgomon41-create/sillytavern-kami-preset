@@ -64,6 +64,18 @@ export const COMPONENTS = {
     variants: { source: ['wrapper', 'postproc'], layout: ['empty', 'filled'] },
     states: ['idle', 'queued', 'encoding', 'generating', 'done', 'error']
   },
+  'msg-clock': {
+    parts: [
+      'row', 'sep', 'weather', 'icon', 'condition', 'temp', 'datetime', 'date-group', 'calendar', 'time', 'colon',
+      'minor', 'date', 'weekday', 'festival', 'place-row', 'region', 'place-sep', 'place'
+    ],
+    variants: {
+      weather: ['sun', 'moon', 'partly', 'cloud', 'drizzle', 'rain', 'downpour', 'thunder', 'sleet', 'snow', 'blizzard', 'frost', 'fog', 'haze', 'breeze', 'gale', 'cold', 'heat', 'celestial', 'magic', 'weird', 'toxic', 'indoor', 'other'],
+      flavor: ['modern', 'classic', 'arcane'],
+      variant: ['clock', 'date', 'meta']
+    },
+    states: []
+  },
   'msg-threads': {
     parts: [
       'head', 'toggle', 'icon', 'title', 'count', 'chevron', 'tools', 'fold', 'body',

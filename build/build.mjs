@@ -67,6 +67,7 @@ if (BRANCH_TAG) {
   }
 }
 import { packSkinAssets } from './skin-assets.mjs';
+import { minifyScript, stripJsComments, trimScriptIndent } from './minify.mjs';
 
 /* ---------- 新前端（frontend-rewrite）：先打包运行库与内置皮肤，脚本内联要用 ---------- */
 execFileSync(process.execPath, [path.join(ROOT, 'build/frontend-build.mjs')], { stdio: 'inherit' });
@@ -353,6 +354,30 @@ for (const s of scripts) {
   }
 }
 
+/* ---------- 体积优化：脚本只去注释（+ 两个脚本语法压缩） ----------
+ * 为什么不像通常那样全量改短变量名 / 去掉所有空格：
+ *   构建的 14 个产物守卫里有 8 个按「带空格 / 单引号的源码措辞」检查接线（例如 var SELF_NAME = '…'、if (x) { y }），
+ *   改名或重排空格会让它们误报，进而只能弱化守卫。这里选更稳的办法：
+ *     · 全部脚本用 TypeScript 语法树精确去掉注释（保留引号、缩进、变量名与全部代码文本）；
+ *       并用 esbuild 压缩前后做等价校验，结果不一致就回退原文（stripJsComments 内部完成）。
+ *     · 只对 10-脚本按钮、20-防护 两个守卫不逐行检查的脚本做语法压缩（仍不改标识符名）。
+ *   运行库 / 显示 / 消息前端三份已打包过的产物同样只去注释。
+ * 放在占位注入之后执行，保证 @@KAMI_BUILD_N@@ 等也完成替换。 */
+{
+  const SYNTAX_ONLY = new Set(['10-脚本按钮.js', '20-防护.js']);
+  let before = 0, after = 0;
+  for (const s of scripts) {
+    const m = meta.find(x => x.id === s.id);
+    before += Buffer.byteLength(s.content);
+    try {
+      s.content = m && SYNTAX_ONLY.has(m.file) ? minifyScript(s.content) : stripJsComments(s.content);
+      s.content = trimScriptIndent(s.content);
+    } catch (e) { console.warn('  [体积] 压缩失败，保留原文：' + s.name + ' — ' + e.message); }
+    after += Buffer.byteLength(s.content);
+  }
+  console.log('  [体积] 脚本去注释 / 缩进 / 语法压缩：' + (before / 1024).toFixed(1) + 'KB → ' + (after / 1024).toFixed(1) + 'KB（省 ' + ((before - after) / 1024).toFixed(1) + 'KB）');
+}
+
 /* ---------- 构建台账 ---------- */
 const manifestPath = path.join(DIST, 'build-manifest.json');
 const manifest = fs.existsSync(manifestPath) ? readJson(manifestPath) : { builds: [] };
@@ -466,6 +491,19 @@ if (dry) {
     execFileSync(process.execPath, [path.join(__dirname, 'verify-panel-click.mjs'), outPath], { stdio: 'inherit' });
   } catch (e) {
     console.error('  [中止] 面板交互接线验证未通过，产物已写出但请不要使用，先修。');
+    process.exit(1);
+  }
+  try {
+    execFileSync(process.execPath, [path.join(__dirname, 'verify-scene-clock.mjs'), outPath], { stdio: 'inherit' });
+  } catch (e) {
+    console.error('  [中止] 场景时计接线验证未通过，产物已写出但请不要使用，先修。');
+    process.exit(1);
+  }
+  /* 全屏天气：引擎、显示面板开关/强度、显示脚本读写广播、消息前端发布都要在产物里。 */
+  try {
+    execFileSync(process.execPath, [path.join(__dirname, 'verify-weather-fx.mjs'), outPath], { stdio: 'inherit' });
+  } catch (e) {
+    console.error('  [中止] 全屏天气接线验证未通过，产物已写出但请不要使用，先修。');
     process.exit(1);
   }
   /* 🧩 运行库接线（2026-10-26 技术栈迁移）：它是所有面板的地基 ——

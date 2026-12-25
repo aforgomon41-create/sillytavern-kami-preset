@@ -41,7 +41,7 @@ export function takeTag(raw: string, tag: string): Block | null {
 /** 文本末尾写了一半的标签（例如流式时停在 "<cont"）要去掉，免得闪一下尖括号 */
 const dropPartialTag = (s: string): string => s.replace(/<\/?[A-Za-z_]*$/, '');
 
-const KNOWN = ['nyaruko_think', 'out_body', 'introduction', 'content', 'appendix', 'options', 'search_results', 'summary', 'char_setting', 'image', 'medium', 'medium_content', 'image_Tag', 'MakeImage', 'god'];
+const KNOWN = ['nyaruko_think', 'out_body', 'introduction', 'content', 'appendix', 'options', 'search_results', 'summary', 'char_setting', 'image', 'medium', 'medium_content', 'image_Tag', 'MakeImage', 'god', 'scene_state'];
 
 /** 拆一条回复。没有 <content> 的老消息 / 普通消息：去掉已知的结构标签后整段当正文 */
 export function splitReply(raw: string): Reply {

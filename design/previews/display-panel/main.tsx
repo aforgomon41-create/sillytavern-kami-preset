@@ -48,9 +48,14 @@ const prefs: DisplayPrefs = {
   },
   optionsFolded: { get: () => ls.get('kami.options.folded') === '1', set: (v) => ls.set('kami.options.folded', v ? '1' : '0') },
   optionMode: { get: () => { const v = ls.get('kami-option-mode'); return v === 'send' || v === 'pick' ? v : 'fill'; }, set: (v) => ls.set('kami-option-mode', v) },
-  optionsConfirmSend: { get: () => ls.get('kami.options.confirmSend') === '1', set: (v) => ls.set('kami.options.confirmSend', v ? '1' : '0') }
+  optionsConfirmSend: { get: () => ls.get('kami.options.confirmSend') === '1', set: (v) => ls.set('kami.options.confirmSend', v ? '1' : '0') },
+  weatherFx: {
+    get: () => { const lv = ls.get('kami.weatherfx.level'); return { enabled: ls.get('kami.weatherfx') !== '0', level: (lv === 'medium' || lv === 'strong' ? lv : 'light') as 'light' | 'medium' | 'strong' }; },
+    setEnabled: (v) => ls.set('kami.weatherfx', v ? '1' : '0'),
+    setLevel: (v) => ls.set('kami.weatherfx.level', v)
+  }
 };
-try { if (q.get('reset')) { ['kami-preview-name-wrap', 'kami.options.folded', 'kami-option-mode', 'kami.options.confirmSend'].forEach((k) => localStorage.removeItem(k)); } } catch (e) { /* 无痕 */ }
+try { if (q.get('reset')) { ['kami-preview-name-wrap', 'kami.options.folded', 'kami-option-mode', 'kami.options.confirmSend', 'kami.weatherfx', 'kami.weatherfx.level'].forEach((k) => localStorage.removeItem(k)); } } catch (e) { /* 无痕 */ }
 
 function App(): React.JSX.Element {
   const [open, setOpen] = React.useState(true);

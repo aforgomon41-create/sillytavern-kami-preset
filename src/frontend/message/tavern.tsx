@@ -27,6 +27,9 @@ import { MsgBodyShell, MsgOptions, MsgPart, MsgSearch, MsgSign, MsgThink, search
 import { MsgImageCard, type ImageSlotApi, type ImageSlotContext } from './msg-image';
 import { MsgThreads, type WorldThreadsApi } from './msg-threads';
 import { cleanCopyText } from '../../scripts/_copy-clean.js';
+import { SceneClock } from './SceneClock';
+import { parseSceneClockFromRaw, buildSceneClockView, type SceneClockFields, type SceneClockViewModel } from './scene-clock';
+import type { SceneWeatherSignal } from '../fx/weather';
 
 export interface TavernMessage {
   mes: string; isUser: boolean; isSystem?: boolean;
@@ -73,6 +76,10 @@ export interface ChatFrontendOptions {
   imageSlots?: () => ImageSlotApi | null;
   /** 世界暗线时钟接口（可选：HOST.KamiPostProc.threadsApi()） */
   worldThreads?: () => WorldThreadsApi | null;
+  /** 「🕰️ 场景时钟」预设头部任务条目是否开启：关闭时正文内嵌与兜底都不显示，打开立即恢复 */
+  sceneClockEnabled?: () => boolean;
+  /** 当前场景天气（给全屏天气层）：最新一条有效时计里变化的 weather；没有 / 时计条目被关 / stop 时给 null */
+  onSceneWeather?: (signal: SceneWeatherSignal | null) => void;
   /** 顶层浮层弹层容器（让消息内生图弹窗高于酒馆输入框/预设按钮区/装饰层） */
   dialogPortal?: () => HTMLElement | null;
 }
@@ -81,7 +88,7 @@ export type MsgPartId = 'body' | 'think' | 'search' | 'options';
 export const MSG_PARTS: readonly MsgPartId[] = ['body', 'think', 'search', 'options'];
 
 interface Surface { host: HTMLElement; surface: Element | null; render: (node: React.ReactNode) => void; dispose: () => void; last: string; body: boolean }
-type Kind = 'think' | 'search' | 'threads' | 'options' | 'sign';
+type Kind = 'think' | 'search' | 'clock' | 'threads' | 'options' | 'sign';
 
 const MES_ATTR = 'data-kami-msg';
 const HOST_ATTR = 'data-kami-msg-host';          /* 我们的宿主元素（.mes_text 之外的几块），值是种类 */
@@ -111,6 +118,10 @@ const HOST_CSS = [
   '#chat .mes[' + NATIVE_THINK + ']:not([' + THINK_EDIT + ']) .mes_reasoning_details { display: none !important; }',
   '#chat .mes[' + THINK_EDIT + '] [' + HOST_ATTR + '="think"] { display: none !important; }',
   '#chat [' + HOST_ATTR + '] { display: block; margin: 4px var(--mes-right-spacing, 0) 4px 0; text-indent: 0; }',
+  /* 兜底时计直接浮在酒馆的 .mes_block 背景上（不铺底色块，避免独立卡片感与边界）：,
+     字色跟随酒馆正文色 SmartThemeBodyColor，保证在任何酒馆主题/皮肤配色组合下字与背景配对 */,
+  '#chat [' + HOST_ATTR + '="clock"] { margin: 6px var(--mes-right-spacing, 0) 4px 0; }',,
+
   '#chat [' + HOST_ATTR + '="threads"] { margin-top: 6px; }',
   '#chat [' + HOST_ATTR + '="options"] { margin-top: 6px; }',
   /* 投射进选项按钮的 Light DOM 文字节点不拦指针：点到标题/正文/公式时命中外层原生 button（React 18 在 ShadowRoot 里才找得到 Fiber） */
@@ -151,6 +162,10 @@ export class ChatFrontend {
   /** 已经标过的正文：内容没变就不再走一遍 */
   private readonly marked = new WeakMap<Element, { raw: string; first: ChildNode | null }>();
   private readonly parsed = new WeakMap<Element, { raw: string; reply: ReturnType<typeof splitReply> }>();
+  private readonly clockParsed = new WeakMap<Element, { raw: string; fields: SceneClockFields | null }>();
+  /** 全屏天气：按楼层缓存解析出的时计视图（按 id + 原文精确键控） */
+  private readonly weatherCache = new Map<number, { raw: string; view: SceneClockViewModel | null }>();
+  private lastWeatherKey = '';
   /** 被接管隐藏的 .TH-render 原始子节点（暂存以消除 96KB 文本与活 iframe 对第三方生图插件的污染，停止或关闭分块时无损还原） */
   private readonly stashedTh = new WeakMap<Element, Node[]>();
   private readonly onStorage = (e: StorageEvent): void => {
@@ -366,6 +381,7 @@ export class ChatFrontend {
     const generating = this.o.generating();
     const lastId = this.o.count() - 1;
     const on = this.on();
+    const clockOn = this.o.sceneClockEnabled ? this.o.sceneClockEnabled() : false;
     /* 最新一条换了（新回复、删除）：上一条的行动选项要收掉，全部重查 */
     if (latest !== this.prevLatest) { this.all = true; this.prevLatest = latest; }
     if (this.touchLast) {
@@ -393,11 +409,49 @@ export class ChatFrontend {
       if (!streaming && reply !== cached?.reply) { this.parsed.set(text, { raw: msg.mes, reply }); }
       if (on.think) { this.think(mes, text, id, msg, streaming); } else { mes.removeAttribute(NATIVE_THINK); mes.removeAttribute(THINK_EDIT); this.dropKind(text, 'think'); }
       if (on.search) { this.search(text, id, reply.search, streaming && reply.searchPending); } else { this.dropKind(text, 'search'); }
-      if (on.body) { this.body(text, id, msg, reply.body ? reply.body.text : '', streaming, editing); } else { this.unbody(text); }
+      const clockFields = this.sceneClockFields(text, msg.mes, clockOn);
+      const clockNode = clockFields && !editing ? <SceneClock fields={clockFields} /> : null;
+      if (on.body) {
+        this.dropKind(text, 'clock');
+        this.body(text, id, msg, reply.body ? reply.body.text : '', streaming, editing, clockNode);
+      } else {
+        this.unbody(text);
+        if (clockNode && clockFields) { this.sceneClockFallback(text, clockFields, clockNode); } else { this.dropKind(text, 'clock'); }
+      }
       this.threads(text, id === latest, streaming);
       if (on.options) { this.options(text, id, id === latest ? reply.options : null, streaming); } else { this.dropKind(text, 'options'); }
       this.images(text, id, msg, streaming, editing);
       this.sign(text, on.body && id === latest, streaming ? 'think' : searchMissed(reply.search) ? 'oops' : 'done');
+    }
+    this.publishWeather(clockOn);
+  }
+
+  /** 从最新一条有效时计取当前场景天气并发布给全屏天气层（只在值变化时发布；关闭时计条目 / 停止时发 null） */
+  private publishWeather(clockOn: boolean): void {
+    let next: SceneWeatherSignal | null = null;
+    if (clockOn) {
+      for (let id = this.o.count() - 1; id >= 0; id--) {
+        const msg = this.o.getMessage(id);
+        if (!msg || msg.isUser || msg.isSystem) { continue; }
+        if (String(msg.mes || '').indexOf('scene_state') < 0) { continue; }
+        let hit = this.weatherCache.get(id);
+        if (!hit || hit.raw !== msg.mes) {
+          const fields = parseSceneClockFromRaw(msg.mes);
+          const view = fields ? buildSceneClockView(fields) : null;
+          hit = { raw: msg.mes, view };
+          this.weatherCache.set(id, hit);
+        }
+        const v = hit.view;
+        if (v && v.hasWeather && v.weatherLabel) {
+          next = { kind: v.weatherKind, label: v.weatherLabel, tint: v.tint, flavor: v.flavor };
+          break;
+        }
+      }
+    }
+    const key = next ? [next.kind, next.label, next.tint, next.flavor].join('|') : '';
+    if (key !== this.lastWeatherKey) {
+      this.lastWeatherKey = key;
+      this.o.onSceneWeather?.(next);
     }
   }
 
@@ -543,7 +597,23 @@ export class ChatFrontend {
   }
 
   /* ───── 正文：.mes_text 本身当宿主 ───── */
-  private body(text: HTMLElement, id: number, msg: TavernMessage, raw: string, streaming: boolean, editing: boolean): void {
+  private sceneClockFields(text: HTMLElement, raw: string, streaming: boolean): SceneClockFields | null {
+    const enabled = !!this.o.sceneClockEnabled && this.o.sceneClockEnabled();
+    if (!enabled || raw.indexOf('scene_state') < 0) { this.clockParsed.delete(text); return null; }
+    void streaming;
+    const cached = this.clockParsed.get(text);
+    if (cached && cached.raw === raw) { return cached.fields; }
+    const fields = parseSceneClockFromRaw(raw);
+    this.clockParsed.set(text, { raw, fields });
+    return fields;
+  }
+
+  private sceneClockFallback(text: HTMLElement, fields: SceneClockFields, node: React.ReactNode): void {
+    const host = this.hostFor(text, 'clock');
+    void node; this.paint(host, 'clock|' + JSON.stringify(fields), <SceneClock fields={fields} fallback />);
+  }
+
+  private body(text: HTMLElement, id: number, msg: TavernMessage, raw: string, streaming: boolean, editing: boolean, clockNode?: React.ReactNode): void {
     if (!text.hasAttribute(BODY_ATTR)) { text.setAttribute(BODY_ATTR, ''); }
     if (!editing) {
       if (text.getAttribute(TEXT_ATTR) !== 'body') { text.setAttribute(TEXT_ATTR, 'body'); this.marked.delete(text); }
@@ -557,8 +627,8 @@ export class ChatFrontend {
       }
     } else { text.removeAttribute(TEXT_ATTR); this.marked.delete(text); }
     const src = raw || msg.mes;
-    this.paint(text, 'body|' + (streaming ? 'live:' + Math.floor(src.length / 400) : src.length + ':' + src.slice(-48)) + '|' + streaming + '|' + editing,
-      <MsgPart kind="body" editing={editing}><MsgBodyShell raw={src} streaming={streaming} copy={() => cleanCopyText(text)} /></MsgPart>, true);
+    this.paint(text, 'body|' + (streaming ? 'live:' + Math.floor(src.length / 400) : src.length + ':' + src.slice(-48)) + '|' + streaming + '|' + editing + '|c:' + (clockNode ? '1' : '0'),
+      <MsgPart kind="body" editing={editing}><MsgBodyShell raw={src} streaming={streaming} copy={() => cleanCopyText(text)} clock={clockNode} /></MsgPart>, true);
   }
 
   /** 正文这一块关掉：外壳收掉（影子树只留空 slot）、标记去掉，酒馆原样显示 */
@@ -975,5 +1045,10 @@ export class ChatFrontend {
       }
     }
     for (const sid of [STYLE_ID, BODY_STYLE_ID]) { const st = this.o.doc.getElementById(sid); if (st) { st.remove(); } }
+    this.weatherCache.clear();
+    if (this.lastWeatherKey !== '') {
+      this.lastWeatherKey = '';
+      try { this.o.onSceneWeather?.(null); } catch (e) { /* 已释放 */ }
+    }
   }
 }

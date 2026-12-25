@@ -718,3 +718,68 @@
   border-color: var(--k-focus-ring);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--k-focus-ring) 16%, transparent);
 }
+
+/* ───────── 场景时计（书眉编目 · 双行居中，方案 5）：无卡片底、无圆角、无背景色雾，只上下两道极细线 ─────────
+   第一行只放时间类（历法 / 时刻 / 日期星期 / 节日）；第二行放天气、温度与区域地点；两行整体居中 */
+[data-k="msg-clock"] {
+  display: flex; flex-direction: column; align-items: center; row-gap: 2px;
+  width: 100%; min-width: 0; margin: 4px 0 10px; padding: 6px 0;
+  background: transparent; border: 0; border-radius: 0; box-shadow: none;
+  border-top: 1px solid color-mix(in srgb, var(--k-on) 14%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--k-on) 14%, transparent);
+  color: var(--k-on, currentColor);
+  font-family: var(--k-font-body, sans-serif);
+  text-align: center;
+  -webkit-font-smoothing: antialiased;
+}
+[data-k="msg-clock"] * { box-sizing: border-box; }
+[data-k="msg-clock"] > [data-k-part="row"] {
+  display: flex; flex-wrap: wrap; justify-content: center; align-items: center; column-gap: 10px; row-gap: 2px;
+  width: 100%; min-width: 0;
+  font-size: var(--k-fs-sm, 12.5px); line-height: 1.55;
+}
+[data-k="msg-clock"] > [data-k-part="row"][data-row="time"] { color: var(--k-on-muted); }
+[data-k="msg-clock"] [data-k-part="sep"] { flex: none; color: color-mix(in srgb, var(--k-on) 24%, transparent); font-weight: 300; user-select: none; }
+
+/* 天气组：小图标 + 天气词 + 温度 */
+[data-k="msg-clock"] [data-k-part="weather"] { display: inline-flex; align-items: center; justify-content: center; flex-wrap: wrap; column-gap: 7px; row-gap: 2px; min-width: 0; }
+[data-k="msg-clock"] [data-k-part="icon"] { flex: none; display: inline-flex; width: 18px; height: 18px; color: color-mix(in srgb, var(--sc-tint) 62%, var(--k-accent)); }
+[data-k="msg-clock"] [data-k-part="icon"] .sc-icon-svg { width: 100%; height: 100%; display: block; }
+[data-k="msg-clock"] [data-k-part="condition"] { color: var(--k-on); font-weight: 600; letter-spacing: .04em; overflow-wrap: anywhere; }
+[data-k="msg-clock"] [data-k-part="temp"] { color: var(--k-on); font-variant-numeric: tabular-nums; font-size: .94em; letter-spacing: .02em; white-space: nowrap; }
+
+/* 时间类（独占第一行）：历法 + 时刻 + 日期星期 + 节日 */
+[data-k="msg-clock"] [data-k-part="datetime"] { display: inline-flex; align-items: baseline; justify-content: center; flex-wrap: wrap; column-gap: 8px; row-gap: 2px; min-width: 0; color: var(--k-on-muted); font-size: var(--k-fs-sm, 12px); }
+[data-k="msg-clock"] [data-k-part="calendar"] { font-size: .92em; letter-spacing: .06em; overflow-wrap: anywhere; }
+[data-k="msg-clock"] [data-k-part="time"] { color: var(--k-on); font-weight: 600; font-variant-numeric: tabular-nums; font-size: 1.06em; letter-spacing: .03em; white-space: nowrap; }
+[data-k="msg-clock"][data-flavor="modern"] [data-k-part="time"] { font-size: 1.12em; }
+[data-k="msg-clock"] [data-k-part="colon"] { color: color-mix(in srgb, var(--sc-tint) 55%, var(--k-accent)); margin: 0 1px; }
+[data-k="msg-clock"] [data-k-part="minor"] { margin-left: 3px; color: var(--k-on-muted); font-weight: 400; font-size: .9em; }
+/* 历法 + 年月日同组紧挨：calendar 在前、date 在后，整组随时刻之后换行 */
+[data-k="msg-clock"] [data-k-part="date-group"] { display: inline-flex; align-items: baseline; justify-content: center; flex-wrap: wrap; column-gap: 4px; row-gap: 2px; min-width: 0; max-width: 100%; }
+[data-k="msg-clock"] [data-k-part="date"] { font-variant-numeric: tabular-nums; color: var(--k-on-muted); overflow-wrap: anywhere; min-width: 0; }
+[data-k="msg-clock"] [data-k-part="weekday"] { color: var(--k-on-muted); font-size: .95em; }
+[data-k="msg-clock"] [data-k-part="festival"] { color: var(--k-accent); font-size: .95em; letter-spacing: .04em; }
+[data-k="msg-clock"] [data-k-part="festival"]::before { content: "·"; margin-right: 5px; opacity: .6; }
+
+/* 地点组：区域 · 地点（第二行，跟在天气之后、居中） */
+[data-k="msg-clock"] [data-k-part="place-row"] { display: inline-flex; align-items: baseline; justify-content: center; flex-wrap: wrap; column-gap: 6px; row-gap: 2px; min-width: 0; font-size: var(--k-fs-sm, 12px); }
+[data-k="msg-clock"] [data-k-part="place-row"] > [data-k-part="sep"] { margin-right: 2px; }
+[data-k="msg-clock"] [data-k-part="region"] { color: var(--k-on-muted); overflow-wrap: anywhere; }
+[data-k="msg-clock"] [data-k-part="place-sep"] { color: color-mix(in srgb, var(--sc-tint) 45%, var(--k-on-muted)); }
+[data-k="msg-clock"] [data-k-part="place"] { color: var(--k-on); font-weight: 500; overflow-wrap: anywhere; }
+
+@media (max-width: 600px) {
+  [data-k="msg-clock"] { row-gap: 1px; padding: 5px 0; }
+  [data-k="msg-clock"] > [data-k-part="row"] { column-gap: 8px; row-gap: 2px; }
+  [data-k="msg-clock"] [data-k-part="datetime"] { column-gap: 6px; }
+  [data-k="msg-clock"] [data-k-part="icon"] { width: 16px; height: 16px; }
+}
+
+/* 兜底位置（正文前端关闭、挂在 .mes_text 外的 Tavern DOM 上）：不铺底色块，字色与线色直接跟随酒馆正文色 SmartThemeBodyColor，
+   避免浅色皮肤配深色酒馆主题时出现深字压深底 */
+[data-k="msg-clock"][data-fallback="1"] {
+  --k-on: var(--SmartThemeBodyColor, var(--k-on));
+  --k-on-muted: color-mix(in srgb, var(--SmartThemeBodyColor, var(--k-on)) 78%, transparent);
+}
+[data-k="msg-clock"][data-fallback="1"] [data-k-part="icon"] { color: var(--k-on); }

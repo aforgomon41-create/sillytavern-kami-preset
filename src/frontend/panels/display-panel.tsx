@@ -38,6 +38,12 @@ export interface DisplayPrefs {
   chatFrontend?: { get: () => boolean; set: (v: boolean) => boolean };
   /** 消息前端分块开关（用户 2026-11-12）：正文 / 思维链 / 搜索资料 / 行动选项各自交回酒馆。localStorage kami.msgfe.parts */
   chatParts?: { get: () => Partial<Record<ChatPartId, boolean>>; set: (id: ChatPartId, v: boolean) => boolean };
+  /** 全屏天气（localStorage kami.weatherfx = '0' 关，缺省开；kami.weatherfx.level = light | medium | strong，缺省 light 轻档） */
+  weatherFx?: {
+    get: () => { enabled: boolean; level: 'light' | 'medium' | 'strong' };
+    setEnabled: (v: boolean) => boolean;
+    setLevel: (v: 'light' | 'medium' | 'strong') => boolean;
+  };
 }
 
 export type ChatPartId = 'body' | 'think' | 'search' | 'options';
@@ -368,8 +374,9 @@ function MessagePrefs({ prefs, notify }: { prefs: DisplayPrefs; notify: Ctx['not
   const [, force] = React.useReducer((x: number) => x + 1, 0);
   const off = <span style={{ color: 'var(--k-on-muted)', fontSize: 'var(--k-fs-sm)' }}>脚本未运行</span>;
   const write = (ok: boolean): void => { if (!ok) { notify('写不进去，设置没变。'); } force(); };
-  const nw = prefs.nameWrap, of = prefs.optionsFolded, om = prefs.optionMode, oc = prefs.optionsConfirmSend, fe = prefs.chatFrontend, sc = prefs.skinColors, cp = prefs.chatParts;
+  const nw = prefs.nameWrap, of = prefs.optionsFolded, om = prefs.optionMode, oc = prefs.optionsConfirmSend, fe = prefs.chatFrontend, sc = prefs.skinColors, cp = prefs.chatParts, wf = prefs.weatherFx;
   const feOn = fe ? fe.get() : false;
+  const wfS = wf ? wf.get() : { enabled: false, level: 'light' as 'light' | 'medium' | 'strong' };
   const parts = cp ? cp.get() : {};
   const cur = nw ? nw.modes.find((m) => m.id === nw.get()) : undefined;
   const grouped = useGroupedSettings();
@@ -395,6 +402,10 @@ function MessagePrefs({ prefs, notify }: { prefs: DisplayPrefs; notify: Ctx['not
     <>
       <SettingRow label="皮肤字体颜色" help="开：消息用皮肤自己的字体颜色与底色（覆盖酒馆的字体颜色设置）。关：跟酒馆的字体颜色设置，皮肤的底色也让出来。"
         control={sc ? <Switch checked={sc.get()} aria-label="皮肤字体颜色" onCheckedChange={(v) => write(sc.set(v))} /> : off} />
+      <SettingRow label="全屏天气" help="按当前场景时计的天气在全屏飘雨、落雪、起雾或飞光尘（跟随最新一条有效时计）。默认开启轻档；动效档为「完整」且系统未要求减少动态时才播放。"
+        control={wf ? <Switch checked={wfS.enabled} aria-label="全屏天气" onCheckedChange={(v) => write(wf.setEnabled(v))} /> : off} />
+      <SettingRow label="天气强度" description={wfS.enabled ? undefined : '全屏天气已关闭，强度暂不生效'} help="轻档是默认，最克制；中档粒子更密、速度更快；强档最满。手机端粒子数与速度会自动减少。"
+        control={wf ? <Segmented label="天气强度" size="sm" options={[{ value: 'light', label: '轻' }, { value: 'medium', label: '中' }, { value: 'strong', label: '强' }]} value={wfS.level} disabled={!wfS.enabled} onValueChange={(v) => write(wf.setLevel(v as 'light' | 'medium' | 'strong'))} /> : off} />
       <SettingRow label="角色名样式" description={cur ? '现在：' + cur.demo : undefined} help={NAME_WRAP_NOTE}
         control={nw ? <Segmented label="角色名样式" size="sm" options={nw.modes.map((m) => ({ value: m.id, label: m.label }))} value={nw.get()} onValueChange={(v) => write(nw.set(v))} /> : off} />
     </>

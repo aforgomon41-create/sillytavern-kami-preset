@@ -94,6 +94,16 @@
   /* 「消息」一组的读写适配器：每次打开面板时现建，晚启动的 35 号脚本也能接上 */
   function ls() { try { return HOST.localStorage; } catch (e) { return null; } }
   function chatRefresh() { try { if (HOST.KamiChatFrontend && HOST.KamiChatFrontend.instance) { HOST.KamiChatFrontend.instance.refresh(); } } catch (e) { } }
+  /* 全屏天气的开关与档位（localStorage，与消息前端共用同一组键）；变更后广播一声，运行库的天气层立即重读 */
+  function weatherFxChanged() {
+    try {
+      var doc = HOST.document;
+      if (!doc) { return; }
+      var ev = doc.createEvent('Event');
+      ev.initEvent('kami:weatherfx-changed', false, false);
+      doc.dispatchEvent(ev);
+    } catch (e) { }
+  }
   function prefs() {
     var p = {};
     var nw = null;
@@ -129,6 +139,22 @@
       p.skinColors = {
         get: function () { try { return s.getItem('kami.msg.skincolors') !== '0'; } catch (e) { return true; } },
         set: function (v) { try { s.setItem('kami.msg.skincolors', v ? '1' : '0'); chatRefresh(); return true; } catch (e) { return false; } }
+      };
+      p.weatherFx = {
+        get: function () {
+          try {
+            var lv = s.getItem('kami.weatherfx.level');
+            return { enabled: s.getItem('kami.weatherfx') !== '0', level: (lv === 'medium' || lv === 'strong') ? lv : 'light' };
+          } catch (e) { return { enabled: true, level: 'light' }; }
+        },
+        setEnabled: function (v) { try { s.setItem('kami.weatherfx', v ? '1' : '0'); weatherFxChanged(); return true; } catch (e) { return false; } },
+        setLevel: function (v) {
+          try {
+            s.setItem('kami.weatherfx.level', (v === 'medium' || v === 'strong') ? v : 'light');
+            weatherFxChanged();
+            return true;
+          } catch (e) { return false; }
+        }
       };
       p.optionMode = {
         get: function () {
