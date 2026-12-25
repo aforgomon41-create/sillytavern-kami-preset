@@ -1,10 +1,15 @@
 /* 工具箱入口与服务装配：界面由运行库的工具箱面板画（本脚本第二段「界面接线」），这里只留全局 API 与搜索服务。 */
   var toolboxTab = 'compress';
   var SEARCH = null, MANUAL_SEARCH_UI = null, SOLVE_BRIDGE = null, IMAGE_DB = null, IMAGE_GEN = null, POSTPROC = null;
-  var VALID_TABS = ['compress', 'search', 'postproc', 'image', 'other', 'update'];
-export function openToolbox(key) {
+  var VALID_TABS = ['compress', 'search', 'image', 'other', 'update'];
+export function openToolbox(key, sub) {
+    if (key === 'postproc') {
+      try {
+        if (HOST.KamiVars && typeof HOST.KamiVars.open === 'function') { HOST.KamiVars.open('postproc'); return; }
+      } catch (e) { }
+    }
     if (key && VALID_TABS.indexOf(key) >= 0 && toolboxTab !== key) { toolboxTab = key; saveVars(); }
-    var n = nextUi(); if (n) { n.open(toolboxTab); }
+    var n = nextUi(); if (n) { n.open(toolboxTab, sub); }
   }
   function toggleToolbox() { togglePanel(); }
 

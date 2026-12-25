@@ -442,33 +442,15 @@
     try { HOST[API_NAME] = api; } catch (e) { }
   }
 
-  function registerButton() {
-    try {
-      var defs = HOST.__hubDefs || (HOST.__hubDefs = []);
-      for (var i = defs.length - 1; i >= 0; i -= 1) { if (defs[i] && defs[i].name === HUB_NAME) { defs.splice(i, 1); } }
-      ownDef = {
-        name: HUB_NAME,
-        order: HUB_ORDER,
-        tip: '新手引导（点击打开向导，可随时重看）',
-        ping: Date.now(),
-        alive: function () { return !disposed; },
-        label: function () { return HUB_NAME; },
-        ready: function () { return !!rt; },
-        absent: '引导还没就绪（🧩 运行库 是否开着？）',
-        click: function () { toggle(); }
-      };
-      defs.push(ownDef);
-      try { var ev = HOST.document.createEvent('Event'); ev.initEvent('kami-hub-def', false, false); HOST.dispatchEvent(ev); } catch (e) { }
-    } catch (e) { log('⚠ 登记按钮失败：' + e.message); }
-  }
+  /* 保留占位，已不再向顶层按钮条注册独立引导按钮 */
+  function registerButton() { }
 
   function boot(r) {
     if (disposed) { return; }
     if (timer) { clearTimeout(timer); timer = null; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     rt = r;
-    registerButton();
-    pingTimer = setInterval(function () { if (ownDef && !disposed) { ownDef.ping = Date.now(); } }, 2500);
+    /* 顶层按钮已迁入「🌟 预设设置」标题栏，不再向 __hubDefs 注册独立「🧭 引导」按钮 */
     log('启动 v' + VERSION + '（产物 ' + BUILD_N + '）');
     waitForTavernReady(function (name) {
       log('酒馆就绪：当前预设「' + name + '」');

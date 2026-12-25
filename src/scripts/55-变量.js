@@ -1,12 +1,13 @@
 /* ============================================================
- * 🧬 变量   v1.0
+ * 🧬 变量   v2.0
  * 酒馆助手（TavernHelper / JS-Slash-Runner）脚本
  * ------------------------------------------------------------
- * 卡密预设 SOLVE 变量状态中枢（权威宿主）：
+ * 卡密预设 SOLVE 变量状态中枢与「🧬 变量」5 页签面板宿主：
  *   · 持有全局唯一的 HOST.KamiSolve（SOLVE Kernel v1 'kami' 命名空间桥）
- *   · 持有全局唯一的 HOST.KamiVars（四大模块三态注册表、主模型标签入库、发送前上下文注入聚合）
- *   · 阶段 1 为无界面底座（不注册顶层按钮）；阶段 2/3 将在此挂载统一二次处理引擎与「🧬 变量」面板。
- * 注销零残留：订阅、监听、全局 API 与 SOLVE 租约全部收回。
+ *   · 持有全局唯一的 HOST.KamiVars（四大模块三态注册表、注入聚合、一/二梯队高级 API 透传）
+ *   · 向「🎛 脚本按钮」登记顶层按钮「🧬 变量」（order: 35），打开 VarsPanel（5 页签）：
+ *     总览 / 二次处理 / 角色档案 / 暗线与场景 / 历史与调试
+ * 注销零残留：订阅、监听、按钮登记、面板、全局 API 与 SOLVE 租约全部收回。
  * ============================================================ */
 (function () {
   'use strict';
@@ -17,7 +18,10 @@
   /* @@KAMI_POSTPROC_PURE@@ */
   /* @@KAMI_VARS_HUB@@ */
 
-  var VERSION = '1.0';
+  var VERSION = '2.0';
+  var HUB_NAME = '🧬 变量';
+  var HUB_ORDER = 35;
+  var LAYER_ID = 'kami-vars';
   var INSTANCE_ID = 'vars-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
 
   function looksLikeTavern(w) {
@@ -44,8 +48,10 @@
     return window;
   })();
   var HDOC = HOST.document;
-  var disposed = false, unsubs = [], presetSubOff = null, hideHandler = null;
+  var disposed = false, unsubs = [], presetSubOff = null, hideHandler = null, readyHandler = null;
   var SOLVE_BRIDGE = null, VARS_HUB = null;
+  var rt = null, ownDef = null, waitTimer = null, pingTimer = null, isOpen = false, curTab = 'overview';
+  var uiVer = 0, uiSubs = [], varsUiBridge = null;
 
   function log(msg) { try { console.log('[变量] ' + msg); } catch (e) { } }
   function msgOf(e) { return e && e.message ? e.message : String(e); }
@@ -53,6 +59,18 @@
   function hostLocalStorage() { try { return HOST.localStorage; } catch (e) { return null; } }
   function readToolVars() { try { return typeof getVariables === 'function' ? getVariables({ type: 'script' }) || {} : {}; } catch (e) { return {}; } }
   function writeToolVars(data) { try { if (typeof replaceVariables === 'function') { replaceVariables(data, { type: 'script' }); } } catch (e) { } }
+  function toast(kind, msg) {
+    try {
+      var box = (HOST && HOST.toastr) || (typeof toastr !== 'undefined' ? toastr : null);
+      if (box && typeof box[kind] === 'function') { box[kind](msg, '变量中心'); return; }
+    } catch (e) { }
+    log(msg);
+  }
+  function emitUiChange() {
+    uiVer++;
+    var list = uiSubs.slice();
+    for (var i = 0; i < list.length; i++) { try { list[i](); } catch (e) { } }
+  }
 
   function getPresetBridge() {
     try {
@@ -106,6 +124,152 @@
     }
   };
 
+  function getPostProcBridge() {
+    try {
+      return HOST.KamiPostProc && typeof HOST.KamiPostProc.bridge === 'function' ? HOST.KamiPostProc.bridge() : null;
+    } catch (e) { return null; }
+  }
+
+  function buildVarsUiBridge() {
+    return {
+      version: function () { return uiVer; },
+      subscribe: function (fn) {
+        if (typeof fn !== 'function') { return function () { }; }
+        uiSubs.push(fn);
+        return function () { uiSubs = uiSubs.filter(function (x) { return x !== fn; }); };
+      },
+      status: function () { return VARS_HUB ? VARS_HUB.status() : { phase: 'offline', ready: false, mode: 'none', version: '', error: '未就绪', characterCount: 0 }; },
+      getModes: function () { return VARS_HUB ? VARS_HUB.getModes() : { characters: 'inline', threads: 'inline', scene: 'inline', illustration: 'off' }; },
+      setModuleMode: function (id, mode) { return VARS_HUB ? VARS_HUB.setModuleMode(id, mode) : { ok: false, msg: '未就绪' }; },
+      getPostProcEnabledModules: function () { return VARS_HUB ? VARS_HUB.getPostProcEnabledModules() : []; },
+      getInlineSolveModules: function () { return VARS_HUB ? VARS_HUB.getInlineSolveModules() : []; },
+      getSolveCustomSource: function () { return VARS_HUB ? VARS_HUB.getSolveCustomSource() : ''; },
+      setSolveCustomSource: function (url) { return VARS_HUB ? VARS_HUB.setSolveCustomSource(url) : ''; },
+      getForceInjectNarrative: function () { return VARS_HUB ? VARS_HUB.getForceInjectNarrative() : false; },
+      setForceInjectNarrative: function (v) { return VARS_HUB ? VARS_HUB.setForceInjectNarrative(v) : false; },
+      getSettings: function () { return VARS_HUB ? VARS_HUB.getSettings() : null; },
+      setSettings: function (p) { return VARS_HUB ? VARS_HUB.setSettings(p) : Promise.reject(new Error('未就绪')); },
+      getModules: function () { return VARS_HUB ? VARS_HUB.getModules() : []; },
+      getRound: function () { return VARS_HUB ? VARS_HUB.getRound() : 0; },
+      reconnect: function () { return VARS_HUB ? VARS_HUB.reconnect() : Promise.resolve(false); },
+      get postproc() { return getPostProcBridge(); },
+      get copy() {
+        try {
+          var tb = HOST.KamiToolbox && typeof HOST.KamiToolbox.bridge === 'function' ? HOST.KamiToolbox.bridge() : null;
+          return tb ? tb.copy : null;
+        } catch (e) { return null; }
+      },
+      characters: {
+        list: function () { return VARS_HUB ? VARS_HUB.charactersApi().list() : []; },
+        upsert: function (id, n, v, m) { return VARS_HUB ? VARS_HUB.charactersApi().upsert(id, n, v, m) : Promise.reject(new Error('未就绪')); },
+        remove: function (id) { return VARS_HUB ? VARS_HUB.charactersApi().remove(id) : Promise.reject(new Error('未就绪')); }
+      },
+      threads: {
+        list: function () { return VARS_HUB ? VARS_HUB.threadsApi().list() : []; },
+        upsert: function (id, d) { return VARS_HUB ? VARS_HUB.threadsApi().upsert(id, d) : Promise.reject(new Error('未就绪')); },
+        step: function (id, d) { return VARS_HUB ? VARS_HUB.threadsApi().step(id, d) : Promise.reject(new Error('未就绪')); },
+        remove: function (id) { return VARS_HUB ? VARS_HUB.threadsApi().remove(id) : Promise.reject(new Error('未就绪')); }
+      },
+      scene: {
+        getCurrent: function () { return VARS_HUB ? VARS_HUB.sceneApi().getCurrent() : null; },
+        updateCurrent: function (patch) {
+          return (SOLVE_BRIDGE && typeof SOLVE_BRIDGE.updateSceneCurrent === 'function')
+            ? SOLVE_BRIDGE.updateSceneCurrent(patch)
+            : Promise.reject(new Error('SOLVE 未就绪'));
+        }
+      },
+      getPromptInjections: function () { return VARS_HUB ? VARS_HUB.getPromptInjections() : { stateBlock: '', schemaBlock: '', guideBlock: '', feedbackBlock: '' }; },
+      getLastFeedback: function () { return VARS_HUB ? VARS_HUB.getLastFeedback() : []; },
+      getContextPreview: function (opts) { return VARS_HUB ? VARS_HUB.getContextPreview(opts) : null; },
+      previewOps: function (ops) { return VARS_HUB ? VARS_HUB.previewOps(ops) : Promise.reject(new Error('未就绪')); },
+      submitOps: function (ops) {
+        return (SOLVE_BRIDGE && typeof SOLVE_BRIDGE.submitOps === 'function')
+          ? SOLVE_BRIDGE.submitOps(ops)
+          : Promise.reject(new Error('SOLVE 未就绪'));
+      },
+      getHistory: function () { return VARS_HUB ? VARS_HUB.getHistory() : []; },
+      inspectCommit: function (cid) { return VARS_HUB ? VARS_HUB.inspectCommit(cid) : Promise.reject(new Error('未就绪')); },
+      compareCommits: function (a, b) { return VARS_HUB ? VARS_HUB.compareCommits(a, b) : Promise.reject(new Error('未就绪')); },
+      undoUser: function () { return VARS_HUB ? VARS_HUB.undoUser() : Promise.reject(new Error('未就绪')); },
+      reprocessLatest: function () {
+        return (SOLVE_BRIDGE && typeof SOLVE_BRIDGE.reprocessLatest === 'function')
+          ? SOLVE_BRIDGE.reprocessLatest()
+          : Promise.reject(new Error('SOLVE 未就绪'));
+      },
+      rebuild: function () { return VARS_HUB ? VARS_HUB.rebuild() : Promise.reject(new Error('未就绪')); },
+      openImagePanel: function (sub) {
+        try {
+          if (HOST.KamiToolbox && typeof HOST.KamiToolbox.open === 'function') {
+            HOST.KamiToolbox.open('image', sub || 'overview');
+          } else { toast('info', '「🧰 工具箱」脚本未运行，无法打开生图设置'); }
+        } catch (e) { }
+      }
+    };
+  }
+
+  function openPanel(which) {
+    if (disposed) { return; }
+    var fresh = null;
+    try { fresh = HOST.KamiRuntimeNext; } catch (e) { }
+    if (fresh && fresh.panels && fresh.panels.VarsPanel) { rt = fresh; }
+    if (!rt || !rt.panels || !rt.panels.VarsPanel) { toast('warning', '变量面板还没就绪（🧩 运行库 是否开着？）'); return; }
+    if (which && typeof which === 'string') { curTab = which; }
+    if (!varsUiBridge) { varsUiBridge = buildVarsUiBridge(); }
+    rt.layer().open(LAYER_ID, rt.React.createElement(rt.panels.VarsPanel, {
+      api: varsUiBridge,
+      tab: curTab,
+      onTabChange: function (t) { curTab = t; },
+      onClose: closePanel
+    }));
+    isOpen = true;
+  }
+  function closePanel() {
+    isOpen = false;
+    try { if (rt) { rt.layer().close(LAYER_ID); } } catch (e) { }
+  }
+  function togglePanel() { if (isOpen) { closePanel(); } else { openPanel(); } }
+
+  function registerButton() {
+    try {
+      var defs = HOST.__hubDefs || (HOST.__hubDefs = []);
+      for (var i = defs.length - 1; i >= 0; i -= 1) { if (defs[i] && defs[i].__kamiNext === HUB_NAME) { defs.splice(i, 1); } }
+      ownDef = {
+        name: HUB_NAME,
+        __kamiNext: HUB_NAME,
+        order: HUB_ORDER,
+        tip: '变量中心：模块三态、统一二次处理、角色档案、暗线与场景、历史调试',
+        ping: Date.now(),
+        alive: function () { return !disposed; },
+        label: function () { return HUB_NAME; },
+        ready: function () { return !!rt; },
+        absent: '变量面板还没就绪（🧩 运行库 是否开着？）',
+        click: function () { togglePanel(); }
+      };
+      defs.push(ownDef);
+      try { var ev = HOST.document.createEvent('Event'); ev.initEvent('kami-hub-def', false, false); HOST.dispatchEvent(ev); } catch (e) { }
+    } catch (e) { log('⚠ 登记按钮失败：' + e.message); }
+  }
+
+  function bootUi(r) {
+    if (disposed) { return; }
+    if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+    rt = r;
+    registerButton();
+    pingTimer = setInterval(function () { if (ownDef && !disposed) { ownDef.ping = Date.now(); } }, 2500);
+    log('界面已就绪 v' + VERSION);
+  }
+
+  var waited = 0;
+  function waitRuntime() {
+    if (disposed) { return; }
+    var r = null;
+    try { r = HOST.KamiRuntimeNext; } catch (e) { }
+    if (r && r.panels && r.panels.VarsPanel) { bootUi(r); return; }
+    if ((waited += 100) > 15000) { log('⚠ 等不到运行库 VarsPanel（🧩 运行库 是否开着？）'); return; }
+    waitTimer = setTimeout(waitRuntime, 100);
+  }
+
   function emitReady() {
     try {
       if (HDOC && typeof HOST.CustomEvent === 'function') {
@@ -117,22 +281,34 @@
   function shutdown() {
     if (disposed) { return; }
     disposed = true;
+    if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
+    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+    closePanel();
+    try {
+      var defs = HOST.__hubDefs || [];
+      for (var j = defs.length - 1; j >= 0; j -= 1) { if (defs[j] === ownDef) { defs.splice(j, 1); } }
+      var ev = HOST.document.createEvent('Event'); ev.initEvent('kami-hub-def', false, false); HOST.dispatchEvent(ev);
+    } catch (e) { }
+    ownDef = null;
     if (hideHandler) { try { window.removeEventListener('pagehide', hideHandler); } catch (e) { } hideHandler = null; }
+    if (readyHandler && HDOC) { try { HDOC.removeEventListener('kami-runtime-ready', readyHandler); } catch (e) { } readyHandler = null; }
     if (presetSubOff) { try { presetSubOff(); } catch (e) { } presetSubOff = null; }
     while (unsubs.length) {
       var u = unsubs.pop();
       try { if (typeof u === 'function') { u(); } else if (u && typeof u.stop === 'function') { u.stop(); } } catch (e) { }
     }
+    uiSubs = [];
+    varsUiBridge = null;
     if (VARS_HUB) { try { VARS_HUB.shutdown(); } catch (e) { } }
     if (SOLVE_BRIDGE) { try { SOLVE_BRIDGE.dispose(); } catch (e) { } }
     try { if (HOST.KamiVars && HOST.KamiVars.__instance === INSTANCE_ID) { delete HOST.KamiVars; } } catch (e) { }
+    try { if (HOST.KamiVarsUi && HOST.KamiVarsUi.__instance === INSTANCE_ID) { delete HOST.KamiVarsUi; } } catch (e) { }
     try { if (HOST.KamiSolve && HOST.KamiSolve.__instance === INSTANCE_ID) { delete HOST.KamiSolve; } } catch (e) { }
     VARS_HUB = null;
     SOLVE_BRIDGE = null;
   }
 
   function boot() {
-    /* 若已有旧实例，先安全注销以免双持命名空间租约 */
     try {
       if (HOST.KamiVars && typeof HOST.KamiVars.shutdown === 'function') { HOST.KamiVars.shutdown(); }
       else if (HOST.KamiSolve && typeof HOST.KamiSolve.dispose === 'function') { HOST.KamiSolve.dispose(); }
@@ -141,7 +317,7 @@
     SOLVE_BRIDGE = createKamiSolveBridge({
       host: HOST,
       getCustomSource: function () { return VARS_HUB ? VARS_HUB.getSolveCustomSource() : ''; },
-      onChanged: function () { }
+      onChanged: function () { emitUiChange(); }
     });
     SOLVE_BRIDGE.__instance = INSTANCE_ID;
     SOLVE_BRIDGE.__owner = 'kami-vars';
@@ -156,12 +332,13 @@
       localStorage: hostLocalStorage,
       createLocalStore: createKamiLocalStore,
       log: log,
+      onChanged: function () { emitUiChange(); },
       onIllustrationModeChange: function (mode) {
         try {
           if (HOST.KamiPostProc && typeof HOST.KamiPostProc.setIllustrationLink === 'function') {
             var want = mode === 'postproc';
             if (!!HOST.KamiPostProc.isIllustrationLinked() !== want) {
-              HOST.KamiPostProc.setIllustrationLink(want);
+              HOST.KamiPostProc.setIllustrationLink(want, { fromVarsHub: true });
             }
           }
         } catch (e) { }
@@ -177,23 +354,25 @@
     VARS_HUB.__instance = INSTANCE_ID;
     VARS_HUB.version = VERSION;
     VARS_HUB.alive = function () { return !disposed; };
+    VARS_HUB.open = openPanel;
+    VARS_HUB.close = closePanel;
+    VARS_HUB.toggle = togglePanel;
+    VARS_HUB.isOpen = function () { return isOpen; };
     VARS_HUB.shutdown = shutdown;
 
     HOST.KamiSolve = SOLVE_BRIDGE;
     HOST.KamiVars = VARS_HUB;
+    HOST.KamiVarsUi = { __instance: INSTANCE_ID, open: openPanel, close: closePanel, toggle: togglePanel, isOpen: function () { return isOpen; }, alive: function () { return !disposed; } };
     emitReady();
 
-    /* 初次同步预设开关状态 */
     VARS_HUB.syncFromPreset();
 
-    /* 账号作用域解析（与工具箱共用同一 kamiResolveSharedScope） */
     if (typeof kamiResolveSharedScope === 'function') {
       kamiResolveSharedScope(HOST, typeof kamiUserHandle === 'function' ? kamiUserHandle : null, function () { return Promise.resolve({}); }).then(function (h) {
         if (!disposed && h && typeof h === 'string' && VARS_HUB) { VARS_HUB.setScope(h); }
       }).catch(function () { });
     }
 
-    /* 连接 SOLVE Kernel v1 'kami' 命名空间并同步原生模块开关 */
     Promise.resolve().then(function () {
       if (!disposed && SOLVE_BRIDGE) {
         return SOLVE_BRIDGE.connect().then(function (ok) {
@@ -204,7 +383,20 @@
       }
     });
 
-    /* 监听主模型回复完成与预设变更 */
+    if (HDOC) {
+      var onExtEv = function () { if (!disposed) { emitUiChange(); } };
+      try {
+        HDOC.addEventListener('kami:solve-changed', onExtEv);
+        HDOC.addEventListener('kami:vars-changed', onExtEv);
+        HDOC.addEventListener('kami:postproc-changed', onExtEv);
+        unsubs.push(function () {
+          try { HDOC.removeEventListener('kami:solve-changed', onExtEv); } catch (e) { }
+          try { HDOC.removeEventListener('kami:vars-changed', onExtEv); } catch (e) { }
+          try { HDOC.removeEventListener('kami:postproc-changed', onExtEv); } catch (e) { }
+        });
+      } catch (e) { }
+    }
+
     if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined') {
       var on = function (name, fn) {
         var ev = tavern_events[name];
@@ -230,7 +422,15 @@
     }
 
     hideHandler = function (ev) { if (!ev || !ev.persisted) { shutdown(); } };
+    readyHandler = function () {
+      if (disposed) { return; }
+      var nr = null;
+      try { nr = HOST.KamiRuntimeNext; } catch (e) { }
+      if (nr && nr.panels && nr.panels.VarsPanel && nr !== rt) { bootUi(nr); }
+    };
     window.addEventListener('pagehide', hideHandler);
+    if (HDOC) { try { HDOC.addEventListener('kami-runtime-ready', readyHandler); } catch (e) { } }
+    waitRuntime();
     log('已启动 v' + VERSION);
   }
 
