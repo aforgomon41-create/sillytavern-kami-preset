@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { parseSceneClockFromRaw, buildSceneClockView, classifySceneWeather, SCENE_WEATHER_GROUPS, SCENE_CLOCK_PROMPT_ID, type SceneClockFields } from '../../src/frontend/message/scene-clock';
+import { parseSceneClockFromRaw, validateSceneClockObject, buildSceneClockView, classifySceneWeather, SCENE_WEATHER_GROUPS, SCENE_CLOCK_PROMPT_ID, type SceneClockFields } from '../../src/frontend/message/scene-clock';
 
 const wrap = (json: string): string => '<out_body><introduction>\n<!-- 奈亚子做前锋了~ -->\n<scene_state>' + json + '</scene_state>\n</introduction><content>\u3000\u3000正文内容。</content></out_body>';
 
@@ -176,4 +176,14 @@ test('版式：时间类独占第一行、天气温度地点在第二行、整�
   assert.ok(!pBlock.includes("'seg'"), 'parts 清单不再含 seg');
   assert.ok(pBlock.includes("'row'") && pBlock.includes("'sep'"), 'parts 清单保留 row 与 sep');
   assert.ok(pBlock.includes("'date-group'"), 'parts 清单含 date-group');
+});
+
+test('场景时计直读 SOLVE scene.floors 英文键对象（postproc 模式）', () => {
+  const f = validateSceneClockObject({ calendar: '公历', year: '2026', month: '12', day: '25', hour: '18', minute: '30', region: '港区', place: '钟楼', weather: '晴', temperature: '12' });
+  assert.ok(f);
+  assert.equal(f.place, '钟楼');
+  assert.equal(f.weather, '晴');
+  assert.equal(validateSceneClockObject({}), null);
+  const v = buildSceneClockView(f!);
+  assert.equal(v?.weatherKind, 'sun');
 });

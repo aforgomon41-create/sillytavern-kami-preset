@@ -287,6 +287,10 @@ hub.setModuleMode('characters', 'inline');
 eq(presetState[KAMI_SOLVE_PROTOCOL_PROMPT_ID], true, '恢复 inline 时共享协议自动开启');
 eq(presetState[KAMI_VAR_MODULES.characters.companionPromptIds[0]], true, '恢复 inline 时伴生思考条自动开启');
 
+// scene -> postproc 仍纳入 getPostProcEnabledModules，sceneApi.mode() 返回 'postproc'
+hub.setModuleMode('scene', 'postproc');
+ok(hub.getPostProcEnabledModules().includes('scene') && hub.sceneApi().mode() === 'postproc' && hub.sceneApi().enabled(), 'scene=postproc 进入统一二次处理并保持开启');
+
 // scene -> off 触发 SOLVE 原生 setModule('scene', false)
 hub.setModuleMode('scene', 'off');
 await new Promise((r) => setTimeout(r, 0));

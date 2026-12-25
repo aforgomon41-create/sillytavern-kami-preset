@@ -235,6 +235,7 @@ function makeHost(ls, fetchImpl) {
       return { content: JSON.stringify({ shouldDraw: false, imagetags: [] }) };
     }
   });
+  ppRetry.setIllustrationLink(true);
   const retryRes = await ppRetry.runForFloor(0, 'manual');
   eq(retryRes.ok, true, '首次返回 405 后自动剥离占位工具重试成功且兼容对象响应');
   eq(rawCalls.length, 2, '共发起 2 次调用（带占位工具 + 干净重试）');
@@ -515,6 +516,7 @@ function makeHost(ls, fetchImpl) {
     clearFloorSlots: async (mesIdx, fk, source, oldItems) => { clearedCalls.push({ mesIdx, fk, source, len: oldItems.length }); },
     raw: async () => ({ content: JSON.stringify({ shouldDraw: true, imagetags: [{ id: 'img1', title: '画面', scene: 'room', negative: '', characters: [] }] }) })
   });
+  ppBug1.setIllustrationLink(true);
   const r1 = await ppBug1.runForFloor(2, 'manual');
   eq(r1.ok, true, '第一次手动插图成功');
   eq(clearedCalls.length, 1, '即使 oldItems 为空，手动插图仍调用 clearFloorSlots');
@@ -549,6 +551,7 @@ function makeHost(ls, fetchImpl) {
     writeMessages: async () => { rewriteHit++; },
     raw: async () => { llmHit++; return { content: JSON.stringify({ shouldDraw: true, imagetags: [{ id: 'img1', scene: 'x' }] }) }; }
   });
+  ppDirty.setIllustrationLink(true);
   const dirtyRes = await ppDirty.runForFloor(0, 'manual');
   eq([dirtyRes.ok, llmHit, rewriteHit], [false, 0, 0], 'SOLVE 脏态时立即报错，不浪费 LLM 调用也不静默改原文');
   ok(dirtyRes.error.includes('SOLVE') && dirtyRes.error.includes('HISTORY_BRANCH_CONFLICT'), '报错信息明确提示 SOLVE 分叉原因');

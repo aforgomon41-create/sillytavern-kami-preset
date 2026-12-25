@@ -6,7 +6,8 @@ import {
   DEFAULT_POSTPROC_TASK, DEFAULT_POSTPROC_WARDROBE_PROMPT, POSTPROC_DEFAULT_PROMPT_REV,
   extractCharSettingBlock, sanitizeMainNarrativeSolveOps,
   extractWorldThreadsBlocks, sanitizeMainWorldThreadOps,
-  freezeImagetagOutfits
+  freezeImagetagOutfits,
+  DEFAULT_POSTPROC_VARS_TASK, buildUnifiedPostProcPromptMessages, sanitizeUnifiedPostProcSolveOps
 } from '../../src/scripts/_postproc-pure.js';
 
 let count = 0;
@@ -285,6 +286,73 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   eq(frozen[3].characters[0].outfitOverride, { add: ['red ribbon'], remove: [] }, '救援帧携带 preChar.outfitOverride');
   eq(frozen[4].characters[0].outfit, '__fandom_default__', '同人默认常服冻结为 __fandom_default__');
   eq(frozen[4].characters[0].outfitOverride, { add: [], remove: [] }, '同人默认常服冻结空 override');
+}
+
+/* 统一二次处理多模块 Prompt 拼装、scene 解析与跨模块双向保护白名单 */
+{
+  const builtVarsOnly = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters', 'threads', 'scene'],
+    solveToon: 'characters:\n  "@lin_yue":\n    name: 林月',
+    solveSchema: '## schema',
+    solveGuide: '## guide',
+    solveFeedback: [{ level: 'L2', code: 'DELTA_CLAMPED', message: 'limit', path: '/threads/t1/progress' }],
+    currentScene: { place: '雨巷' },
+    targetText: '林月转身走进雨巷。',
+    targetFloor: 3
+  });
+  const sysText = builtVarsOnly.messages.find(m => m.section === 'task_protocol').content;
+  const userText = builtVarsOnly.messages.find(m => m.section === 'payload').content;
+  ok(sysText.includes('统一变量与状态维护执行器') && !sysText.includes('NovelAI V5 电影感'), '非插图模式使用紧凑变量执行器任务说明');
+  ok(sysText.includes('<kami_vars_schema>') && sysText.includes('<kami_vars_guide>') && sysText.includes('<kami_vars_feedback>'), '注入实时 Schema/Guide/Feedback');
+  ok(userText.includes('<kami_state format="toon">') && userText.includes('<current_scene_reference>'), '注入 TOON 与当前场景参考');
+  ok(!sysText.includes('"imagetags"'), '未启用插图时不输出 imagetags 示例');
+  eq(builtVarsOnly.stats.activeModules, ['characters', 'threads', 'scene'], 'stats 记录 activeModules');
+
+  const builtAll = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters', 'threads', 'scene', 'illustration'],
+    maintainWardrobe: true,
+    allowModelSize: true,
+    targetText: '第一段。\n\n第二段。',
+    targetFloor: 4
+  });
+  const allSys = builtAll.messages.find(m => m.section === 'task_protocol').content;
+  ok(allSys.includes('"solve_ops"') && allSys.includes('"scene"') && allSys.includes('"imagetags"') && allSys.includes('outfits.o_trench'), '全 4 模块合并示例使用 Schema v4 路径');
+
+  const parsedScene = parsePostProcJson(JSON.stringify({
+    shouldDraw: false,
+    solve_ops: [{ $inc: { '@t_audit.progress': 1 } }],
+    scene: { '历法': '公历', '年': 2026, '地点': '天台', '天气': '小雨', '在场': ['@lin_yue', 'lu_shen'] }
+  }));
+  eq(parsedScene.scene.place, undefined, '中文键原样保留供 normalizeSceneState 处理');
+  eq(parsedScene.scene['地点'], '天台', '解析顶层 scene 中文字段');
+  eq(parsedScene.scene.present, ['lin_yue', 'lu_shen'], '解析在场数组并去除 @');
+
+  const sanU = sanitizeUnifiedPostProcSolveOps([
+    { $set: { 'characters.lin.narrative.status': '受伤', 'characters.lin.visual.activeOutfitId': 'hacked', 'threads.t1.stage': '推进', 'outfits.o1.name': '风衣', 'scene.current.place': '天台', 'meta.round': 99, 'imagetags.f1': [] } },
+    { $createEntity: { 'characters.npc1': { name: '店员', narrative: { role: '路人' }, visual: { kind: 'oc' } } } },
+    { $deleteEntity: ['@lin', '@vis_only'] }
+  ], {
+    allowCharacters: true,
+    allowThreads: true,
+    allowScene: true,
+    allowVisual: false,
+    existingNarrative: { lin: { role: '女主' } },
+    existingVisual: { lin: { activeOutfitId: 'o1' }, vis_only: { activeOutfitId: 'o2' } },
+    existingThreads: { t1: { title: '暗线1' } }
+  });
+  eq(sanU.ops[0], { $set: { 'characters.lin.narrative.status': '受伤', 'threads.t1.stage': '推进', 'scene.current.place': '天台' } }, '精确按启用模块过滤多域写入并拦截内部路径');
+  eq(sanU.ops[1], { $createEntity: { 'characters.npc1': { name: '店员', narrative: { role: '路人' } } } }, '未授权 visual 时新建角色自动剥离 visual');
+  eq(sanU.ops[2], { $unset: ['characters.lin.narrative', 'characters.vis_only.narrative'] }, '无 visual 权限删除带视觉角色时降级为仅删 narrative');
+  ok(sanU.warnings.length >= 5, '所有越界写入与降级保护均有警告记录');
+
+  const sanVisDel = sanitizeUnifiedPostProcSolveOps([{ $deleteEntity: ['@lin'] }], {
+    allowCharacters: false,
+    allowVisual: true,
+    existingNarrative: { lin: { role: '女主' } },
+    existingVisual: { lin: { activeOutfitId: 'o1' } }
+  });
+  eq(sanVisDel.ops[0], { $unset: ['characters.lin.visual'] }, '无 characters 权限删除带叙事角色时降级为仅删 visual');
+  ok(typeof DEFAULT_POSTPROC_VARS_TASK === 'string' && DEFAULT_POSTPROC_VARS_TASK.length > 20, 'DEFAULT_POSTPROC_VARS_TASK 已导出');
 }
 
 console.log('✓ 二次处理纯逻辑：' + count + ' 项通过');

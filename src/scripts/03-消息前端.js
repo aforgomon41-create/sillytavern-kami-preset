@@ -56,6 +56,9 @@
      条目本身不存在（例如旧预设没更新过来）时默认关——不凭空显示时计。 */
   function sceneClockEntryEnabled() {
     try {
+      if (HOST.KamiVars && typeof HOST.KamiVars.getModuleMode === 'function') {
+        return HOST.KamiVars.getModuleMode('scene') !== 'off';
+      }
       var c = ctx();
       var s = (c && c.chatCompletionSettings) || HOST.oai_settings;
       if (!s) { return false; }
@@ -220,12 +223,14 @@
         HDOC.addEventListener('kami:image-slots-changed', onImgEv);
         HDOC.addEventListener('kami:solve-changed', onSolveEv);
         HDOC.addEventListener('kami:vars-ready', onSolveEv);
+        HDOC.addEventListener('kami:vars-changed', onSolveEv);
         HDOC.addEventListener('kami:resume-changed', onResumeEv);
         unsubs.push(function () {
           if (imgRescanTimer) { try { clearTimeout(imgRescanTimer); } catch (e) { } imgRescanTimer = null; }
           try { HDOC.removeEventListener('kami:image-slots-changed', onImgEv); } catch (e) { }
           try { HDOC.removeEventListener('kami:solve-changed', onSolveEv); } catch (e) { }
           try { HDOC.removeEventListener('kami:vars-ready', onSolveEv); } catch (e) { }
+          try { HDOC.removeEventListener('kami:vars-changed', onSolveEv); } catch (e) { }
           try { HDOC.removeEventListener('kami:resume-changed', onResumeEv); } catch (e) { }
         });
       } catch (e) { }
@@ -252,6 +257,16 @@
       },
       parts: partsPref,
       sceneClockEnabled: sceneClockEntryEnabled,
+      floorScene: function (mesId) {
+        try {
+          if (!HOST.KamiVars || typeof HOST.KamiVars.sceneApi !== 'function') { return null; }
+          var c = ctx();
+          var m = c && c.chat && c.chat[mesId];
+          if (!m) { return null; }
+          var sw = typeof m.swipe_id === 'number' ? Math.floor(m.swipe_id) : 0;
+          return HOST.KamiVars.sceneApi().getFloor('f' + mesId + '_s' + sw);
+        } catch (e) { return null; }
+      },
       skinColors: function () { try { return HOST.localStorage.getItem('kami.msg.skincolors') !== '0'; } catch (e) { return true; } },
       liveThink: function () { try { return HOST.KamiCot && typeof HOST.KamiCot.live === 'function' ? HOST.KamiCot.live() : null; } catch (e) { return null; } },
       count: function () { var c = ctx(); return c ? c.chat.length : 0; },

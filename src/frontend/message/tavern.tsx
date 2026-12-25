@@ -29,7 +29,7 @@ import { MsgResume, type ResumeBarApi } from './msg-resume';
 import { MsgThreads, type WorldThreadsApi } from './msg-threads';
 import { cleanCopyText } from '../../scripts/_copy-clean.js';
 import { SceneClock } from './SceneClock';
-import { parseSceneClockFromRaw, buildSceneClockView, type SceneClockFields, type SceneClockViewModel } from './scene-clock';
+import { parseSceneClockFromRaw, validateSceneClockObject, buildSceneClockView, type SceneClockFields, type SceneClockViewModel } from './scene-clock';
 import type { SceneWeatherSignal } from '../fx/weather';
 
 export interface TavernMessage {
@@ -79,6 +79,8 @@ export interface ChatFrontendOptions {
   worldThreads?: () => WorldThreadsApi | null;
   /** 「🕰️ 场景时钟」预设头部任务条目是否开启：关闭时正文内嵌与兜底都不显示，打开立即恢复 */
   sceneClockEnabled?: () => boolean;
+  /** 从 SOLVE 读取楼层场景状态（支持二次处理模式下无正文 <scene_state> 时展示时计与全屏天气） */
+  floorScene?: (id: number, msg: TavernMessage) => Record<string, unknown> | null;
   /** 当前场景天气（给全屏天气层）：最新一条有效时计里变化的 weather；没有 / 时计条目被关 / stop 时给 null */
   onSceneWeather?: (signal: SceneWeatherSignal | null) => void;
   /** 断点续写接口（可选：HOST.KamiGuard.resumeApi()） */
@@ -414,7 +416,7 @@ export class ChatFrontend {
       if (!streaming && reply !== cached?.reply) { this.parsed.set(text, { raw: msg.mes, reply }); }
       if (on.think) { this.think(mes, text, id, msg, streaming); } else { mes.removeAttribute(NATIVE_THINK); mes.removeAttribute(THINK_EDIT); this.dropKind(text, 'think'); }
       if (on.search) { this.search(text, id, reply.search, streaming && reply.searchPending); } else { this.dropKind(text, 'search'); }
-      const clockFields = this.sceneClockFields(text, msg.mes, clockOn);
+      const clockFields = this.sceneClockFields(text, msg.mes, clockOn, id, msg);
       const clockNode = clockFields && !editing ? <SceneClock fields={clockFields} /> : null;
       if (on.body) {
         this.dropKind(text, 'clock');
@@ -439,12 +441,15 @@ export class ChatFrontend {
       for (let id = this.o.count() - 1; id >= 0; id--) {
         const msg = this.o.getMessage(id);
         if (!msg || msg.isUser || msg.isSystem) { continue; }
-        if (String(msg.mes || '').indexOf('scene_state') < 0) { continue; }
+        const hasTag = String(msg.mes || '').indexOf('scene_state') >= 0;
+        const ext = !hasTag && this.o.floorScene ? this.o.floorScene(id, msg) : null;
+        if (!hasTag && !ext) { continue; }
+        const cacheKey = hasTag ? msg.mes : ('__solve__:' + JSON.stringify(ext));
         let hit = this.weatherCache.get(id);
-        if (!hit || hit.raw !== msg.mes) {
-          const fields = parseSceneClockFromRaw(msg.mes);
+        if (!hit || hit.raw !== cacheKey) {
+          const fields = hasTag ? parseSceneClockFromRaw(msg.mes) : validateSceneClockObject(ext);
           const view = fields ? buildSceneClockView(fields) : null;
-          hit = { raw: msg.mes, view };
+          hit = { raw: cacheKey, view };
           this.weatherCache.set(id, hit);
         }
         const v = hit.view;
@@ -609,14 +614,17 @@ export class ChatFrontend {
   }
 
   /* ───── 正文：.mes_text 本身当宿主 ───── */
-  private sceneClockFields(text: HTMLElement, raw: string, streaming: boolean): SceneClockFields | null {
-    const enabled = !!this.o.sceneClockEnabled && this.o.sceneClockEnabled();
-    if (!enabled || raw.indexOf('scene_state') < 0) { this.clockParsed.delete(text); return null; }
-    void streaming;
+  private sceneClockFields(text: HTMLElement, raw: string, clockOn: boolean, id?: number, msg?: TavernMessage): SceneClockFields | null {
+    const enabled = clockOn && !!this.o.sceneClockEnabled && this.o.sceneClockEnabled();
+    if (!enabled) { this.clockParsed.delete(text); return null; }
+    const hasTag = raw.indexOf('scene_state') >= 0;
+    const ext = (!hasTag && this.o.floorScene && id !== undefined && msg) ? this.o.floorScene(id, msg) : null;
+    if (!hasTag && !ext) { this.clockParsed.delete(text); return null; }
+    const cacheKey = hasTag ? raw : ('__solve__:' + JSON.stringify(ext));
     const cached = this.clockParsed.get(text);
-    if (cached && cached.raw === raw) { return cached.fields; }
-    const fields = parseSceneClockFromRaw(raw);
-    this.clockParsed.set(text, { raw, fields });
+    if (cached && cached.raw === cacheKey) { return cached.fields; }
+    const fields = hasTag ? parseSceneClockFromRaw(raw) : validateSceneClockObject(ext);
+    this.clockParsed.set(text, { raw: cacheKey, fields });
     return fields;
   }
 
