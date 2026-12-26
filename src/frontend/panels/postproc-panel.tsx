@@ -219,7 +219,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
             {onJumpOverview ? <Button size="sm" onClick={onJumpOverview}>前往总览</Button> : null}
           </Row>
         ) : (
-          <Note>每次运行仅发起 1 次副模型请求，自动合并上述启用模块并按 Schema v4 白名单写回 SOLVE。</Note>
+          <Note>每次运行仅发起 1 次副模型请求，自动合并上述启用模块并按 Schema v5 白名单写回 SOLVE。</Note>
         )}
         <Row>
           {rt.running ? (

@@ -361,7 +361,8 @@ export function createKamiVarsHub(env) {
     }
   }
 
-  async function syncModulesToSolve() {
+  var moduleSyncChain = Promise.resolve(false);
+  async function syncModulesToSolveNow() {
     if (disposed || !solve || !solve.ready() || typeof solve.setModule !== 'function') { return false; }
     var currentList = typeof solve.getModules === 'function' ? (solve.getModules() || []) : [];
     var curMap = {};
@@ -393,6 +394,11 @@ export function createKamiVarsHub(env) {
       }
     }
     return changed;
+  }
+  function syncModulesToSolve() {
+    var next = moduleSyncChain.then(syncModulesToSolveNow, syncModulesToSolveNow);
+    moduleSyncChain = next.then(function () { return false; }, function () { return false; });
+    return next;
   }
 
   function presetEnabledOf(mod) {
@@ -461,10 +467,7 @@ export function createKamiVarsHub(env) {
     var prev = !!state.slices[id];
     state.slices[id] = want;
     if (solve && solve.ready() && typeof solve.setModule === 'function') {
-      var active = state.modes.characters !== 'off' && want;
-      Promise.resolve(solve.setModule(id, active)).catch(function (e) {
-        log('切换切片失败（' + id + '）：' + ((e && e.message) || e));
-      });
+      syncModulesToSolve().catch(function () { });
     }
     save();
     notify();
@@ -503,7 +506,12 @@ export function createKamiVarsHub(env) {
     opts = opts || {};
     var mod = KAMI_VAR_MODULES[id];
     var prev = state.modes[id];
-    if (prev === mode && !opts.force) { return { ok: true, mode: mode, changed: false }; }
+    if (prev === mode && !opts.force) {
+      if (solve && solve.ready() && typeof solve.setModule === 'function') {
+        syncModulesToSolve().catch(function () { });
+      }
+      return { ok: true, mode: mode, changed: false };
+    }
     state.modes[id] = mode;
     if (!opts.skipPreset && presetSync && typeof presetSync.setPromptEnabled === 'function') {
       var wantInline = mode === 'inline';
@@ -517,16 +525,7 @@ export function createKamiVarsHub(env) {
       try { onIllustrationModeChange(mode); } catch (e) { }
     }
     if (solve && solve.ready() && typeof solve.setModule === 'function') {
-      var wantActive = mode !== 'off';
-      Promise.resolve(solve.setModule(id, wantActive)).catch(function (e) {
-        log('切换模块状态失败（' + id + '）：' + ((e && e.message) || e));
-      });
-      if (id === 'characters') {
-        for (var si = 0; si < KAMI_CHAR_SLICE_IDS.length; si++) {
-          var sid = KAMI_CHAR_SLICE_IDS[si];
-          Promise.resolve(solve.setModule(sid, wantActive && !!state.slices[sid])).catch(function () { });
-        }
-      }
+      syncModulesToSolve().catch(function () { });
     }
     save();
     notify();
@@ -581,6 +580,7 @@ export function createKamiVarsHub(env) {
       try { await solve.connect(); } catch (e) { }
     }
     if (!solve || !solve.ready()) { return { ok: false, offline: true }; }
+    try { await syncModulesToSolve(); } catch (eSync) { }
     var existingChars = solve.getUnifiedCharacters ? solve.getUnifiedCharacters() : {};
     var existingThreads = solve.getNarrativeThreads ? solve.getNarrativeThreads() : {};
     var existingWorld = solve.getWorldEntries ? solve.getWorldEntries() : {};

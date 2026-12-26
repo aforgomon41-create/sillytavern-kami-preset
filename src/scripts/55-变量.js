@@ -388,10 +388,24 @@
       }).catch(function () { });
     }
 
+    var lastSyncedCtrl = null;
+    if (SOLVE_BRIDGE && typeof SOLVE_BRIDGE.subscribe === 'function') {
+      unsubs.push(SOLVE_BRIDGE.subscribe(function () {
+        if (disposed || !VARS_HUB || !SOLVE_BRIDGE || !SOLVE_BRIDGE.ready()) { return; }
+        var ctrl = typeof SOLVE_BRIDGE.getController === 'function' ? SOLVE_BRIDGE.getController() : null;
+        if (ctrl && ctrl !== lastSyncedCtrl) {
+          lastSyncedCtrl = ctrl;
+          VARS_HUB.syncModulesToSolve().catch(function () { });
+        }
+      }));
+    }
+
     Promise.resolve().then(function () {
       if (!disposed && SOLVE_BRIDGE) {
         return SOLVE_BRIDGE.connect().then(function (ok) {
           if (ok && !disposed && VARS_HUB) {
+            var ctrlNow = typeof SOLVE_BRIDGE.getController === 'function' ? SOLVE_BRIDGE.getController() : null;
+            if (ctrlNow) { lastSyncedCtrl = ctrlNow; }
             return VARS_HUB.syncModulesToSolve();
           }
         }).catch(function () { });

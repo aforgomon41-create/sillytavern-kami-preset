@@ -1638,7 +1638,7 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
 
 var PP_THREAD_FIELDS = ['title', 'actor', 'status', 'progress', 'maxSteps', 'stage', 'trigger', 'visibility', 'log'];
 
-/* 提取并校验主模型 <kami_vars>...</kami_vars> 统一 SOLVE 算子块（Schema v4） */
+/* 提取并校验主模型 <kami_vars>...</kami_vars> 统一 SOLVE 算子块（Schema v5） */
 export function extractKamiVarsBlocks(mesText) {
   var src = ppStripThinking(mesText);
   var re = /<(\/?)kami_vars\s*>/gi, m, start = -1, blocks = [];

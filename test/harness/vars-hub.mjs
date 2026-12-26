@@ -283,6 +283,46 @@ eq(scExtracted.locationId, 'w_pier7', 'extractSceneStateBlock 解析「地点ID�
   await br.dispose();
 }
 
+// 跨聊天 / 并发 syncModulesToSolve 回归测试
+{
+  const modState = {
+    characters: true, char_score: true, char_rpg: false, char_nsfw: false,
+    threads: true, world: true, scene: true, illustration: false
+  };
+  const setCalls = [];
+  const mockSolveSync = {
+    ready: () => true,
+    connect: async () => true,
+    getModules: () => Object.keys(modState).map((name) => ({ name, enabled: modState[name] })),
+    setModule: async (name, enabled) => {
+      setCalls.push([name, enabled]);
+      await new Promise((r) => setTimeout(r, 8));
+      modState[name] = enabled;
+    },
+    subscribe: () => () => {}
+  };
+  const syncHub = createKamiVarsHub({
+    host: {},
+    solve: mockSolveSync,
+    presetSync: { isPromptEnabled: () => null, setPromptEnabled: () => true },
+    context: () => ({ chat: [] }),
+    readVariables: () => ({ 'kami-vars': { schemaVersion: 3, modes: { characters: 'postproc', threads: 'postproc', world: 'postproc', scene: 'postproc', illustration: 'postproc' }, slices: { char_score: true, char_rpg: true, char_nsfw: false } } }),
+    writeVariables: () => {},
+    createLocalStore: null
+  });
+  await Promise.all([syncHub.syncModulesToSolve(), syncHub.syncModulesToSolve(), syncHub.syncModulesToSolve()]);
+  eq(modState.illustration, true, 'syncModulesToSolve 唤醒新聊天休眠的 illustration');
+  eq(modState.char_rpg, true, 'syncModulesToSolve 唤醒新聊天休眠的 char_rpg');
+  eq(setCalls.length, 2, '并发 syncModulesToSolve 串行去重，无重复 setModule 调用');
+
+  // 若 SOLVE 侧再次休眠，即使 mode 已是 postproc 仍会重新对账唤醒
+  modState.illustration = false;
+  syncHub.setModuleMode('illustration', 'postproc');
+  await new Promise((r) => setTimeout(r, 35));
+  eq(modState.illustration, true, '重复设置已生效 mode 仍会唤醒休眠的 SOLVE 模块');
+  syncHub.shutdown();
+}
+
 for (const k of injectedKeys) {
   const d = prevDesc.get(k);
   if (d) Object.defineProperty(globalThis, k, d);

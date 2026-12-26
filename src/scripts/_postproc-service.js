@@ -1019,6 +1019,9 @@ export function createKamiPostProcService(env) {
         notify();
         return { ok: false, error: preDirtyErr, toasted: trigger === 'manual' };
       }
+      if (solve.ready() && host && host.KamiVars && typeof host.KamiVars.syncModulesToSolve === 'function') {
+        try { await host.KamiVars.syncModulesToSolve(); } catch (eSync) { }
+      }
     }
 
     var startAt = Date.now(), seq = ++runSeq;
