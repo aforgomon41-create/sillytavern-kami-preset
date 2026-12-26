@@ -402,6 +402,7 @@ test('活世界推进、暗线时钟、陈述式收尾与占卜升级结构完�
     'prompt_kami_solve_ops_protocol',
     '3ef16a01-56ce-4c5a-ba6c-4310361bbdda',
     'prompt_kami_world_threads_task',
+    'prompt_kami_world_codex_task',
     'prompt_kami_scene_clock',
     'prompt_1789310982400_v7fihu3',
   ]) {
@@ -415,4 +416,6 @@ test('活世界推进、暗线时钟、陈述式收尾与占卜升级结构完�
   assert.ok(!charArchive.includes('<kami_vars>'), '👥 角色存档 不应直接写出 <kami_vars> 尖括号字面量（统一由协议声明）');
   const wtTaskContent = byId.get('prompt_kami_world_threads_task')?.content || '';
   assert.ok(!wtTaskContent.includes('<kami_vars>'), '⏳ 暗线时钟 不应直接写出 <kami_vars> 尖括号字面量（统一由协议声明）');
+  const wcTaskContent = byId.get('prompt_kami_world_codex_task')?.content || '';
+  assert.ok(wcTaskContent.includes('<world_codex_task>') && !wcTaskContent.includes('<kami_vars>'), '🌐 世界志 应包含 <world_codex_task> 且不写 <kami_vars> 尖括号字面量');
 });

@@ -592,7 +592,15 @@ export function createKamiPostProcService(env) {
     var hasChar = activeMods.indexOf('characters') >= 0;
     var hasIllust = activeMods.indexOf('illustration') >= 0;
     var hasThread = activeMods.indexOf('threads') >= 0;
+    var hasWorld = activeMods.indexOf('world') >= 0;
     var hasScene = activeMods.indexOf('scene') >= 0;
+    var charSlices = (host && host.KamiVars && typeof host.KamiVars.getSlices === 'function') ? host.KamiVars.getSlices() : { char_score: true, char_rpg: false, char_nsfw: false };
+    var schemaMods = activeMods.slice();
+    if (hasChar) {
+      if (charSlices.char_score) { schemaMods.push('char_score'); }
+      if (charSlices.char_rpg) { schemaMods.push('char_rpg'); }
+      if (charSlices.char_nsfw) { schemaMods.push('char_nsfw'); }
+    }
     var range = effectiveCountRange();
     var ctx = contextFn();
     var imgCtx = getImageContext ? getImageContext() : { allowModelSize: state.illustration.allowModelSize, openDelim: getImageDelims().openDelim, closeDelim: getImageDelims().closeDelim, charTemplates: [], outfitTemplates: [], charFolders: [], outfitFolders: [] };
@@ -620,11 +628,11 @@ export function createKamiPostProcService(env) {
     if (solve && solve.ready()) {
       try {
         var toonView = hasIllust
-          ? ((hasChar || hasThread || hasScene) ? 'postproc_all' : 'postproc_visual')
+          ? ((hasChar || hasThread || hasWorld || hasScene) ? 'postproc_all' : 'postproc_visual')
           : 'main_narrative';
         if (typeof solve.projectToon === 'function') { solveToon = solve.projectToon(toonView) || ''; }
-        if (typeof solve.getSchemaText === 'function') { solveSchema = solve.getSchemaText({ onlyModules: activeMods, includeInternal: hasIllust }) || ''; }
-        if (typeof solve.getGuide === 'function') { solveGuide = solve.getGuide({ onlyModules: activeMods, includeListWarnings: hasThread }) || ''; }
+        if (typeof solve.getSchemaText === 'function') { solveSchema = solve.getSchemaText({ onlyModules: schemaMods, includeInternal: hasIllust }) || ''; }
+        if (typeof solve.getGuide === 'function') { solveGuide = solve.getGuide({ onlyModules: schemaMods, includeListWarnings: hasThread || hasWorld }) || ''; }
         if (typeof solve.getLastFeedback === 'function') { solveFeedback = solve.getLastFeedback() || []; }
         if (hasScene && typeof solve.getSceneCurrent === 'function') { currentScene = solve.getSceneCurrent(); }
       } catch (eMeta) { }
@@ -632,6 +640,7 @@ export function createKamiPostProcService(env) {
     var activeModel = getActiveModelName();
     var built = buildIllustrationPromptMessages({
       activeModules: activeMods,
+      charSlices: charSlices,
       promptConfig: state.illustration.promptConfig,
       activeModelName: activeModel,
       taskText: state.illustration.prompts.task || DEFAULT_POSTPROC_TASK,
@@ -985,6 +994,7 @@ export function createKamiPostProcService(env) {
     }
     var allowChar = !isPastFloor && runMods.indexOf('characters') >= 0;
     var allowThread = !isPastFloor && runMods.indexOf('threads') >= 0;
+    var allowWorld = !isPastFloor && runMods.indexOf('world') >= 0;
     var allowScene = !isPastFloor && runMods.indexOf('scene') >= 0;
     var allowIllust = runMods.indexOf('illustration') >= 0;
     var allowVisual = allowIllust && !isPastFloor && !!state.illustration.maintainWardrobe;
@@ -998,7 +1008,7 @@ export function createKamiPostProcService(env) {
       return { ok: false, error: '运行中' };
     }
 
-    var needsSolve = allowChar || allowThread || allowScene || allowVisual || (allowIllust && state.illustration.writeMode === 'solve');
+    var needsSolve = allowChar || allowThread || allowWorld || allowScene || allowVisual || (allowIllust && state.illustration.writeMode === 'solve');
     if (needsSolve && solve) {
       if (!solve.ready()) { try { await solve.connect(); } catch (e) { } }
       var preDirtyErr = getSolveDirtyError();
@@ -1120,7 +1130,7 @@ export function createKamiPostProcService(env) {
       var hasSolveOps = Array.isArray(parsed.solveOps) && parsed.solveOps.length > 0;
       var hasLegacyCharOps = Array.isArray(parsed.characterOps) && parsed.characterOps.length > 0;
       var hasSceneOut = allowScene && !!parsed.scene;
-      var useUnifiedOps = allowChar || allowThread || allowScene;
+      var useUnifiedOps = allowChar || allowThread || allowWorld || allowScene;
       var useSolveForOps = hasSolveOps && (allowVisual || useUnifiedOps);
       var useSolveForChar = allowVisual && hasLegacyCharOps;
       if (useSolveForImg || useSolveForOps || useSolveForChar || hasSceneOut) {
@@ -1135,20 +1145,26 @@ export function createKamiPostProcService(env) {
           } catch (ePre) { preVisualChars = {}; }
           if (useSolveForOps) {
             if (useUnifiedOps && typeof sanitizeUnifiedPostProcSolveOps === 'function') {
+              var runSlices = (host && host.KamiVars && typeof host.KamiVars.getSlices === 'function') ? host.KamiVars.getSlices() : { char_score: true, char_rpg: false, char_nsfw: false };
               var uCleaned = sanitizeUnifiedPostProcSolveOps(parsed.solveOps, {
                 allowCharacters: allowChar,
                 allowThreads: allowThread,
+                allowWorld: allowWorld,
                 allowScene: allowScene,
                 allowVisual: allowVisual,
+                allowScore: !!runSlices.char_score,
+                allowRpg: !!runSlices.char_rpg,
+                allowNsfw: !!runSlices.char_nsfw,
                 existingNarrative: solve.getNarrativeCharacters ? solve.getNarrativeCharacters() : {},
                 existingVisual: preVisualChars,
                 existingThreads: solve.getNarrativeThreads ? solve.getNarrativeThreads() : {},
+                existingWorld: solve.getWorldEntries ? solve.getWorldEntries() : {},
                 parseOperations: solve.parseOperations
               });
               if (uCleaned.ops.length) {
                 await solve.submitOps(uCleaned.ops);
                 summaryParts.push('算子 ' + uCleaned.ops.length + ' 条');
-                if (uCleaned.counts.characters || uCleaned.counts.threads) {
+                if (uCleaned.counts.characters || uCleaned.counts.threads || uCleaned.counts.world) {
                   try { onNarrativeUpdated(); } catch (eN) { }
                 }
               }

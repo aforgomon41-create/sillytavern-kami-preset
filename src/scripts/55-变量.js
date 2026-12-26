@@ -138,9 +138,14 @@
         uiSubs.push(fn);
         return function () { uiSubs = uiSubs.filter(function (x) { return x !== fn; }); };
       },
-      status: function () { return VARS_HUB ? VARS_HUB.status() : { phase: 'offline', ready: false, mode: 'none', version: '', error: '未就绪', characterCount: 0 }; },
-      getModes: function () { return VARS_HUB ? VARS_HUB.getModes() : { characters: 'inline', threads: 'inline', scene: 'inline', illustration: 'off' }; },
+      status: function () { return VARS_HUB ? VARS_HUB.status() : { phase: 'offline', ready: false, mode: 'none', version: '', schemaVersion: 5, defId: 'kami-state-v3', error: '未就绪', characterCount: 0, threadCount: 0, worldCount: 0, outfitCount: 0 }; },
+      getModes: function () { return VARS_HUB ? VARS_HUB.getModes() : { characters: 'inline', threads: 'inline', world: 'inline', scene: 'inline', illustration: 'off' }; },
       setModuleMode: function (id, mode) { return VARS_HUB ? VARS_HUB.setModuleMode(id, mode) : { ok: false, msg: '未就绪' }; },
+      getSlices: function () { return VARS_HUB && VARS_HUB.getSlices ? VARS_HUB.getSlices() : { char_score: true, char_rpg: false, char_nsfw: false }; },
+      setSlice: function (id, enabled) { return VARS_HUB && VARS_HUB.setSlice ? VARS_HUB.setSlice(id, enabled) : { ok: false, msg: '未就绪' }; },
+      applyPreset: function (id) { return VARS_HUB && VARS_HUB.applyPreset ? VARS_HUB.applyPreset(id) : { ok: false, msg: '未就绪' }; },
+      getSpoilerMode: function () { return VARS_HUB && VARS_HUB.getSpoilerMode ? VARS_HUB.getSpoilerMode() : true; },
+      setSpoilerMode: function (v) { return VARS_HUB && VARS_HUB.setSpoilerMode ? VARS_HUB.setSpoilerMode(v) : true; },
       getPostProcEnabledModules: function () { return VARS_HUB ? VARS_HUB.getPostProcEnabledModules() : []; },
       getInlineSolveModules: function () { return VARS_HUB ? VARS_HUB.getInlineSolveModules() : []; },
       getSolveCustomSource: function () { return VARS_HUB ? VARS_HUB.getSolveCustomSource() : ''; },
@@ -169,6 +174,16 @@
         upsert: function (id, d) { return VARS_HUB ? VARS_HUB.threadsApi().upsert(id, d) : Promise.reject(new Error('未就绪')); },
         step: function (id, d) { return VARS_HUB ? VARS_HUB.threadsApi().step(id, d) : Promise.reject(new Error('未就绪')); },
         remove: function (id) { return VARS_HUB ? VARS_HUB.threadsApi().remove(id) : Promise.reject(new Error('未就绪')); }
+      },
+      world: {
+        list: function () { return VARS_HUB && VARS_HUB.worldApi ? VARS_HUB.worldApi().list() : []; },
+        upsert: function (id, d) { return VARS_HUB && VARS_HUB.worldApi ? VARS_HUB.worldApi().upsert(id, d) : Promise.reject(new Error('未就绪')); },
+        remove: function (id) { return VARS_HUB && VARS_HUB.worldApi ? VARS_HUB.worldApi().remove(id) : Promise.reject(new Error('未就绪')); }
+      },
+      transferWallet: function (fromId, toId, currency, amount) {
+        return VARS_HUB && VARS_HUB.transferWallet
+          ? VARS_HUB.transferWallet(fromId, toId, currency, amount)
+          : Promise.reject(new Error('SOLVE 未就绪'));
       },
       scene: {
         getCurrent: function () { return VARS_HUB ? VARS_HUB.sceneApi().getCurrent() : null; },

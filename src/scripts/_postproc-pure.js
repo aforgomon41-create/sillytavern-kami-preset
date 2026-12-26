@@ -874,13 +874,15 @@ function ppBuildDynamicProtocolText(opts) {
     : ['illustration'];
   var hasChar = activeMods.indexOf('characters') >= 0;
   var hasThread = activeMods.indexOf('threads') >= 0;
+  var hasWorld = activeMods.indexOf('world') >= 0;
   var hasScene = activeMods.indexOf('scene') >= 0;
   var hasIllust = activeMods.indexOf('illustration') >= 0;
   var allowSize = hasIllust && !!opts.allowModelSize;
   var maintainWardrobe = hasIllust && !!opts.maintainWardrobe;
   var minCount = opts.minCount;
   var maxCount = opts.maxCount;
-  var needSolveOps = hasChar || hasThread || maintainWardrobe;
+  var needSolveOps = hasChar || hasThread || hasWorld || maintainWardrobe;
+  var charSlices = opts.charSlices && typeof opts.charSlices === 'object' ? opts.charSlices : {};
   var lines = [];
 
   if (hasIllust) {
@@ -896,30 +898,45 @@ function ppBuildDynamicProtocolText(opts) {
 
   if (needSolveOps) {
     lines.push('');
-    lines.push('### 共享 SOLVE 算子说明（Schema v4 · `solve_ops`）');
-    lines.push('- 仅使用单个 JSON 数组 `solve_ops` 维护启用模块；支持 `$createEntity` / `$set` / `$inc` / `$push` / `$pull` / `$unset` / `$deleteEntity` / `$group`。');
+    lines.push('### 共享 SOLVE 算子说明（Schema v5 · `solve_ops`）');
+    lines.push('- 仅使用单个 JSON 数组 `solve_ops` 维护启用模块；支持 `$createEntity` / `$set` / `$inc` / `$transfer` / `$push` / `$pull` / `$unset` / `$deleteEntity` / `$group`。');
     lines.push('- 已有实体可用 `@id.字段` 寻址；严禁写入 `meta.*`、`imagetags.*`、`scene.floors.*`、`folders.*`。');
   }
 
   if (hasChar) {
     lines.push('');
     lines.push('### 角色档案维护（`characters`）');
-    lines.push('- 新建角色用 `$createEntity`: `{ "characters.<id>": { "$from": "@tpl_npc_minor", "name": "中文名", "narrative": { "role": "...", "status": "..." } } }`。');
-    lines.push('- 更新现有角色用 `$set` 改 `characters.<id>.name` 或 `characters.<id>.narrative.*`（`role/tier/status/ageGender/appearanceText/personality/background/relationships/speech/motivation/nsfwModel/nsfwTraits`）。');
-    lines.push('- 关键经历用 `$push` 向 `@<id>.narrative.log` 追加纯中文短句字符串（引擎自动附带当前轮次 `round`）。');
+    lines.push('- 新建角色用 `$createEntity`: `{ "characters.<id>": { "$from": "@tpl_npc_minor", "name": "中文名", "tier": "配角", "role": "...", "status": "...", "profile": { ... } } }`（`tier`: 主角/核心/配角/龙套）。');
+    lines.push('- 更新现有角色优先用 `@<id>.tier` / `@<id>.role` / `@<id>.status` / `@<id>.profile.*`（`ageGender/appearance/personality/speech/background/goal/mind`）；长期执念写 `goal`、瞬时想法写 `mind`，离场跨回合推进升格为 `threads` 暗线并挂 `links`。');
+    lines.push('- 单向人际用 `@<id>.relations.<对方ID>` 维护（`label` / `note`' + (charSlices.char_score !== false ? ' / 可选 `score`: -100..100 单次 ±10 内' : '') + '）。');
+    if (charSlices.char_rpg) {
+      lines.push('- 数值与背包（`rpg`）：`rank` 位阶；`meters.<名>` 弹性量表（`{cur, max?}` 或纯文字描写）；`stats.<名>` 开放属性；`skills.<名>`；`effects.<名>`（结束即 `$unset`）；`wallet.<币种>` 转移用 `$transfer` 守恒；`bag.<id>` 一步写入 `{name, count?, equipped?, note?}`。');
+    }
+    if (charSlices.char_nsfw) {
+      lines.push('- 亲密域（`nsfw`）：`style` / `prefs[]` / `hiddenPrefs[]`（防全知） / `state`（日常留空）。');
+    }
+    lines.push('- 关键经历用 `$push` 向 `@<id>.profile.log` 追加纯中文短句字符串（引擎自动附带当前轮次 `round`）。');
   }
 
   if (hasThread) {
     lines.push('');
-    lines.push('### 暗线时钟维护（`threads`）');
-    lines.push('- 新建暗线用 `$createEntity`: `{ "threads.<id>": { "$from": "@tpl_thread_clock", "title": "...", "actor": "...", "maxSteps": 4, "stage": "...", "trigger": "..." } }`（上限 8 条）。');
-    lines.push('- 推进暗线用 `$inc`: `{ "@<id>.progress": 1 }`（单次变化上限 ±2）；推进日志用 `$push` 向 `@<id>.log` 追加纯中文短句字符串（引擎自动附带 `round`）；状态变更用 `$set` 改 `status`（`active`/`dormant`/`resolved`）、`stage`、`visibility`（`known`/`hidden`）。');
+    lines.push('### 剧情暗线维护（`threads`）');
+    lines.push('- 新建暗线用 `$createEntity`: `{ "threads.<id>": { "$from": "@tpl_thread_clock", "title": "...", "actor": "...", "maxSteps": 4, "stage": "...", "trigger": "...", "links": ["<角色或世界志ID>"] } }`（上限 8 条）。');
+    lines.push('- 推进暗线用 `$inc`: `{ "@<id>.progress": 1 }`（单次变化上限 ±2）；推进日志用 `$push` 向 `@<id>.log` 追加纯中文短句字符串（引擎自动附带 `round`）；状态变更用 `$set` 改 `status`（`active`/`dormant`/`resolved`）、`stage`、`visibility`（`known`/`hidden`）、`links`。');
+  }
+
+  if (hasWorld) {
+    lines.push('');
+    lines.push('### 世界志维护（`world`）');
+    lines.push('- 统一世界志承载 5 类条目（`kind`: `地点` / `势力` / `设定` / `秘密` / `器物`，上限 40 条）；建议 `w_` 前缀 ID，新建可带 `"$from": "@tpl_world_entry"`。');
+    lines.push('- 统一字段：`name`、`kind`、`summary`、`secret`（隐藏真相，防全知）、`known`（主角是否已知）、`status`、`parent`（上级世界志 ID 或 `null`）、`links`（关联角色或世界志 ID）、`source`（`剧情` 或 `玩家`）。');
+    lines.push('- 严禁改写或删除 `source` 为「玩家」的世界志铁律条目。');
   }
 
   if (hasScene) {
     lines.push('');
     lines.push('### 场景时钟（顶层 `"scene"` 对象）');
-    lines.push('- 输出顶层 `"scene"` 对象，包含 12 个标准中文键：`历法`、`年`、`月`、`日`、`星期`、`节日`、`时`、`分`、`区域`、`地点`、`天气`、`温度`（无变化可沿用当前值，未知留空 `""`），并可选第 13 键 `"在场": ["<角色ID>"]`。');
+    lines.push('- 输出顶层 `"scene"` 对象，包含 12 个标准中文键：`历法`、`年`、`月`、`日`、`星期`、`节日`、`时`、`分`、`区域`、`地点`、`天气`、`温度`（无变化可沿用当前值，未知留空 `""`），并可选 `"在场": ["<角色ID>"]`' + (hasWorld ? ' 与 `"地点ID": "<世界志地点ID或null>"`' : '') + '。');
   }
 
   if (maintainWardrobe) {
@@ -951,10 +968,13 @@ function ppBuildDynamicProtocolText(opts) {
   if (needSolveOps) {
     var opsSample = [];
     if (hasChar) {
-      opsSample.push({ $set: { '@lin_yue.narrative.status': '在雨巷对峙' } });
+      opsSample.push({ $set: { '@lin_yue.status': '在雨巷对峙' } });
     }
     if (hasThread) {
       opsSample.push({ $inc: { '@t_audit.progress': 1 } });
+    }
+    if (hasWorld) {
+      opsSample.push({ $createEntity: { 'world.w_alley': { '$from': '@tpl_world_entry', name: '雨巷', kind: '地点', summary: '老城区湿冷石板巷', known: true } } });
     }
     if (maintainWardrobe) {
       opsSample.push({ $set: { 'outfits.o_trench': { name: '米色风衣', parts: { outer: ['1.3::beige long trench coat::'] }, uc: [] } } });
@@ -964,6 +984,7 @@ function ppBuildDynamicProtocolText(opts) {
   }
   if (hasScene) {
     schemaObj.scene = { '历法': '公历', '年': 2026, '月': 10, '日': 12, '星期': '一', '节日': '', '时': 21, '分': 30, '区域': '老城区', '地点': '雨巷', '天气': '小雨', '温度': '16°C', '在场': ['lin_yue'] };
+    if (hasWorld) { schemaObj.scene['地点ID'] = 'w_alley'; }
   }
   if (hasIllust) {
     var sampleChar = {
@@ -1003,6 +1024,7 @@ export function buildIllustrationPromptMessages(opts) {
     : ['illustration'];
   var hasChar = activeMods.indexOf('characters') >= 0;
   var hasThread = activeMods.indexOf('threads') >= 0;
+  var hasWorld = activeMods.indexOf('world') >= 0;
   var hasScene = activeMods.indexOf('scene') >= 0;
   var hasIllust = activeMods.indexOf('illustration') >= 0;
   var adapterId = cfg.modelAdapter === 'auto'
@@ -1033,6 +1055,7 @@ export function buildIllustrationPromptMessages(opts) {
     : DEFAULT_POSTPROC_VARS_TASK;
   var dynamicProto = ppBuildDynamicProtocolText({
     activeModules: activeMods,
+    charSlices: opts.charSlices,
     allowModelSize: !!opts.allowModelSize,
     maintainWardrobe: !!opts.maintainWardrobe,
     wardrobePrompt: cfg.wardrobePrompt,
@@ -1225,6 +1248,7 @@ export function buildIllustrationPromptMessages(opts) {
       hasCardRef: !!cardText,
       hasPrevShots: prevShots.length > 0,
       hasThreadModule: hasThread,
+      hasWorldModule: hasWorld,
       hasSceneModule: hasScene,
       activeModules: activeMods.slice()
     }
@@ -1312,6 +1336,11 @@ export function parsePostProcJson(rawText, opts) {
     if (rawPresent) {
       scOut.present = rawPresent.map(function (x) { return ppTrim(x).replace(/^@/, ''); }).filter(Boolean);
       if (scOut.present.length) { scAny = true; }
+    }
+    if (Object.prototype.hasOwnProperty.call(rawScene, '地点ID') || Object.prototype.hasOwnProperty.call(rawScene, 'locationId')) {
+      var rawLoc = Object.prototype.hasOwnProperty.call(rawScene, '地点ID') ? rawScene['地点ID'] : rawScene.locationId;
+      scOut.locationId = rawLoc ? ppTrim(rawLoc).replace(/^@/, '') : null;
+      scAny = true;
     }
     if (scAny) { scene = scOut; }
   }
@@ -1644,8 +1673,13 @@ export function sanitizeMainKamiVarsOps(rawTextOrOps, opts) {
   opts = opts || {};
   var existingChars = opts.existingCharacters && typeof opts.existingCharacters === 'object' ? opts.existingCharacters : {};
   var existingThreads = opts.existingThreads && typeof opts.existingThreads === 'object' ? opts.existingThreads : {};
+  var existingWorld = opts.existingWorld && typeof opts.existingWorld === 'object' ? opts.existingWorld : {};
   var allowChars = opts.allowCharacters !== false;
   var allowThreads = opts.allowThreads !== false;
+  var allowWorld = opts.allowWorld !== false;
+  var allowScore = opts.allowScore !== false;
+  var allowRpg = opts.allowRpg !== false;
+  var allowNsfw = opts.allowNsfw !== false;
   var parsed = rawTextOrOps;
   if (typeof rawTextOrOps === 'string') {
     var s = ppStripThinking(rawTextOrOps);
@@ -1660,6 +1694,57 @@ export function sanitizeMainKamiVarsOps(rawTextOrOps, opts) {
   }
   var list = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? [parsed] : []);
   var warnings = [];
+  function charNarrSubKeys() { return ['tier', 'role', 'status', 'profile', 'relations', 'rpg', 'nsfw', 'narrative']; }
+  function isProtectedPlayerWorld(rawPath) {
+    var p = ppTrim(rawPath).replace(/^\//, '').replace(/\//g, '.');
+    var wid = '';
+    if (p.charAt(0) === '@') { wid = p.slice(1).split('.')[0]; }
+    else if (p.indexOf('world.') === 0) { wid = p.split('.')[1] || ''; }
+    return !!(wid && existingWorld[wid] && existingWorld[wid].source === '玩家');
+  }
+  function isWorldPath(kp) {
+    return kp.indexOf('world.') === 0 || (kp.charAt(0) === '@' && !!existingWorld[kp.slice(1).split('.')[0]]);
+  }
+  function isCharPath(kp) {
+    if (kp.indexOf('characters.') === 0) { return true; }
+    if (kp.charAt(0) === '@') {
+      var aid = kp.slice(1).split('.')[0];
+      if (existingChars[aid]) { return true; }
+      return /\.(?:narrative|profile|relations|rpg|nsfw|tier|role|status)(?:\.|$)/.test(kp);
+    }
+    return false;
+  }
+  function isThreadPath(kp) {
+    return kp.indexOf('threads.') === 0 || (kp.charAt(0) === '@' && !!existingThreads[kp.slice(1).split('.')[0]]);
+  }
+  function stripDisallowedCharSlices(kp, val) {
+    var p = ppTrim(kp).replace(/^\//, '').replace(/\//g, '.');
+    if (p.indexOf('characters.') === 0 || (p.charAt(0) === '@' && isCharPath(p))) {
+      var parts = p.split('.');
+      var sub = p.charAt(0) === '@' ? parts[1] : parts[2];
+      if (sub === 'rpg' && !allowRpg) { warnings.push('数值与背包切片未开启，已跳过：' + kp); return { skip: true }; }
+      if (sub === 'nsfw' && !allowNsfw) { warnings.push('亲密域切片未开启，已跳过：' + kp); return { skip: true }; }
+      if (sub === 'relations' && parts[p.charAt(0) === '@' ? 3 : 4] === 'score' && !allowScore) {
+        warnings.push('好感数值切片未开启，已跳过：' + kp); return { skip: true };
+      }
+      if (val && typeof val === 'object' && !Array.isArray(val) && ((p.charAt(0) !== '@' && parts.length === 2) || (p.charAt(0) === '@' && parts.length === 1))) {
+        var cp = Object.assign({}, val);
+        if (Object.prototype.hasOwnProperty.call(cp, 'visual')) { delete cp.visual; warnings.push('已剥离主模型写入角色中的 visual 字段：' + kp); }
+        if (!allowRpg && Object.prototype.hasOwnProperty.call(cp, 'rpg')) { delete cp.rpg; warnings.push('已剥离未开启 rpg 切片：' + kp); }
+        if (!allowNsfw && Object.prototype.hasOwnProperty.call(cp, 'nsfw')) { delete cp.nsfw; warnings.push('已剥离未开启 nsfw 切片：' + kp); }
+        if (!allowScore && cp.relations && typeof cp.relations === 'object') {
+          var rc = {};
+          Object.keys(cp.relations).forEach(function (rk) {
+            var rv = cp.relations[rk];
+            if (rv && typeof rv === 'object') { var item = Object.assign({}, rv); delete item.score; rc[rk] = item; }
+          });
+          cp.relations = rc;
+        }
+        return { skip: false, val: cp };
+      }
+    }
+    return { skip: false, val: val };
+  }
   function filterObj(stmt) {
     if (!stmt || typeof stmt !== 'object' || Array.isArray(stmt)) { return null; }
     var out = {};
@@ -1683,6 +1768,7 @@ export function sanitizeMainKamiVarsOps(rawTextOrOps, opts) {
         for (var ti = 0; ti < targets.length; ti++) {
           var tRaw = ppTrim(targets[ti]);
           if (ppIsBlockedMainPath(tRaw)) { warnings.push('主模型禁止删除内部路径：' + tRaw); continue; }
+          if (isProtectedPlayerWorld(tRaw)) { warnings.push('已保护玩家确立的世界志铁律，禁止删除：' + tRaw); continue; }
           var tid = tRaw.charAt(0) === '@' ? tRaw.slice(1).split('.')[0] : '';
           var cRec = tid ? existingChars[tid] : null;
           var isFullCharDel = (tRaw.charAt(0) === '@' && tRaw.indexOf('.') < 0 && !!cRec) || /^characters\.[^.]+$/.test(tRaw);
@@ -1692,36 +1778,52 @@ export function sanitizeMainKamiVarsOps(rawTextOrOps, opts) {
             return vv && (typeof vv === 'string' ? !!vv : (Array.isArray(vv) ? vv.length > 0 : (typeof vv === 'object' ? Object.keys(vv).length > 0 : true)));
           }));
           if (isFullCharDel && hasVis) {
-            /* 保护视觉资产：有 visual 的角色被主模型删除时，仅清空 narrative 域 */
-            warnings.push('已保护角色视觉资产，删除降级为仅清理 narrative：' + delId);
-            out.$unset = (out.$unset || []).concat(['characters.' + delId + '.narrative']);
+            /* 保护视觉资产：有 visual 的角色被主模型删除时，仅清空叙事相关字段 */
+            warnings.push('已保护角色视觉资产，删除降级为仅清理叙事域：' + delId);
+            var existingKeys = charNarrSubKeys().filter(function (nk) { return existingChars[delId][nk] !== undefined; });
+            var unsetList = existingKeys.length ? existingKeys.map(function (nk) { return 'characters.' + delId + '.' + nk; }) : ['characters.' + delId + '.profile'];
+            out.$unset = (out.$unset || []).concat(unsetList);
             continue;
           }
-          if (!allowChars && (tRaw.indexOf('characters.') === 0 || (tid && existingChars[tid]))) { continue; }
-          if (!allowThreads && (tRaw.indexOf('threads.') === 0 || (tid && existingThreads[tid]))) { continue; }
+          if (!allowChars && isCharPath(tRaw)) { continue; }
+          if (!allowThreads && isThreadPath(tRaw)) { continue; }
+          if (!allowWorld && isWorldPath(tRaw)) { continue; }
           kept.push(tRaw);
         }
         if (kept.length) { out[op] = (out[op] || []).concat(kept); }
         continue;
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) { continue; }
+      if (op === '$transfer') {
+        if (!allowChars || !allowRpg) { warnings.push('数值与背包切片未开启，已拦截 $transfer'); continue; }
+        var trOut = {};
+        Object.keys(body).forEach(function (srcP) {
+          if (ppIsBlockedMainPath(srcP) || !body[srcP] || typeof body[srcP] !== 'object') { return; }
+          var dsts = {};
+          Object.keys(body[srcP]).forEach(function (dstP) {
+            if (!ppIsBlockedMainPath(dstP)) { dsts[dstP] = body[srcP][dstP]; }
+          });
+          if (Object.keys(dsts).length) { trOut[srcP] = dsts; }
+        });
+        if (Object.keys(trOut).length) { out.$transfer = trOut; }
+        continue;
+      }
       if (op === '$createEntity' || op === '$set' || op === '$inc' || op === '$push' || op === '$pull') {
         var mapOut = {};
         var bKeys = Object.keys(body);
         for (var bi = 0; bi < bKeys.length; bi++) {
           var kp = bKeys[bi];
           if (ppIsBlockedMainPath(kp)) { warnings.push('主模型禁止写入内部路径：' + kp); continue; }
-          var isCharPath = kp.indexOf('characters.') === 0 || (kp.charAt(0) === '@' && kp.indexOf('.narrative') > 0);
-          var isThreadPath = kp.indexOf('threads.') === 0 || (kp.charAt(0) === '@' && existingThreads[kp.slice(1).split('.')[0]]);
-          if (!allowChars && isCharPath) { warnings.push('角色存档未处于直出模式，已跳过：' + kp); continue; }
-          if (!allowThreads && isThreadPath) { warnings.push('暗线时钟未处于直出模式，已跳过：' + kp); continue; }
-          var val = body[kp];
-          if (op === '$createEntity' && val && typeof val === 'object' && !Array.isArray(val) && kp.indexOf('characters.') === 0 && Object.prototype.hasOwnProperty.call(val, 'visual')) {
-            val = Object.assign({}, val);
-            delete val.visual;
-            warnings.push('已剥离主模型新建角色中的 visual 字段：' + kp);
-          }
-          mapOut[kp] = val;
+          if (isProtectedPlayerWorld(kp)) { warnings.push('已保护玩家确立的世界志铁律，禁止修改：' + kp); continue; }
+          var charHit = isCharPath(kp);
+          var threadHit = isThreadPath(kp);
+          var worldHit = isWorldPath(kp);
+          if (!allowChars && charHit) { warnings.push('角色档案未处于直出模式，已跳过：' + kp); continue; }
+          if (!allowThreads && threadHit) { warnings.push('剧情暗线未处于直出模式，已跳过：' + kp); continue; }
+          if (!allowWorld && worldHit) { warnings.push('世界志未处于直出模式，已跳过：' + kp); continue; }
+          var sliced = stripDisallowedCharSlices(kp, body[kp]);
+          if (sliced.skip) { continue; }
+          mapOut[kp] = sliced.val;
         }
         if (Object.keys(mapOut).length) { out[op] = mapOut; }
         continue;
@@ -1993,33 +2095,39 @@ export function sanitizeMainWorldThreadBlocks(blocks, opts) {
   return { ok: true, ops: ops, touchedIds: touchedIds, warnings: warnings, expected: expected };
 }
 
-/* 统一二次处理 SOLVE 算子多域白名单（Schema v4）：
-   严格按已启用模块放行 characters.narrative / characters.visual / threads / outfits / scene.current，
-   双向保护未授权域数据（$deleteEntity 自动降级为 $unset 仅删授权域），并拦截一切内部路径。 */
+/* 统一二次处理 SOLVE 算子多域白名单（Schema v5）：
+   严格按已启用模块放行 characters（tier/role/status/profile/relations/rpg/nsfw/visual）、threads、world、outfits、scene.current，
+   保护 source==='玩家' 的世界志铁律与未授权域数据，支持 $transfer 货币守恒转移，并拦截一切内部路径。 */
 export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
   opts = opts || {};
   var allowChar = !!opts.allowCharacters;
   var allowThread = !!opts.allowThreads;
+  var allowWorld = !!opts.allowWorld;
   var allowScene = !!opts.allowScene;
   var allowVisual = !!opts.allowVisual;
+  var allowScore = opts.allowScore !== false;
+  var allowRpg = opts.allowRpg !== false;
+  var allowNsfw = opts.allowNsfw !== false;
   var existingNarr = (opts.existingNarrative && typeof opts.existingNarrative === 'object') ? opts.existingNarrative : {};
   var existingVis = (opts.existingVisual && typeof opts.existingVisual === 'object') ? opts.existingVisual : {};
   var existingThreads = (opts.existingThreads && typeof opts.existingThreads === 'object') ? opts.existingThreads : {};
+  var existingWorld = (opts.existingWorld && typeof opts.existingWorld === 'object') ? opts.existingWorld : {};
   var parsed = rawTextOrOps;
+  var emptyCounts = { characters: 0, threads: 0, world: 0, visual: 0, scene: 0 };
   if (typeof rawTextOrOps === 'string') {
     var s = ppStripThinking(rawTextOrOps);
-    if (!s) { return { ok: true, ops: [], warnings: [], counts: { characters: 0, threads: 0, visual: 0, scene: 0 } }; }
+    if (!s) { return { ok: true, ops: [], warnings: [], counts: emptyCounts }; }
     var fenceM = /```(?:json)?\s*([\s\S]*?)```/i.exec(s);
     if (fenceM) { s = ppTrim(fenceM[1]); }
     try {
       parsed = typeof opts.parseOperations === 'function' ? opts.parseOperations(s) : JSON.parse(ppRepairJson(s));
     } catch (e1) {
-      return { ok: false, ops: [], warnings: ['solve_ops JSON 解析失败：' + (e1 && e1.message ? e1.message : String(e1))], counts: { characters: 0, threads: 0, visual: 0, scene: 0 } };
+      return { ok: false, ops: [], warnings: ['solve_ops JSON 解析失败：' + (e1 && e1.message ? e1.message : String(e1))], counts: emptyCounts };
     }
   }
   var list = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? [parsed] : []);
   var warnings = [];
-  var counts = { characters: 0, threads: 0, visual: 0, scene: 0 };
+  var counts = { characters: 0, threads: 0, world: 0, visual: 0, scene: 0 };
 
   function normSegs(rawPath) {
     var p = ppTrim(rawPath).replace(/^\//, '').replace(/\//g, '.');
@@ -2029,6 +2137,7 @@ export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
       if (!aParts.length) { return null; }
       var eid = aParts[0];
       if (existingThreads[eid]) { return ['threads'].concat(aParts); }
+      if (existingWorld[eid]) { return ['world'].concat(aParts); }
       if (existingNarr[eid] || existingVis[eid]) { return ['characters'].concat(aParts); }
       return ['characters'].concat(aParts);
     }
@@ -2040,6 +2149,9 @@ export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
     if (segs[0] === 'meta' || segs[0] === 'imagetags' || segs[0] === 'folders') { return true; }
     if (segs[0] === 'scene' && segs[1] === 'floors') { return true; }
     return false;
+  }
+  function isProtectedPlayerWorldSegs(segs) {
+    return segs && segs[0] === 'world' && segs[1] && existingWorld[segs[1]] && existingWorld[segs[1]].source === '玩家';
   }
   function hasNonEmpty(obj) {
     if (!obj || typeof obj !== 'object') { return false; }
@@ -2053,6 +2165,7 @@ export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
     }
     return false;
   }
+  var NARR_SUBKEYS = ['narrative', 'profile', 'relations', 'tier', 'role', 'status', 'rpg', 'nsfw'];
   function filterWritePath(rawPath, op, val) {
     var segs = normSegs(rawPath);
     if (!segs || isInternalSegs(segs)) {
@@ -2063,6 +2176,12 @@ export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
     if (root === 'threads') {
       if (!allowThread) { warnings.push('暗线模块未启用二次处理，已拦截：' + rawPath); return null; }
       counts.threads++;
+      return { path: rawPath, val: val };
+    }
+    if (root === 'world') {
+      if (!allowWorld) { warnings.push('世界志模块未启用二次处理，已拦截：' + rawPath); return null; }
+      if (isProtectedPlayerWorldSegs(segs)) { warnings.push('已保护玩家确立的世界志铁律，禁止修改：' + rawPath); return null; }
+      counts.world++;
       return { path: rawPath, val: val };
     }
     if (root === 'outfits') {
@@ -2077,8 +2196,11 @@ export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
     }
     if (root === 'characters') {
       var sub = segs[2];
-      if (sub === 'narrative') {
+      if (NARR_SUBKEYS.indexOf(sub) >= 0) {
         if (!allowChar) { warnings.push('角色叙事模块未启用二次处理，已拦截：' + rawPath); return null; }
+        if (sub === 'rpg' && !allowRpg) { warnings.push('数值与背包切片未开启，已拦截：' + rawPath); return null; }
+        if (sub === 'nsfw' && !allowNsfw) { warnings.push('亲密域切片未开启，已拦截：' + rawPath); return null; }
+        if (sub === 'relations' && segs[4] === 'score' && !allowScore) { warnings.push('好感数值切片未开启，已拦截：' + rawPath); return null; }
         counts.characters++;
         return { path: rawPath, val: val };
       }
@@ -2095,8 +2217,12 @@ export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
       if (segs.length === 2 && val && typeof val === 'object' && !Array.isArray(val)) {
         var nextVal = Object.assign({}, val);
         var hasAllowed = false;
-        if (Object.prototype.hasOwnProperty.call(nextVal, 'narrative')) {
-          if (!allowChar) { delete nextVal.narrative; warnings.push('已剥离未授权 narrative 字段：' + rawPath); }
+        for (var ni = 0; ni < NARR_SUBKEYS.length; ni++) {
+          var nk = NARR_SUBKEYS[ni];
+          if (!Object.prototype.hasOwnProperty.call(nextVal, nk)) { continue; }
+          if (!allowChar) { delete nextVal[nk]; warnings.push('已剥离未授权 ' + nk + ' 字段：' + rawPath); }
+          else if (nk === 'rpg' && !allowRpg) { delete nextVal.rpg; warnings.push('已剥离未开启 rpg 切片：' + rawPath); }
+          else if (nk === 'nsfw' && !allowNsfw) { delete nextVal.nsfw; warnings.push('已剥离未开启 nsfw 切片：' + rawPath); }
           else { hasAllowed = true; counts.characters++; }
         }
         if (Object.prototype.hasOwnProperty.call(nextVal, 'visual')) {
@@ -2147,6 +2273,11 @@ export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
             if (!allowThread) { warnings.push('暗线模块未启用，禁止删除：' + tRaw); continue; }
             kept.push(tRaw); counts.threads++; continue;
           }
+          if (segs[0] === 'world') {
+            if (!allowWorld) { warnings.push('世界志模块未启用，禁止删除：' + tRaw); continue; }
+            if (isProtectedPlayerWorldSegs(segs)) { warnings.push('已保护玩家确立的世界志铁律，禁止删除：' + tRaw); continue; }
+            kept.push(tRaw); counts.world++; continue;
+          }
           if (segs[0] === 'outfits') {
             if (!allowVisual) { warnings.push('视觉模块未启用，禁止删除衣柜：' + tRaw); continue; }
             kept.push(tRaw); counts.visual++; continue;
@@ -2164,7 +2295,7 @@ export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
                 kept.push(tRaw); counts.characters++; counts.visual++;
               } else if (allowChar && !allowVisual) {
                 if (hasV) {
-                  warnings.push('已保护角色视觉资产，删除降级为仅清理 narrative：' + cid);
+                  warnings.push('已保护角色视觉资产，删除降级为仅清理叙事域：' + cid);
                   out.$unset = (out.$unset || []).concat(['characters.' + cid + '.narrative']);
                   counts.characters++;
                 } else { kept.push(tRaw); counts.characters++; }
@@ -2177,7 +2308,7 @@ export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
               } else {
                 warnings.push('无权删除角色：' + tRaw);
               }
-            } else if (segs[2] === 'narrative') {
+            } else if (NARR_SUBKEYS.indexOf(segs[2]) >= 0) {
               if (!allowChar) { warnings.push('无权删除角色叙事字段：' + tRaw); continue; }
               kept.push(tRaw); counts.characters++;
             } else if (segs[2] === 'visual' || segs[2] === 'folder') {
@@ -2192,6 +2323,22 @@ export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
         continue;
       }
       if (!body || typeof body !== 'object' || Array.isArray(body)) { continue; }
+      if (op === '$transfer') {
+        if (!allowChar || !allowRpg) { warnings.push('数值与背包切片未开启，已拦截 $transfer'); continue; }
+        var trOut = {};
+        Object.keys(body).forEach(function (srcP) {
+          var sSegs = normSegs(srcP);
+          if (!sSegs || isInternalSegs(sSegs) || !body[srcP] || typeof body[srcP] !== 'object') { return; }
+          var dsts = {};
+          Object.keys(body[srcP]).forEach(function (dstP) {
+            var dSegs = normSegs(dstP);
+            if (dSegs && !isInternalSegs(dSegs)) { dsts[dstP] = body[srcP][dstP]; }
+          });
+          if (Object.keys(dsts).length) { trOut[srcP] = dsts; counts.characters++; }
+        });
+        if (Object.keys(trOut).length) { out.$transfer = trOut; }
+        continue;
+      }
       if (op === '$createEntity' || op === '$set' || op === '$inc' || op === '$push' || op === '$pull') {
         var mapOut = {};
         var bKeys = Object.keys(body);

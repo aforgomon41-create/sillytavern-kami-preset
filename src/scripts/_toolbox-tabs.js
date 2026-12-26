@@ -179,7 +179,7 @@ export function openToolbox(key, sub) {
       return ownedSolve;
     }
     function offlineStatus() {
-      return { phase: 'offline', sessionPhase: 'offline', mode: 'none', version: '', schemaVersion: 4, defId: 'kami-state-v2', round: 0, error: '变量中枢尚未就绪', dirty: false, chatId: '', ready: false, characterCount: 0, threadCount: 0, outfitCount: 0 };
+      return { phase: 'offline', sessionPhase: 'offline', mode: 'none', version: '', schemaVersion: 5, defId: 'kami-state-v3', round: 0, error: '变量中枢尚未就绪', dirty: false, chatId: '', ready: false, characterCount: 0, threadCount: 0, worldCount: 0, outfitCount: 0 };
     }
     SOLVE_BRIDGE = {
       __isProxy: true,
@@ -212,6 +212,10 @@ export function openToolbox(key, sub) {
       upsertThread: function (id, p) { var t = targetSolve(); return t ? t.upsertThread(id, p) : Promise.reject(new Error('SOLVE 未就绪')); },
       stepThread: function (id, d) { var t = targetSolve(); return t ? t.stepThread(id, d) : Promise.reject(new Error('SOLVE 未就绪')); },
       removeThread: function (id) { var t = targetSolve(); return t ? t.removeThread(id) : Promise.reject(new Error('SOLVE 未就绪')); },
+      getWorldEntries: function () { var t = targetSolve(); return (t && t.getWorldEntries) ? t.getWorldEntries() : {}; },
+      upsertWorldEntry: function (id, p) { var t = targetSolve(); return (t && t.upsertWorldEntry) ? t.upsertWorldEntry(id, p) : Promise.reject(new Error('SOLVE 未就绪')); },
+      removeWorldEntry: function (id) { var t = targetSolve(); return (t && t.removeWorldEntry) ? t.removeWorldEntry(id) : Promise.reject(new Error('SOLVE 未就绪')); },
+      transferWallet: function (a, b, c, d) { var t = targetSolve(); return (t && t.transferWallet) ? t.transferWallet(a, b, c, d) : Promise.reject(new Error('SOLVE 未就绪')); },
       getSceneCurrent: function () { var t = targetSolve(); return (t && t.getSceneCurrent) ? t.getSceneCurrent() : null; },
       getFloorScene: function (fk) { var t = targetSolve(); return (t && t.getFloorScene) ? t.getFloorScene(fk) : null; },
       setFloorScene: function (fk, p, o) { var t = targetSolve(); return (t && t.setFloorScene) ? t.setFloorScene(fk, p, o) : Promise.reject(new Error('SOLVE 未就绪')); },

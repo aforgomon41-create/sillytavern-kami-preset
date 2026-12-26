@@ -146,8 +146,8 @@ eq(tc.normalizeOutfitRecord({ id: 'o1', name: '测试装', folder: ' 礼服 ' })
 /* 验证 SOLVE schema v3 包含统一 folders */
 const fakeZ = {
   object: (shape) => ({ _shape: shape, optional: function () { return this; }, default: function (v) { this._def = v; return this; }, passthrough: function () { return this; } }),
-  string: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  number: () => ({ int() { return this; }, min() { return this; }, optional: function () { return this; }, default: function () { return this; } }),
+  string: () => ({ nullable: function () { return this; }, optional: function () { return this; }, default: function () { return this; } }),
+  number: () => ({ int() { return this; }, min() { return this; }, max() { return this; }, optional: function () { return this; }, default: function () { return this; } }),
   boolean: () => ({ optional: function () { return this; }, default: function () { return this; } }),
   array: () => ({ optional: function () { return this; }, default: function () { return this; } }),
   record: () => ({ optional: function () { return this; }, default: function () { return this; } }),

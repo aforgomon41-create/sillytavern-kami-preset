@@ -563,8 +563,8 @@ function makeHost(ls, fetchImpl) {
 {
   const fakeZ = {
     object: (shape) => ({ _shape: shape, optional() { return this; }, default(v) { this._def = v; return this; }, passthrough() { return this; } }),
-    string: () => ({ optional() { return this; }, default() { return this; } }),
-    number: () => ({ int() { return this; }, min() { return this; }, optional() { return this; }, default() { return this; } }),
+    string: () => ({ nullable() { return this; }, optional() { return this; }, default() { return this; } }),
+    number: () => ({ int() { return this; }, min() { return this; }, max() { return this; }, optional() { return this; }, default() { return this; } }),
     boolean: () => ({ optional() { return this; }, default() { return this; } }),
     array: () => ({ optional() { return this; }, default() { return this; } }),
     record: () => ({ optional() { return this; }, default() { return this; } }),
@@ -573,11 +573,12 @@ function makeHost(ls, fetchImpl) {
     any: () => ({ optional() { return this; } })
   };
   const def = buildKamiSolveDefinition(fakeZ);
-  ok(def.initialData.threads && typeof def.initialData.threads === 'object', 'SOLVE v4 initialData 含 threads');
-  ok(def.initialData.characters && typeof def.initialData.characters === 'object', 'SOLVE v4 initialData 含 characters');
-  ok(def.initialData.scene && def.initialData.scene.current && typeof def.initialData.scene.floors === 'object', 'SOLVE v4 initialData 含 scene');
-  eq(def.initialData.meta?.schemaVersion, 4, 'SOLVE initialData 含 meta.schemaVersion === 4');
-  ok(Array.isArray(def.internal) && def.internal.includes('meta') && def.internal.includes('outfits') && def.internal.includes('imagetags'), 'SOLVE v4 internal 包含 meta / outfits / imagetags（主模型不可见）');
+  ok(def.initialData.threads && typeof def.initialData.threads === 'object', 'SOLVE v5 initialData 含 threads');
+  ok(def.initialData.world && typeof def.initialData.world === 'object', 'SOLVE v5 initialData 含 world');
+  ok(def.initialData.characters && typeof def.initialData.characters === 'object', 'SOLVE v5 initialData 含 characters');
+  ok(def.initialData.scene && def.initialData.scene.current && typeof def.initialData.scene.floors === 'object', 'SOLVE v5 initialData 含 scene');
+  eq(def.initialData.meta?.schemaVersion, 5, 'SOLVE initialData 含 meta.schemaVersion === 5');
+  ok(Array.isArray(def.internal) && def.internal.includes('meta') && def.internal.includes('outfits') && def.internal.includes('imagetags'), 'SOLVE v5 internal 包含 meta / outfits / imagetags（主模型不可见）');
 
   const rawMsg = '正文。<world_threads>[{"$set":{"threads.audit":{"title":"旧校舍追查","actor":"风纪部","progress":3,"maxSteps":4,"stage":"逼近","trigger":"封锁活动室","visibility":"hidden"},"characters.hack.visual":{"nameTag":"bad"}}},{"$inc":{"threads.audit.progress":5}},{"$set":{"threads.done_t":{"title":"已完结","status":"resolved","progress":2,"maxSteps":2}}}]</world_threads>';
   const blk = postprocPure.extractWorldThreadsBlock(rawMsg);
@@ -679,8 +680,8 @@ function makeHost(ls, fetchImpl) {
 {
   const fakeZ = {
     object: (shape) => ({ _shape: shape, optional() { return this; }, default(v) { this._def = v; return this; }, passthrough() { return this; } }),
-    string: () => ({ optional() { return this; }, default() { return this; } }),
-    number: () => ({ int() { return this; }, min() { return this; }, optional() { return this; }, default() { return this; } }),
+    string: () => ({ nullable() { return this; }, optional() { return this; }, default() { return this; } }),
+    number: () => ({ int() { return this; }, min() { return this; }, max() { return this; }, optional() { return this; }, default() { return this; } }),
     boolean: () => ({ optional() { return this; }, default() { return this; } }),
     array: () => ({ optional() { return this; }, default() { return this; } }),
     record: () => ({ optional() { return this; }, default() { return this; } }),
@@ -825,17 +826,18 @@ function makeHost(ls, fetchImpl) {
       await reopened.dispose();
     }
 
-    /* Clean-Slate Schema v4（kami-state-v2）真实内核多 swipe 持久化与重开回读验证 */
+    /* Clean-Slate Schema v5（kami-state-v3）真实内核多 swipe 持久化与重开回读验证 */
     {
-      const { host, ctx } = makeRealHost('clean-slate-v4');
+      const { host, ctx } = makeRealHost('clean-slate-v5');
       installKernel({ scope: host });
       const bridge = createKamiSolveBridge({ host });
-      ok(await bridge.connect() && bridge.ready(), 'v4 clean-slate bridge 就绪');
+      ok(await bridge.connect() && bridge.ready(), 'v5 clean-slate bridge 就绪');
       await bridge.setModule('illustration', true);
       await bridge.submitOps({
         $createEntity: {
-          'characters.rin': { name: '白石凛', narrative: { role: '女主', status: '在教室' }, visual: { kind: 'oc', activeOutfitId: 'o_sailor' } },
+          'characters.rin': { name: '白石凛', tier: '主角', role: '女主', status: '在教室', visual: { kind: 'oc', activeOutfitId: 'o_sailor' } },
           'threads.t_stolen': { title: '失窃案', actor: '风纪部', progress: 2, maxSteps: 4 },
+          'world.w_school': { name: '旧校舍', kind: '地点', summary: '教学楼' },
           'outfits.o_sailor': { id: 'o_sailor', name: '水手服', folder: '校服' }
         }
       });
@@ -844,7 +846,7 @@ function makeHost(ls, fetchImpl) {
         { is_user: true, is_system: false, mes: 'Next turn', extra: {} },
         { is_user: false, is_system: false, mes: 'Reply A', swipe_id: 0, swipes: ['Reply A'], swipe_info: [{}], extra: {}, variables: [{}] }
       );
-      await bridge.submitOps({ $set: { '@rin.narrative.role': '女主1' } });
+      await bridge.submitOps({ $set: { '@rin.role': '女主1' } });
       ctx.chat[4].swipes.push('Reply B');
       ctx.chat[4].swipe_info.push({ extra: {} });
       ctx.chat[4].variables.push({});
@@ -853,18 +855,19 @@ function makeHost(ls, fetchImpl) {
       ctx.chat[4].extra = {};
       ctx.eventSource.emit('MESSAGE_SWIPED', 4);
       await new Promise(r => setTimeout(r, 40));
-      await bridge.submitOps({ $set: { '@rin.narrative.role': '女主2' } });
+      await bridge.submitOps({ $set: { '@rin.role': '女主2' } });
       await bridge.dispose();
       delete host.__SOLVE_KERNEL__;
 
       installKernel({ scope: host });
       const bridge2 = createKamiSolveBridge({ host });
-      ok(await bridge2.connect() && bridge2.ready(), 'v4 重开后 bridge 就绪（error=' + bridge2.status().error + '）');
-      eq(bridge2.getNarrativeCharacters().rin?.name, '白石凛', 'v4 重开保留角色');
-      eq(bridge2.getNarrativeCharacters().rin?.role, '女主2', 'v4 多 swipe 保留最新角色状态');
-      eq(bridge2.getVisualOutfits().o_sailor?.name, '水手服', 'v4 重开保留衣柜');
-      eq(bridge2.getNarrativeThreads().t_stolen?.title, '失窃案', 'v4 重开保留暗线');
-      eq(bridge2.getFloorImagetags('floor_2').length, 1, 'v4 重开保留 imagetags');
+      ok(await bridge2.connect() && bridge2.ready(), 'v5 重开后 bridge 就绪（error=' + bridge2.status().error + '）');
+      eq(bridge2.getNarrativeCharacters().rin?.name, '白石凛', 'v5 重开保留角色');
+      eq(bridge2.getNarrativeCharacters().rin?.role, '女主2', 'v5 多 swipe 保留最新角色状态');
+      eq(bridge2.getVisualOutfits().o_sailor?.name, '水手服', 'v5 重开保留衣柜');
+      eq(bridge2.getNarrativeThreads().t_stolen?.title, '失窃案', 'v5 重开保留暗线');
+      eq(bridge2.getWorldEntries().w_school?.name, '旧校舍', 'v5 重开保留世界志');
+      eq(bridge2.getFloorImagetags('floor_2').length, 1, 'v5 重开保留 imagetags');
       await bridge2.dispose();
       delete host.__SOLVE_KERNEL__;
     }

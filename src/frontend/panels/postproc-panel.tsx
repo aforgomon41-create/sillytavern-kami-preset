@@ -22,7 +22,8 @@ const Note = ({ children, tone }: { children: React.ReactNode; tone?: 'danger' |
 
 const MOD_LABELS: Record<string, string> = {
   characters: '角色档案',
-  threads: '暗线时钟',
+  threads: '剧情暗线',
+  world: '世界志',
   scene: '场景时钟',
   illustration: '插图与衣柜'
 };

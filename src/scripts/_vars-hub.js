@@ -1,12 +1,14 @@
-/* 卡密统一变量中枢（领域模块三态注册表 + SOLVE 高级能力联动 + TOON/Schema/Guide/Feedback 注入聚合 + 领域 API）：
- * - 四大模块：characters（角色档案）/ threads（暗线时钟）/ scene（场景时钟）/ illustration（插图与衣柜）
- * - 每个模块统一支持三态：'off'（关闭·SOLVE原生模块休眠） / 'inline'（随正文直出） / 'postproc'（统一二次处理）
+/* 卡密统一变量中枢（Schema v5 · 5 主干三态 + 3 强依附角色切片 + 一键风格预设 + 防剧透开关）：
+ * - 五大主干模块：characters（角色档案）/ threads（剧情暗线）/ world（统一世界志）/ scene（场景时钟）/ illustration（插图与衣柜）
+ * - 每个主干支持三态：'off'（关闭·SOLVE原生模块休眠） / 'inline'（随正文直出） / 'postproc'（统一二次处理）
+ * - 三大角色强依附切片（parent:'characters'，无独立三态）：char_score（好感数值）/ char_rpg（通用语义容器）/ char_nsfw（轻叙事亲密域）
  * - 自动联动：共享算子说明条目（prompt_kami_solve_ops_protocol）与伴生推理工具随 inline 状态自动启停
  * - 零外部依赖，行首 export，供 55-变量.js 内联与 Node 离线单测共用。 */
 
-export var KAMI_VAR_MODULE_IDS = ['characters', 'threads', 'scene', 'illustration'];
+export var KAMI_VAR_MODULE_IDS = ['characters', 'threads', 'world', 'scene', 'illustration'];
 export var KAMI_VAR_MODES = ['off', 'inline', 'postproc'];
-export var KAMI_SOLVE_OP_MODULE_IDS = ['characters', 'threads'];
+export var KAMI_SOLVE_OP_MODULE_IDS = ['characters', 'threads', 'world'];
+export var KAMI_CHAR_SLICE_IDS = ['char_score', 'char_rpg', 'char_nsfw'];
 export var KAMI_SOLVE_PROTOCOL_PROMPT_ID = 'prompt_kami_solve_ops_protocol';
 
 export var KAMI_VAR_MODULES = {
@@ -19,10 +21,17 @@ export var KAMI_VAR_MODULES = {
   },
   threads: {
     id: 'threads',
-    label: '暗线时钟',
+    label: '剧情暗线',
     defaultMode: 'inline',
     primaryPromptId: 'prompt_kami_world_threads_task',
     companionPromptIds: ['prompt_kami_world_threads_think']
+  },
+  world: {
+    id: 'world',
+    label: '世界志',
+    defaultMode: 'inline',
+    primaryPromptId: 'prompt_kami_world_codex_task',
+    companionPromptIds: []
   },
   scene: {
     id: 'scene',
@@ -37,6 +46,33 @@ export var KAMI_VAR_MODULES = {
     defaultMode: 'off',
     primaryPromptId: 'prompt_1789310982400_v7fihu3',
     companionPromptIds: []
+  }
+};
+
+export var KAMI_CHAR_SLICE_DEFAULTS = {
+  char_score: true,
+  char_rpg: false,
+  char_nsfw: false
+};
+
+export var KAMI_VAR_PRESETS = {
+  light: {
+    id: 'light',
+    label: '轻叙事',
+    modes: { scene: 'inline', characters: 'inline', threads: 'off', world: 'inline', illustration: 'off' },
+    slices: { char_score: true, char_rpg: false, char_nsfw: false }
+  },
+  living: {
+    id: 'living',
+    label: '活世界·推荐',
+    modes: { scene: 'inline', characters: 'inline', threads: 'inline', world: 'inline', illustration: 'off' },
+    slices: { char_score: true, char_rpg: false, char_nsfw: false }
+  },
+  adventure: {
+    id: 'adventure',
+    label: '冒险数值',
+    modes: { scene: 'inline', characters: 'inline', threads: 'inline', world: 'inline', illustration: 'off' },
+    slices: { char_score: true, char_rpg: true, char_nsfw: false }
   }
 };
 
@@ -155,8 +191,10 @@ export function createKamiVarsHub(env) {
 
   function defaultState() {
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       modes: vhDefaultModes(),
+      slices: Object.assign({}, KAMI_CHAR_SLICE_DEFAULTS),
+      spoilerMode: true,
       solveCustomSource: '',
       forceInjectNarrative: false
     };
@@ -175,6 +213,17 @@ export function createKamiVarsHub(env) {
             d.modes[id] = vhNormMode(saved.modes[id], KAMI_VAR_MODULES[id].defaultMode);
           }
         }
+      }
+      if (vhIsObj(saved.slices)) {
+        for (var si = 0; si < KAMI_CHAR_SLICE_IDS.length; si++) {
+          var sid = KAMI_CHAR_SLICE_IDS[si];
+          if (typeof saved.slices[sid] === 'boolean') {
+            d.slices[sid] = saved.slices[sid];
+          }
+        }
+      }
+      if (typeof saved.spoilerMode === 'boolean') {
+        d.spoilerMode = saved.spoilerMode;
       }
       if (typeof saved.solveCustomSource === 'string') {
         d.solveCustomSource = vhTrim(saved.solveCustomSource);
@@ -200,6 +249,7 @@ export function createKamiVarsHub(env) {
 
   var subs = [];
   var threadSubs = [];
+  var worldSubs = [];
   var sceneSubs = [];
   var ingestedVarsSigs = new Set();
   var ingestedSceneSigs = new Set();
@@ -211,11 +261,12 @@ export function createKamiVarsHub(env) {
   function notify() {
     emitList(subs);
     emitList(threadSubs);
+    emitList(worldSubs);
     emitList(sceneSubs);
     try { onChanged(); } catch (e) { }
     try {
       if (host && host.document && typeof host.CustomEvent === 'function') {
-        host.document.dispatchEvent(new host.CustomEvent('kami:vars-changed', { detail: { modes: Object.assign({}, state.modes) } }));
+        host.document.dispatchEvent(new host.CustomEvent('kami:vars-changed', { detail: { modes: Object.assign({}, state.modes), slices: Object.assign({}, state.slices) } }));
       }
     } catch (e) { }
   }
@@ -224,6 +275,7 @@ export function createKamiVarsHub(env) {
     if (!disposed) {
       emitList(subs);
       emitList(threadSubs);
+      emitList(worldSubs);
       emitList(sceneSubs);
       try { onChanged(); } catch (e) { }
     }
@@ -231,8 +283,10 @@ export function createKamiVarsHub(env) {
 
   function buildPayload() {
     return {
-      schemaVersion: 2,
+      schemaVersion: 3,
       modes: Object.assign({}, state.modes),
+      slices: Object.assign({}, state.slices),
+      spoilerMode: !!state.spoilerMode,
       solveCustomSource: state.solveCustomSource,
       forceInjectNarrative: !!state.forceInjectNarrative
     };
@@ -260,6 +314,8 @@ export function createKamiVarsHub(env) {
         var next = loadState();
         delete next._migratedSource;
         state.modes = next.modes;
+        state.slices = next.slices;
+        state.spoilerMode = next.spoilerMode;
         state.solveCustomSource = next.solveCustomSource;
         state.forceInjectNarrative = next.forceInjectNarrative;
         save({ silentDirty: true });
@@ -324,6 +380,18 @@ export function createKamiVarsHub(env) {
         log('同步模块休眠状态失败（' + id + '）：' + ((e && e.message) || e));
       }
     }
+    var charActive = state.modes.characters !== 'off';
+    for (var si = 0; si < KAMI_CHAR_SLICE_IDS.length; si++) {
+      var sid = KAMI_CHAR_SLICE_IDS[si];
+      var wantSlice = charActive && !!state.slices[sid];
+      if (Object.prototype.hasOwnProperty.call(curMap, sid) && curMap[sid] === wantSlice) { continue; }
+      try {
+        await solve.setModule(sid, wantSlice);
+        changed = true;
+      } catch (e) {
+        log('同步切片状态失败（' + sid + '）：' + ((e && e.message) || e));
+      }
+    }
     return changed;
   }
 
@@ -384,6 +452,50 @@ export function createKamiVarsHub(env) {
     return out;
   }
 
+  function getSlices() { return Object.assign({}, state.slices); }
+  function setSlice(id, enabled) {
+    if (KAMI_CHAR_SLICE_IDS.indexOf(id) < 0) {
+      return { ok: false, msg: '无效的角色切片' };
+    }
+    var want = !!enabled;
+    var prev = !!state.slices[id];
+    state.slices[id] = want;
+    if (solve && solve.ready() && typeof solve.setModule === 'function') {
+      var active = state.modes.characters !== 'off' && want;
+      Promise.resolve(solve.setModule(id, active)).catch(function (e) {
+        log('切换切片失败（' + id + '）：' + ((e && e.message) || e));
+      });
+    }
+    save();
+    notify();
+    return { ok: true, id: id, enabled: want, changed: prev !== want };
+  }
+  function applyPreset(presetId) {
+    var preset = KAMI_VAR_PRESETS[presetId];
+    if (!preset) { return { ok: false, msg: '未知风格预设' }; }
+    for (var i = 0; i < KAMI_VAR_MODULE_IDS.length; i++) {
+      var mid = KAMI_VAR_MODULE_IDS[i];
+      if (preset.modes[mid] !== undefined && mid !== 'illustration') {
+        setModuleMode(mid, preset.modes[mid], {});
+      }
+    }
+    for (var si = 0; si < KAMI_CHAR_SLICE_IDS.length; si++) {
+      var sid = KAMI_CHAR_SLICE_IDS[si];
+      if (preset.slices[sid] !== undefined) {
+        setSlice(sid, preset.slices[sid]);
+      }
+    }
+    notify();
+    return { ok: true, preset: presetId };
+  }
+  function getSpoilerMode() { return !!state.spoilerMode; }
+  function setSpoilerMode(val) {
+    state.spoilerMode = !!val;
+    save();
+    notify();
+    return state.spoilerMode;
+  }
+
   function setModuleMode(id, mode, opts) {
     if (!KAMI_VAR_MODULES[id] || KAMI_VAR_MODES.indexOf(mode) < 0) {
       return { ok: false, msg: '无效的模块或模式' };
@@ -409,6 +521,12 @@ export function createKamiVarsHub(env) {
       Promise.resolve(solve.setModule(id, wantActive)).catch(function (e) {
         log('切换模块状态失败（' + id + '）：' + ((e && e.message) || e));
       });
+      if (id === 'characters') {
+        for (var si = 0; si < KAMI_CHAR_SLICE_IDS.length; si++) {
+          var sid = KAMI_CHAR_SLICE_IDS[si];
+          Promise.resolve(solve.setModule(sid, wantActive && !!state.slices[sid])).catch(function () { });
+        }
+      }
     }
     save();
     notify();
@@ -465,11 +583,17 @@ export function createKamiVarsHub(env) {
     if (!solve || !solve.ready()) { return { ok: false, offline: true }; }
     var existingChars = solve.getUnifiedCharacters ? solve.getUnifiedCharacters() : {};
     var existingThreads = solve.getNarrativeThreads ? solve.getNarrativeThreads() : {};
+    var existingWorld = solve.getWorldEntries ? solve.getWorldEntries() : {};
     var cleaned = sanitizeMainKamiVarsOps(block, {
       existingCharacters: existingChars,
       existingThreads: existingThreads,
+      existingWorld: existingWorld,
       allowCharacters: state.modes.characters === 'inline',
       allowThreads: state.modes.threads === 'inline',
+      allowWorld: state.modes.world === 'inline',
+      allowScore: state.modes.characters === 'inline' && !!state.slices.char_score,
+      allowRpg: state.modes.characters === 'inline' && !!state.slices.char_rpg,
+      allowNsfw: state.modes.characters === 'inline' && !!state.slices.char_nsfw,
       parseOperations: solve.parseOperations
     });
     if (!cleaned.ok || !cleaned.ops.length) {
@@ -552,7 +676,14 @@ export function createKamiVarsHub(env) {
     };
     if (!solve || !solve.ready()) { return empty; }
     var inlineSolveMods = getInlineSolveModules();
-    var anyActive = state.modes.characters !== 'off' || state.modes.threads !== 'off' || state.modes.scene === 'postproc' || !!state.forceInjectNarrative;
+    var schemaMods = inlineSolveMods.slice();
+    if (inlineSolveMods.indexOf('characters') >= 0) {
+      for (var si = 0; si < KAMI_CHAR_SLICE_IDS.length; si++) {
+        var sid = KAMI_CHAR_SLICE_IDS[si];
+        if (state.slices[sid]) { schemaMods.push(sid); }
+      }
+    }
+    var anyActive = state.modes.characters !== 'off' || state.modes.threads !== 'off' || state.modes.world !== 'off' || state.modes.scene === 'postproc' || !!state.forceInjectNarrative;
     var stateBlock = '';
     if (anyActive && typeof solve.projectToon === 'function') {
       var rawToon = vhTrim(solve.projectToon('main_narrative'));
@@ -565,14 +696,14 @@ export function createKamiVarsHub(env) {
     }
     var schemaBlock = '';
     if (inlineSolveMods.length && typeof solve.getSchemaText === 'function') {
-      var schemaText = vhTrim(solve.getSchemaText({ onlyModules: inlineSolveMods }));
+      var schemaText = vhTrim(solve.getSchemaText({ onlyModules: schemaMods }));
       if (schemaText) {
         schemaBlock = '<kami_vars_schema>\n' + schemaText + '\n</kami_vars_schema>';
       }
     }
     var guideBlock = '';
     if (inlineSolveMods.length && typeof solve.getGuide === 'function') {
-      var gText = vhTrim(solve.getGuide({ onlyModules: inlineSolveMods, includeListWarnings: inlineSolveMods.indexOf('threads') >= 0 }));
+      var gText = vhTrim(solve.getGuide({ onlyModules: schemaMods, includeListWarnings: inlineSolveMods.indexOf('threads') >= 0 || inlineSolveMods.indexOf('world') >= 0 }));
       if (gText) {
         guideBlock = '<kami_vars_guide>\n' + gText + '\n</kami_vars_guide>';
       }
@@ -605,7 +736,7 @@ export function createKamiVarsHub(env) {
   function solveStatus() {
     return solve && typeof solve.status === 'function'
       ? solve.status()
-      : { phase: 'offline', ready: false, dirty: false, mode: 'none', version: '', schemaVersion: 4, defId: 'kami-state-v2', round: 0, error: 'SOLVE 未挂载', characterCount: 0, threadCount: 0, outfitCount: 0 };
+      : { phase: 'offline', ready: false, dirty: false, mode: 'none', version: '', schemaVersion: 5, defId: 'kami-state-v3', round: 0, error: 'SOLVE 未挂载', characterCount: 0, threadCount: 0, worldCount: 0, outfitCount: 0 };
   }
 
   var threadsApiCache = null;
@@ -640,6 +771,7 @@ export function createKamiVarsHub(env) {
             stage: String(t.stage || ''),
             trigger: String(t.trigger || ''),
             visibility: vis,
+            links: Array.isArray(t.links) ? t.links.slice() : [],
             log: Array.isArray(t.log) ? t.log.slice() : []
           });
         }
@@ -675,6 +807,63 @@ export function createKamiVarsHub(env) {
       }
     };
     return threadsApiCache;
+  }
+
+  var worldApiCache = null;
+  function worldApi() {
+    if (worldApiCache) { return worldApiCache; }
+    worldApiCache = {
+      enabled: function () { return state.modes.world !== 'off'; },
+      mode: function () { return state.modes.world; },
+      list: function () {
+        if (!solve || !solve.ready() || typeof solve.getWorldEntries !== 'function') { return []; }
+        var raw = solve.getWorldEntries() || {};
+        var keys = Object.keys(raw);
+        var out = [];
+        for (var i = 0; i < keys.length; i++) {
+          var id = keys[i];
+          var w = raw[id];
+          if (!w || typeof w !== 'object') { continue; }
+          out.push({
+            id: id,
+            name: String(w.name || id),
+            kind: String(w.kind || '设定'),
+            summary: String(w.summary || ''),
+            secret: String(w.secret || ''),
+            known: w.known !== false,
+            status: String(w.status || ''),
+            parent: w.parent ? String(w.parent) : null,
+            links: Array.isArray(w.links) ? w.links.slice() : [],
+            source: w.source === '玩家' ? '玩家' : '剧情'
+          });
+        }
+        return out;
+      },
+      upsert: function (id, data) {
+        if (!solve || !solve.ready() || typeof solve.upsertWorldEntry !== 'function') {
+          return Promise.reject(new Error('当前聊天 SOLVE 变量尚未就绪'));
+        }
+        return solve.upsertWorldEntry(id, data).then(function (r) { emitList(worldSubs); return r; });
+      },
+      remove: function (id) {
+        if (!solve || !solve.ready() || typeof solve.removeWorldEntry !== 'function') {
+          return Promise.reject(new Error('当前聊天 SOLVE 变量尚未就绪'));
+        }
+        return solve.removeWorldEntry(id).then(function (r) { emitList(worldSubs); return r; });
+      },
+      subscribe: function (fn) {
+        if (typeof fn !== 'function') { return function () { }; }
+        worldSubs.push(fn);
+        return function () { worldSubs = worldSubs.filter(function (x) { return x !== fn; }); };
+      }
+    };
+    return worldApiCache;
+  }
+  function transferWallet(fromCharId, toCharId, currency, amount) {
+    if (!solve || !solve.ready() || typeof solve.transferWallet !== 'function') {
+      return Promise.reject(new Error('当前聊天 SOLVE 变量尚未就绪'));
+    }
+    return solve.transferWallet(fromCharId, toCharId, currency, amount);
   }
 
   var sceneApiCache = null;
@@ -769,6 +958,11 @@ export function createKamiVarsHub(env) {
     modules: KAMI_VAR_MODULES,
     getModes: getModes,
     getModuleMode: getModuleMode,
+    getSlices: getSlices,
+    setSlice: setSlice,
+    applyPreset: applyPreset,
+    getSpoilerMode: getSpoilerMode,
+    setSpoilerMode: setSpoilerMode,
     getInlineSolveModules: getInlineSolveModules,
     getPostProcEnabledModules: getPostProcEnabledModules,
     setModuleMode: setModuleMode,
@@ -789,6 +983,8 @@ export function createKamiVarsHub(env) {
     status: solveStatus,
     reconnect: reconnect,
     threadsApi: threadsApi,
+    worldApi: worldApi,
+    transferWallet: transferWallet,
     sceneApi: sceneApi,
     charactersApi: charactersApi,
     outfitsApi: outfitsApi,
@@ -818,6 +1014,7 @@ export function createKamiVarsHub(env) {
       if (store) { try { store.dispose(); } catch (e) { } }
       subs = [];
       threadSubs = [];
+      worldSubs = [];
       sceneSubs = [];
     }
   };

@@ -353,6 +353,42 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   });
   eq(sanVisDel.ops[0], { $unset: ['characters.lin.visual'] }, '无 characters 权限删除带叙事角色时降级为仅删 visual');
   ok(typeof DEFAULT_POSTPROC_VARS_TASK === 'string' && DEFAULT_POSTPROC_VARS_TASK.length > 20, 'DEFAULT_POSTPROC_VARS_TASK 已导出');
+
+  /* Schema v5：world 玩家铁律保护、$transfer、locationId、切片过滤 */
+  const builtV5 = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters', 'threads', 'world', 'scene'],
+    charSlices: { char_score: true, char_rpg: true, char_nsfw: false },
+    targetText: '沈舟支付林月十枚银币。',
+    targetFloor: 5
+  });
+  const sysV5 = builtV5.messages.find(m => m.section === 'task_protocol').content;
+  ok(sysV5.includes('世界志维护') && sysV5.includes('$transfer') && sysV5.includes('地点ID') && !sysV5.includes('hiddenPrefs'), 'v5 协议按启用模块与切片精准拼装');
+  eq(builtV5.stats.hasWorldModule, true, 'stats.hasWorldModule=true');
+
+  const parsedLoc = parsePostProcJson(JSON.stringify({
+    scene: { '地点': '老船坞', '地点ID': '@w_pier7', '在场': ['lin_yue'] }
+  }));
+  eq(parsedLoc.scene.locationId, 'w_pier7', 'scene 解析 地点ID 并去 @');
+
+  const sanV5 = sanitizeUnifiedPostProcSolveOps([
+    { $set: { 'world.w_player.summary': '被篡改', 'world.w_new': { name: '黑市', kind: '地点' }, '@lin.rpg.rank': '筑基', '@lin.nsfw.state': 'blocked' } },
+    { $deleteEntity: ['@w_player'] },
+    { $transfer: { '@shen.rpg.wallet.银币': { '@lin.rpg.wallet.银币': 10 } } }
+  ], {
+    allowCharacters: true,
+    allowThreads: true,
+    allowWorld: true,
+    allowScene: true,
+    allowVisual: false,
+    allowScore: true,
+    allowRpg: true,
+    allowNsfw: false,
+    existingNarrative: { lin: { role: '船长' }, shen: { role: '主角' } },
+    existingWorld: { w_player: { name: '宵禁铁律', source: '玩家' } }
+  });
+  eq(sanV5.ops[0], { $set: { 'world.w_new': { name: '黑市', kind: '地点' }, '@lin.rpg.rank': '筑基' } }, '保护玩家铁律并按切片过滤 nsfw');
+  eq(sanV5.ops[1], { $transfer: { '@shen.rpg.wallet.银币': { '@lin.rpg.wallet.银币': 10 } } }, '放行 $transfer 货币守恒转移');
+  ok(sanV5.counts.world === 1 && sanV5.warnings.some(w => w.includes('玩家确立的世界志铁律')), '记录 world 计数与玩家铁律拦截警告');
 }
 
 console.log('✓ 二次处理纯逻辑：' + count + ' 项通过');
