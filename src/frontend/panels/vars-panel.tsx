@@ -269,7 +269,8 @@ function OverviewTab({ api, notify, onJumpPostProc }: { api: VarsHubBridge; noti
                             display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 9px', borderRadius: 8,
                             cursor: curMode === 'off' ? 'not-allowed' : 'pointer', fontSize: 'var(--k-fs-xs)',
                             border: 'var(--k-border-w) solid ' + (checked && curMode !== 'off' ? 'var(--k-accent)' : 'var(--k-divider)'),
-                            background: checked && curMode !== 'off' ? 'var(--k-selected)' : 'var(--k-surface-0)'
+                            background: checked && curMode !== 'off' ? 'var(--k-selected)' : 'var(--k-surface-0)',
+                            color: checked && curMode !== 'off' ? 'var(--k-on-selected)' : 'var(--k-on)'
                           }}>
                             <input type="checkbox" checked={checked} disabled={curMode === 'off'} onChange={(e) => {
                               if (api.setSlice) { api.setSlice(sl.id, e.target.checked); notify(sl.label + (e.target.checked ? ' 已启用' : ' 已休眠')); }
@@ -610,7 +611,8 @@ function CharactersTab({ api, notify, spoilerOn, revealed, onReveal, onJumpThrea
                               }} style={{
                                 padding: '3px 8px', borderRadius: 6, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
                                 border: 'var(--k-border-w) solid ' + (item.equipped ? 'var(--k-accent)' : 'var(--k-divider)'),
-                                background: item.equipped ? 'var(--k-selected)' : 'var(--k-surface-0)'
+                                background: item.equipped ? 'var(--k-selected)' : 'var(--k-surface-0)',
+                                color: item.equipped ? 'var(--k-on-selected)' : 'var(--k-on)'
                               }}>
                                 {(item.equipped ? '✓ ' : '') + (item.name || bid) + ' ×' + (item.count ?? 1)}
                               </button>
@@ -1019,7 +1021,8 @@ function WorldTab({ api, notify, spoilerOn, revealed, onReveal, subTab, setSubTa
                       })} style={{
                         padding: '2px 8px', borderRadius: 999, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
                         border: 'var(--k-border-w) solid ' + (on ? 'var(--k-accent)' : 'var(--k-divider)'),
-                        background: on ? 'var(--k-selected)' : 'var(--k-surface-1)'
+                        background: on ? 'var(--k-selected)' : 'var(--k-surface-1)',
+                        color: on ? 'var(--k-on-selected)' : 'var(--k-on-muted)'
                       }}>{opt.label}</button>
                     );
                   })}
