@@ -235,6 +235,7 @@ function makeHost(ls, fetchImpl) {
       return { content: JSON.stringify({ shouldDraw: false, imagetags: [] }) };
     }
   });
+  ppRetry.setIllustrationLink(true);
   const retryRes = await ppRetry.runForFloor(0, 'manual');
   eq(retryRes.ok, true, '首次返回 405 后自动剥离占位工具重试成功且兼容对象响应');
   eq(rawCalls.length, 2, '共发起 2 次调用（带占位工具 + 干净重试）');
@@ -360,7 +361,16 @@ function makeHost(ls, fetchImpl) {
       submittedOps.push(ops);
       for (const o of ops) {
         for (const [k, v] of Object.entries(o.$set || {})) {
-          if (k.startsWith('narrative.characters.')) { fakeNarr[k.slice('narrative.characters.'.length)] = v; }
+          if (k.startsWith('characters.')) {
+            const rest = k.slice('characters.'.length);
+            const dot = rest.indexOf('.');
+            const id = dot < 0 ? rest : rest.slice(0, dot);
+            const sub = dot < 0 ? '' : rest.slice(dot + 1);
+            if (!fakeNarr[id]) fakeNarr[id] = {};
+            if (sub === 'name') fakeNarr[id].name = v;
+            else if (sub === 'narrative') Object.assign(fakeNarr[id], v);
+            else if (sub.startsWith('narrative.')) fakeNarr[id][sub.slice(10)] = v;
+          }
         }
       }
     },
@@ -372,7 +382,7 @@ function makeHost(ls, fetchImpl) {
     presetSync: { getImageCountRange: () => null, setImageCountRange: () => false, isText2ImgEnabled: () => false, disableText2Img: () => ({ ok: true }), isCharArchiveEnabled: () => charArchiveOn },
     readVariables: () => ({}), writeVariables: () => {},
     createLocalStore: createKamiLocalStore,
-    context: () => ({ chatId: 'chat-main', chat: [{ is_user: false, mes: '<char_setting>[{"$set":{"narrative.characters.temp_lin":{"name":"林月","role":"侦探"}}}]</char_setting>' }] })
+    context: () => ({ chatId: 'chat-main', chat: [{ is_user: false, mes: '<char_setting>[{"$set":{"characters.temp_lin.narrative":{"name":"林月","role":"侦探"}}}]</char_setting>' }] })
   });
   eq(ppMain.getState().illustration.enabled, false, '二次处理插图处于关闭态');
   const ing1 = await ppMain.ingestMainCharSetting(-1);
@@ -386,21 +396,21 @@ function makeHost(ls, fetchImpl) {
   eq(ppMain.getNarrativeInjection(), '', '关闭角色存档且未强制注入时不注入');
   ppMain.shutdown();
 
-  /* status 字段与同批次合并 + 去重 $unset */
+  /* status 字段与同批次合并 + 去重 $unset（Schema v4） */
   const batchSan = postprocPure.sanitizeMainNarrativeSolveOps(
     JSON.stringify([
-      { $set: { 'narrative.characters.lin_yue': { name: '林月', role: '侦探', status: '暂离' } } },
-      { $unset: ['narrative.characters.dup_lin'] }
+      { $set: { 'characters.lin_yue.narrative': { name: '林月', role: '侦探', status: '暂离' } } },
+      { $unset: ['characters.dup_lin.narrative'] }
     ]),
     { existingNarrative: { dup_lin: { name: '林月重复项' } }, existingVisual: {} }
   );
   eq(batchSan.ok, true, '同批次合并 + 去重 $unset 校验通过');
-  eq(batchSan.ops[0]?.$set?.['narrative.characters.lin_yue']?.status, '暂离', 'sanitizeMainNarrativeSolveOps 放行 status 字段');
-  eq(batchSan.ops[1]?.$unset, ['narrative.characters.dup_lin'], '同批次去重 $unset 未被丢弃');
+  eq(batchSan.ops[0]?.$set?.['characters.lin_yue.narrative']?.status, '暂离', 'sanitizeMainNarrativeSolveOps 放行 status 字段');
+  eq(batchSan.ops[1]?.$unset, ['characters.dup_lin.narrative'], '同批次去重 $unset 未被丢弃');
   const createThenUnset = postprocPure.sanitizeMainNarrativeSolveOps(
     JSON.stringify([
-      { $set: { 'narrative.characters.tmp_a': { name: '临时甲', status: '活跃' } } },
-      { $set: { 'narrative.characters.tmp_a.status': '已故' } }
+      { $set: { 'characters.tmp_a.narrative': { name: '临时甲', status: '活跃' } } },
+      { $set: { 'characters.tmp_a.narrative.status': '已故' } }
     ]),
     { existingNarrative: {}, existingVisual: {} }
   );
@@ -506,6 +516,7 @@ function makeHost(ls, fetchImpl) {
     clearFloorSlots: async (mesIdx, fk, source, oldItems) => { clearedCalls.push({ mesIdx, fk, source, len: oldItems.length }); },
     raw: async () => ({ content: JSON.stringify({ shouldDraw: true, imagetags: [{ id: 'img1', title: '画面', scene: 'room', negative: '', characters: [] }] }) })
   });
+  ppBug1.setIllustrationLink(true);
   const r1 = await ppBug1.runForFloor(2, 'manual');
   eq(r1.ok, true, '第一次手动插图成功');
   eq(clearedCalls.length, 1, '即使 oldItems 为空，手动插图仍调用 clearFloorSlots');
@@ -540,6 +551,7 @@ function makeHost(ls, fetchImpl) {
     writeMessages: async () => { rewriteHit++; },
     raw: async () => { llmHit++; return { content: JSON.stringify({ shouldDraw: true, imagetags: [{ id: 'img1', scene: 'x' }] }) }; }
   });
+  ppDirty.setIllustrationLink(true);
   const dirtyRes = await ppDirty.runForFloor(0, 'manual');
   eq([dirtyRes.ok, llmHit, rewriteHit], [false, 0, 0], 'SOLVE 脏态时立即报错，不浪费 LLM 调用也不静默改原文');
   ok(dirtyRes.error.includes('SOLVE') && dirtyRes.error.includes('HISTORY_BRANCH_CONFLICT'), '报错信息明确提示 SOLVE 分叉原因');
@@ -551,8 +563,8 @@ function makeHost(ls, fetchImpl) {
 {
   const fakeZ = {
     object: (shape) => ({ _shape: shape, optional() { return this; }, default(v) { this._def = v; return this; }, passthrough() { return this; } }),
-    string: () => ({ optional() { return this; }, default() { return this; } }),
-    number: () => ({ optional() { return this; }, default() { return this; } }),
+    string: () => ({ nullable() { return this; }, optional() { return this; }, default() { return this; } }),
+    number: () => ({ int() { return this; }, min() { return this; }, max() { return this; }, optional() { return this; }, default() { return this; } }),
     boolean: () => ({ optional() { return this; }, default() { return this; } }),
     array: () => ({ optional() { return this; }, default() { return this; } }),
     record: () => ({ optional() { return this; }, default() { return this; } }),
@@ -561,18 +573,21 @@ function makeHost(ls, fetchImpl) {
     any: () => ({ optional() { return this; } })
   };
   const def = buildKamiSolveDefinition(fakeZ);
-  ok(def.initialData.narrative && def.initialData.narrative.threads && typeof def.initialData.narrative.threads === 'object', 'SOLVE initialData 含 narrative.threads');
-  eq(def.initialData.meta?.schemaVersion, 2, 'SOLVE initialData 含 meta.schemaVersion === 2');
-  ok(Array.isArray(def.internal) && def.internal.includes('meta'), 'SOLVE internal 包含 meta（主模型不可见）');
+  ok(def.initialData.threads && typeof def.initialData.threads === 'object', 'SOLVE v5 initialData 含 threads');
+  ok(def.initialData.world && typeof def.initialData.world === 'object', 'SOLVE v5 initialData 含 world');
+  ok(def.initialData.characters && typeof def.initialData.characters === 'object', 'SOLVE v5 initialData 含 characters');
+  ok(def.initialData.scene && def.initialData.scene.current && typeof def.initialData.scene.floors === 'object', 'SOLVE v5 initialData 含 scene');
+  eq(def.initialData.meta?.schemaVersion, 5, 'SOLVE initialData 含 meta.schemaVersion === 5');
+  ok(Array.isArray(def.internal) && def.internal.includes('meta') && def.internal.includes('outfits') && def.internal.includes('imagetags'), 'SOLVE v5 internal 包含 meta / outfits / imagetags（主模型不可见）');
 
-  const rawMsg = '正文。<world_threads>[{"$set":{"narrative.threads.audit":{"title":"旧校舍追查","actor":"风纪部","progress":3,"maxSteps":4,"stage":"逼近","trigger":"封锁活动室","visibility":"hidden"},"visual.characters.hack":{"name":"越界"}}},{"$inc":{"narrative.threads.audit.progress":5}},{"$set":{"narrative.threads.done_t":{"title":"已完结","status":"resolved","progress":2,"maxSteps":2}}}]</world_threads>';
+  const rawMsg = '正文。<world_threads>[{"$set":{"threads.audit":{"title":"旧校舍追查","actor":"风纪部","progress":3,"maxSteps":4,"stage":"逼近","trigger":"封锁活动室","visibility":"hidden"},"characters.hack.visual":{"nameTag":"bad"}}},{"$inc":{"threads.audit.progress":5}},{"$set":{"threads.done_t":{"title":"已完结","status":"resolved","progress":2,"maxSteps":2}}}]</world_threads>';
   const blk = postprocPure.extractWorldThreadsBlock(rawMsg);
   ok(blk.startsWith('[') && blk.endsWith(']'), 'extractWorldThreadsBlock 提取最后一块 JSON');
   const san = postprocPure.sanitizeMainWorldThreadOps(blk, { existingThreads: {} });
   eq(san.ok, true, '暗线算子校验通过');
-  ok(san.warnings.some(w => w.includes('visual.characters.hack')), '严格拦截越界路径 visual.*');
-  const incOp = san.ops.find(o => o.$set && o.$set['narrative.threads.audit.progress'] !== undefined);
-  eq(incOp?.$set['narrative.threads.audit.progress'], 4, '$inc 进度严格钳制在 maxSteps(4)');
+  ok(san.warnings.some(w => w.includes('characters.hack.visual')), '严格拦截越界路径 visual.*');
+  const incOp = san.ops.find(o => o.$set && o.$set['threads.audit.progress'] !== undefined);
+  eq(incOp?.$set['threads.audit.progress'], 4, '$inc 进度严格钳制在 maxSteps(4)');
 
   const fmt = formatKamiThreadsContext({
     audit: { title: '旧校舍追查', actor: '风纪部', status: 'active', progress: 4, maxSteps: 4, stage: '逼近', trigger: '封锁活动室', visibility: 'hidden' },
@@ -598,11 +613,11 @@ function makeHost(ls, fetchImpl) {
     removeThread: async (id) => { delete threadStore[id]; },
     submitOps: async (ops) => {
       for (const o of ops) {
-        if (o.$unset) { for (const p of o.$unset) { if (p.startsWith('narrative.threads.')) delete threadStore[p.slice(18)]; } }
+        if (o.$unset) { for (const p of o.$unset) { if (p.startsWith('threads.')) delete threadStore[p.slice(8)]; } }
         if (o.$set) {
           for (const [k, v] of Object.entries(o.$set)) {
-            if (!k.startsWith('narrative.threads.')) continue;
-            const rest = k.slice(18);
+            if (!k.startsWith('threads.')) continue;
+            const rest = k.slice(8);
             const dot = rest.indexOf('.');
             if (dot < 0) threadStore[rest] = { ...(threadStore[rest] || {}), ...v };
             else {
@@ -630,13 +645,13 @@ function makeHost(ls, fetchImpl) {
   eq([tIng.ok, tIng.touchedIds.includes('audit')], [true, true], 'ingestMainWorldThreads 落库成功');
   ok(ppT.getThreadsInjection().includes('<kami_world_threads>'), 'getThreadsInjection 返回注入块');
   const submitT = fakeSolveT.submitOps;
-  ctxT.chat[0].mes = '<world_threads>{"$set":{"narrative.threads.retry.title":"再试"}}</world_threads>';
+  ctxT.chat[0].mes = '<world_threads>{"$set":{"threads.retry.title":"再试"}}</world_threads>';
   fakeSolveT.submitOps = async () => {};
   const rejected = await ppT.ingestMainWorldThreads(0);
   ok(!rejected.ok && rejected.error.includes('retry'), '内核返回成功但未写入时能识别失败');
   fakeSolveT.submitOps = submitT;
   ok((await ppT.ingestMainWorldThreads(0)).ok && threadStore.retry?.title === '再试', '未写入的操作允许重试');
-  ctxT.chat[0].mes = '<world_threads>{"$inc":{"narrative.threads.retry.progress":1}}</world_threads>';
+  ctxT.chat[0].mes = '<world_threads>{"$inc":{"threads.retry.progress":1}}</world_threads>';
   let connected = false;
   fakeSolveT.ready = () => connected;
   fakeSolveT.connect = async () => { connected = true; ctxT.chatId = 'other'; };
@@ -665,8 +680,8 @@ function makeHost(ls, fetchImpl) {
 {
   const fakeZ = {
     object: (shape) => ({ _shape: shape, optional() { return this; }, default(v) { this._def = v; return this; }, passthrough() { return this; } }),
-    string: () => ({ optional() { return this; }, default() { return this; } }),
-    number: () => ({ optional() { return this; }, default() { return this; } }),
+    string: () => ({ nullable() { return this; }, optional() { return this; }, default() { return this; } }),
+    number: () => ({ int() { return this; }, min() { return this; }, max() { return this; }, optional() { return this; }, default() { return this; } }),
     boolean: () => ({ optional() { return this; }, default() { return this; } }),
     array: () => ({ optional() { return this; }, default() { return this; } }),
     record: () => ({ optional() { return this; }, default() { return this; } }),
@@ -785,12 +800,12 @@ function makeHost(ls, fetchImpl) {
         llmPool: createKamiLlmPool({ localStorage: () => ls, onSave: () => {} }),
         createLocalStore: createKamiLocalStore
       });
-      const raw = '<char_setting>{"$set":{"narrative.characters.lin.name":"林月"}}</char_setting>'
-        + '<think><world_threads>{"$set":{"narrative.threads.draft":{"title":"草稿"}}}</world_threads></think>'
-        + '<WORLD_THREADS >{"$set":{"narrative.threads.audit.title":"追查","narrative.threads.audit.progress":"1"}}</WORLD_THREADS>'
+      const raw = '<char_setting>{"$set":{"characters.lin.name":"林月"}}</char_setting>'
+        + '<think><world_threads>{"$set":{"threads.draft":{"title":"草稿"}}}</world_threads></think>'
+        + '<WORLD_THREADS >{"$set":{"threads.audit.title":"追查","threads.audit.progress":"1"}}</WORLD_THREADS>'
         + '<world_threads>无</world_threads>'
-        + '<world_threads>[{"$inc":{"/narrative/threads/audit/progress":"+1"}},{"$set":{"narrative":{"threads":{"plan":{"title":"计划"}},"characters":{"bad":{}}}}}]</world_threads>'
-        + "<world_threads>{'$set':{'narrative.threads.plan.stage':'核对'}}</world_threads>";
+        + '<world_threads>[{"$inc":{"/threads/audit/progress":"+1"}},{"$set":{"threads":{"plan":{"title":"计划"}},"characters":{"bad":{}}}}]</world_threads>'
+        + "<world_threads>{'$set':{'threads.plan.stage':'核对'}}</world_threads>";
       ctx.chat[2].mes = ctx.chat[2].swipes[0] = raw;
       const [character, result] = await Promise.all([pp.ingestMainCharSetting(2), pp.ingestMainWorldThreads(2), pp.ingestMainWorldThreads(-1)]);
       ok(character.ok && bridge.getNarrativeCharacters().lin?.name === '林月', '同楼角色与暗线并发提交，分字段建档成功');
@@ -811,152 +826,50 @@ function makeHost(ls, fetchImpl) {
       await reopened.dispose();
     }
 
-    const extractDefFn = (file) => {
-      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
-      const find = (obj) => {
-        if (!obj) return null;
-        if (typeof obj === 'string') {
-          const i = obj.indexOf('function buildKamiSolveDefinition(z)');
-          if (i >= 0) {
-            const j = obj.indexOf('function formatKamiNarrativeContext', i);
-            return obj.slice(i, j).trim();
-          }
-          return null;
-        }
-        if (Array.isArray(obj)) { for (const x of obj) { const r = find(x); if (r) return r; } return null; }
-        if (typeof obj === 'object') { for (const v of Object.values(obj)) { const r = find(v); if (r) return r; } }
-        return null;
-      };
-      const src = find(data);
-      assert.ok(src, 'dist 中提取 buildKamiSolveDefinition 失败：' + file);
-      return new Function('z', src + '\nreturn buildKamiSolveDefinition(z);');
-    };
-
-    const eraConfigs = [
-      {
-        label: 'v0.94-1',
-        file: 'dist/kami-v0.94-1-20261220-frontend-rewrite.json',
-        ops: [
-          { $set: { 'narrative.characters.rin': { name: '白石凛', role: '女主' }, 'visual.characters.rin': { name: '白石凛', base: '1girl' } } },
-          { $set: { 'imagetags.floor_2': { items: [{ id: 'img1', prompt: '1girl' }] } } }
-        ],
-        expectOutfit: false,
-        expectThread: false
-      },
-      {
-        label: 'v0.94-6',
-        file: 'dist/kami-v0.94-6-20261220-frontend-rewrite.json',
-        ops: [
-          { $set: { 'narrative.characters.rin': { name: '白石凛', role: '女主' }, 'visual.characters.rin': { name: '白石凛', kind: 'oc', activeOutfitId: 'sailor' }, 'visual.outfits.sailor': { id: 'sailor', name: '水手服', parts: { top: ['serafuku'] } } } },
-          { $set: { 'imagetags.floor_2': { items: [{ id: 'img1', prompt: '1girl' }] } } }
-        ],
-        expectOutfit: true,
-        expectThread: false
-      },
-      {
-        label: 'v0.94-17',
-        file: 'dist/kami-v0.94-17-20261220-frontend-rewrite.json',
-        ops: [
-          { $set: { 'narrative.characters.rin': { name: '白石凛', role: '女主' }, 'visual.characters.rin': { name: '白石凛', folder: '主角团', kind: 'oc', activeOutfitId: 'sailor' }, 'visual.outfits.sailor': { id: 'sailor', name: '水手服', folder: '校服' }, 'visual.folders.characters': ['主角团'] } },
-          { $set: { 'imagetags.floor_2': { items: [{ id: 'img1', prompt: '1girl' }] } } }
-        ],
-        expectOutfit: true,
-        expectThread: false
-      },
-      {
-        label: 'v0.94-18',
-        file: 'dist/kami-v0.94-18-20261220-frontend-rewrite.json',
-        ops: [
-          { $set: { 'narrative.characters.rin': { name: '白石凛', role: '女主' }, 'narrative.threads.th1': { title: '失窃案', actor: '风纪部', progress: 2, maxSteps: 4 }, 'visual.characters.rin': { name: '白石凛', folder: '主角团', kind: 'oc', activeOutfitId: 'sailor' }, 'visual.outfits.sailor': { id: 'sailor', name: '水手服', folder: '校服' } } },
-          { $set: { 'imagetags.floor_2': { items: [{ id: 'img1', prompt: '1girl' }] } } }
-        ],
-        expectOutfit: true,
-        expectThread: true,
-        multiSwipe: true
-      },
-      {
-        label: 'v0.94-19',
-        file: 'dist/kami-v0.94-19-20261220-frontend-rewrite.json',
-        ops: [
-          { $set: { 'narrative.characters.rin': { name: '白石凛', role: '女主', status: '在教室' }, 'narrative.threads.th1': { title: '失窃案', actor: '风纪部', progress: 2, maxSteps: 4 }, 'visual.characters.rin': { name: '白石凛', folder: '主角团', kind: 'oc', activeOutfitId: 'sailor' }, 'visual.outfits.sailor': { id: 'sailor', name: '水手服', folder: '校服' } } },
-          { $set: { 'imagetags.floor_2': { items: [{ id: 'img1', prompt: '1girl' }] } } }
-        ],
-        expectOutfit: true,
-        expectThread: true
-      }
-    ];
-
-    for (const era of eraConfigs) {
-      if (!fs.existsSync(era.file)) { continue; }
-      const fromDef = extractDefFn(era.file);
-      const { host, ctx } = makeRealHost('mig-' + era.label);
-      const k1 = installKernel({ scope: host });
-      const l1 = k1.openNamespace('kami', { kind: 'external', scope: 'all-chats', macroPrefix: false, blockTags: false, waitBeforeRequest: false, toastWarnings: false, enableGate: false, enableStatusBar: false, enableLauncher: false, cache: false });
-      await l1.sessions.register(fromDef(k1.engine.z), { attach: {} });
-      await l1.sessions.settled();
-      for (const op of era.ops) { await l1.controller.submit(op); }
-      if (era.multiSwipe) {
-        ctx.chat.push(
-          { is_user: true, is_system: false, mes: 'Next turn', extra: {} },
-          { is_user: false, is_system: false, mes: 'Reply A', swipe_id: 0, swipes: ['Reply A'], swipe_info: [{}], extra: {}, variables: [{}] }
-        );
-        await l1.controller.submit({ $set: { 'narrative.characters.rin.role': '女主1' } });
-        ctx.chat[4].swipes.push('Reply B');
-        ctx.chat[4].swipe_info.push({ extra: {} });
-        ctx.chat[4].variables.push({});
-        ctx.chat[4].swipe_id = 1;
-        ctx.chat[4].mes = 'Reply B';
-        ctx.chat[4].extra = {};
-        ctx.eventSource.emit('MESSAGE_SWIPED', 4);
-        await new Promise(r => setTimeout(r, 40));
-        await l1.controller.submit({ $set: { 'narrative.characters.rin.role': '女主2' } });
-      }
-      await l1.dispose();
-      delete host.__SOLVE_KERNEL__;
-
-      // Reload through REAL createKamiSolveBridge with new buildKamiSolveDefinition
-      const k2 = installKernel({ scope: host });
-      const bridge2 = createKamiSolveBridge({ host });
-      const connOk = await bridge2.connect();
-      ok(connOk && bridge2.ready(), era.label + ' 迁移后 bridge 应就绪（error=' + bridge2.status().error + '）');
-      eq(bridge2.getNarrativeCharacters().rin?.name, '白石凛', era.label + ' 保留 narrative.characters.rin');
-      if (era.multiSwipe) {
-        eq(bridge2.getNarrativeCharacters().rin?.role, '女主2', era.label + ' 多 swipe 保留最新角色状态');
-      }
-      eq(bridge2.getVisualCharacters().rin?.name, '白石凛', era.label + ' 保留 visual.characters.rin');
-      eq(bridge2.getFloorImagetags('floor_2').length, 1, era.label + ' 保留 imagetags.floor_2');
-      if (era.expectOutfit) {
-        eq(bridge2.getVisualOutfits().sailor?.name, '水手服', era.label + ' 保留 visual.outfits.sailor');
-      }
-      if (era.expectThread) {
-        eq(bridge2.getNarrativeThreads().th1?.title, '失窃案', era.label + ' 保留 narrative.threads.th1');
-      }
-
-      // Verify post-migration partial field update & default filling
-      await bridge2.submitOps({
-        $set: {
-          'narrative.characters.rin.status': '受伤休养',
-          'narrative.characters.newbie': { name: '新人' },
-          'narrative.threads.th_new': { title: '新暗线' }
+    /* Clean-Slate Schema v5（kami-state-v3）真实内核多 swipe 持久化与重开回读验证 */
+    {
+      const { host, ctx } = makeRealHost('clean-slate-v5');
+      installKernel({ scope: host });
+      const bridge = createKamiSolveBridge({ host });
+      ok(await bridge.connect() && bridge.ready(), 'v5 clean-slate bridge 就绪');
+      await bridge.setModule('illustration', true);
+      await bridge.submitOps({
+        $createEntity: {
+          'characters.rin': { name: '白石凛', tier: '主角', role: '女主', status: '在教室', visual: { kind: 'oc', activeOutfitId: 'o_sailor' } },
+          'threads.t_stolen': { title: '失窃案', actor: '风纪部', progress: 2, maxSteps: 4 },
+          'world.w_school': { name: '旧校舍', kind: '地点', summary: '教学楼' },
+          'outfits.o_sailor': { id: 'o_sailor', name: '水手服', folder: '校服' }
         }
       });
-      eq(bridge2.getNarrativeCharacters().rin?.status, '受伤休养', era.label + ' 迁移后支持部分字段 $set');
-      eq(bridge2.getNarrativeCharacters().newbie?.tier, '配角', era.label + ' 迁移后新建角色自动补齐 tier 默认值');
-      eq(bridge2.getNarrativeCharacters().newbie?.status, '', era.label + ' 迁移后新建角色自动补齐 status 默认值');
-      eq(bridge2.getNarrativeThreads().th_new?.maxSteps, 4, era.label + ' 迁移后新建暗线自动补齐 maxSteps 默认值');
-      await bridge2.dispose();
+      await bridge.setFloorImagetags('floor_2', [{ id: 'img1', prompt: '1girl' }]);
+      ctx.chat.push(
+        { is_user: true, is_system: false, mes: 'Next turn', extra: {} },
+        { is_user: false, is_system: false, mes: 'Reply A', swipe_id: 0, swipes: ['Reply A'], swipe_info: [{}], extra: {}, variables: [{}] }
+      );
+      await bridge.submitOps({ $set: { '@rin.role': '女主1' } });
+      ctx.chat[4].swipes.push('Reply B');
+      ctx.chat[4].swipe_info.push({ extra: {} });
+      ctx.chat[4].variables.push({});
+      ctx.chat[4].swipe_id = 1;
+      ctx.chat[4].mes = 'Reply B';
+      ctx.chat[4].extra = {};
+      ctx.eventSource.emit('MESSAGE_SWIPED', 4);
+      await new Promise(r => setTimeout(r, 40));
+      await bridge.submitOps({ $set: { '@rin.role': '女主2' } });
+      await bridge.dispose();
       delete host.__SOLVE_KERNEL__;
 
-      // Verify second reload directly matches new fingerprint without adoption
-      const k3 = installKernel({ scope: host });
-      const bridge3 = createKamiSolveBridge({ host });
-      ok(await bridge3.connect() && bridge3.ready(), era.label + ' 二次重载直接就绪');
-      eq(bridge3.getNarrativeCharacters().rin?.status, '受伤休养', era.label + ' 二次重载保留更新后字段');
-      eq(bridge3.getNarrativeCharacters().newbie?.name, '新人', era.label + ' 二次重载保留新建角色');
-      eq(bridge3.getVisualCharacters().rin?.name, '白石凛', era.label + ' 二次重载保留视觉角色');
-      eq(bridge3.getFloorImagetags('floor_2').length, 1, era.label + ' 二次重载保留 imagetags');
-      await bridge3.dispose();
-      void k2; void k3;
+      installKernel({ scope: host });
+      const bridge2 = createKamiSolveBridge({ host });
+      ok(await bridge2.connect() && bridge2.ready(), 'v5 重开后 bridge 就绪（error=' + bridge2.status().error + '）');
+      eq(bridge2.getNarrativeCharacters().rin?.name, '白石凛', 'v5 重开保留角色');
+      eq(bridge2.getNarrativeCharacters().rin?.role, '女主2', 'v5 多 swipe 保留最新角色状态');
+      eq(bridge2.getVisualOutfits().o_sailor?.name, '水手服', 'v5 重开保留衣柜');
+      eq(bridge2.getNarrativeThreads().t_stolen?.title, '失窃案', 'v5 重开保留暗线');
+      eq(bridge2.getWorldEntries().w_school?.name, '旧校舍', 'v5 重开保留世界志');
+      eq(bridge2.getFloorImagetags('floor_2').length, 1, 'v5 重开保留 imagetags');
+      await bridge2.dispose();
+      delete host.__SOLVE_KERNEL__;
     }
   } else {
     console.log('  (跳过真实 SOLVE kernel 迁移回归：未找到 ' + kernelPath + ')');
@@ -1254,7 +1167,7 @@ function makeHost(ls, fetchImpl) {
           fakeHostSwr.__SOLVE_KERNEL__ = {
             abiVersion: 1,
             isNative: false,
-            engine: { z: { object: () => ({ passthrough: () => ({}) }), string: () => ({ optional: () => ({ default: () => ({}) }) }), array: () => ({ optional: () => ({ default: () => ({}) }) }), record: () => ({ optional: () => ({ default: () => ({}) }) }), enum: () => ({ optional: () => ({ default: () => ({}) }) }), number: () => ({ optional: () => ({ default: () => ({}) }) }), boolean: () => ({ optional: () => ({ default: () => ({}) }) }), union: () => ({ optional: () => ({ default: () => ({}) }) }) } },
+            engine: { z: { object: () => ({ optional() { return this; }, default() { return this; }, passthrough() { return this; } }), string: () => ({ optional() { return this; }, default() { return this; } }), array: () => ({ optional() { return this; }, default() { return this; } }), record: () => ({ optional() { return this; }, default() { return this; } }), enum: () => ({ optional() { return this; }, default() { return this; } }), number: () => ({ optional() { return this; }, default() { return this; } }), boolean: () => ({ optional() { return this; }, default() { return this; } }), union: () => ({ optional() { return this; }, default() { return this; } }), any: () => ({ optional() { return this; }, default() { return this; } }) } },
             openNamespace: () => ({
               sessions: {
                 register: async () => {},

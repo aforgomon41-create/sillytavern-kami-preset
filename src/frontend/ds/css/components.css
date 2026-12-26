@@ -27,6 +27,7 @@
 [data-k="button"]:disabled, [data-k="button"][aria-disabled="true"] { opacity: .5; cursor: not-allowed; border-style: dashed; }
 [data-k="button"][aria-busy="true"] { cursor: progress; }
 [data-k="button"] [data-k-part="icon"] { flex: none; width: 1.1em; height: 1.1em; }
+[data-k="button"] > [data-k-part="label"] { display: inline-flex; align-items: center; gap: var(--k-space-1); }
 
 [data-k="icon-button"] {
   display: inline-flex; align-items: center; justify-content: center; width: var(--k-control-h); height: var(--k-control-h);

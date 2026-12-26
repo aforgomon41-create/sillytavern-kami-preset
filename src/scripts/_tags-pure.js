@@ -67,6 +67,8 @@ export var TAG_SPECS = [
   { tag: 'medium', label: 'HTML 美化', sibling: false },
   { tag: 'medium_content', label: 'HTML 留档', sibling: false },
   { tag: 'summary', label: '摘要', sibling: true },
+  { tag: 'kami_vars', label: '变量操作', sibling: true },
+  { tag: 'kami_vars_mutual', label: '玩家变量操作', sibling: true },
   { tag: 'char_setting', label: '角色设定', sibling: true },
   { tag: 'world_threads', label: '暗线时钟', sibling: true },
   { tag: 'options', label: '行动选项', sibling: true },

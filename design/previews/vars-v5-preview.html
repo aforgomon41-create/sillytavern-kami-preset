@@ -1,0 +1,2316 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-viewport="desktop">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>卡密变量系统 v5 — 模块化结构与交互预览</title>
+<style>
+  :root, [data-theme="dark"] {
+    --bg: #111317;
+    --surface: #181b21;
+    --elevated: #20242c;
+    --sunken: #12151a;
+    --control: #252a34;
+    --control-hover: #2e3542;
+    --control-active: #374050;
+    --border: rgba(255, 255, 255, 0.09);
+    --border-strong: rgba(255, 255, 255, 0.16);
+    --divider: rgba(255, 255, 255, 0.07);
+    --on: #e8ecf2;
+    --on-muted: #98a2b3;
+    --on-subtle: #6b7688;
+    --accent: #7aa2f7;
+    --accent-soft: rgba(122, 162, 247, 0.14);
+    --accent-border: rgba(122, 162, 247, 0.36);
+    --on-accent: #0c1220;
+    --success: #52c48c;
+    --success-soft: rgba(82, 196, 140, 0.14);
+    --warning: #e6b450;
+    --warning-soft: rgba(230, 180, 80, 0.14);
+    --danger: #f07178;
+    --danger-soft: rgba(240, 113, 120, 0.14);
+    --violet: #b491f7;
+    --violet-soft: rgba(180, 145, 247, 0.14);
+    --code-bg: #0e1014;
+    --code-key: #7aa2f7;
+    --code-str: #a6d189;
+    --code-num: #e6b450;
+    --code-com: #667285;
+    --code-id: #c6a0f6;
+    --shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+  }
+  [data-theme="light"] {
+    --bg: #eef1f5;
+    --surface: #fafbfc;
+    --elevated: #ffffff;
+    --sunken: #f0f2f6;
+    --control: #e9edf3;
+    --control-hover: #dde3ec;
+    --control-active: #d1d9e5;
+    --border: rgba(16, 24, 40, 0.09);
+    --border-strong: rgba(16, 24, 40, 0.16);
+    --divider: rgba(16, 24, 40, 0.07);
+    --on: #18202c;
+    --on-muted: #546072;
+    --on-subtle: #7c8799;
+    --accent: #315efb;
+    --accent-soft: rgba(49, 94, 251, 0.10);
+    --accent-border: rgba(49, 94, 251, 0.32);
+    --on-accent: #ffffff;
+    --success: #168755;
+    --success-soft: rgba(22, 135, 85, 0.10);
+    --warning: #b36b00;
+    --warning-soft: rgba(179, 107, 0, 0.10);
+    --danger: #c62f3b;
+    --danger-soft: rgba(198, 47, 59, 0.10);
+    --violet: #7048d6;
+    --violet-soft: rgba(112, 72, 214, 0.10);
+    --code-bg: #f4f6f9;
+    --code-key: #274bd1;
+    --code-str: #237444;
+    --code-num: #9e5d00;
+    --code-com: #778396;
+    --code-id: #6d3ec2;
+    --shadow: 0 10px 28px rgba(16, 24, 40, 0.10);
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: var(--bg); color: var(--on);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 13.5px; line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  button, input, select, textarea {
+    font: inherit; color: inherit;
+  }
+  button { cursor: pointer; }
+  .mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+  }
+
+  /* ── 顶栏 ── */
+  .topbar {
+    position: sticky; top: 0; z-index: 40;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+    padding: 10px 16px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+  }
+  .brand {
+    display: flex; align-items: center; gap: 8px;
+    font-weight: 700; font-size: 14.5px; margin-right: 4px;
+    white-space: nowrap;
+  }
+  .brand-badge {
+    font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);
+  }
+  .topbar-sep { width: 1px; height: 20px; background: var(--divider); flex: none; }
+  .topbar-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+  .topbar-spacer { flex: 1 1 auto; }
+
+  .pill-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    min-height: 30px; padding: 0 11px; border-radius: 8px;
+    background: var(--control); border: 1px solid var(--border);
+    font-size: 12.5px; font-weight: 500; white-space: nowrap;
+    transition: background .14s, border-color .14s, color .14s;
+  }
+  .pill-btn:hover { background: var(--control-hover); border-color: var(--border-strong); }
+  .pill-btn.active {
+    background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border);
+    font-weight: 600;
+  }
+  .pill-btn.spoiler-on {
+    background: var(--violet-soft); color: var(--violet); border-color: rgba(180, 145, 247, 0.38);
+    font-weight: 600;
+  }
+  .pill-btn.god-on {
+    background: var(--warning-soft); color: var(--warning); border-color: rgba(230, 180, 80, 0.38);
+    font-weight: 600;
+  }
+
+  /* ── 主工作区 ── */
+  .workspace {
+    display: grid;
+    grid-template-columns: minmax(0, 1.08fr) minmax(380px, 0.92fr);
+    gap: 14px;
+    padding: 14px 16px 24px;
+    max-width: 1580px;
+    margin: 0 auto;
+    align-items: start;
+  }
+  [data-viewport="mobile"] .workspace {
+    grid-template-columns: minmax(0, 410px);
+    justify-content: center;
+    padding-top: 18px;
+  }
+  [data-viewport="mobile"] .inspector-pane { display: none; }
+  [data-viewport="mobile"] .panel-shell {
+    border-radius: 22px;
+    box-shadow: var(--shadow);
+    border: 1px solid var(--border-strong);
+  }
+
+  .panel-shell, .inspector-pane {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+  }
+  .inspector-pane {
+    position: sticky;
+    top: 64px;
+    max-height: calc(100vh - 80px);
+  }
+  @media (max-width: 900px) {
+    .topbar { padding: 8px 10px; gap: 6px; }
+    .topbar-sep { display: none; }
+    .topbar-spacer { display: none; }
+    .workspace {
+      grid-template-columns: minmax(0, 1fr) !important;
+      padding: 10px 8px 20px !important;
+    }
+    .inspector-pane { display: none !important; }
+    .panel-shell { border-radius: 14px !important; }
+    .panel-body { padding: 12px 10px 16px; }
+    .pill-btn { padding: 0 9px; font-size: 12px; }
+    .char-layout { grid-template-columns: 1fr !important; }
+    .preset-grid { grid-template-columns: 1fr !important; }
+    .link-grid { grid-template-columns: 1fr !important; }
+    .kv-grid { grid-template-columns: 1fr !important; }
+    #charSearchInput, #worldSearchInput { width: 100% !important; }
+  }
+  .panel-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 12px 16px;
+    background: var(--elevated);
+    border-bottom: 1px solid var(--divider);
+  }
+  .panel-title {
+    display: flex; align-items: center; gap: 8px;
+    font-weight: 700; font-size: 14px;
+  }
+  .panel-sub { font-size: 12px; color: var(--on-muted); }
+
+  /* ── 页签栏 ── */
+  .tabs-bar {
+    display: flex; align-items: center; gap: 4px;
+    padding: 6px 12px 0;
+    border-bottom: 1px solid var(--divider);
+    background: var(--surface);
+    overflow-x: auto;
+  }
+  .tab-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 8px 12px; margin-bottom: -1px;
+    border: none; border-bottom: 2px solid transparent;
+    background: transparent; color: var(--on-muted);
+    font-weight: 500; font-size: 13px; white-space: nowrap;
+    transition: color .14s, border-color .14s;
+  }
+  .tab-btn:hover { color: var(--on); }
+  .tab-btn.active {
+    color: var(--on); border-bottom-color: var(--accent); font-weight: 700;
+  }
+  .tab-count {
+    font-size: 11px; padding: 1px 6px; border-radius: 999px;
+    background: var(--control); color: var(--on-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .tab-btn.active .tab-count {
+    background: var(--accent-soft); color: var(--accent);
+  }
+
+  .panel-body {
+    padding: 14px 16px 18px;
+    display: flex; flex-direction: column; gap: 14px;
+    min-width: 0;
+  }
+  .inspector-body {
+    padding: 12px 14px;
+    overflow: auto;
+    flex: 1 1 auto;
+    min-height: 260px;
+  }
+
+  /* ── 通用区块与卡片 ── */
+  .section {
+    background: var(--elevated);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+  }
+  .section-head {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--divider);
+    font-weight: 700; font-size: 13px;
+  }
+  .section-body { padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    display: flex; flex-direction: column; gap: 9px;
+    min-width: 0;
+  }
+  .card.active-card {
+    border-color: var(--accent-border);
+    box-shadow: 0 0 0 1px var(--accent-border);
+  }
+  .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .row-between { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+  .muted { color: var(--on-muted); font-size: 12px; }
+  .subtle { color: var(--on-subtle); font-size: 11.5px; }
+
+  /* ── 徽章 ── */
+  .badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11px; font-weight: 600; padding: 2px 7px; border-radius: 999px;
+    background: var(--control); color: var(--on-muted); border: 1px solid var(--border);
+    white-space: nowrap; font-variant-numeric: tabular-nums;
+  }
+  .badge.accent { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+  .badge.success { background: var(--success-soft); color: var(--success); border-color: rgba(82, 196, 140, 0.34); }
+  .badge.warning { background: var(--warning-soft); color: var(--warning); border-color: rgba(230, 180, 80, 0.34); }
+  .badge.danger { background: var(--danger-soft); color: var(--danger); border-color: rgba(240, 113, 120, 0.34); }
+  .badge.violet { background: var(--violet-soft); color: var(--violet); border-color: rgba(180, 145, 247, 0.34); }
+
+  .link-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 6px;
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid var(--accent-border);
+    transition: background .12s;
+  }
+  .link-chip:hover { background: rgba(122, 162, 247, 0.24); }
+
+  /* ── 一键预设 ── */
+  .preset-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  }
+  [data-viewport="mobile"] .preset-grid { grid-template-columns: 1fr; }
+  .preset-card {
+    text-align: left;
+    padding: 10px 11px; border-radius: 10px;
+    background: var(--surface); border: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 3px;
+    transition: border-color .14s, background .14s;
+  }
+  .preset-card:hover { background: var(--control); border-color: var(--border-strong); }
+  .preset-card.active {
+    background: var(--accent-soft); border-color: var(--accent-border);
+  }
+  .preset-card strong { font-size: 13px; display: flex; align-items: center; justify-content: space-between; }
+  .preset-card span { font-size: 11.5px; color: var(--on-muted); line-height: 1.4; }
+
+  /* ── 三态主干行 ── */
+  .mod-list { display: flex; flex-direction: column; }
+  .mod-row {
+    padding: 11px 14px;
+    border-bottom: 1px solid var(--divider);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .mod-row:last-child { border-bottom: none; }
+  .mod-row-top {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .mod-info { display: flex; flex-direction: column; gap: 2px; min-width: 180px; flex: 1 1 220px; }
+  .mod-name { font-weight: 700; font-size: 13.5px; display: flex; align-items: center; gap: 6px; }
+  .mod-desc { font-size: 12px; color: var(--on-muted); }
+
+  .segmented {
+    display: inline-flex; padding: 2px; border-radius: 9px;
+    background: var(--sunken); border: 1px solid var(--border);
+    flex: none;
+  }
+  .seg-btn {
+    padding: 4px 10px; border: none; border-radius: 7px;
+    background: transparent; color: var(--on-muted);
+    font-size: 12px; font-weight: 500; white-space: nowrap;
+    transition: background .12s, color .12s;
+  }
+  .seg-btn:hover { color: var(--on); }
+  .seg-btn.active {
+    background: var(--control-active); color: var(--on); font-weight: 700;
+  }
+  .seg-btn.active[data-mode="inline"] { background: var(--accent); color: var(--on-accent); }
+  .seg-btn.active[data-mode="postproc"] { background: var(--violet); color: #fff; }
+  .seg-btn.active[data-mode="off"] { background: var(--control); color: var(--on-muted); }
+
+  /* ── 强依附切片嵌合区 ── */
+  .slices-box {
+    margin-left: 14px;
+    padding: 9px 12px;
+    border-left: 2px solid var(--accent-border);
+    background: var(--sunken);
+    border-radius: 0 8px 8px 0;
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .slices-box.disabled { opacity: 0.45; }
+  .slices-title {
+    font-size: 11.5px; color: var(--on-muted);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .slice-items { display: flex; flex-wrap: wrap; gap: 7px; }
+  .slice-check {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 8px;
+    background: var(--surface); border: 1px solid var(--border);
+    font-size: 12px; font-weight: 500; cursor: pointer; user-select: none;
+    transition: border-color .12s, background .12s;
+  }
+  .slice-check:hover { border-color: var(--border-strong); }
+  .slice-check.checked {
+    background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent); font-weight: 600;
+  }
+  .slice-check input { accent-color: var(--accent); margin: 0; }
+
+  /* ── 软联动状态 ── */
+  .link-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  }
+  [data-viewport="mobile"] .link-grid { grid-template-columns: 1fr; }
+  .link-card {
+    padding: 9px 11px; border-radius: 9px;
+    background: var(--surface); border: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .link-card.linked { border-color: rgba(82, 196, 140, 0.36); }
+  .link-card-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; font-weight: 700; }
+  .link-card p { margin: 0; font-size: 11.5px; color: var(--on-muted); line-height: 1.45; }
+
+  /* ── 表单控件 ── */
+  .input, .select, .textarea {
+    min-height: 32px; padding: 5px 10px; border-radius: 8px;
+    background: var(--sunken); border: 1px solid var(--border);
+    font-size: 12.5px; color: var(--on); outline: none;
+  }
+  .input:focus, .select:focus, .textarea:focus { border-color: var(--accent); }
+  .textarea { width: 100%; min-height: 60px; resize: vertical; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+    min-height: 28px; padding: 0 10px; border-radius: 7px;
+    background: var(--control); border: 1px solid var(--border);
+    font-size: 12px; font-weight: 600; white-space: nowrap;
+  }
+  .btn:hover { background: var(--control-hover); border-color: var(--border-strong); }
+  .btn.primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+  .btn.primary:hover { filter: brightness(1.06); }
+  .btn.xs { min-height: 24px; padding: 0 8px; font-size: 11.5px; }
+  .btn.danger-ghost { color: var(--danger); background: transparent; border-color: transparent; }
+  .btn.danger-ghost:hover { background: var(--danger-soft); }
+
+  /* ── 剧透遮罩 ── */
+  .spoiler-mask {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 9px; border-radius: 6px;
+    background: var(--violet-soft); color: var(--violet);
+    border: 1px dashed rgba(180, 145, 247, 0.45);
+    font-size: 11.5px; font-weight: 600;
+    cursor: pointer; user-select: none;
+    transition: background .14s;
+  }
+  .spoiler-mask:hover { background: rgba(180, 145, 247, 0.24); }
+  .spoiler-mask.hidden-level {
+    background: var(--danger-soft); color: var(--danger);
+    border-color: rgba(240, 113, 120, 0.42);
+  }
+  .spoiler-revealed {
+    padding: 4px 8px; border-radius: 6px;
+    background: var(--violet-soft); border-left: 2px solid var(--violet);
+    font-size: 12.5px;
+  }
+  .spoiler-revealed.hidden-level {
+    background: var(--danger-soft); border-left-color: var(--danger);
+  }
+
+  /* ── 角色页 ── */
+  .char-layout {
+    display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 12px;
+    align-items: start;
+  }
+  [data-viewport="mobile"] .char-layout { grid-template-columns: 1fr; }
+  .char-list { display: flex; flex-direction: column; gap: 6px; }
+  .char-item {
+    text-align: left; width: 100%;
+    padding: 9px 10px; border-radius: 9px;
+    background: var(--surface); border: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 3px;
+    transition: border-color .12s, background .12s;
+  }
+  .char-item:hover { background: var(--control); }
+  .char-item.active {
+    background: var(--accent-soft); border-color: var(--accent-border);
+  }
+  .char-item-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 700; font-size: 13px; }
+  .presence-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .presence-dot.on { background: var(--success); box-shadow: 0 0 0 3px var(--success-soft); }
+  .presence-dot.off { background: var(--on-subtle); }
+
+  .kv-grid {
+    display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px;
+  }
+  [data-viewport="mobile"] .kv-grid { grid-template-columns: 1fr; }
+  .kv-item {
+    display: flex; flex-direction: column; gap: 2px;
+    padding: 7px 9px; border-radius: 7px; background: var(--sunken);
+    border: 1px solid var(--divider);
+  }
+  .kv-item.full { grid-column: 1 / -1; }
+  .kv-label { font-size: 11px; color: var(--on-subtle); font-weight: 600; display: flex; align-items: center; gap: 5px; }
+  .kv-val { font-size: 12.5px; line-height: 1.5; word-break: break-word; }
+
+  .log-list { display: flex; flex-direction: column; gap: 5px; }
+  .log-item {
+    display: flex; align-items: flex-start; gap: 7px;
+    font-size: 12px; padding: 4px 7px; border-radius: 6px; background: var(--sunken);
+  }
+  .round-tag {
+    font-size: 10.5px; font-weight: 700; padding: 1px 5px; border-radius: 4px;
+    background: var(--control); color: var(--on-muted); flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* ── 好感双向刻度条 ── */
+  .aff-wrap { display: flex; align-items: center; gap: 8px; }
+  .aff-track {
+    position: relative; flex: 1 1 80px; height: 7px; border-radius: 999px;
+    background: var(--control); overflow: hidden;
+  }
+  .aff-center {
+    position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: var(--border-strong);
+  }
+  .aff-fill {
+    position: absolute; top: 0; bottom: 0; border-radius: 999px;
+  }
+
+  /* ── RPG 弹性量表 ── */
+  .meter-card {
+    padding: 8px 10px; border-radius: 8px; background: var(--sunken);
+    border: 1px solid var(--divider); display: flex; flex-direction: column; gap: 5px;
+  }
+  .meter-bar {
+    height: 8px; border-radius: 999px; background: var(--control); overflow: hidden;
+  }
+  .meter-fill { height: 100%; border-radius: 999px; background: var(--accent); transition: width .18s ease; }
+  .meter-fill.low { background: var(--danger); }
+  .meter-fill.mid { background: var(--warning); }
+  .meter-fill.high { background: var(--success); }
+
+  .stats-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(105px, 1fr)); gap: 7px;
+  }
+  .stat-cell {
+    padding: 7px 9px; border-radius: 7px; background: var(--sunken);
+    border: 1px solid var(--divider); display: flex; flex-direction: column; gap: 2px;
+  }
+  .stat-k { font-size: 11px; color: var(--on-subtle); }
+  .stat-v { font-weight: 700; font-size: 13px; }
+
+  .chip-wrap { display: flex; flex-wrap: wrap; gap: 6px; }
+  .effect-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 8px; border-radius: 7px; font-size: 12px;
+    background: var(--warning-soft); color: var(--warning);
+    border: 1px solid rgba(230, 180, 80, 0.34);
+  }
+  .effect-chip button {
+    border: none; background: transparent; color: inherit; padding: 0 2px; font-weight: 700; opacity: 0.75;
+  }
+  .effect-chip button:hover { opacity: 1; }
+
+  /* ── 暗线进度格 ── */
+  .clock-cells { display: inline-flex; gap: 3px; align-items: center; }
+  .clock-cell {
+    width: 14px; height: 9px; border-radius: 2px;
+    background: var(--control); border: 1px solid var(--border);
+  }
+  .clock-cell.filled { background: var(--accent); border-color: var(--accent); }
+  .clock-cell.full { background: var(--danger); border-color: var(--danger); }
+
+  /* ── 场景书眉卡 ── */
+  .scene-banner {
+    padding: 11px 14px; border-radius: 11px;
+    background: linear-gradient(135deg, var(--accent-soft), var(--elevated));
+    border: 1px solid var(--accent-border);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .scene-main { font-weight: 700; font-size: 13.5px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+
+  /* ── 右侧代码透视 ── */
+  pre.code-view {
+    margin: 0; padding: 12px; border-radius: 10px;
+    background: var(--code-bg); border: 1px solid var(--divider);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 12px; line-height: 1.55;
+    white-space: pre-wrap; word-break: break-word;
+    tab-size: 2;
+  }
+  .tk-com { color: var(--code-com); font-style: italic; }
+  .tk-key { color: var(--code-key); font-weight: 600; }
+  .tk-id  { color: var(--code-id); font-weight: 600; }
+  .tk-str { color: var(--code-str); }
+  .tk-num { color: var(--code-num); }
+
+  /* ── 依赖拓扑图 ── */
+  .topo-wrap { display: flex; flex-direction: column; gap: 12px; }
+  .topo-box {
+    padding: 11px 12px; border-radius: 10px;
+    background: var(--sunken); border: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .topo-node-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+  .topo-node {
+    flex: 1 1 130px; min-width: 120px;
+    padding: 9px 10px; border-radius: 9px;
+    background: var(--surface); border: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .topo-node.on { border-color: var(--accent-border); }
+  .topo-node.off { opacity: 0.48; border-style: dashed; }
+  .topo-node-title { font-weight: 700; font-size: 12.5px; display: flex; align-items: center; justify-content: space-between; gap: 4px; }
+  .topo-sub { font-size: 11px; color: var(--on-muted); line-height: 1.4; }
+  .topo-divider-table {
+    width: 100%; border-collapse: collapse; font-size: 12px;
+  }
+  .topo-divider-table th, .topo-divider-table td {
+    text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--divider); vertical-align: top;
+  }
+  .topo-divider-table th { color: var(--on-muted); font-weight: 600; font-size: 11.5px; }
+
+  .empty-state {
+    padding: 24px 16px; text-align: center;
+    border-radius: 10px; background: var(--sunken); border: 1px dashed var(--border-strong);
+    color: var(--on-muted); font-size: 12.5px;
+  }
+  .toast {
+    position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%) translateY(12px);
+    padding: 8px 16px; border-radius: 999px;
+    background: var(--elevated); color: var(--on);
+    border: 1px solid var(--accent-border); box-shadow: var(--shadow);
+    font-size: 12.5px; font-weight: 600; opacity: 0; pointer-events: none;
+    transition: opacity .18s, transform .18s; z-index: 90;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  .alert {
+    padding: 9px 12px; border-radius: 9px; font-size: 12px; line-height: 1.5;
+    border: 1px solid var(--border); background: var(--sunken);
+  }
+  .alert.warning { background: var(--warning-soft); border-color: rgba(230, 180, 80, 0.38); color: var(--warning); }
+  .alert.info { background: var(--accent-soft); border-color: var(--accent-border); color: var(--on); }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span>🧬 卡密变量系统</span>
+    <span class="brand-badge">v5 架构预览</span>
+  </div>
+  <div class="topbar-sep"></div>
+  <div class="topbar-group" id="sampleSwitcher"></div>
+  <div class="topbar-spacer"></div>
+  <div class="topbar-group">
+    <button class="pill-btn" id="btnSpoiler" type="button"></button>
+    <button class="pill-btn" id="btnViewport" type="button"></button>
+    <button class="pill-btn" id="btnTheme" type="button"></button>
+  </div>
+</header>
+
+<main class="workspace">
+  <section class="panel-shell" aria-label="变量面板预览">
+    <div class="panel-header">
+      <div class="panel-title">
+        <span>🧬 变量</span>
+        <span class="badge success" id="headerStatusBadge">SOLVE 就绪</span>
+      </div>
+      <span class="panel-sub" id="headerMetaText"></span>
+    </div>
+    <nav class="tabs-bar" id="panelTabs" role="tablist"></nav>
+    <div class="panel-body" id="panelBody"></div>
+  </section>
+
+  <aside class="inspector-pane" aria-label="上下文与结构实时透视">
+    <div class="panel-header">
+      <div class="panel-title">
+        <span>📡 实时透视</span>
+        <span class="badge accent" id="tokenBadge">~0 tok</span>
+      </div>
+      <span class="panel-sub" id="inspectorHint">主模型实际可见上下文</span>
+    </div>
+    <nav class="tabs-bar" id="inspectorTabs" role="tablist"></nav>
+    <div class="inspector-body" id="inspectorBody"></div>
+  </aside>
+</main>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ───────────── 3 套真实题材样本（同一套 Schema v5 零配置通吃） ───────────── */
+  function createSamples() {
+    return {
+      harbor: {
+        id: 'harbor',
+        label: '🏮 悬疑权谋·灰港暗潮',
+        round: 12,
+        config: {
+          scene: 'inline',
+          characters: 'inline',
+          threads: 'inline',
+          world: 'postproc',
+          illustration: 'off',
+          slices: { score: true, rpg: false, nsfw: false }
+        },
+        scene: {
+          calendar: '潮汐历', year: '412', month: '11', day: '14',
+          weekday: '周四', festival: '', hour: '22', minute: '40',
+          region: '灰港下城区', place: '老船坞七号栈桥', weather: '暴雨', temperature: '9℃',
+          present: ['shen_zhou', 'lin_yue'],
+          locationId: 'w_pier7'
+        },
+        characters: {
+          shen_zhou: {
+            name: '沈舟',
+            aliases: ['小沈', '档案员'],
+            tier: '主角',
+            role: '海关稽查厅文书',
+            status: '在场·冒雨等候接应，衣领湿透',
+            profile: {
+              ageGender: '24岁 / 男',
+              appearance: '瘦削，戴无框眼镜，深灰旧风衣袖口沾着煤灰',
+              personality: '克制谨慎，记忆力极强，习惯把情绪藏在公事公办后面',
+              speech: '语气平缓，常引用条文或旧账本页码',
+              background: '三年前父亲在灰港沉船案中被定性为监守自盗，他主动调入档案室追查原始航运单',
+              goal: '拿到三年前「白鸥号」沉船的原始货单并替父翻案',
+              mind: '林月今晚临时改了接头地点，恐怕盐商公会已经在查她手上的账本了',
+              log: [
+                { round: 3, text: '从报废柜底层抄出半张带蜡封的提货联' },
+                { round: 9, text: '首次在酒馆与林月达成口头交易' },
+                { round: 12, text: '冒暴雨赶至七号栈桥，发现外围多了一盏不该亮的绿灯' }
+              ]
+            },
+            relations: {
+              lin_yue: { score: 25, label: '暂时的交易伙伴', note: '嘴硬但守信用，暂时可以托付后背，仍需防她背后东家' },
+              gu_yan: { score: -40, label: '危险的顶头上司', note: '直觉告诉我他早已知道我在翻旧档' }
+            },
+            nsfw: { style: '克制试探型', prefs: ['雨水气息', '低声耳语'], hiddenPrefs: ['失控的掌控欲'], state: '' },
+            rpg: {
+              rank: '凡人',
+              meters: { '体力': { cur: 78, max: 100 }, '精神': '略感紧绷' },
+              stats: { '观察': 8, '交涉': 5, '格斗': 3, '胆识': 6 },
+              skills: { '账目复核': '熟练：一眼识破涂改与重填日期', '港口暗语': '入门' },
+              effects: { '雨夜受寒': '长时间淋雨可能导致体力缓慢下滑' },
+              wallet: { '银币': 42, '灰港船票': 1 },
+              bag: {
+                manifest_half: { name: '半张白鸥号提货联', count: 1, equipped: false, note: '蜡封已裂，盖有私章' },
+                umbrella: { name: '黑骨油纸伞', count: 1, equipped: true, note: '伞沿微破' }
+              }
+            },
+            visual: { summary: '1boy, black short hair, thin glasses, dark grey trench coat, rain-soaked', outfitId: 'o_customs_coat' }
+          },
+          lin_yue: {
+            name: '林月',
+            aliases: ['林船长'],
+            tier: '核心',
+            role: '走私船「夜燕号」船长',
+            status: '在场·靠在系缆桩旁警戒',
+            profile: {
+              ageGender: '27岁 / 女',
+              appearance: '短发利落，旧皮甲外罩防风油布斗篷，左眉尾有一道淡疤',
+              personality: '嘴硬心软，信奉实利但极护短，讨厌被蒙在鼓里',
+              speech: '语速快，带港口俚语，关键处反倒惜字如金',
+              background: '曾是正规商船大副，因拒运违禁品遭除名，转入灰港走私行当维生',
+              goal: '凑够赎船尾款，带着船员彻底离开灰港',
+              mind: '盐商今晚动了杀心，那半本账册得尽快脱手——沈舟比预想中靠谱',
+              log: [
+                { round: 8, text: '从沉船打捞人手里截获一张残缺铜匙' },
+                { round: 11, text: '临时通知沈舟把接头点从旧仓改到七号栈桥' }
+              ]
+            },
+            relations: {
+              shen_zhou: { score: 18, label: '书呆子稽查', note: '胆子不小，不像厅里其他吸血虫，但别把我船拖进漩涡' },
+              gu_yan: { score: -72, label: '死对头', note: '当年签发除名令的人就是他' }
+            },
+            nsfw: { style: '直白主导型', prefs: ['信任后的松弛'], hiddenPrefs: ['被真正依靠时的动摇'], state: '' },
+            rpg: {
+              rank: '资深船手',
+              meters: { '体力': { cur: 88, max: 100 }, '左肩旧伤': '阴雨天隐隐作痛' },
+              stats: { '航海': 9, '格斗': 7, '察觉': 7, '交涉': 6 },
+              skills: { '雾海操船': '精通', '短刃防身': '熟练' },
+              effects: {},
+              wallet: { '银币': 125 },
+              bag: {
+                cutlass: { name: '短柄弯刀', count: 1, equipped: true, note: '刀鞘缠麻布' },
+                ledger: { name: '半本加密暗账', count: 1, equipped: false, note: '缝在斗篷内衬' }
+              }
+            },
+            visual: { summary: '1girl, short dark hair, scar on left eyebrow, leather jacket, oilcloth cloak', outfitId: 'o_smuggler_cloak' }
+          },
+          gu_yan: {
+            name: '顾晏',
+            aliases: ['顾厅长'],
+            tier: '核心',
+            role: '海关稽查厅副厅长',
+            status: '离场·正在内城府邸宴客',
+            profile: {
+              ageGender: '46岁 / 男',
+              appearance: '鬓角微霜，笔挺深蓝制服，总戴着一对干净的白手套',
+              personality: '笑里藏刀，极度看重秩序与体面，从不亲自沾脏活',
+              speech: '慢条斯理，常用反问句给对方留台阶',
+              background: '灰港近十年航运税改的操盘手，与盐商公会关系盘根错节',
+              goal: '在巡按抵港前彻底抹平白鸥号旧案痕迹',
+              mind: '下城区那只小耗子动作比预计快，该让巡逻艇去七号栈桥走一趟了',
+              log: [
+                { round: 5, text: '下令把旧年航运副档全部封箱待焚' },
+                { round: 10, text: '借酒宴之名约见盐商公会二当家' }
+              ]
+            },
+            relations: {
+              shen_zhou: { score: -15, label: '不太听话的下属', note: '念他父亲旧情留他一条退路，若不知进退就别怪我不讲情面' }
+            },
+            nsfw: { style: '冷淡克制', prefs: [], hiddenPrefs: [], state: '' },
+            rpg: {
+              rank: '权柄在握',
+              meters: { '精力': { cur: 95, max: 100 } },
+              stats: { '城府': 9, '交涉': 9, '财力': 8 },
+              skills: { '官场纵横': '精通' },
+              effects: {},
+              wallet: { '银币': 860 },
+              bag: { seal_ring: { name: '黑曜厅印', count: 1, equipped: true } }
+            },
+            visual: { summary: '1boy, mature male, greying temples, navy naval coat, white gloves', outfitId: 'o_official_navy' }
+          },
+          old_chen: {
+            name: '陈伯',
+            aliases: ['灯塔老陈'],
+            tier: '配角',
+            role: '老船坞守夜人',
+            status: '离场·蜷在值班亭炉火边打盹',
+            profile: {
+              ageGender: '68岁 / 男',
+              appearance: '驼背，烟斗不离嘴，右腿微跛',
+              personality: '嘴碎爱打听，对老熟人热心',
+              speech: '慢吞吞带咳声',
+              background: '守了三十年船坞，记得每一条进出过夜锚地的船号',
+              goal: '平安熬到孙女攒够进城念书的钱',
+              mind: '今晚码头外那盏绿灯挂得不对劲，别惹麻烦',
+              log: [{ round: 7, text: '收了沈舟两枚银币，默认他进旧仓避雨' }]
+            },
+            relations: {
+              shen_zhou: { score: 30, label: '懂规矩的年轻人', note: '出手敞亮，说话客气' }
+            },
+            nsfw: { style: '', prefs: [], hiddenPrefs: [], state: '' },
+            rpg: { rank: '凡人', meters: { '体力': { cur: 45, max: 100 } }, stats: { '港口阅历': 9 }, skills: {}, effects: { '老寒腿': '阴雨天行动不便' }, wallet: { '银币': 14 }, bag: {} },
+            visual: { summary: '1boy, elderly man, wooden pipe, rain lantern', outfitId: 'o_keeper_coat' }
+          }
+        },
+        threads: {
+          t_patrol: {
+            title: '盐商巡逻艇封锁下水道与栈桥',
+            actor: '盐商公会 / 顾晏',
+            status: 'active',
+            progress: 3, maxSteps: 4,
+            stage: '两艘快艇已熄灯驶入防波堤，距离七号栈桥不足半里',
+            trigger: '栈桥被封死，必须立刻决断是弃船混入黑市还是强闯水路',
+            visibility: 'hidden',
+            links: ['gu_yan', 'w_salt_guild', 'w_pier7'],
+            log: [
+              { round: 6, text: '码头外围开始出现陌生生面孔' },
+              { round: 10, text: '顾晏酒宴中途离席拍发密电' },
+              { round: 12, text: '防波堤方向亮起一盏绿灯信号' }
+            ]
+          },
+          t_inspector: {
+            title: '王都巡按抵港期限',
+            actor: '朝廷巡按司',
+            status: 'active',
+            progress: 1, maxSteps: 5,
+            stage: '官船刚过南湾驿站，预计四日后靠岸',
+            trigger: '巡按开堂受理旧案，灰港多方势力被迫亮出底牌',
+            visibility: 'known',
+            links: ['w_customs'],
+            log: [{ round: 1, text: '官府张贴迎按告示，码头开始限航' }]
+          },
+          t_lin_debt: {
+            title: '林月凑齐赎船尾款',
+            actor: '林月',
+            status: 'active',
+            progress: 2, maxSteps: 4,
+            stage: '还差三百银币，寄希望于今晚交易顺利脱手暗账',
+            trigger: '若交易破裂，她可能被迫铤而走险卖掉残缺铜匙',
+            visibility: 'hidden',
+            links: ['lin_yue'],
+            log: [{ round: 9, text: '林月在酒馆压低声音提及船坞尾款只剩七天' }]
+          }
+        },
+        world: {
+          w_harbor: { name: '灰港', kind: '地点', summary: '雾雨连绵的旧海港，分上城税关与下城黑市两层秩序', secret: '', known: true, status: '限航戒备', parent: null, links: ['w_salt_guild', 'w_customs'], source: '剧情' },
+          w_pier7: { name: '老船坞七号栈桥', kind: '地点', summary: '年久失修的木质货桥，夜里无人值守，是走私与暗线常借的落脚点', secret: '桥墩下方暗格藏有白鸥号当年遗落的压舱铅封', known: true, status: '外围似有盯梢', parent: 'w_harbor', links: ['w_old_depot', 'w_black_market'], source: '剧情' },
+          w_old_depot: { name: '荒废盐仓', kind: '地点', summary: '紧邻七号栈桥，堆满朽木与旧铁桶', secret: '', known: true, status: '安全但潮湿', parent: 'w_harbor', links: ['w_pier7'], source: '剧情' },
+          w_black_market: { name: '暗渠黑市', kind: '地点', summary: '退潮时才能通行的地下巷道，鱼龙混杂', secret: '实际由灰港三家老船帮共同抽成', known: true, status: '夜间营业', parent: 'w_harbor', links: ['w_pier7'], source: '剧情' },
+          w_far_island: { name: '北灯群岛', kind: '地点', summary: '远海航线上的补给荒岛', secret: '白鸥号真正的沉没坐标并不在这里', known: true, status: '风浪封航', parent: null, links: [], source: '剧情' },
+          w_salt_guild: { name: '盐商公会', kind: '势力', summary: '把持灰港盐铁与近海驳运的行会，明面行善、暗地豢养打手', secret: '公会二当家正是三年前伪造白鸥号保单的主谋', known: true, status: '敌意升高中 · 封口优先', parent: null, links: ['gu_yan', 'w_customs'], source: '剧情' },
+          w_customs: { name: '海关稽查厅', kind: '势力', summary: '直属税务司的港务执法署，内部派系林立', secret: '', known: true, status: '副厅长顾晏独揽实权', parent: null, links: ['shen_zhou', 'gu_yan'], source: '剧情' },
+          w_gull_case: { name: '白鸥号沉船案', kind: '秘密', summary: '三年前一艘载满官盐的货轮在雾夜触礁沉没，定性为沈父失职', secret: '货舱里装的并非官盐，而是私铸的银锭与军械', known: false, status: '推进中：已找到半张提货联', parent: null, links: ['shen_zhou', 'gu_yan', 'w_salt_guild'], source: '剧情' },
+          w_copper_key: { name: '残缺铜匙', kind: '器物', summary: '林月截获的旧式海运铁库钥匙，齿纹磨去一角', secret: '对应海关厅地下第三号死档铁柜', known: true, status: '目前在林月手中', parent: null, links: ['lin_yue', 'w_gull_case'], source: '剧情' },
+          w_rule_curfew: { name: '灰港雨夜宵禁铁律', kind: '设定', summary: '暴雨夜子时起，无红灯通行证不得驾艇穿越防波堤', secret: '', known: true, status: '生效中', parent: null, links: ['w_harbor'], source: '玩家' }
+        }
+      },
+
+      xianxia: {
+        id: 'xianxia',
+        label: '⚔️ 修仙冒险·青云问道',
+        round: 18,
+        config: {
+          scene: 'inline',
+          characters: 'inline',
+          threads: 'inline',
+          world: 'inline',
+          illustration: 'off',
+          slices: { score: true, rpg: true, nsfw: false }
+        },
+        scene: {
+          calendar: '玄历', year: '1084', month: '3', day: '9',
+          weekday: '', festival: '谷雨', hour: '16', minute: '15',
+          region: '青云山外门', place: '断剑崖石坪', weather: '晴', temperature: '18℃',
+          present: ['lu_chi', 'su_wan'],
+          locationId: 'w_cliff'
+        },
+        characters: {
+          lu_chi: {
+            name: '陆迟',
+            aliases: ['小陆'],
+            tier: '主角',
+            role: '青云宗外门弟子',
+            status: '在场·调息稳固灵力，准备试剑',
+            profile: {
+              ageGender: '19岁 / 男',
+              appearance: '青色粗布道袍，腰悬一柄无锋铁剑，眉眼清朗',
+              personality: '倔强务实，不喜虚名，遇强则静',
+              speech: '简短直白',
+              background: '出身边城铁匠铺，测出伪灵根仍硬凭毅力入门',
+              goal: '年内突破筑基，拿到内门名额查明师兄失踪原因',
+              mind: '刚才演练时右腕经脉一阵刺痛，得趁天黑前把这颗回气丹炼化',
+              log: [
+                { round: 6, text: '于藏经阁偏架拾得残缺吐纳口诀' },
+                { round: 15, text: '外门小比胜出，获赏五十枚下品灵石' }
+              ]
+            },
+            relations: {
+              su_wan: { score: 42, label: '护短的师姐', note: '嘴上嫌我冒失，其实每次比试完都悄悄塞丹药' }
+            },
+            nsfw: { style: '青涩克制', prefs: [], hiddenPrefs: [], state: '' },
+            rpg: {
+              rank: '炼气八层',
+              meters: {
+                '生命': { cur: 84, max: 100 },
+                '灵力': { cur: 62, max: 100 },
+                '道伤': '右腕经脉微损，强行御剑会加剧'
+              },
+              stats: { '根骨': 6, '神识': 7, '悟性': 8, '身法': 7, '气运': 5 },
+              skills: { '青云基础剑诀': '大成 · 攻守均衡', '龟息敛气法': '小成 · 可遮掩两层修为' },
+              effects: { '药力未化': '回气丹余韵仍在，灵力缓慢恢复' },
+              wallet: { '下品灵石': 68, '宗门贡献': 120 },
+              bag: {
+                iron_sword: { name: '无锋铁剑', count: 1, equipped: true, note: '父亲亲手锻造，沉重异常' },
+                pill_qi: { name: '下品回气丹', count: 2, equipped: false, note: '瓶底尚余淡淡丹香' },
+                jade_slip: { name: '残缺青玉简', count: 1, equipped: false, note: '记载半段古剑意' }
+              }
+            },
+            visual: { summary: '1boy, young cultivator, cyan robe, heavy iron sword', outfitId: 'o_disciple_cyan' }
+          },
+          su_wan: {
+            name: '苏晚',
+            aliases: ['苏师姐'],
+            tier: '核心',
+            role: '执剑堂记名弟子',
+            status: '在场·抱剑观望，指点陆迟收势',
+            profile: {
+              ageGender: '22岁 / 女',
+              appearance: '墨发高束，月白劲装，腰间佩一柄细长秋水剑',
+              personality: '外冷内热，极守宗规，对认定的师弟十分护短',
+              speech: '利落干脆，偶尔冷幽默',
+              background: '三年前曾与陆迟师兄同队前往黑水泽试炼，是唯一归还者',
+              goal: '护住陆迟别重蹈当年黑水泽的覆辙',
+              mind: '他手里的残缺玉简纹路怎么和当年黑水泽带回来的那块如此相像？',
+              log: [
+                { round: 10, text: '替陆迟挡下执事堂无理刁难' },
+                { round: 18, text: '在断剑崖主动提出陪陆迟拆招十息' }
+              ]
+            },
+            relations: {
+              lu_chi: { score: 48, label: '值得关照的师弟', note: '韧性像极了他师兄，千万别再折在黑水泽' }
+            },
+            nsfw: { style: '外冷内热', prefs: [], hiddenPrefs: [], state: '' },
+            rpg: {
+              rank: '筑基初期',
+              meters: { '生命': { cur: 100, max: 100 }, '灵力': { cur: 91, max: 100 } },
+              stats: { '根骨': 8, '神识': 8, '悟性': 8, '身法': 9 },
+              skills: { '秋水叠浪剑': '精通', '御风步': '大成' },
+              effects: {},
+              wallet: { '下品灵石': 210, '宗门贡献': 480 },
+              bag: { autumn_sword: { name: '秋水剑', count: 1, equipped: true, note: '中品灵器' } }
+            },
+            visual: { summary: '1girl, high ponytail, white martial robe, slender sword', outfitId: 'o_suwan_white' }
+          }
+        },
+        threads: {
+          t_trial: {
+            title: '宗门秘境开启倒计时',
+            actor: '青云宗长老院',
+            status: 'active',
+            progress: 2, maxSteps: 4,
+            stage: '阵眼灵石已开始聚能，七日后开启外门名额角逐',
+            trigger: '黑水泽秘境正式开启，各峰争抢核心灵药与古剑传承',
+            visibility: 'known',
+            links: ['w_sect', 'w_marsh'],
+            log: [{ round: 12, text: '山门钟鸣三声，颁布秘境试炼帖' }]
+          }
+        },
+        world: {
+          w_sect: { name: '青云宗', kind: '势力', summary: '屹立东域百年的剑道大宗，分内外门与执剑堂', secret: '太上长老近年闭关其实是在压制一处旧伤', known: true, status: '正在筹备黑水泽试炼', parent: null, links: ['lu_chi', 'su_wan'], source: '剧情' },
+          w_cliff: { name: '断剑崖石坪', kind: '地点', summary: '外门弟子日常练剑之地，风大云低', secret: '', known: true, status: '清净少人', parent: 'w_sect', links: ['w_marsh'], source: '剧情' },
+          w_marsh: { name: '黑水泽', kind: '地点', summary: '终年毒雾笼罩的古战场遗迹', secret: '三年前试炼失踪事件并非妖兽袭击，而是有内鬼引路', known: false, status: '秘境待开', parent: null, links: ['w_cliff'], source: '剧情' },
+          w_ancient_ring: { name: '镇岳剑印', kind: '器物', summary: '传说中青云开派祖师留下的信物，下落不明', secret: '就封印在陆迟那柄无锋铁剑的剑格夹层里', known: false, status: '下落不明', parent: null, links: ['lu_chi', 'w_sect'], source: '剧情' }
+        }
+      },
+
+      slice: {
+        id: 'slice',
+        label: '🌸 现代日常·雨夜书店',
+        round: 4,
+        config: {
+          scene: 'inline',
+          characters: 'inline',
+          threads: 'off',
+          world: 'inline',
+          illustration: 'off',
+          slices: { score: true, rpg: false, nsfw: false }
+        },
+        scene: {
+          calendar: '公历', year: '2026', month: '5', day: '22',
+          weekday: '周五', festival: '', hour: '21', minute: '10',
+          region: '梧桐巷', place: '橘灯旧书店', weather: '小雨', temperature: '20℃',
+          present: ['chen_yu', 'xu_ran'],
+          locationId: 'w_shop'
+        },
+        characters: {
+          chen_yu: {
+            name: '陈屿',
+            aliases: [],
+            tier: '主角',
+            role: '旧书店店主',
+            status: '在场·刚煮好一壶乌龙茶',
+            profile: {
+              ageGender: '26岁 / 男',
+              appearance: '米色针织开衫，袖口挽到手肘，身上有淡淡纸墨味',
+              personality: '温和慢热，善于倾听',
+              speech: '语调轻柔',
+              background: '辞去出版社编辑工作，接手外公留下的巷口小店',
+              goal: '把这家老书店稳稳开下去，顺便整理完二楼那批旧信札',
+              mind: '许燃今天下班来得比平时早，大概又被甲方折腾得不轻',
+              log: [{ round: 1, text: '雨夜刚挂出打烊牌，门铃响了' }]
+            },
+            relations: {
+              xu_ran: { score: 55, label: '常来的邻居', note: '每次下雨总会来借角落那张藤椅看书' }
+            },
+            nsfw: { style: '', prefs: [], hiddenPrefs: [], state: '' },
+            rpg: { rank: '', meters: {}, stats: {}, skills: {}, effects: {}, wallet: {}, bag: {} },
+            visual: { summary: '1boy, beige cardigan, warm indoor lighting', outfitId: 'o_cardigan' }
+          },
+          xu_ran: {
+            name: '许燃',
+            aliases: ['小燃'],
+            tier: '核心',
+            role: '建筑插画师',
+            status: '在场·收起透明雨伞甩着水珠',
+            profile: {
+              ageGender: '25岁 / 女',
+              appearance: '微卷长发扎成低马尾，帆布包里露出速写本一角',
+              personality: '明快有点小倔强，下雨天会格外安静',
+              speech: '轻快自然',
+              background: '刚搬到梧桐巷半年，自由接稿中',
+              goal: '赶在梅雨季前画完一套旧街区插画集',
+              mind: '其实今天根本没改稿，只是想趁人少来问他那本绝版画册卖不卖',
+              log: [{ round: 3, text: '注意到书架顶层那本泛黄的建筑画册' }]
+            },
+            relations: {
+              chen_yu: { score: 52, label: '让人安心的店主', note: '茶总是刚好温热，不用硬找话题也很舒服' }
+            },
+            nsfw: { style: '', prefs: [], hiddenPrefs: [], state: '' },
+            rpg: { rank: '', meters: {}, stats: {}, skills: {}, effects: {}, wallet: {}, bag: {} },
+            visual: { summary: '1girl, low ponytail, canvas tote bag, clear umbrella', outfitId: 'o_casual_rain' }
+          }
+        },
+        threads: {},
+        world: {
+          w_shop: { name: '橘灯旧书店', kind: '地点', summary: '梧桐巷口开了二十年的旧书店，木架上亮着暖黄色吊灯', secret: '', known: true, status: '雨夜营业中', parent: null, links: ['chen_yu', 'xu_ran'], source: '剧情' },
+          w_album: { name: '1998 年旧街建筑画册', kind: '器物', summary: '夹在顶层角落的一本绝版手绘画册', secret: '扉页里夹着陈屿外公当年没寄出的一张明信片', known: false, status: '在店里书架顶层', parent: 'w_shop', links: ['chen_yu', 'xu_ran'], source: '剧情' }
+        }
+      }
+    };
+  }
+
+  /* ───────────── 全局状态 ───────────── */
+  const SAMPLES = createSamples();
+  const state = {
+    sampleId: 'harbor',
+    data: clone(SAMPLES.harbor),
+    theme: 'dark',
+    viewport: (window.innerWidth <= 900 ? 'mobile' : 'desktop'),
+    spoilerOn: true,
+    revealed: new Set(),
+    panelTab: 'overview',
+    worldSub: 'threads',
+    inspectorTab: 'toon',
+    toonMode: 'main',
+    charFilter: 'all',
+    charSearch: '',
+    selectedCharId: 'shen_zhou',
+    worldKind: 'all',
+    worldSearch: '',
+    showAddLore: false
+  };
+
+  function clone(v) { return JSON.parse(JSON.stringify(v)); }
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  let toastTimer = null;
+  function toast(msg) {
+    const el = document.getElementById('toast');
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2200);
+  }
+  function isModOn(id) { return state.data.config[id] !== 'off'; }
+  function cfg() { return state.data.config; }
+  function presentSet() {
+    if (!isModOn('scene')) return null;
+    return new Set(state.data.scene.present || []);
+  }
+  function isCharFolded(id, ch) {
+    if (ch.tier === '主角') return false;
+    const ps = presentSet();
+    if (ps && ps.size > 0) return !ps.has(id);
+    return /离场|暂离|失联|昏迷|已故/.test(ch.status || '');
+  }
+  function isCharSpoilerExempt(ch) { return ch && ch.tier === '主角'; }
+
+  function renderSpoilerField(key, text, opts) {
+    const level = (opts && opts.level) || 'spoiler';
+    const label = (opts && opts.label) || (level === 'hidden' ? '隐藏真相 · 点击揭示' : '剧透内容 · 点击揭示');
+    if (text === undefined || text === null || text === '') return '<span class="subtle">（空）</span>';
+    if (!state.spoilerOn || (opts && opts.exempt) || state.revealed.has(key)) {
+      const cls = state.spoilerOn && !(opts && opts.exempt) ? ('spoiler-revealed' + (level === 'hidden' ? ' hidden-level' : '')) : '';
+      return cls ? `<div class="${cls}">${esc(text)}</div>` : esc(text);
+    }
+    return `<button type="button" class="spoiler-mask ${level === 'hidden' ? 'hidden-level' : ''}" data-action="reveal" data-key="${esc(key)}">🙈 ${esc(label)}</button>`;
+  }
+
+  /* ───────────── 一键预设定义 ───────────── */
+  const PRESETS = [
+    {
+      id: 'light',
+      label: '📖 轻叙事',
+      desc: '日常/恋爱：场景 + 角色 + 世界志，关闭暗线与数值',
+      apply: { scene: 'inline', characters: 'inline', threads: 'off', world: 'inline', illustration: 'off', slices: { score: true, rpg: false, nsfw: false } }
+    },
+    {
+      id: 'living',
+      label: '🌍 活世界 · 推荐',
+      desc: '全题材主力：场景 + 角色 + 暗线 + 世界志（二次维护）',
+      apply: { scene: 'inline', characters: 'inline', threads: 'inline', world: 'postproc', illustration: 'off', slices: { score: true, rpg: false, nsfw: false } }
+    },
+    {
+      id: 'adventure',
+      label: '⚔️ 冒险数值',
+      desc: '修仙/西幻/末日：在活世界基础上开启「数值与背包」切片',
+      apply: { scene: 'inline', characters: 'inline', threads: 'inline', world: 'inline', illustration: 'off', slices: { score: true, rpg: true, nsfw: false } }
+    }
+  ];
+  function activePresetId() {
+    const c = cfg();
+    for (const p of PRESETS) {
+      const a = p.apply;
+      if (c.scene === a.scene && c.characters === a.characters && c.threads === a.threads &&
+          c.world === a.world && c.slices.score === a.slices.score && c.slices.rpg === a.slices.rpg &&
+          c.slices.nsfw === a.slices.nsfw) return p.id;
+    }
+    return '';
+  }
+
+  /* ───────────── 计算邻域（模拟 SOLVE neighborhood 规则） ───────────── */
+  function worldNeighborhood() {
+    const w = state.data.world || {};
+    const cur = isModOn('scene') ? state.data.scene.locationId : '';
+    if (!cur || !w[cur]) return null;
+    const near = new Set([cur]);
+    let p = w[cur].parent;
+    let guard = 0;
+    while (p && w[p] && guard < 16 && !near.has(p)) {
+      near.add(p);
+      p = w[p].parent;
+      guard++;
+    }
+    (w[cur].links || []).forEach(id => { if (w[id]) near.add(id); });
+    return near;
+  }
+
+  /* ───────────── 生成模拟 TOON 上下文快照 ───────────── */
+  function buildToonSnapshot(viewMode) {
+    const c = cfg();
+    const d = state.data;
+    const lines = [];
+    const header = viewMode === 'postproc'
+      ? '# 二次处理副模型视角（postproc_all）— 已休眠模块不出现'
+      : '# 主模型实际注入视角（main_narrative）— 已执行 dormant / present / related / neighborhood 裁剪';
+    lines.push(header);
+    lines.push('meta:');
+    lines.push('  round: ' + d.round);
+
+    if (isModOn('scene') && (viewMode !== 'postproc' || c.scene === 'postproc')) {
+      const sc = d.scene;
+      lines.push('scene:');
+      lines.push('  current:');
+      lines.push(`    time: "${sc.calendar} ${sc.year}-${sc.month}-${sc.day}${sc.weekday ? ' ' + sc.weekday : ''} ${sc.hour}:${sc.minute}"`);
+      lines.push(`    place: "${sc.region} · ${sc.place}"`);
+      lines.push(`    weather: "${sc.weather} ${sc.temperature}"`);
+      if (isModOn('characters')) lines.push(`    present: [${sc.present.join(', ')}]`);
+      if (isModOn('world') && sc.locationId && d.world[sc.locationId]) {
+        lines.push(`    locationId: ${sc.locationId}`);
+      }
+    }
+
+    if (isModOn('characters') && (viewMode !== 'postproc' || c.characters === 'postproc')) {
+      const ps = presentSet();
+      const charIds = Object.keys(d.characters);
+      lines.push('characters:');
+      for (const id of charIds) {
+        const ch = d.characters[id];
+        const fold = viewMode !== 'postproc' && isCharFolded(id, ch);
+        lines.push(`  @${id}:`);
+        lines.push(`    name: "${ch.name}"`);
+        lines.push(`    tier: "${ch.tier}"`);
+        lines.push(`    role: "${ch.role}"`);
+        lines.push(`    status: "${ch.status}"`);
+        if (fold) {
+          lines.push('    # ↳ 已离场非主角：narrative/relations/rpg 自动折叠省 Token');
+          continue;
+        }
+        lines.push('    profile:');
+        lines.push(`      ageGender: "${ch.profile.ageGender}"`);
+        lines.push(`      appearance: "${ch.profile.appearance}"`);
+        lines.push(`      personality: "${ch.profile.personality}"`);
+        if (ch.profile.goal) lines.push(`      goal: "${ch.profile.goal}"`);
+        if (ch.profile.mind) lines.push(`      mind: "${ch.profile.mind}"`);
+        if (ch.profile.log.length) {
+          const tail = ch.profile.log.slice(-2);
+          lines.push(`      log[${tail.length}]:`);
+          tail.forEach(l => lines.push(`        - { round: ${l.round}, text: "${l.text}" }`));
+        }
+        const relKeys = Object.keys(ch.relations || {}).filter(rk => {
+          if (!d.characters[rk]) return false;
+          if (viewMode === 'postproc' || !ps || ps.size === 0) return true;
+          return ps.has(rk) || d.characters[rk].tier === '主角';
+        });
+        if (relKeys.length) {
+          lines.push('    relations:');
+          for (const rk of relKeys) {
+            const rel = ch.relations[rk];
+            const parts = [];
+            if (c.slices.score && typeof rel.score === 'number') parts.push(`score: ${rel.score}`);
+            parts.push(`label: "${rel.label}"`);
+            if (rel.note) parts.push(`note: "${rel.note}"`);
+            lines.push(`      @${rk}: { ${parts.join(', ')} }`);
+          }
+        }
+        if (c.slices.nsfw && ch.nsfw) {
+          lines.push('    nsfw:');
+          if (ch.nsfw.style) lines.push(`      style: "${ch.nsfw.style}"`);
+          if (ch.nsfw.prefs && ch.nsfw.prefs.length) lines.push(`      prefs: [${ch.nsfw.prefs.map(x => `"${x}"`).join(', ')}]`);
+          if (ch.nsfw.hiddenPrefs && ch.nsfw.hiddenPrefs.length) lines.push(`      hiddenPrefs: [${ch.nsfw.hiddenPrefs.map(x => `"${x}"`).join(', ')}]`);
+          if (ch.nsfw.state) lines.push(`      state: "${ch.nsfw.state}"`);
+        }
+        if (c.slices.rpg && ch.rpg) {
+          const r = ch.rpg;
+          lines.push('    rpg:');
+          if (r.rank) lines.push(`      rank: "${r.rank}"`);
+          const mk = Object.keys(r.meters || {});
+          if (mk.length) {
+            lines.push('      meters:');
+            mk.forEach(k => {
+              const mv = r.meters[k];
+              if (typeof mv === 'object' && mv) lines.push(`        ${k}: { cur: ${mv.cur}${mv.max != null ? ', max: ' + mv.max : ''} }`);
+              else lines.push(`        ${k}: "${mv}"`);
+            });
+          }
+          const sk = Object.keys(r.stats || {});
+          if (sk.length) lines.push(`      stats: { ${sk.map(k => `${k}: ${typeof r.stats[k] === 'number' ? r.stats[k] : '"' + r.stats[k] + '"'}`).join(', ')} }`);
+          const ak = Object.keys(r.skills || {});
+          if (ak.length) lines.push(`      skills: { ${ak.map(k => `${k}: "${r.skills[k]}"`).join(', ')} }`);
+          const ek = Object.keys(r.effects || {});
+          if (ek.length) lines.push(`      effects: { ${ek.map(k => `${k}: "${r.effects[k]}"`).join(', ')} }`);
+          const wk = Object.keys(r.wallet || {});
+          if (wk.length) lines.push(`      wallet: { ${wk.map(k => `${k}: ${r.wallet[k]}`).join(', ')} }`);
+          const bk = Object.keys(r.bag || {});
+          if (bk.length) {
+            lines.push('      bag:');
+            bk.forEach(k => {
+              const it = r.bag[k];
+              lines.push(`        ${k}: { name: "${it.name}", count: ${it.count || 1}, equipped: ${!!it.equipped} }`);
+            });
+          }
+        }
+      }
+    }
+
+    if (isModOn('threads') && (viewMode !== 'postproc' || c.threads === 'postproc')) {
+      const tIds = Object.keys(d.threads || {});
+      if (tIds.length) {
+        lines.push('threads:');
+        tIds.forEach(id => {
+          const t = d.threads[id];
+          lines.push(`  @${id}:`);
+          lines.push(`    title: "${t.title}"  # ${t.progress}/${t.maxSteps} · ${t.visibility}`);
+          lines.push(`    actor: "${t.actor}"`);
+          if (t.links && t.links.length) lines.push(`    links: [${t.links.join(', ')}]`);
+          lines.push(`    stage: "${t.stage}"`);
+          lines.push(`    trigger: "${t.trigger}"`);
+        });
+      }
+    }
+
+    if (isModOn('world') && (viewMode !== 'postproc' || c.world === 'postproc')) {
+      const wIds = Object.keys(d.world || {});
+      const near = viewMode === 'postproc' ? null : worldNeighborhood();
+      if (wIds.length) {
+        lines.push('world:');
+        wIds.forEach(id => {
+          const w = d.world[id];
+          const foldPlace = near && w.kind === '地点' && !near.has(id);
+          lines.push(`  @${id}:`);
+          lines.push(`    name: "${w.name}"  # ${w.kind}${w.source === '玩家' ? ' · 玩家铁律' : ''}`);
+          if (foldPlace) {
+            lines.push('    # ↳ 非当前邻域地点：neighborhood 自动裁剪为精简头');
+            return;
+          }
+          lines.push(`    summary: "${w.summary}"`);
+          if (w.secret) lines.push(`    secret: "${w.secret}"`);
+          if (w.status) lines.push(`    status: "${w.status}"`);
+          if (w.parent) lines.push(`    parent: ${w.parent}`);
+          if (w.links && w.links.length) lines.push(`    links: [${w.links.join(', ')}]`);
+          lines.push(`    known: ${w.known}, source: "${w.source}"`);
+        });
+      }
+    }
+
+    if (isModOn('illustration') && viewMode === 'postproc' && c.illustration === 'postproc') {
+      lines.push('# 视觉层（独立于叙事层）：');
+      lines.push('visual_summary:');
+      Object.keys(d.characters).forEach(id => {
+        lines.push(`  @${id}: { outfit: "${d.characters[id].visual.outfitId}" }`);
+      });
+    }
+
+    return lines.join('\n');
+  }
+
+  /* ───────────── 生成模拟 Schema 说明（模拟 schemaText） ───────────── */
+  function buildSchemaText() {
+    const c = cfg();
+    const lines = [
+      '## 数据结构（仅列出当前已开启模块与切片，休眠项对模型 0 Token）',
+      '# meta.round 由 SOLVE 引擎自动维护，只读'
+    ];
+    if (isModOn('scene')) {
+      lines.push('scene.current:');
+      lines.push('  calendar / year / month / day / weekday / festival / hour / minute / region / place / weather / temperature: 文字');
+      if (isModOn('characters')) lines.push('  present: [角色ID, …]  — 删角色时自动级联移除');
+      if (isModOn('world')) lines.push('  locationId: 世界ID 或 null  — 指向 kind=地点 的条目，启用邻域裁剪');
+    }
+    if (isModOn('characters')) {
+      lines.push('characters.<ID>:  (实体 character)');
+      lines.push('  name: 文字（必填）  aliases: [文字, …]  tier: 主角|核心|配角|龙套');
+      lines.push('  role: 文字（自由身份）  status: 文字（当前状态一句话）');
+      lines.push('  profile: { ageGender, appearance, personality, speech, background, goal, mind }');
+      lines.push('  profile.log: [文字, …]  （直接写字符串，引擎打轮次戳，最多 10 条）');
+      lines.push('  relations.<角色ID>:');
+      if (c.slices.score) lines.push('    score: 整数 -100～100（每次变化不超过 ±10）');
+      lines.push('    label: 文字（关系短词）  note: 文字（看法与未了约定）');
+      if (c.slices.nsfw) {
+        lines.push('  nsfw: { style, prefs[], hiddenPrefs[], state }  # 强依附切片：随角色同步');
+      }
+      if (c.slices.rpg) {
+        lines.push('  rpg:  # 强依附切片：通用语义容器，随角色同步');
+        lines.push('    rank: 文字（如 筑基初期 / Lv.5）');
+        lines.push('    meters.<名>: { cur: 数, max?: 数 } 或 文字  （支持 $inc 或写伤势描写）');
+        lines.push('    stats.<名>: 数 或 文字  （开放属性，免选规则书）');
+        lines.push('    skills.<名>: 文字  effects.<名>: 文字');
+        lines.push('    wallet.<币种>: 数  （用 $transfer 转移，总数守恒）');
+        lines.push('    bag.<物品ID>: { name: 文字, count?: 整数, equipped?: true/false, note?: 文字 }');
+      }
+    }
+    if (isModOn('threads')) {
+      lines.push('threads.<ID>:  (实体 thread，最多 8 条)');
+      lines.push('  title / actor / stage / trigger: 文字  status: active|dormant|resolved');
+      lines.push('  progress: 整数 0～8（每次 ±2 内，≤maxSteps）  maxSteps: 整数 2～8');
+      lines.push('  visibility: known|hidden  links: [角色ID/世界ID, …]');
+      lines.push('  log: [文字, …]  （引擎打轮次戳，最多 8 条）');
+    }
+    if (isModOn('world')) {
+      lines.push('world.<ID>:  (实体 world，最多 40 条)');
+      lines.push('  name: 文字（必填）  kind: 地点|势力|设定|秘密|器物');
+      lines.push('  summary: 文字  secret?: 文字（隐藏真相，防全知）  status?: 文字');
+      lines.push('  known: true/false  source: 剧情|玩家（玩家条目禁止 AI 改删）');
+      lines.push('  parent?: 世界ID 或 null  links: [角色ID/世界ID, …]');
+    }
+    if (isModOn('illustration')) {
+      lines.push('# 视觉域（与叙事/背包完全解耦，仅维护英文生图资产）');
+      lines.push('characters.<ID>.visual / outfits.<ID> / imagetags');
+    }
+    return lines.join('\n');
+  }
+
+  function highlightCode(text) {
+    return esc(text)
+      .replace(/^(\s*#.*)$/gm, '<span class="tk-com">$1</span>')
+      .replace(/(@[a-zA-Z0-9_]+)/g, '<span class="tk-id">$1</span>')
+      .replace(/^(\s*)([a-zA-Z_.\u4e00-\u9fa5&lt;&gt;]+)(:)/gm, '$1<span class="tk-key">$2</span>$3')
+      .replace(/("(?:[^"\\]|\\.)*")/g, '<span class="tk-str">$1</span>')
+      .replace(/(\b-?\d+(?:\.\d+)?\b)(?![^<]*>)/g, '<span class="tk-num">$1</span>');
+  }
+
+  function estimateTokens(text) {
+    const cjk = (text.match(/[\u4e00-\u9fa5]/g) || []).length;
+    const other = text.length - cjk;
+    return Math.round(cjk * 1.15 + other * 0.32);
+  }
+
+  /* ───────────── 渲染顶栏 ───────────── */
+  function renderTopbar() {
+    const sw = document.getElementById('sampleSwitcher');
+    sw.innerHTML = Object.values(SAMPLES).map(s =>
+      `<button type="button" class="pill-btn ${state.sampleId === s.id ? 'active' : ''}" data-action="sample" data-id="${s.id}">${esc(s.label)}</button>`
+    ).join('');
+    const sp = document.getElementById('btnSpoiler');
+    sp.className = 'pill-btn ' + (state.spoilerOn ? 'spoiler-on' : 'god-on');
+    sp.textContent = state.spoilerOn ? '🙈 防剧透：开' : '👁 上帝视角';
+    document.getElementById('btnViewport').textContent = state.viewport === 'desktop' ? '🖥️ 桌面双栏' : '📱 手机单栏';
+    document.getElementById('btnTheme').textContent = state.theme === 'dark' ? '🌙 深色' : '☀️ 浅色';
+    document.documentElement.setAttribute('data-theme', state.theme);
+    document.documentElement.setAttribute('data-viewport', state.viewport);
+  }
+
+  /* ───────────── 渲染页签栏（严格按启用模块动态显隐） ───────────── */
+  function availablePanelTabs() {
+    const tabs = [{ id: 'overview', label: '总览' }];
+    if (isModOn('characters') || isModOn('illustration')) {
+      tabs.push({ id: 'characters', label: '角色', count: Object.keys(state.data.characters).length });
+    }
+    if (isModOn('scene') || isModOn('threads') || isModOn('world')) {
+      const cnt = (isModOn('threads') ? Object.keys(state.data.threads).length : 0) +
+                  (isModOn('world') ? Object.keys(state.data.world).length : 0);
+      tabs.push({ id: 'world', label: '世界', count: cnt });
+    }
+    const postCount = ['scene', 'characters', 'threads', 'world', 'illustration'].filter(k => cfg()[k] === 'postproc').length;
+    tabs.push({ id: 'postproc', label: '二次处理', count: postCount });
+    if (state.viewport === 'mobile') {
+      tabs.push({ id: 'inspector', label: '透视' });
+    }
+    if (!tabs.some(t => t.id === state.panelTab)) state.panelTab = 'overview';
+    return tabs;
+  }
+
+  function renderPanelTabs() {
+    const tabs = availablePanelTabs();
+    document.getElementById('panelTabs').innerHTML = tabs.map(t =>
+      `<button type="button" role="tab" class="tab-btn ${state.panelTab === t.id ? 'active' : ''}" data-action="panel-tab" data-tab="${t.id}">
+        ${esc(t.label)}${t.count != null ? `<span class="tab-count">${t.count}</span>` : ''}
+      </button>`
+    ).join('');
+    const d = state.data;
+    document.getElementById('headerMetaText').textContent = `R${d.round} · ${d.scene.present.length} 人在场`;
+  }
+
+  /* ───────────── Tab 1：总览 ───────────── */
+  function renderOverview() {
+    const c = cfg();
+    const curPreset = activePresetId();
+    const mods = [
+      { id: 'scene', icon: '🕰️', name: '场景时钟', key: 'scene', desc: '此时此地：12 字段书眉时计、全屏天气、在场角色与当前地点' },
+      { id: 'characters', icon: '👥', name: '角色档案', key: 'characters', desc: '活人记忆：身份、性格、心事、经历日志与单向人际关系' },
+      { id: 'threads', icon: '⏳', name: '剧情暗线', key: 'threads', desc: '世界在动：离场推进与跨回合倒计时事件（统一承载角色/势力幕后行动）' },
+      { id: 'world', icon: '🌐', name: '世界志', key: 'world', desc: '一表通吃：地点、势力、设定规则、秘密伏笔与关键神器（含防全知真相）' },
+      { id: 'illustration', icon: '🎨', name: '插图与衣柜', key: 'illustration', desc: '独立视觉层：NAI V5 外貌、共享衣柜与分镜（与背包装备彻底解耦）' }
+    ];
+
+    const presetHtml = `
+      <div class="section">
+        <div class="section-head">
+          <span>一键风格预设</span>
+          <span class="subtle">随时可单独微调下方模块</span>
+        </div>
+        <div class="section-body">
+          <div class="preset-grid">
+            ${PRESETS.map(p => `
+              <button type="button" class="preset-card ${curPreset === p.id ? 'active' : ''}" data-action="preset" data-id="${p.id}">
+                <strong>${esc(p.label)} ${curPreset === p.id ? '<span class="badge accent">当前</span>' : ''}</strong>
+                <span>${esc(p.desc)}</span>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      </div>`;
+
+    const modRowsHtml = mods.map(m => {
+      const mode = c[m.id];
+      const isChar = m.id === 'characters';
+      const slicesHtml = isChar ? `
+        <div class="slices-box ${mode === 'off' ? 'disabled' : ''}">
+          <div class="slices-title">
+            <span>↳ 强依附切片</span>
+            <span class="badge">${mode === 'off' ? '随角色休眠' : mode === 'inline' ? '随角色直出' : '随角色二次处理'}</span>
+            <span class="subtle">无独立三态，杜绝割裂</span>
+          </div>
+          <div class="slice-items">
+            <label class="slice-check ${c.slices.score ? 'checked' : ''}">
+              <input type="checkbox" data-action="slice" data-slice="score" ${c.slices.score ? 'checked' : ''} ${mode === 'off' ? 'disabled' : ''}>
+              好感数值 (relations.*.score)
+            </label>
+            <label class="slice-check ${c.slices.rpg ? 'checked' : ''}">
+              <input type="checkbox" data-action="slice" data-slice="rpg" ${c.slices.rpg ? 'checked' : ''} ${mode === 'off' ? 'disabled' : ''}>
+              数值与背包 (rpg)
+            </label>
+            <label class="slice-check ${c.slices.nsfw ? 'checked' : ''}">
+              <input type="checkbox" data-action="slice" data-slice="nsfw" ${c.slices.nsfw ? 'checked' : ''} ${mode === 'off' ? 'disabled' : ''}>
+              亲密域 (nsfw)
+            </label>
+          </div>
+        </div>` : '';
+
+      return `
+        <div class="mod-row">
+          <div class="mod-row-top">
+            <div class="mod-info">
+              <div class="mod-name">${m.icon} ${esc(m.name)} <span class="subtle mono">${m.key}</span></div>
+              <div class="mod-desc">${esc(m.desc)}</div>
+            </div>
+            <div class="segmented" role="group" aria-label="${esc(m.name)}模式">
+              ${[['off', '关闭'], ['inline', '直出'], ['postproc', '二次']].map(([val, lbl]) =>
+                `<button type="button" class="seg-btn ${mode === val ? 'active' : ''}" data-mode="${val}" data-action="mod-mode" data-mod="${m.id}">${lbl}</button>`
+              ).join('')}
+            </div>
+          </div>
+          ${slicesHtml}
+        </div>`;
+    }).join('');
+
+    const softLinks = [
+      {
+        title: 'scene ↔ characters',
+        on: isModOn('scene') && isModOn('characters'),
+        onText: '已联动：按 scene.present 自动折叠离场非主角并裁剪人际；删角色自动清理在场名单。',
+        offText: '无损降级：单开角色时按 status 字段回退折叠；单开场景照常驱动时计与全屏天气。'
+      },
+      {
+        title: 'scene ↔ world',
+        on: isModOn('scene') && isModOn('world'),
+        onText: '已联动：scene.locationId 驱动 neighborhood 邻域裁剪，仅注当前地点 + 上级区域 + 直连地点。',
+        offText: '无损降级：locationId 休眠，场景时钟靠原生 12 字段 region / place 独立运行。'
+      },
+      {
+        title: 'threads ↔ 角色 / 世界',
+        on: isModOn('threads') && (isModOn('characters') || isModOn('world')),
+        onText: '已联动：暗线 links 指向角色/势力，角色卡与势力卡自动反向聚合展示幕后推进进度。',
+        offText: '无损降级：暗线靠自由文本 actor 独立运行，也天然兼容「暴雨/神秘黑手」等无实体事件。'
+      },
+      {
+        title: 'rpg ↔ world',
+        on: isModOn('characters') && c.slices.rpg && isModOn('world'),
+        onText: '已联动：日常钱物放角色 rpg（支持 $transfer 守恒），独一无二关键神器入世界志藏 secret。',
+        offText: '无损降级：未开世界志时全部物品直接留在角色 bag；未开 rpg 时仅用世界志记关键器物。'
+      }
+    ];
+
+    return `
+      ${presetHtml}
+      <div class="section">
+        <div class="section-head">
+          <span>5 行顶层主干</span>
+          <span class="subtle">关 = 休眠 0 Token · 直出 = 随主回复 · 二次 = 合并副模型</span>
+        </div>
+        <div class="mod-list">${modRowsHtml}</div>
+      </div>
+      <div class="section">
+        <div class="section-head">
+          <span>4 条软联动线实时状态</span>
+          <span class="subtle">任意组合零报错</span>
+        </div>
+        <div class="section-body">
+          <div class="link-grid">
+            ${softLinks.map(l => `
+              <div class="link-card ${l.on ? 'linked' : ''}">
+                <div class="link-card-head">
+                  <span class="mono">${esc(l.title)}</span>
+                  <span class="badge ${l.on ? 'success' : ''}">${l.on ? '已联动' : '单开降级'}</span>
+                </div>
+                <p>${esc(l.on ? l.onText : l.offText)}</p>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  /* ───────────── Tab 2：角色 ───────────── */
+  function renderCharacters() {
+    const d = state.data;
+    const c = cfg();
+    const ps = presentSet();
+    const allIds = Object.keys(d.characters);
+    if (!allIds.length) return '<div class="empty-state">暂无角色</div>';
+
+    const filtered = allIds.filter(id => {
+      const ch = d.characters[id];
+      const q = state.charSearch.trim().toLowerCase();
+      if (q && !(ch.name + ch.role + ch.aliases.join(' ') + id).toLowerCase().includes(q)) return false;
+      if (state.charFilter === 'present') return ps ? ps.has(id) : !isCharFolded(id, ch);
+      if (state.charFilter === 'core') return ch.tier === '主角' || ch.tier === '核心';
+      if (state.charFilter === 'minor') return ch.tier === '配角' || ch.tier === '龙套';
+      return true;
+    });
+    if (!d.characters[state.selectedCharId]) state.selectedCharId = filtered[0] || allIds[0];
+    const selId = state.selectedCharId;
+    const ch = d.characters[selId];
+    const exempt = isCharSpoilerExempt(ch);
+    const inPresent = ps ? ps.has(selId) : !isCharFolded(selId, ch);
+
+    const listHtml = filtered.map(id => {
+      const it = d.characters[id];
+      const here = ps ? ps.has(id) : !isCharFolded(id, it);
+      return `
+        <button type="button" class="char-item ${id === selId ? 'active' : ''}" data-action="select-char" data-id="${esc(id)}">
+          <div class="char-item-top">
+            <span>${esc(it.name)}</span>
+            <span class="presence-dot ${here ? 'on' : 'off'}" title="${here ? '在场' : '离场'}"></span>
+          </div>
+          <div class="row" style="gap:4px">
+            <span class="badge ${it.tier === '主角' ? 'accent' : ''}">${esc(it.tier)}</span>
+            <span class="subtle">${esc(it.role)}</span>
+          </div>
+        </button>`;
+    }).join('') || '<div class="empty-state" style="padding:14px">无匹配角色</div>';
+
+    // 反向聚合关联暗线
+    const linkedThreads = isModOn('threads')
+      ? Object.entries(d.threads || {}).filter(([, t]) => (t.links || []).includes(selId))
+      : [];
+    const threadsBlock = isModOn('threads') ? `
+      <div class="card">
+        <div class="row-between">
+          <strong>🔗 关联暗线（反向聚合）</strong>
+          <span class="badge">${linkedThreads.length}</span>
+        </div>
+        ${linkedThreads.length ? linkedThreads.map(([tid, t]) => {
+          const masked = state.spoilerOn && t.visibility === 'hidden' && !exempt && !state.revealed.has('thr:' + tid);
+          return `
+            <div class="row-between" style="padding:6px 8px;background:var(--sunken);border-radius:7px;border:1px solid var(--divider)">
+              <div style="display:flex;flex-direction:column;gap:3px;min-width:0;flex:1">
+                ${masked
+                  ? `<button type="button" class="spoiler-mask hidden-level" data-action="reveal" data-key="thr:${esc(tid)}">🙈 隐藏暗线 · 点击揭示</button>`
+                  : `<button type="button" class="link-chip" style="align-self:flex-start" data-action="jump-thread" data-id="${esc(tid)}">⏳ ${esc(t.title)}</button>
+                     <span class="subtle">${esc(t.stage)}</span>`}
+              </div>
+              <div class="clock-cells">${renderClockCells(t.progress, t.maxSteps)}</div>
+            </div>`;
+        }).join('') : '<div class="subtle">暂无指向该角色的幕后暗线（角色若离场并推进某件事，应升格至「⏳ 剧情暗线」并挂 links）</div>'}
+      </div>` : '';
+
+    // 关系网
+    const relEntries = Object.entries(ch.relations || {}).filter(([rid]) => d.characters[rid]);
+    const relBlock = isModOn('characters') ? `
+      <div class="card">
+        <div class="row-between">
+          <strong>💬 单向人际（relations）</strong>
+          <span class="subtle">${c.slices.score ? '含好感数值（±10 限幅）' : '已关闭好感数值，仅保留定性描述'}</span>
+        </div>
+        ${relEntries.length ? relEntries.map(([rid, rel]) => {
+          const target = d.characters[rid];
+          const sc = typeof rel.score === 'number' ? rel.score : 0;
+          const fillLeft = sc >= 0 ? 50 : 50 + sc / 2;
+          const fillWidth = Math.abs(sc) / 2;
+          const fillColor = sc >= 0 ? 'var(--success)' : 'var(--danger)';
+          return `
+            <div style="padding:8px 10px;border-radius:8px;background:var(--sunken);border:1px solid var(--divider);display:flex;flex-direction:column;gap:5px">
+              <div class="row-between">
+                <div class="row" style="gap:6px">
+                  <button type="button" class="link-chip" data-action="select-char" data-id="${esc(rid)}">${esc(target.name)}</button>
+                  <span class="badge">${esc(rel.label)}</span>
+                </div>
+                ${c.slices.score ? `<span class="badge ${sc > 0 ? 'success' : sc < 0 ? 'danger' : ''}">${sc > 0 ? '+' : ''}${sc}</span>` : ''}
+              </div>
+              ${c.slices.score ? `
+                <div class="aff-wrap">
+                  <span class="subtle">-100</span>
+                  <div class="aff-track">
+                    <div class="aff-center"></div>
+                    <div class="aff-fill" style="left:${fillLeft}%;width:${fillWidth}%;background:${fillColor}"></div>
+                  </div>
+                  <span class="subtle">+100</span>
+                </div>` : ''}
+              <div class="muted">${renderSpoilerField(`rel:${selId}:${rid}`, rel.note, { exempt, label: '私下看法 · 点击揭示' })}</div>
+            </div>`;
+        }).join('') : '<div class="subtle">暂无关系记录</div>'}
+      </div>` : '';
+
+    // RPG 切片
+    let rpgBlock = '';
+    if (isModOn('characters') && c.slices.rpg) {
+      const r = ch.rpg || { rank: '', meters: {}, stats: {}, skills: {}, effects: {}, wallet: {}, bag: {} };
+      const otherChars = allIds.filter(id => id !== selId);
+      const meterHtml = Object.entries(r.meters || {}).map(([k, v]) => {
+        if (typeof v === 'object' && v !== null) {
+          const max = v.max || 100;
+          const pct = Math.max(0, Math.min(100, Math.round((v.cur / max) * 100)));
+          const tone = pct <= 25 ? 'low' : pct <= 55 ? 'mid' : 'high';
+          return `
+            <div class="meter-card">
+              <div class="row-between">
+                <strong style="font-size:12px">${esc(k)}</strong>
+                <div class="row" style="gap:4px">
+                  <button type="button" class="btn xs" data-action="meter-inc" data-char="${esc(selId)}" data-key="${esc(k)}" data-delta="-10">-10</button>
+                  <span class="badge mono">${v.cur} / ${max}</span>
+                  <button type="button" class="btn xs" data-action="meter-inc" data-char="${esc(selId)}" data-key="${esc(k)}" data-delta="10">+10</button>
+                </div>
+              </div>
+              <div class="meter-bar"><div class="meter-fill ${tone}" style="width:${pct}%"></div></div>
+            </div>`;
+        }
+        return `
+          <div class="meter-card">
+            <div class="row-between">
+              <strong style="font-size:12px">${esc(k)}</strong>
+              <span class="badge violet">文本量表</span>
+            </div>
+            <div style="font-size:12.5px">${esc(v)}</div>
+          </div>`;
+      }).join('') || '<div class="subtle">暂无量表</div>';
+
+      const walletKeys = Object.keys(r.wallet || {});
+      const bagEntries = Object.entries(r.bag || {});
+      rpgBlock = `
+        <div class="card" style="border-color:rgba(230,180,80,0.34)">
+          <div class="row-between">
+            <strong>🎲 数值与背包（rpg 强依附切片）</strong>
+            ${r.rank ? `<span class="badge warning">${esc(r.rank)}</span>` : ''}
+          </div>
+          <div class="subtle">弹性量表：同一集合内同时兼容 {cur, max} 数值条与纯文本状态描写</div>
+          ${meterHtml}
+          ${Object.keys(r.stats || {}).length ? `
+            <div>
+              <div class="kv-label" style="margin-bottom:5px">开放属性（stats · 题材无关）</div>
+              <div class="stats-grid">
+                ${Object.entries(r.stats).map(([k, v]) => `<div class="stat-cell"><span class="stat-k">${esc(k)}</span><span class="stat-v mono">${esc(v)}</span></div>`).join('')}
+              </div>
+            </div>` : ''}
+          ${Object.keys(r.skills || {}).length ? `
+            <div>
+              <div class="kv-label" style="margin-bottom:5px">技能 / 功法（skills）</div>
+              <div class="kv-grid">
+                ${Object.entries(r.skills).map(([k, v]) => `<div class="kv-item"><span class="kv-label">${esc(k)}</span><span class="kv-val">${esc(v)}</span></div>`).join('')}
+              </div>
+            </div>` : ''}
+          ${Object.keys(r.effects || {}).length ? `
+            <div>
+              <div class="kv-label" style="margin-bottom:5px">临时状态（effects · 点击 × 模拟 $unset）</div>
+              <div class="chip-wrap">
+                ${Object.entries(r.effects).map(([k, v]) => `<span class="effect-chip" title="${esc(v)}">${esc(k)}：${esc(v)} <button type="button" data-action="rm-effect" data-char="${esc(selId)}" data-key="${esc(k)}" aria-label="移除">×</button></span>`).join('')}
+              </div>
+            </div>` : ''}
+          <div>
+            <div class="kv-label" style="margin-bottom:5px">货币（wallet · 支持 $transfer 总数守恒）</div>
+            <div class="row" style="gap:6px">
+              ${walletKeys.length ? walletKeys.map(k => `<span class="badge accent mono">${esc(k)}：${r.wallet[k]}</span>`).join('') : '<span class="subtle">空</span>'}
+              ${walletKeys.length && otherChars.length ? `
+                <button type="button" class="btn xs primary" data-action="transfer-demo" data-from="${esc(selId)}" data-to="${esc(otherChars[0])}" data-cur="${esc(walletKeys[0])}">
+                  模拟 $transfer 10 ${esc(walletKeys[0])} → ${esc(d.characters[otherChars[0]].name)}
+                </button>` : ''}
+            </div>
+          </div>
+          <div>
+            <div class="kv-label" style="margin-bottom:5px">随身物品（bag · 一步写入，免双表跳转）</div>
+            ${bagEntries.length ? bagEntries.map(([bid, item]) => `
+              <div class="row-between" style="padding:6px 8px;border-radius:7px;background:var(--sunken);border:1px solid var(--divider);margin-bottom:5px">
+                <div>
+                  <strong style="font-size:12.5px">${esc(item.name)}</strong>
+                  <span class="subtle mono">×${item.count || 1}</span>
+                  ${item.note ? `<div class="subtle">${esc(item.note)}</div>` : ''}
+                </div>
+                <button type="button" class="btn xs ${item.equipped ? 'primary' : ''}" data-action="toggle-equip" data-char="${esc(selId)}" data-item="${esc(bid)}">
+                  ${item.equipped ? '已装备' : '背包中'}
+                </button>
+              </div>`).join('') : '<div class="subtle">背包为空</div>'}
+          </div>
+        </div>`;
+    }
+
+    // NSFW 切片
+    const nsfwBlock = (isModOn('characters') && c.slices.nsfw) ? `
+      <div class="card" style="border-color:rgba(180,145,247,0.34)">
+        <div class="row-between">
+          <strong>🌙 亲密域（nsfw 强依附切片 · 4 字段轻叙事）</strong>
+          <span class="badge violet">日常局 0 Token</span>
+        </div>
+        <div class="kv-grid">
+          <div class="kv-item"><span class="kv-label">定位与气质 (style)</span><span class="kv-val">${renderSpoilerField(`nsfw:${selId}:style`, ch.nsfw.style, { exempt })}</span></div>
+          <div class="kv-item"><span class="kv-label">当前状态 (state)</span><span class="kv-val">${renderSpoilerField(`nsfw:${selId}:state`, ch.nsfw.state || '日常留空', { exempt })}</span></div>
+          <div class="kv-item"><span class="kv-label">已知偏好 (prefs)</span><span class="kv-val">${renderSpoilerField(`nsfw:${selId}:prefs`, (ch.nsfw.prefs || []).join('、'), { exempt })}</span></div>
+          <div class="kv-item"><span class="kv-label">潜在倾向 (hiddenPrefs)</span><span class="kv-val">${renderSpoilerField(`nsfw:${selId}:hp`, (ch.nsfw.hiddenPrefs || []).join('、'), { level: 'hidden', label: '隐藏倾向 · 点击揭示' })}</span></div>
+        </div>
+      </div>` : '';
+
+    // Visual 摘要
+    const visBlock = isModOn('illustration') ? `
+      <div class="card">
+        <div class="row-between">
+          <strong>🎨 视觉摘要（与 rpg.bag 彻底解耦）</strong>
+          <span class="badge mono">${esc(ch.visual.outfitId)}</span>
+        </div>
+        <div class="muted mono" style="font-size:11.5px">${esc(ch.visual.summary)}</div>
+      </div>` : '';
+
+    const detailHtml = `
+      <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
+        <div class="card active-card">
+          <div class="row-between">
+            <div class="row" style="gap:7px">
+              <strong style="font-size:15px">${esc(ch.name)}</strong>
+              <span class="badge ${ch.tier === '主角' ? 'accent' : ''}">${esc(ch.tier)}</span>
+              ${ch.aliases.length ? `<span class="subtle">别名：${esc(ch.aliases.join(' / '))}</span>` : ''}
+            </div>
+            ${isModOn('scene') ? `
+              <button type="button" class="btn xs ${inPresent ? 'primary' : ''}" data-action="toggle-present" data-id="${esc(selId)}">
+                ${inPresent ? '● 在场（点此设为离场）' : '○ 离场（点此设为在场）'}
+              </button>` : ''}
+          </div>
+          <div class="muted">${esc(ch.role)} · ${esc(ch.status)}</div>
+          ${!inPresent && ch.tier !== '主角' ? '<div class="alert info">此角色当前离场：右侧主模型 TOON 已自动将其折叠为精简头以节省 Token，但幕后行动仍可通过「⏳ 剧情暗线」推进。</div>' : ''}
+        </div>
+
+        ${isModOn('characters') ? `
+        <div class="card">
+          <strong>📝 基础叙事芯（profile）</strong>
+          <div class="kv-grid">
+            <div class="kv-item"><span class="kv-label">年龄/性别</span><span class="kv-val">${esc(ch.profile.ageGender)}</span></div>
+            <div class="kv-item"><span class="kv-label">说话口吻</span><span class="kv-val">${esc(ch.profile.speech)}</span></div>
+            <div class="kv-item full"><span class="kv-label">外貌与着装</span><span class="kv-val">${esc(ch.profile.appearance)}</span></div>
+            <div class="kv-item full"><span class="kv-label">性格特质</span><span class="kv-val">${esc(ch.profile.personality)}</span></div>
+            <div class="kv-item full"><span class="kv-label">背景来历</span><span class="kv-val">${esc(ch.profile.background)}</span></div>
+            <div class="kv-item"><span class="kv-label">长期执念 (goal)</span><span class="kv-val">${renderSpoilerField(`goal:${selId}`, ch.profile.goal, { exempt })}</span></div>
+            <div class="kv-item"><span class="kv-label">此刻心事 (mind)</span><span class="kv-val">${renderSpoilerField(`mind:${selId}`, ch.profile.mind, { exempt })}</span></div>
+          </div>
+          <div>
+            <div class="kv-label" style="margin-bottom:5px">关键经历时间线（profile.log · 引擎自动打轮次戳）</div>
+            <div class="log-list">
+              ${ch.profile.log.map(l => `<div class="log-item"><span class="round-tag">R${l.round}</span><span>${esc(l.text)}</span></div>`).join('')}
+            </div>
+          </div>
+        </div>` : ''}
+
+        ${threadsBlock}
+        ${relBlock}
+        ${rpgBlock}
+        ${nsfwBlock}
+        ${visBlock}
+      </div>`;
+
+    return `
+      <div class="row-between">
+        <div class="row" style="gap:6px">
+          ${[['all', '全部'], ['present', '在场'], ['core', '主角·核心'], ['minor', '配角·龙套']].map(([v, l]) =>
+            `<button type="button" class="pill-btn ${state.charFilter === v ? 'active' : ''}" data-action="char-filter" data-val="${v}">${l}</button>`
+          ).join('')}
+        </div>
+        <input class="input" id="charSearchInput" type="search" placeholder="搜索角色…" value="${esc(state.charSearch)}" style="width:160px">
+      </div>
+      <div class="char-layout">
+        <div class="char-list">${listHtml}</div>
+        ${detailHtml}
+      </div>`;
+  }
+
+  /* ───────────── Tab 3：世界（场景 + 暗线 + 世界志） ───────────── */
+  function renderClockCells(prog, max) {
+    let out = '';
+    const isFull = prog >= max;
+    for (let i = 0; i < max; i++) {
+      out += `<span class="clock-cell ${i < prog ? (isFull ? 'full' : 'filled') : ''}"></span>`;
+    }
+    return out;
+  }
+
+  function entityChip(id) {
+    const d = state.data;
+    if (d.characters[id]) return `<button type="button" class="link-chip" data-action="jump-char" data-id="${esc(id)}">👤 ${esc(d.characters[id].name)}</button>`;
+    if (d.world[id]) return `<button type="button" class="link-chip" data-action="jump-world" data-id="${esc(id)}">${worldIcon(d.world[id].kind)} ${esc(d.world[id].name)}</button>`;
+    return `<span class="badge mono">${esc(id)}</span>`;
+  }
+  function worldIcon(kind) {
+    return ({ '地点': '📍', '势力': '🏛️', '设定': '📜', '秘密': '🔒', '器物': '🗡️' })[kind] || '🌐';
+  }
+
+  function renderWorld() {
+    const d = state.data;
+    const sc = d.scene;
+    const locObj = isModOn('world') && sc.locationId ? d.world[sc.locationId] : null;
+    const sceneBanner = isModOn('scene') ? `
+      <div class="scene-banner">
+        <div class="scene-main">
+          <span>🕰️ ${esc(sc.calendar)} ${esc(sc.year)}-${esc(sc.month)}-${esc(sc.day)}${sc.weekday ? ' ' + esc(sc.weekday) : ''} ${esc(sc.hour)}:${esc(sc.minute)}</span>
+          <span class="badge">${esc(sc.weather)} ${esc(sc.temperature)}</span>
+        </div>
+        <div class="row" style="gap:6px">
+          <span class="muted">地点：${esc(sc.region)} · ${esc(sc.place)}</span>
+          ${locObj ? `<button type="button" class="link-chip" data-action="jump-world" data-id="${esc(sc.locationId)}">📍 已关联：${esc(locObj.name)}</button>` : ''}
+        </div>
+        ${isModOn('characters') ? `
+          <div class="row" style="gap:5px">
+            <span class="subtle">在场：</span>
+            ${sc.present.length ? sc.present.map(id => entityChip(id)).join('') : '<span class="subtle">无</span>'}
+          </div>` : ''}
+      </div>` : '';
+
+    const subTabs = [];
+    if (isModOn('threads')) subTabs.push({ id: 'threads', label: '⏳ 剧情暗线', count: Object.keys(d.threads).length });
+    if (isModOn('world')) subTabs.push({ id: 'world', label: '🌐 世界志', count: Object.keys(d.world).length });
+    if (!subTabs.some(t => t.id === state.worldSub)) state.worldSub = subTabs[0] ? subTabs[0].id : '';
+
+    const subSwitch = subTabs.length ? `
+      <div class="row" style="gap:6px">
+        ${subTabs.map(t =>
+          `<button type="button" class="pill-btn ${state.worldSub === t.id ? 'active' : ''}" data-action="world-sub" data-sub="${t.id}">${t.label} <span class="badge">${t.count}</span></button>`
+        ).join('')}
+      </div>` : '';
+
+    let body = '';
+    if (state.worldSub === 'threads' && isModOn('threads')) {
+      const entries = Object.entries(d.threads || {});
+      body = entries.length ? entries.map(([tid, t]) => {
+        const isFull = t.progress >= t.maxSteps;
+        const hiddenMasked = state.spoilerOn && t.visibility === 'hidden' && !state.revealed.has('thr-full:' + tid);
+        return `
+          <div class="card ${isFull ? 'active-card' : ''}" id="thread-${esc(tid)}" style="${isFull ? 'border-color:rgba(240,113,120,0.55)' : ''}">
+            <div class="row-between">
+              <div class="row" style="gap:6px">
+                <strong>${esc(t.title)}</strong>
+                <span class="badge ${t.visibility === 'hidden' ? 'violet' : 'success'}">${t.visibility === 'hidden' ? '暗线' : '明线'}</span>
+                ${isFull ? '<span class="badge danger">已满格 · 触发后果</span>' : ''}
+              </div>
+              <div class="row" style="gap:5px">
+                <button type="button" class="btn xs" data-action="thread-step" data-id="${esc(tid)}" data-delta="-1">-1</button>
+                <div class="clock-cells">${renderClockCells(t.progress, t.maxSteps)}</div>
+                <span class="badge mono">${t.progress}/${t.maxSteps}</span>
+                <button type="button" class="btn xs" data-action="thread-step" data-id="${esc(tid)}" data-delta="1">+1</button>
+              </div>
+            </div>
+            <div class="muted">主导方：${esc(t.actor)}</div>
+            ${hiddenMasked
+              ? `<div><button type="button" class="spoiler-mask hidden-level" data-action="reveal" data-key="thr-full:${esc(tid)}">🙈 隐藏暗线详情 · 点击揭示</button></div>`
+              : `<div class="kv-grid">
+                  <div class="kv-item"><span class="kv-label">当前阶段</span><span class="kv-val">${esc(t.stage)}</span></div>
+                  <div class="kv-item"><span class="kv-label">满格触发</span><span class="kv-val">${esc(t.trigger)}</span></div>
+                </div>`}
+            ${(t.links || []).length ? `<div class="row" style="gap:5px"><span class="subtle">关联实体：</span>${t.links.map(entityChip).join('')}</div>` : ''}
+            ${(t.log || []).length ? `<div class="log-list">${t.log.map(l => `<div class="log-item"><span class="round-tag">R${l.round}</span><span>${esc(l.text)}</span></div>`).join('')}</div>` : ''}
+          </div>`;
+      }).join('') : '<div class="empty-state">当前无活跃暗线</div>';
+    } else if (state.worldSub === 'world' && isModOn('world')) {
+      const near = worldNeighborhood();
+      const kinds = ['all', '地点', '势力', '设定', '秘密', '器物'];
+      const entries = Object.entries(d.world || {}).filter(([id, w]) => {
+        if (state.worldKind !== 'all' && w.kind !== state.worldKind) return false;
+        const q = state.worldSearch.trim().toLowerCase();
+        if (q && !(w.name + w.summary + (w.status || '') + id).toLowerCase().includes(q)) return false;
+        return true;
+      });
+      const addForm = state.showAddLore ? `
+        <form class="card active-card" id="addLoreForm">
+          <strong style="font-size:13px">✍️ 玩家确立世界条目（source: 玩家，受保护）</strong>
+          <div class="kv-grid">
+            <input class="input" name="name" placeholder="名称（如：夜间禁飞令）" required>
+            <select class="select" name="kind">
+              <option value="设定">📜 设定</option>
+              <option value="地点">📍 地点</option>
+              <option value="势力">🏛️ 势力</option>
+              <option value="秘密">🔒 秘密</option>
+              <option value="器物">🗡️ 器物</option>
+            </select>
+          </div>
+          <textarea class="textarea" name="summary" placeholder="内容说明（AI 必须遵守，不得篡改或删除）" required></textarea>
+          <div class="row" style="justify-content:flex-end">
+            <button type="button" class="btn xs" data-action="toggle-add-lore">取消</button>
+            <button type="submit" class="btn xs primary">写入世界志</button>
+          </div>
+        </form>` : '';
+
+      body = `
+        <div class="row-between">
+          <div class="row" style="gap:5px">
+            ${kinds.map(k => `<button type="button" class="pill-btn ${state.worldKind === k ? 'active' : ''}" data-action="world-kind" data-kind="${k}">${k === 'all' ? '全部' : worldIcon(k) + ' ' + k}</button>`).join('')}
+          </div>
+          <div class="row" style="gap:6px">
+            <input class="input" id="worldSearchInput" type="search" placeholder="搜索世界志…" value="${esc(state.worldSearch)}" style="width:140px">
+            <button type="button" class="btn primary" data-action="toggle-add-lore">+ 玩家设定</button>
+          </div>
+        </div>
+        ${addForm}
+        ${entries.map(([id, w]) => {
+          const isCurLoc = isModOn('scene') && sc.locationId === id;
+          const isNear = near && w.kind === '地点' && near.has(id);
+          const cardMasked = state.spoilerOn && !w.known && !state.revealed.has('wcard:' + id);
+          const wThreads = isModOn('threads') && w.kind === '势力'
+            ? Object.entries(d.threads || {}).filter(([, t]) => (t.links || []).includes(id))
+            : [];
+          return `
+            <div class="card ${isCurLoc ? 'active-card' : ''}" id="world-${esc(id)}">
+              <div class="row-between">
+                <div class="row" style="gap:6px">
+                  <strong>${worldIcon(w.kind)} ${esc(w.name)}</strong>
+                  <span class="badge">${esc(w.kind)}</span>
+                  ${w.source === '玩家' ? '<span class="badge accent">玩家铁律</span>' : ''}
+                  ${isCurLoc ? '<span class="badge success">当前所在</span>' : (isNear ? '<span class="badge success">邻域保留</span>' : (near && w.kind === '地点' ? '<span class="badge">远端折叠</span>' : ''))}
+                </div>
+                ${w.kind === '地点' && isModOn('scene') && !isCurLoc
+                  ? `<button type="button" class="btn xs" data-action="set-loc" data-id="${esc(id)}">设为当前地点</button>` : ''}
+              </div>
+              ${cardMasked
+                ? `<div><button type="button" class="spoiler-mask" data-action="reveal" data-key="wcard:${esc(id)}">🙈 主角尚未知晓此条目 · 点击揭示</button></div>`
+                : `<div style="font-size:12.5px">${esc(w.summary)}</div>
+                   ${w.secret ? `<div><span class="kv-label" style="margin-bottom:3px">幕后真相 (secret)</span>${renderSpoilerField('wsec:' + id, w.secret, { level: 'hidden', label: '隐藏真相 · 点击揭示' })}</div>` : ''}
+                   <div class="row" style="gap:6px">
+                     ${w.status ? `<span class="badge warning">${esc(w.status)}</span>` : ''}
+                     ${w.parent && d.world[w.parent] ? `<span class="subtle">上级：</span>${entityChip(w.parent)}` : ''}
+                     ${(w.links || []).length ? `<span class="subtle">关联：</span>${w.links.map(entityChip).join('')}` : ''}
+                   </div>
+                   ${wThreads.length ? `<div class="row" style="gap:5px"><span class="subtle">🔗 关联暗线：</span>${wThreads.map(([tid, t]) => `<button type="button" class="link-chip" data-action="jump-thread" data-id="${esc(tid)}">⏳ ${esc(t.title)} (${t.progress}/${t.maxSteps})</button>`).join('')}</div>` : ''}`}
+            </div>`;
+        }).join('') || '<div class="empty-state">无匹配世界条目</div>'}`;
+    }
+
+    return `${sceneBanner}${subSwitch}${body}`;
+  }
+
+  /* ───────────── Tab 4：二次处理 ───────────── */
+  function renderPostProc() {
+    const c = cfg();
+    const names = {
+      scene: '🕰️ 场景时钟',
+      characters: '👥 角色档案' + (c.slices.rpg ? '（含 🎲 数值与背包）' : '') + (c.slices.nsfw ? '（含 🌙 亲密域）' : ''),
+      threads: '⏳ 剧情暗线',
+      world: '🌐 世界志',
+      illustration: '🎨 插图与衣柜'
+    };
+    const active = ['scene', 'characters', 'threads', 'world', 'illustration'].filter(k => c[k] === 'postproc');
+    if (!active.length) {
+      return `
+        <div class="empty-state">
+          <strong style="display:block;margin-bottom:6px;color:var(--on)">当前没有模块设为「二次处理」</strong>
+          在「总览」里把任意主干模块切到 <strong>二次</strong>，它们会自动合并成 <strong>1 次统一副模型请求</strong>，不再按功能拆发多次 API。
+        </div>`;
+    }
+    return `
+      <div class="section">
+        <div class="section-head">
+          <span>统一副模型任务队列</span>
+          <span class="badge violet">合并为 1 次请求</span>
+        </div>
+        <div class="section-body">
+          <p class="muted" style="margin:0">以下模块已汇入统一的二次处理通道，投影视图 <code class="mono">postproc_all</code> 仅包含它们对应的字段：</p>
+          <div class="chip-wrap">${active.map(k => `<span class="badge violet">${esc(names[k])}</span>`).join('')}</div>
+          <pre class="code-view">${highlightCode(buildToonSnapshot('postproc'))}</pre>
+        </div>
+      </div>`;
+  }
+
+  /* ───────────── 右侧实时透视（TOON / Schema / 拓扑） ───────────── */
+  function renderInspectorContent() {
+    const toonMain = buildToonSnapshot('main');
+    const tok = estimateTokens(toonMain);
+    document.getElementById('tokenBadge').textContent = `~${tok} tok`;
+
+    const tabs = [
+      { id: 'toon', label: 'TOON 快照' },
+      { id: 'schema', label: 'Schema 说明' },
+      { id: 'topology', label: '依赖拓扑' }
+    ];
+    const tabHtml = tabs.map(t =>
+      `<button type="button" role="tab" class="tab-btn ${state.inspectorTab === t.id ? 'active' : ''}" data-action="inspector-tab" data-tab="${t.id}">${t.label}</button>`
+    ).join('');
+
+    let bodyHtml = '';
+    if (state.inspectorTab === 'toon') {
+      const txt = state.toonMode === 'postproc' ? buildToonSnapshot('postproc') : toonMain;
+      const tCount = estimateTokens(txt);
+      bodyHtml = `
+        <div class="row-between" style="margin-bottom:8px">
+          <div class="row" style="gap:5px">
+            <button type="button" class="pill-btn ${state.toonMode === 'main' ? 'active' : ''}" data-action="toon-mode" data-mode="main">主模型视角</button>
+            <button type="button" class="pill-btn ${state.toonMode === 'postproc' ? 'active' : ''}" data-action="toon-mode" data-mode="postproc">二次处理视角</button>
+          </div>
+          <span class="subtle mono">${txt.length} 字符 · ~${tCount} tok</span>
+        </div>
+        <pre class="code-view">${highlightCode(txt)}</pre>`;
+    } else if (state.inspectorTab === 'schema') {
+      const stxt = buildSchemaText();
+      bodyHtml = `
+        <div class="row-between" style="margin-bottom:8px">
+          <span class="muted">随左侧开关实时增删（模拟 SOLVE <code class="mono">schemaText()</code>）</span>
+          <span class="subtle mono">~${estimateTokens(stxt)} tok</span>
+        </div>
+        <pre class="code-view">${highlightCode(stxt)}</pre>`;
+    } else {
+      bodyHtml = renderTopologyHtml();
+    }
+    return { tabHtml, bodyHtml };
+  }
+
+  function renderTopologyHtml() {
+    const c = cfg();
+    const node = (icon, name, id, role) => {
+      const m = c[id];
+      return `
+        <div class="topo-node ${m !== 'off' ? 'on' : 'off'}">
+          <div class="topo-node-title"><span>${icon} ${name}</span><span class="badge ${m === 'inline' ? 'accent' : m === 'postproc' ? 'violet' : ''}">${m === 'off' ? '休眠' : m === 'inline' ? '直出' : '二次'}</span></div>
+          <div class="topo-sub">${role}</div>
+        </div>`;
+    };
+    return `
+      <div class="topo-wrap">
+        <div class="topo-box">
+          <strong style="font-size:12.5px">顶层 5 主干（仅此 5 行有三态）</strong>
+          <div class="topo-node-row">
+            ${node('🕰️', '场景时钟', 'scene', '12 字段书眉/天气<br>present / locationId')}
+            ${node('👥', '角色档案', 'characters', '身份/叙事/关系<br>↳ 寄生：好感·rpg·nsfw')}
+            ${node('⏳', '剧情暗线', 'threads', '跨回合倒计时推进<br>links 指向角色/势力')}
+            ${node('🌐', '世界志', 'world', '地点/势力/设定/秘密/神器<br>parent 层级 · links 互链')}
+            ${node('🎨', '插图衣柜', 'illustration', '独立视觉层<br>与背包装备解耦')}
+          </div>
+        </div>
+        <div class="topo-box">
+          <strong style="font-size:12.5px">核心设计：如何消灭「角色目标 ↔ 剧情暗线」双头记账</strong>
+          <table class="topo-divider-table">
+            <thead><tr><th>时间尺度</th><th>存放位置</th><th>职责边界</th></tr></thead>
+            <tbody>
+              <tr><td>长期执念</td><td class="mono">profile.goal</td><td>角色骨子里想达成什么（稳定，不写进度格）</td></tr>
+              <tr><td>瞬时念头</td><td class="mono">profile.mind</td><td>此刻一两回合的小算盘（spoiler 防剧透）</td></tr>
+              <tr><td><strong>离场 / 跨回合推进</strong></td><td class="mono"><strong>threads.*</strong></td><td><strong>一旦开始后台推进并有后果，升格为暗线并挂 links；角色卡与势力卡自动反查聚合</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="topo-box">
+          <strong style="font-size:12.5px">与原 SOLVE 官方设计对比</strong>
+          <table class="topo-divider-table">
+            <thead><tr><th>维度</th><th>原 SOLVE 官方结构</th><th>卡密 v5 新设计</th></tr></thead>
+            <tbody>
+              <tr><td>顶层表数量</td><td>9 张表</td><td><strong>6 个键</strong>（含 meta）</td></tr>
+              <tr><td>开关复杂度</td><td>18 模块 + 多层互斥组</td><td><strong>5 行主干 + 3 角色切片</strong></td></tr>
+              <tr><td>题材适配</td><td>写死 5 套跑团规则书</td><td><strong>弹性量表 + 开放属性</strong></td></tr>
+              <tr><td>世界实体</td><td>地点/势力/设定/物品/能力 5 套字段</td><td><strong>统一「世界志」1 套字段</strong></td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>`;
+  }
+
+  /* ───────────── 总渲染 ───────────── */
+  function renderAll(keepFocusId) {
+    renderTopbar();
+    renderPanelTabs();
+    const insp = renderInspectorContent();
+    document.getElementById('inspectorTabs').innerHTML = insp.tabHtml;
+    document.getElementById('inspectorBody').innerHTML = insp.bodyHtml;
+
+    const pb = document.getElementById('panelBody');
+    if (state.panelTab === 'overview') pb.innerHTML = renderOverview();
+    else if (state.panelTab === 'characters') pb.innerHTML = renderCharacters();
+    else if (state.panelTab === 'world') pb.innerHTML = renderWorld();
+    else if (state.panelTab === 'postproc') pb.innerHTML = renderPostProc();
+    else if (state.panelTab === 'inspector') {
+      pb.innerHTML = `<div class="tabs-bar" style="padding:0 0 0 0;margin-top:-4px">${insp.tabHtml}</div>${insp.bodyHtml}`;
+    }
+
+    if (keepFocusId) {
+      const el = document.getElementById(keepFocusId);
+      if (el) { el.focus(); const len = el.value.length; el.setSelectionRange(len, len); }
+    }
+  }
+
+  /* ───────────── 事件委托 ───────────── */
+  document.body.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const act = btn.dataset.action;
+    const d = state.data;
+
+    if (act === 'sample') {
+      state.sampleId = btn.dataset.id;
+      state.data = clone(SAMPLES[state.sampleId]);
+      state.revealed.clear();
+      state.selectedCharId = Object.keys(state.data.characters)[0] || '';
+      state.charFilter = 'all'; state.charSearch = ''; state.worldKind = 'all'; state.worldSearch = '';
+      toast('已切换样本：' + SAMPLES[state.sampleId].label);
+      renderAll();
+    } else if (act === 'panel-tab') {
+      state.panelTab = btn.dataset.tab; renderAll();
+    } else if (act === 'inspector-tab') {
+      state.inspectorTab = btn.dataset.tab; renderAll();
+    } else if (act === 'toon-mode') {
+      state.toonMode = btn.dataset.mode; renderAll();
+    } else if (act === 'preset') {
+      const p = PRESETS.find(x => x.id === btn.dataset.id);
+      if (p) {
+        d.config = Object.assign({}, d.config, clone(p.apply));
+        toast('已应用预设：' + p.label);
+        renderAll();
+      }
+    } else if (act === 'mod-mode') {
+      d.config[btn.dataset.mod] = btn.dataset.mode;
+      renderAll();
+    } else if (act === 'reveal') {
+      state.revealed.add(btn.dataset.key); renderAll();
+    } else if (act === 'char-filter') {
+      state.charFilter = btn.dataset.val; renderAll();
+    } else if (act === 'select-char' || act === 'jump-char') {
+      state.selectedCharId = btn.dataset.id;
+      state.panelTab = 'characters';
+      renderAll();
+    } else if (act === 'toggle-present') {
+      const id = btn.dataset.id;
+      const arr = d.scene.present;
+      const idx = arr.indexOf(id);
+      if (idx >= 0) { arr.splice(idx, 1); toast(d.characters[id].name + ' 已设为离场（右侧 TOON 已自动折叠）'); }
+      else { arr.push(id); toast(d.characters[id].name + ' 已设为在场（右侧 TOON 已展开）'); }
+      renderAll();
+    } else if (act === 'world-sub') {
+      state.worldSub = btn.dataset.sub; renderAll();
+    } else if (act === 'world-kind') {
+      state.worldKind = btn.dataset.kind; renderAll();
+    } else if (act === 'jump-thread') {
+      state.panelTab = 'world'; state.worldSub = 'threads'; renderAll();
+      const target = document.getElementById('thread-' + btn.dataset.id);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (act === 'jump-world') {
+      state.panelTab = 'world'; state.worldSub = 'world'; state.worldKind = 'all'; renderAll();
+      const target = document.getElementById('world-' + btn.dataset.id);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else if (act === 'set-loc') {
+      d.scene.locationId = btn.dataset.id;
+      d.scene.place = d.world[btn.dataset.id].name;
+      toast('已切换当前地点：' + d.scene.place + '（右侧 neighborhood 邻域已重算）');
+      renderAll();
+    } else if (act === 'thread-step') {
+      const t = d.threads[btn.dataset.id];
+      if (!t) return;
+      const next = Math.max(0, Math.min(t.maxSteps, t.progress + Number(btn.dataset.delta)));
+      t.progress = next;
+      if (next >= t.maxSteps) toast('⚠️ 暗线已满格！将触发后果：' + t.trigger);
+      renderAll();
+    } else if (act === 'meter-inc') {
+      const m = d.characters[btn.dataset.char].rpg.meters[btn.dataset.key];
+      if (m && typeof m === 'object') {
+        m.cur = Math.max(0, Math.min(m.max || 100, m.cur + Number(btn.dataset.delta)));
+        renderAll();
+      }
+    } else if (act === 'rm-effect') {
+      delete d.characters[btn.dataset.char].rpg.effects[btn.dataset.key];
+      toast('已模拟 $unset 移除状态：' + btn.dataset.key);
+      renderAll();
+    } else if (act === 'toggle-equip') {
+      const it = d.characters[btn.dataset.char].rpg.bag[btn.dataset.item];
+      it.equipped = !it.equipped;
+      toast(it.name + (it.equipped ? ' 已装备' : ' 已收进背包'));
+      renderAll();
+    } else if (act === 'transfer-demo') {
+      const fromW = d.characters[btn.dataset.from].rpg.wallet;
+      const toW = d.characters[btn.dataset.to].rpg.wallet;
+      const cur = btn.dataset.cur;
+      if ((fromW[cur] || 0) < 10) { toast('余额不足，SOLVE $transfer 已拦截（总数守恒）'); return; }
+      fromW[cur] -= 10;
+      toW[cur] = (toW[cur] || 0) + 10;
+      toast(`$transfer 成功：转出 10 ${cur} → ${d.characters[btn.dataset.to].name}（总数守恒）`);
+      renderAll();
+    } else if (act === 'toggle-add-lore') {
+      state.showAddLore = !state.showAddLore; renderAll();
+    }
+  });
+
+  document.body.addEventListener('change', (e) => {
+    const el = e.target;
+    if (el.dataset && el.dataset.action === 'slice') {
+      state.data.config.slices[el.dataset.slice] = el.checked;
+      renderAll();
+    }
+  });
+
+  document.body.addEventListener('input', (e) => {
+    if (e.target.id === 'charSearchInput') {
+      state.charSearch = e.target.value;
+      renderAll('charSearchInput');
+    } else if (e.target.id === 'worldSearchInput') {
+      state.worldSearch = e.target.value;
+      renderAll('worldSearchInput');
+    }
+  });
+
+  document.body.addEventListener('submit', (e) => {
+    if (e.target.id === 'addLoreForm') {
+      e.preventDefault();
+      const fd = new FormData(e.target);
+      const name = String(fd.get('name') || '').trim();
+      const kind = String(fd.get('kind') || '设定');
+      const summary = String(fd.get('summary') || '').trim();
+      if (!name || !summary) return;
+      const id = 'w_user_' + (Object.keys(state.data.world).length + 1);
+      state.data.world[id] = { name, kind, summary, secret: '', known: true, status: '生效中', parent: null, links: [], source: '玩家' };
+      state.showAddLore = false;
+      state.worldKind = 'all';
+      toast('已新增玩家铁律：' + name + '（AI 禁止篡改或删除）');
+      renderAll();
+    }
+  });
+
+  document.getElementById('btnSpoiler').addEventListener('click', () => {
+    state.spoilerOn = !state.spoilerOn;
+    if (state.spoilerOn) state.revealed.clear();
+    renderAll();
+  });
+  document.getElementById('btnViewport').addEventListener('click', () => {
+    state.viewport = state.viewport === 'desktop' ? 'mobile' : 'desktop';
+    renderAll();
+  });
+  document.getElementById('btnTheme').addEventListener('click', () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    renderAll();
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>

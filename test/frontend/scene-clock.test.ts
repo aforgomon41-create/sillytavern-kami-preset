@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { parseSceneClockFromRaw, buildSceneClockView, classifySceneWeather, SCENE_WEATHER_GROUPS, SCENE_CLOCK_PROMPT_ID, type SceneClockFields } from '../../src/frontend/message/scene-clock';
+import { parseSceneClockFromRaw, validateSceneClockObject, buildSceneClockView, classifySceneWeather, SCENE_WEATHER_GROUPS, SCENE_CLOCK_PROMPT_ID, type SceneClockFields } from '../../src/frontend/message/scene-clock';
 
 const wrap = (json: string): string => '<out_body><introduction>\n<!-- 奈亚子做前锋了~ -->\n<scene_state>' + json + '</scene_state>\n</introduction><content>\u3000\u3000正文内容。</content></out_body>';
 
@@ -98,8 +98,8 @@ test('天气词典全量识别，提示词按仓库任务条目风格精简同�
   assert.ok(p.content.startsWith('{{//开启后') && p.content.includes('；不开则不显示。}}'), '注释沿用「开启后…；不开…」写法');
   assert.ok(p.content.includes('<scene_clock_task note="在<introduction>中输出场景时计JSON">') && p.content.trimEnd().endsWith('</scene_clock_task>'));
   for (const h of ['## 目标与格式', '## 天气范围', '## 硬性规则']) { assert.ok(p.content.includes(h), '缺少小节 ' + h); }
-  // 提示词精简到 500 token 以下（gpt-tokenizer cl100k_base / o200k_base 实测均为 487 token，667 字符）；穷举 399 词只留在前端词典
-  assert.ok(p.content.length < 690, '提示词字符数需 <690（实测 ' + p.content.length + ' 字符 / 487 token）');
+  // 提示词精简到 780 字符内（含可选第 13 键「在场」用于同步 SOLVE 离场折叠）；穷举 399 词只留在前端词典
+  assert.ok(p.content.length < 780, '提示词字符数需 <780（实测 ' + p.content.length + ' 字符）');
   assert.ok(!p.content.includes('\u0060\u0060\u0060'), '提示词内不写代码围栏');
   // 关键天气代表词（覆盖现实、天象、奇幻、诡谲、灾变、室内）
   for (const kw of ['晴', '多云', '阴', '雨', '暴雨', '雷暴', '雪', '暴雪', '冰雹', '霜冻', '雾', '霾', '沙尘暴', '微风', '大风', '台风', '严寒', '酷热', '潮湿', '极光', '彩虹', '日食', '血月', '流星雨', '魔潮', '灵潮', '灵雾', '圣光', '裂隙', '阴煞', '诡雾', '永夜', '毒雾', '酸雨', '血雨', '辐射尘', '孢子雨', '室内温暖', '地下潮湿', '洞穴阴冷']) { assert.ok(p.content.includes(kw), '提示词缺少代表天气词 ' + kw); }
@@ -176,4 +176,14 @@ test('版式：时间类独占第一行、天气温度地点在第二行、整�
   assert.ok(!pBlock.includes("'seg'"), 'parts 清单不再含 seg');
   assert.ok(pBlock.includes("'row'") && pBlock.includes("'sep'"), 'parts 清单保留 row 与 sep');
   assert.ok(pBlock.includes("'date-group'"), 'parts 清单含 date-group');
+});
+
+test('场景时计直读 SOLVE scene.floors 英文键对象（postproc 模式）', () => {
+  const f = validateSceneClockObject({ calendar: '公历', year: '2026', month: '12', day: '25', hour: '18', minute: '30', region: '港区', place: '钟楼', weather: '晴', temperature: '12' });
+  assert.ok(f);
+  assert.equal(f.place, '钟楼');
+  assert.equal(f.weather, '晴');
+  assert.equal(validateSceneClockObject({}), null);
+  const v = buildSceneClockView(f!);
+  assert.equal(v?.weatherKind, 'sun');
 });

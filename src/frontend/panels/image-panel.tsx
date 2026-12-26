@@ -259,9 +259,6 @@ function OverviewTab({ api, notify, onJumpPostProc, onSub }: {
               control={<span style={{ width: 96 }}><NumField value={s.minIntervalMs} label="请求最小间隔" min={0} max={10000} step={100} onCommit={(v) => { if (v !== undefined) { api.configure({ minIntervalMs: v }); } }} /></span>} />
             <SettingRow label="WebP 压缩存储" help="存入浏览器的图片自动转为 90% 质量 WebP 以节省空间"
               control={<Switch size="sm" checked={s.webpStorage} onCheckedChange={(v) => api.configure({ webpStorage: v })} />} />
-            <Field label="SOLVE 微内核源地址" hint="一般留空使用内置源即可；若自建镜像可在此覆盖。">
-              <TextCommit type="url" value={s.solveCustomSource} label="SOLVE 微内核源地址" placeholder="留空使用默认源" onCommit={(v) => api.configure({ solveCustomSource: v })} />
-            </Field>
           </div>
         </div>
       </CollapseCard>
@@ -280,10 +277,10 @@ function OverviewTab({ api, notify, onJumpPostProc, onSub }: {
             </Grid2>
           ) : null}
           <SettingRow label="二次处理插图"
-            info={info('二次处理插图', '与「二次处理 → 插图」实时同步为同一个开关。开启时若预设「文生图」仍开着，会提醒你自动关闭以避免重复插图（已有标签块仍正常渲染）。')}
+            info={info('二次处理插图', '与「🧬 变量 → 二次处理」实时同步为同一个开关。开启时若预设「文生图」仍开着，会提醒你自动关闭以避免重复插图（已有标签块仍正常渲染）。')}
             control={
               <Row nowrap>
-                <IconButton size="sm" variant="ghost" label="前往二次处理" onClick={onJumpPostProc}>
+                <IconButton size="sm" variant="ghost" label="前往变量中心二次处理" onClick={onJumpPostProc}>
                   {External ? <External width={14} height={14} /> : '→'}
                 </IconButton>
                 <Switch size="sm" checked={s.linkedPostProc} onCheckedChange={handleTogglePostProc} />

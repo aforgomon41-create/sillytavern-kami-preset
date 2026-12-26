@@ -144,13 +144,15 @@ function TabBody({ t, st, act, api, styleCopy }: { t: Tab; st: State; act: Act; 
 export interface PresetPanelProps {
   api: PresetApi;
   onClose: () => void;
+  /** 打开新手引导向导（收入预设设置标题栏） */
+  onOpenGuide?: () => void;
   /** 自定义文风的文案（_custom-style-ui.js 的 CUSTOM_STYLE_COPY）；不传就不显示这一节 */
   styleCopy?: Record<string, string>;
   compactQuery?: string;
   defaultSize?: { w: number; h: number };
 }
 
-export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-width: 1000px)', defaultSize = { w: 920, h: 780 } }: PresetPanelProps): React.JSX.Element {
+export function PresetPanel({ api, onClose, onOpenGuide, styleCopy, compactQuery = '(max-width: 1000px)', defaultSize = { w: 920, h: 780 } }: PresetPanelProps): React.JSX.Element {
   useLive(api);
   const [compact, setNarrow] = usePanelLayout(compactQuery, defaultSize.w);
   const v = api.view();
@@ -198,9 +200,21 @@ export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-widt
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><EmojiIcon emoji={model.emoji} size="1em" />{model.label.split('/').pop()}</span>
     </Badge></span>
   ) : null;
+  const Compass = ICONS['compass'];
+  const headerActions = (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+      {modelBadge}
+      {onOpenGuide ? (
+        <Button size="sm" variant="ghost" aria-label="新手引导" title="打开新手引导向导" onClick={onOpenGuide}>
+          {Compass ? <Compass width={14} height={14} aria-hidden="true" /> : null}
+          {!compact ? ' 引导' : null}
+        </Button>
+      ) : null}
+    </span>
+  );
   const body = (t: Tab): React.JSX.Element => (t.id === 'overview' ? <Overview tabs={tabs} st={st} act={act} compact={compact} /> : <TabBody t={t} st={st} act={act} api={api} styleCopy={styleCopy} />);
   return (
-    <Panel onNarrowChange={setNarrow} title="预设设置" actions={modelBadge} onClose={onClose} defaultSize={defaultSize}>
+    <Panel onNarrowChange={setNarrow} title="预设设置" actions={headerActions} onClose={onClose} defaultSize={defaultSize}>
       {!v.ok ? (
         <SettingSection title="读不到当前预设"><p style={{ color: 'var(--k-on-muted)' }}>{v.error}</p></SettingSection>
       ) : (
@@ -225,7 +239,7 @@ export function PresetPanel({ api, onClose, styleCopy, compactQuery = '(max-widt
             }}>关闭二次处理并开启</Button>
           </>}>
           <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)', lineHeight: 1.6 }}>
-            工具箱中的「二次处理 → 插图」目前处于开启状态。开启预设「🎨 文生图」将自动关闭二次处理插图（避免重复插图）；已挂载的插图槽位仍会正常显示。
+            「🧬 变量 → 二次处理」中的插图二次处理目前处于开启状态。开启预设「🎨 文生图」将自动关闭二次处理插图（避免重复插图）；已挂载的插图槽位仍会正常显示。
           </p>
         </Dialog>
       ) : null}

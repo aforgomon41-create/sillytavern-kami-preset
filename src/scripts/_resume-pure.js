@@ -11,13 +11,15 @@ var RESUME_STRUCT_TAGS = [
   'content',
   'appendix',
   'options',
+  'kami_vars',
+  'kami_vars_mutual',
   'char_setting',
   'world_threads',
   'search_results',
   'summary'
 ];
 
-var RESUME_REOPEN_TAGS = ['introduction', 'content', 'appendix', 'options', 'char_setting', 'world_threads'];
+var RESUME_REOPEN_TAGS = ['introduction', 'content', 'appendix', 'options', 'kami_vars', 'char_setting', 'world_threads'];
 
 export function analyzeTruncation(text) {
   var raw = typeof text === 'string' ? text : '';
@@ -128,7 +130,7 @@ function stripResumeTailText(text) {
   out = out.replace(/<thinking_protocol\b[\s\S]*?<\/thinking_protocol>/gi, '');
   /* 移除尾部「卡思维链」与重启指示块 */
   if (/(?:卡思维链|nyaruko_cot_start|奈亚子做前锋了|<out_body>.*?纯\s*XML)/.test(out)) {
-    var hasProtected = /<(?:kami_characters|kami_world_threads|god|search_results|INFORMATION|CHAT_HISTORY)\b/i.test(out);
+    var hasProtected = /<(?:kami_state|kami_vars_schema|kami_vars_guide|kami_vars_feedback|kami_scene_state|kami_characters|kami_world_threads|god|search_results|INFORMATION|CHAT_HISTORY)\b/i.test(out);
     if (!hasProtected) {
       out = '';
     } else {

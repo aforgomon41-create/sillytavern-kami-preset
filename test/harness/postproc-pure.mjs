@@ -6,7 +6,8 @@ import {
   DEFAULT_POSTPROC_TASK, DEFAULT_POSTPROC_WARDROBE_PROMPT, POSTPROC_DEFAULT_PROMPT_REV,
   extractCharSettingBlock, sanitizeMainNarrativeSolveOps,
   extractWorldThreadsBlocks, sanitizeMainWorldThreadOps,
-  freezeImagetagOutfits
+  freezeImagetagOutfits,
+  DEFAULT_POSTPROC_VARS_TASK, buildUnifiedPostProcPromptMessages, sanitizeUnifiedPostProcSolveOps
 } from '../../src/scripts/_postproc-pure.js';
 
 let count = 0;
@@ -16,17 +17,17 @@ const ok = (v, label) => { assert.ok(v, label); count++; };
 eq(extractWorldThreadsBlocks('<thinking><world_threads>草稿</world_threads></thinking><World_Threads >A</World_Threads ><world_threads>B'),
   ['A'], '只读正文中闭合的暗线块，允许大小写和空格');
 const thread = sanitizeMainWorldThreadOps([
-  { $set: { 'narrative.threads.a.title': '追查', 'narrative.threads.a.progress': '3' } },
-  { $set: { 'narrative.threads.a': { progress: '错误', stage: '跟踪', status: 'ACTIVE' } } },
-  { $set: { 'narrative.threads.__proto__.title': '错', '/narrative/threads/constructor': { title: '错' }, 'visual.threads.bad.title': '错' } },
-  { $unset: ['narrative.threads.a.title'] }
+  { $set: { 'threads.a.title': '追查', 'threads.a.progress': '3' } },
+  { $set: { 'threads.a': { progress: '错误', stage: '跟踪', status: 'ACTIVE' } } },
+  { $set: { 'threads.__proto__.title': '错', '/threads/constructor': { title: '错' }, 'visual.threads.bad.title': '错' } },
+  { $unset: ['threads.a.title'] }
 ]);
-eq(thread.ops[0], { $set: { 'narrative.threads.a': { title: '追查' } } }, '分字段起步兼容没有父对象补建能力的旧内核');
+eq(thread.ops[0], { $set: { 'threads.a': { title: '追查' } } }, '分字段起步兼容没有父对象补建能力的旧内核');
 eq(thread.touchedIds, ['a'], '禁止危险键和跨域写入');
 eq(thread.expected.a, { title: '追查', progress: 3, stage: '跟踪', status: 'active' }, '坏进度不清空原值，也不影响其他字段');
 const ordered = sanitizeMainWorldThreadOps({
-  $inc: { 'narrative.threads.a.progress': 1 },
-  $set: { 'narrative.threads.a.progress': 6, 'narrative.threads.a.maxSteps': 8 }
+  $inc: { '@a.progress': 1 },
+  $set: { 'threads.a.progress': 6, 'threads.a.maxSteps': 8 }
 });
 eq(ordered.expected.a, { maxSteps: 8, progress: 7 }, '同一对象按新上限计算进度，建档后再递增');
 
@@ -53,11 +54,12 @@ const ops = buildSolveOpsFromPostProc({
 });
 eq(ops.length, 1);
 const setMap = ops[0].$set;
-eq(setMap['narrative.characters.alice'].background, '旧背景', '增量保留旧 narrative 字段');
-eq(setMap['narrative.characters.alice'].personality, '冷静');
-eq(setMap['visual.characters.alice'].outfits, { battle: 'black armor', casual: 'white shirt' }, '增量合并衣柜 outfits');
+eq(setMap['characters.alice.name'], '爱丽丝', '共享姓名写入 characters.<id>.name');
+eq(setMap['characters.alice.narrative'].background, '旧背景', '增量保留旧 narrative 字段');
+eq(setMap['characters.alice.narrative'].personality, '冷静');
+eq(setMap['characters.alice.visual'].outfits, { battle: 'black armor', casual: 'white shirt' }, '增量合并衣柜 outfits');
 eq(setMap['imagetags.f3_s0'].items.length, 1);
-ok(!JSON.stringify(setMap['narrative.characters.alice']).includes('silver hair'), 'narrative 域不含生图 tags');
+ok(!JSON.stringify(setMap['characters.alice.narrative']).includes('silver hair'), 'narrative 域不含生图 tags');
 
 /* 兜底直接改原文插入包裹符号 */
 const block = formatImagetagBlock(parsed.imagetags[0], 'image###', '###');
@@ -79,22 +81,22 @@ let upstreamErr = null;
 try { parsePostProcJson('[API 错误] Google Gemini endpoint failed with status 405: Method Not Allowed'); } catch (e) { upstreamErr = e; }
 ok(upstreamErr && upstreamErr.code === 'UPSTREAM_API_ERROR' && upstreamErr.message.includes('405') && upstreamErr.message.includes('/v1beta'), '识别上游 [API 错误] 405 并附带排查建议');
 
-/* SOLVE 原生算子安全白名单与容错展开 */
+/* SOLVE 原生算子安全白名单与容错展开（Schema v4） */
 const san = sanitizeIllustrationSolveOps([
   { $group: [
-    { $set: { 'visual.characters.lin': { name: '林月', traits: { hairColor: '1.4::silver hair::, long hair' }, narrativeHint: '冷静侦探' } } },
-    { $push: { 'visual.characters.lin.traits.accessories': ['silver ring', 'mole under eye'] } },
+    { $set: { 'characters.lin.visual': { traits: { hairColor: '1.4::silver hair::, long hair' }, narrativeHint: '冷静侦探' } } },
+    { $push: { 'characters.lin.visual.traits.accessories': ['silver ring', 'mole under eye'] } },
     { $set: { 'imagetags.f1_s0': { items: [] } } },
-    { $unset: ['visual.characters'] },
-    { $inc: { 'visual.characters.lin.age': 1 } }
+    { $unset: ['characters'] },
+    { $inc: { 'characters.lin.visual.age': 1 } }
   ] }
 ], { existingNarrative: {} });
-ok(san.ops.length === 3, '拍平 $group 并展开双元素 $push（1 条 $set + 2 条 $push）');
-eq(san.ops[0].$set['visual.characters.lin'].traits.hairColor, ['1.4::silver hair::', 'long hair'], '权重感知拆词保留 1.4::silver hair::');
-eq(san.ops[0].$set['narrative.characters.lin'].appearanceText, '冷静侦探', 'narrativeHint 自动写入最小叙事提示');
-ok(!Object.prototype.hasOwnProperty.call(san.ops[0].$set['visual.characters.lin'], 'narrativeHint'), 'visual 域不含 narrativeHint');
-eq(san.ops[1], { $push: { 'visual.characters.lin.traits.accessories': 'silver ring' } }, '数组 $push 拆为单元素操作 1');
-eq(san.ops[2], { $push: { 'visual.characters.lin.traits.accessories': 'mole under eye' } }, '数组 $push 拆为单元素操作 2');
+ok(san.ops.length === 3, '拍平 $group 并展开双元素 $push');
+eq(san.ops[0].$set['characters.lin.visual'].traits.hairColor, ['1.4::silver hair::', 'long hair'], '权重感知拆词保留 1.4::silver hair::');
+eq(san.ops[0].$set['characters.lin.narrative'].appearanceText, '冷静侦探', 'narrativeHint 自动写入最小叙事提示');
+ok(!Object.prototype.hasOwnProperty.call(san.ops[0].$set['characters.lin.visual'], 'narrativeHint'), 'visual 域不含 narrativeHint');
+eq(san.ops[1], { $push: { 'characters.lin.visual.traits.accessories': 'silver ring' } }, '数组 $push 拆为单元素操作 1');
+eq(san.ops[2], { $push: { 'characters.lin.visual.traits.accessories': 'mole under eye' } }, '数组 $push 拆为单元素操作 2');
 ok(san.warnings.length >= 3, '硬拦 imagetags.*、容器根节点覆写与 $inc 算子');
 
 /* 正文清洗与段落编号 */
@@ -175,12 +177,12 @@ ok(!!offCustomWpPayload && offCustomWpPayload.content.includes('林月'), '过�
 
 /* sanitizeIllustrationSolveOps 自动为新建/更新的衣服补齐 id */
 const outfitSan = sanitizeIllustrationSolveOps([
-  { $set: { 'visual.outfits.o_bunny': { name: '逆兔女郎', parts: { top: 'black velvet shrug' }, uc: [] } } }
+  { $set: { 'outfits.o_bunny': { name: '逆兔女郎', parts: { top: 'black velvet shrug' }, uc: [] } } }
 ]);
-eq(outfitSan.ops[0].$set['visual.outfits.o_bunny'].id, 'o_bunny', 'visual.outfits.<id> 自动补齐对象内 id');
+eq(outfitSan.ops[0].$set['outfits.o_bunny'].id, 'o_bunny', 'outfits.<id> 自动补齐对象内 id');
 
 /* 主模型 <char_setting> 提取 + SOLVE 叙事域白名单 + 同名对齐视觉域 ID + 旧 Markdown 兼容 */
-const mainReply = '<out_body><content>正文</content><appendix><char_setting>\n[{"$set":{"narrative.characters.lin_new":{"name":"林月","role":"侦探","tier":"核心","appearanceText":"银发"},"visual.characters.lin_new":{"nameTag":"bad"}}},{"$unset":["narrative.characters.ghost","visual.characters.alice"]}]\n</char_setting></appendix></out_body>';
+const mainReply = '<out_body><content>正文</content><appendix><char_setting>\n[{"$set":{"characters.lin_new.narrative":{"name":"林月","role":"侦探","tier":"核心","appearanceText":"银发"},"characters.lin_new.visual":{"nameTag":"bad"}}},{"$unset":["characters.ghost.narrative","characters.alice.visual"]}]\n</char_setting></appendix></out_body>';
 const extractedCs = extractCharSettingBlock(mainReply);
 ok(extractedCs.startsWith('[') && extractedCs.includes('lin_new'), 'extractCharSettingBlock 提取最后一个有效块');
 const mainSan = sanitizeMainNarrativeSolveOps(extractedCs, {
@@ -190,7 +192,7 @@ const mainSan = sanitizeMainNarrativeSolveOps(extractedCs, {
 eq(mainSan.ok, true);
 eq(mainSan.touchedIds, ['lin_yue'], '按姓名与 existingVisual 对齐为同一个 id');
 eq(mainSan.ops.length, 1, '仅保留合法叙事域 $set，拦截 visual.* 与不存在角色的 $unset');
-eq(mainSan.ops[0].$set['narrative.characters.lin_yue'].role, '侦探');
+eq(mainSan.ops[0].$set['characters.lin_yue.narrative'].role, '侦探');
 ok(mainSan.warnings.length >= 2, '越界路径产生警告');
 const legacyCs = sanitizeMainNarrativeSolveOps('- **旧角色**：定位：路人', {});
 eq([legacyCs.ok, legacyCs.legacy], [false, true], '旧版 Markdown <char_setting> 安全识别为 legacy');
@@ -238,17 +240,17 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
     keep: { id: 'keep', activeOutfitId: 'o_uniform', outfitOverride: { add: ['wet'], remove: [] } }
   };
   const swAuto = sanitizeIllustrationSolveOps([
-    { $set: { 'visual.characters.lin.activeOutfitId': 'builtin-outfit-nude' } },
-    { $set: { 'visual.characters.keep.activeOutfitId': 'o_uniform' } }
+    { $set: { 'characters.lin.visual.activeOutfitId': 'builtin-outfit-nude' } },
+    { $set: { 'characters.keep.visual.activeOutfitId': 'o_uniform' } }
   ], { existingVisual: existingVis });
-  ok(swAuto.ops.some(op => op.$set && op.$set['visual.characters.lin.outfitOverride'] && op.$set['visual.characters.lin.outfitOverride'].add.length === 0 && op.$set['visual.characters.lin.outfitOverride'].remove.length === 0), '切换 activeOutfitId 且未指定覆盖时自动清空旧 outfitOverride');
-  ok(!swAuto.ops.some(op => op.$set && op.$set['visual.characters.keep.outfitOverride']), '未更换 activeOutfitId 时保留原 outfitOverride');
+  ok(swAuto.ops.some(op => op.$set && op.$set['characters.lin.visual.outfitOverride'] && op.$set['characters.lin.visual.outfitOverride'].add.length === 0 && op.$set['characters.lin.visual.outfitOverride'].remove.length === 0), '切换 activeOutfitId 且未指定覆盖时自动清空旧 outfitOverride');
+  ok(!swAuto.ops.some(op => op.$set && op.$set['characters.keep.visual.outfitOverride']), '未更换 activeOutfitId 时保留原 outfitOverride');
 
   const swExplicit = sanitizeIllustrationSolveOps([
-    { $set: { 'visual.characters.lin': { activeOutfitId: 'o_swimsuit', outfitOverride: { add: ['goggles'], remove: [] } } } }
+    { $set: { 'characters.lin.visual': { activeOutfitId: 'o_swimsuit', outfitOverride: { add: ['goggles'], remove: [] } } } }
   ], { existingVisual: existingVis });
-  ok(!swExplicit.ops.some(op => op.$set && op.$set['visual.characters.lin.outfitOverride']), '显式指定新 outfitOverride 时不追加清空算子');
-  eq(swExplicit.ops[0].$set['visual.characters.lin'].outfitOverride.add, ['goggles'], '保留显式传入的新 outfitOverride');
+  ok(!swExplicit.ops.some(op => op.$set && op.$set['characters.lin.visual.outfitOverride']), '显式指定新 outfitOverride 时不追加清空算子');
+  eq(swExplicit.ops[0].$set['characters.lin.visual'].outfitOverride.add, ['goggles'], '保留显式传入的新 outfitOverride');
 }
 
 /* freezeImagetagOutfits 冻结单楼多套换装、中文名归一、tempRemove 救援与同人默认常服 */
@@ -284,6 +286,109 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   eq(frozen[3].characters[0].outfitOverride, { add: ['red ribbon'], remove: [] }, '救援帧携带 preChar.outfitOverride');
   eq(frozen[4].characters[0].outfit, '__fandom_default__', '同人默认常服冻结为 __fandom_default__');
   eq(frozen[4].characters[0].outfitOverride, { add: [], remove: [] }, '同人默认常服冻结空 override');
+}
+
+/* 统一二次处理多模块 Prompt 拼装、scene 解析与跨模块双向保护白名单 */
+{
+  const builtVarsOnly = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters', 'threads', 'scene'],
+    solveToon: 'characters:\n  "@lin_yue":\n    name: 林月',
+    solveSchema: '## schema',
+    solveGuide: '## guide',
+    solveFeedback: [{ level: 'L2', code: 'DELTA_CLAMPED', message: 'limit', path: '/threads/t1/progress' }],
+    currentScene: { place: '雨巷' },
+    targetText: '林月转身走进雨巷。',
+    targetFloor: 3
+  });
+  const sysText = builtVarsOnly.messages.find(m => m.section === 'task_protocol').content;
+  const userText = builtVarsOnly.messages.find(m => m.section === 'payload').content;
+  ok(sysText.includes('统一变量与状态维护执行器') && !sysText.includes('NovelAI V5 电影感'), '非插图模式使用紧凑变量执行器任务说明');
+  ok(sysText.includes('<kami_vars_schema>') && sysText.includes('<kami_vars_guide>') && sysText.includes('<kami_vars_feedback>'), '注入实时 Schema/Guide/Feedback');
+  ok(userText.includes('<kami_state format="toon">') && userText.includes('<current_scene_reference>'), '注入 TOON 与当前场景参考');
+  ok(!sysText.includes('"imagetags"'), '未启用插图时不输出 imagetags 示例');
+  eq(builtVarsOnly.stats.activeModules, ['characters', 'threads', 'scene'], 'stats 记录 activeModules');
+
+  const builtAll = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters', 'threads', 'scene', 'illustration'],
+    maintainWardrobe: true,
+    allowModelSize: true,
+    targetText: '第一段。\n\n第二段。',
+    targetFloor: 4
+  });
+  const allSys = builtAll.messages.find(m => m.section === 'task_protocol').content;
+  ok(allSys.includes('"solve_ops"') && allSys.includes('"scene"') && allSys.includes('"imagetags"') && allSys.includes('outfits.o_trench'), '全 4 模块合并示例使用 Schema v4 路径');
+
+  const parsedScene = parsePostProcJson(JSON.stringify({
+    shouldDraw: false,
+    solve_ops: [{ $inc: { '@t_audit.progress': 1 } }],
+    scene: { '历法': '公历', '年': 2026, '地点': '天台', '天气': '小雨', '在场': ['@lin_yue', 'lu_shen'] }
+  }));
+  eq(parsedScene.scene.place, undefined, '中文键原样保留供 normalizeSceneState 处理');
+  eq(parsedScene.scene['地点'], '天台', '解析顶层 scene 中文字段');
+  eq(parsedScene.scene.present, ['lin_yue', 'lu_shen'], '解析在场数组并去除 @');
+
+  const sanU = sanitizeUnifiedPostProcSolveOps([
+    { $set: { 'characters.lin.narrative.status': '受伤', 'characters.lin.visual.activeOutfitId': 'hacked', 'threads.t1.stage': '推进', 'outfits.o1.name': '风衣', 'scene.current.place': '天台', 'meta.round': 99, 'imagetags.f1': [] } },
+    { $createEntity: { 'characters.npc1': { name: '店员', narrative: { role: '路人' }, visual: { kind: 'oc' } } } },
+    { $deleteEntity: ['@lin', '@vis_only'] }
+  ], {
+    allowCharacters: true,
+    allowThreads: true,
+    allowScene: true,
+    allowVisual: false,
+    existingNarrative: { lin: { role: '女主' } },
+    existingVisual: { lin: { activeOutfitId: 'o1' }, vis_only: { activeOutfitId: 'o2' } },
+    existingThreads: { t1: { title: '暗线1' } }
+  });
+  eq(sanU.ops[0], { $set: { 'characters.lin.narrative.status': '受伤', 'threads.t1.stage': '推进', 'scene.current.place': '天台' } }, '精确按启用模块过滤多域写入并拦截内部路径');
+  eq(sanU.ops[1], { $createEntity: { 'characters.npc1': { name: '店员', narrative: { role: '路人' } } } }, '未授权 visual 时新建角色自动剥离 visual');
+  eq(sanU.ops[2], { $unset: ['characters.lin.narrative', 'characters.vis_only.narrative'] }, '无 visual 权限删除带视觉角色时降级为仅删 narrative');
+  ok(sanU.warnings.length >= 5, '所有越界写入与降级保护均有警告记录');
+
+  const sanVisDel = sanitizeUnifiedPostProcSolveOps([{ $deleteEntity: ['@lin'] }], {
+    allowCharacters: false,
+    allowVisual: true,
+    existingNarrative: { lin: { role: '女主' } },
+    existingVisual: { lin: { activeOutfitId: 'o1' } }
+  });
+  eq(sanVisDel.ops[0], { $unset: ['characters.lin.visual'] }, '无 characters 权限删除带叙事角色时降级为仅删 visual');
+  ok(typeof DEFAULT_POSTPROC_VARS_TASK === 'string' && DEFAULT_POSTPROC_VARS_TASK.length > 20, 'DEFAULT_POSTPROC_VARS_TASK 已导出');
+
+  /* Schema v5：world 玩家铁律保护、$transfer、locationId、切片过滤 */
+  const builtV5 = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters', 'threads', 'world', 'scene'],
+    charSlices: { char_score: true, char_rpg: true, char_nsfw: false },
+    targetText: '沈舟支付林月十枚银币。',
+    targetFloor: 5
+  });
+  const sysV5 = builtV5.messages.find(m => m.section === 'task_protocol').content;
+  ok(sysV5.includes('世界志维护') && sysV5.includes('$transfer') && sysV5.includes('地点ID') && !sysV5.includes('hiddenPrefs'), 'v5 协议按启用模块与切片精准拼装');
+  eq(builtV5.stats.hasWorldModule, true, 'stats.hasWorldModule=true');
+
+  const parsedLoc = parsePostProcJson(JSON.stringify({
+    scene: { '地点': '老船坞', '地点ID': '@w_pier7', '在场': ['lin_yue'] }
+  }));
+  eq(parsedLoc.scene.locationId, 'w_pier7', 'scene 解析 地点ID 并去 @');
+
+  const sanV5 = sanitizeUnifiedPostProcSolveOps([
+    { $set: { 'world.w_player.summary': '被篡改', 'world.w_new': { name: '黑市', kind: '地点' }, '@lin.rpg.rank': '筑基', '@lin.nsfw.state': 'blocked' } },
+    { $deleteEntity: ['@w_player'] },
+    { $transfer: { '@shen.rpg.wallet.银币': { '@lin.rpg.wallet.银币': 10 } } }
+  ], {
+    allowCharacters: true,
+    allowThreads: true,
+    allowWorld: true,
+    allowScene: true,
+    allowVisual: false,
+    allowScore: true,
+    allowRpg: true,
+    allowNsfw: false,
+    existingNarrative: { lin: { role: '船长' }, shen: { role: '主角' } },
+    existingWorld: { w_player: { name: '宵禁铁律', source: '玩家' } }
+  });
+  eq(sanV5.ops[0], { $set: { 'world.w_new': { name: '黑市', kind: '地点' }, '@lin.rpg.rank': '筑基' } }, '保护玩家铁律并按切片过滤 nsfw');
+  eq(sanV5.ops[1], { $transfer: { '@shen.rpg.wallet.银币': { '@lin.rpg.wallet.银币': 10 } } }, '放行 $transfer 货币守恒转移');
+  ok(sanV5.counts.world === 1 && sanV5.warnings.some(w => w.includes('玩家确立的世界志铁律')), '记录 world 计数与玩家铁律拦截警告');
 }
 
 console.log('✓ 二次处理纯逻辑：' + count + ' 项通过');

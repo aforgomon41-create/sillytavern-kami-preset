@@ -1,0 +1,1544 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark" data-lens="structure" data-layout="canvas">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>卡密变量系统 v5 — 数据结构可视化图谱</title>
+<style>
+  :root, [data-theme="dark"] {
+    --bg: #0f1217;
+    --dot: rgba(255, 255, 255, 0.065);
+    --surface: #171b22;
+    --elevated: #1e232c;
+    --sunken: #11151b;
+    --control: #242a35;
+    --control-hover: #2d3543;
+    --border: rgba(255, 255, 255, 0.10);
+    --border-strong: rgba(255, 255, 255, 0.20);
+    --divider: rgba(255, 255, 255, 0.07);
+    --on: #e8ecf2;
+    --on-muted: #98a2b3;
+    --on-subtle: #687385;
+    --accent: #7aa2f7;
+    --accent-soft: rgba(122, 162, 247, 0.14);
+    --accent-border: rgba(122, 162, 247, 0.42);
+    --fk: #6ea8fe;
+    --sem: #52c48c;
+    --vis: #c084fc;
+    --cut: #f07178;
+    --rule: #e6b450;
+    --pub: #52c48c;
+    --pub-soft: rgba(82, 196, 140, 0.14);
+    --spl: #b491f7;
+    --spl-soft: rgba(180, 145, 247, 0.15);
+    --hid: #f07178;
+    --hid-soft: rgba(240, 113, 120, 0.15);
+    --code-bg: #0d1015;
+    --backdrop: rgba(0, 0, 0, 0.56);
+    --shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  }
+  [data-theme="light"] {
+    --bg: #f1f4f8;
+    --dot: rgba(16, 24, 40, 0.09);
+    --surface: #ffffff;
+    --elevated: #f8fafc;
+    --sunken: #f0f3f7;
+    --control: #e8edf4;
+    --control-hover: #dbe2ed;
+    --border: rgba(16, 24, 40, 0.11);
+    --border-strong: rgba(16, 24, 40, 0.22);
+    --divider: rgba(16, 24, 40, 0.07);
+    --on: #161e2b;
+    --on-muted: #526074;
+    --on-subtle: #7b8798;
+    --accent: #2c5af5;
+    --accent-soft: rgba(44, 90, 245, 0.09);
+    --accent-border: rgba(44, 90, 245, 0.36);
+    --fk: #2563eb;
+    --sem: #15803d;
+    --vis: #7e22ce;
+    --cut: #c81e2c;
+    --rule: #b45309;
+    --pub: #15803d;
+    --pub-soft: rgba(21, 128, 61, 0.10);
+    --spl: #6d28d9;
+    --spl-soft: rgba(109, 40, 217, 0.10);
+    --hid: #b91c1c;
+    --hid-soft: rgba(185, 28, 28, 0.10);
+    --code-bg: #f4f6f9;
+    --backdrop: rgba(15, 23, 42, 0.36);
+    --shadow: 0 8px 24px rgba(16, 24, 40, 0.10);
+  }
+
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--on);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    font-size: 13px; line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+
+  /* ── App Shell ── */
+  .app {
+    display: flex; flex-direction: column;
+    height: 100vh; height: 100dvh;
+    width: 100%; overflow: hidden;
+  }
+
+  /* ── Topbar ── */
+  .topbar {
+    flex: none;
+    display: flex; flex-direction: column; gap: 7px;
+    padding: 9px 14px;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    z-index: 30;
+  }
+  .topbar-row {
+    display: flex; align-items: center; gap: 8px;
+    min-width: 0;
+  }
+  .topbar-row.scroll-x {
+    overflow-x: auto; flex-wrap: nowrap;
+    scrollbar-width: none; -webkit-overflow-scrolling: touch;
+  }
+  .topbar-row.scroll-x::-webkit-scrollbar { display: none; }
+  .brand {
+    display: flex; align-items: center; gap: 6px;
+    font-weight: 700; font-size: 14px; white-space: nowrap; flex: none;
+  }
+  .brand-pill {
+    font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent-border);
+  }
+  .sep { width: 1px; height: 18px; background: var(--divider); flex: none; }
+  .spacer { flex: 1 1 auto; }
+
+  .seg {
+    display: inline-flex; padding: 2px; border-radius: 8px;
+    background: var(--sunken); border: 1px solid var(--border);
+    flex: none;
+  }
+  .seg-btn {
+    border: none; background: transparent; color: var(--on-muted);
+    padding: 4px 10px; border-radius: 6px; font-size: 12px; font-weight: 600;
+    white-space: nowrap; transition: background .12s, color .12s;
+  }
+  .seg-btn:hover { color: var(--on); }
+  .seg-btn.active { background: var(--accent); color: #fff; }
+  [data-theme="dark"] .seg-btn.active { color: #0c1220; }
+
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    min-height: 29px; padding: 0 10px; border-radius: 7px;
+    background: var(--control); border: 1px solid var(--border);
+    font-size: 12px; font-weight: 600; white-space: nowrap; flex: none;
+    transition: background .12s, border-color .12s;
+  }
+  .btn:hover { background: var(--control-hover); border-color: var(--border-strong); }
+  .btn.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+
+  .module-bar {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+    padding-top: 2px;
+  }
+  .module-bar.collapsed { display: none; }
+  .toggle-chip {
+    display: inline-flex; align-items: center; gap: 5px;
+    min-height: 26px; padding: 0 9px; border-radius: 999px;
+    background: var(--sunken); border: 1px solid var(--border);
+    color: var(--on-subtle); font-size: 11.5px; font-weight: 600;
+    white-space: nowrap; transition: all .14s; flex: none;
+  }
+  .toggle-chip.on {
+    background: var(--accent-soft); color: var(--on); border-color: var(--accent-border);
+  }
+  .toggle-chip.slice.on {
+    background: rgba(230, 180, 80, 0.14); color: var(--rule); border-color: rgba(230, 180, 80, 0.42);
+  }
+  .toggle-chip.disabled { opacity: 0.36; cursor: not-allowed; text-decoration: line-through; }
+  .chip-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+  .bar-label { font-size: 11px; color: var(--on-subtle); font-weight: 700; white-space: nowrap; flex: none; }
+
+  .desk-only { display: inline-flex; }
+  .lens-wrap { display: inline-flex; align-items: center; gap: 8px; flex: none; }
+  .mobile-lens-row { display: none; }
+
+  /* ── Main Split ── */
+  .main {
+    flex: 1 1 auto; display: flex; min-height: 0; overflow: hidden; position: relative;
+  }
+  .viewport {
+    flex: 1 1 auto; overflow: auto; position: relative;
+    -webkit-overflow-scrolling: touch;
+    background-color: var(--bg);
+    background-image: radial-gradient(var(--dot) 1.2px, transparent 1.2px);
+    background-size: 20px 20px;
+  }
+
+  /* ── Canvas mode visibility ── */
+  .canvas-sizer { position: relative; margin: 0 auto; }
+  .stage {
+    position: relative;
+    width: 1260px;
+    height: 830px;
+    transform-origin: 0 0;
+    user-select: none;
+  }
+  .flow-view { display: none; }
+  [data-layout="flow"] .canvas-sizer { display: none; }
+  [data-layout="flow"] .zoom-bar { display: none; }
+  [data-layout="flow"] #btnReset { display: none; }
+  [data-layout="flow"] .flow-view {
+    display: flex; flex-direction: column; gap: 14px;
+    padding: 12px 12px 28px;
+    max-width: 720px; margin: 0 auto;
+  }
+
+  /* Zoom floating bar (canvas mode) */
+  .zoom-bar {
+    position: fixed; right: 18px; bottom: 52px; z-index: 22;
+    display: inline-flex; align-items: center; gap: 2px;
+    padding: 3px; border-radius: 999px;
+    background: var(--elevated); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow);
+    transition: right .18s ease;
+  }
+  .zoom-bar button {
+    border: none; background: transparent; color: var(--on);
+    min-width: 30px; height: 28px; padding: 0 8px; border-radius: 999px;
+    font-size: 12px; font-weight: 700; white-space: nowrap;
+  }
+  .zoom-bar button:hover { background: var(--control-hover); }
+  .zoom-pct {
+    min-width: 44px; text-align: center; font-size: 11px; color: var(--on-muted);
+    font-variant-numeric: tabular-nums; font-weight: 700;
+  }
+
+  /* ── Flow View (mobile-first vertical ER stack) ── */
+  .flow-group {
+    display: flex; flex-direction: column; gap: 10px;
+    padding: 10px; border-radius: 14px;
+    border: 1px dashed var(--border);
+  }
+  .flow-group.sys { background: rgba(122, 162, 247, 0.03); border-color: rgba(122, 162, 247, 0.22); }
+  .flow-group.core { background: rgba(82, 196, 140, 0.025); border-color: rgba(82, 196, 140, 0.22); }
+  .flow-group.vis { background: rgba(192, 132, 252, 0.03); border-color: rgba(192, 132, 252, 0.26); }
+  .flow-group-title {
+    font-size: 11px; font-weight: 700; color: var(--on-subtle);
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 2px;
+  }
+  .flow-iso {
+    position: relative; margin: 2px 0;
+    border-top: 2px dashed rgba(240, 113, 120, 0.42);
+    text-align: center;
+  }
+  .flow-iso span {
+    position: relative; top: -10px;
+    display: inline-block; padding: 1px 10px; border-radius: 999px;
+    background: var(--bg); color: var(--cut);
+    border: 1px solid rgba(240, 113, 120, 0.40);
+    font-size: 10.5px; font-weight: 700;
+  }
+  .rel-dock {
+    border-top: 1px solid var(--divider);
+    padding: 7px 8px 8px;
+    background: var(--elevated);
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .rel-dock-title { font-size: 10px; font-weight: 700; color: var(--on-subtle); }
+  .rel-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+  .rel-chip {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 4px 8px; border-radius: 7px;
+    font-size: 11px; font-weight: 600;
+    background: var(--surface); border: 1px solid var(--border-strong);
+    text-align: left; max-width: 100%;
+  }
+  .rel-chip.fk { color: var(--fk); border-color: var(--accent-border); background: var(--accent-soft); }
+  .rel-chip.semantic { color: var(--sem); border-color: rgba(82, 196, 140, 0.36); background: var(--pub-soft); }
+  .rel-chip.visual { color: var(--vis); border-color: rgba(192, 132, 252, 0.36); background: rgba(192, 132, 252, 0.10); }
+  .rel-chip.cut { color: var(--cut); border-color: rgba(240, 113, 120, 0.36); background: var(--hid-soft); }
+  .rel-chip.dormant { opacity: 0.42; color: var(--on-subtle); border-style: dashed; border-color: var(--border); background: var(--sunken); }
+
+  /* Layer banners (canvas) */
+  .layer-band {
+    position: absolute; left: 20px; right: 20px; border-radius: 14px;
+    pointer-events: none;
+  }
+  .layer-tag {
+    position: absolute; left: 12px; top: 8px;
+    font-size: 10.5px; font-weight: 700; letter-spacing: 0.04em;
+    color: var(--on-subtle); text-transform: uppercase;
+  }
+  .band-sys {
+    top: 16px; height: 156px;
+    background: rgba(122, 162, 247, 0.03);
+    border: 1px dashed rgba(122, 162, 247, 0.16);
+  }
+  .band-core {
+    top: 192px; height: 432px;
+    background: rgba(82, 196, 140, 0.025);
+    border: 1px dashed rgba(82, 196, 140, 0.16);
+  }
+  .isolation-line {
+    position: absolute; left: 24px; right: 24px; top: 642px;
+    border-top: 2px dashed rgba(240, 113, 120, 0.35);
+    pointer-events: none;
+  }
+  .isolation-label {
+    position: absolute; left: 50%; top: -11px; transform: translateX(-50%);
+    padding: 1px 12px; border-radius: 999px;
+    background: var(--bg); color: var(--cut);
+    border: 1px solid rgba(240, 113, 120, 0.35);
+    font-size: 10.5px; font-weight: 700; white-space: nowrap;
+  }
+  .band-vis {
+    top: 660px; height: 152px;
+    background: rgba(192, 132, 252, 0.03);
+    border: 1px dashed rgba(192, 132, 252, 0.22);
+  }
+
+  /* ── SVG Edges ── */
+  svg.edges {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 5; overflow: visible;
+  }
+  .edge-group { pointer-events: stroke; cursor: pointer; }
+  .edge-hit {
+    fill: none; stroke: transparent; stroke-width: 16px;
+    pointer-events: stroke;
+  }
+  .edge-line {
+    fill: none; stroke-width: 2px;
+    transition: opacity .16s, stroke-width .16s;
+  }
+  .edge-group.fk .edge-line { stroke: var(--fk); }
+  .edge-group.semantic .edge-line { stroke: var(--sem); stroke-dasharray: 6 4; }
+  .edge-group.visual .edge-line { stroke: var(--vis); stroke-dasharray: 5 3; }
+  .edge-group.cut .edge-line { stroke: var(--cut); stroke-dasharray: 4 4; }
+  .edge-group.dormant .edge-line { stroke: var(--on-subtle); stroke-dasharray: 3 5; opacity: 0.32 !important; }
+  .edge-group.dim .edge-line { opacity: 0.14; }
+  .edge-group.hl .edge-line { stroke-width: 3px; opacity: 1; }
+  .edge-group.selected .edge-line { stroke-width: 3.4px; opacity: 1; }
+
+  .edge-label-bg {
+    fill: var(--surface); stroke: var(--border-strong); stroke-width: 1px;
+    rx: 5; ry: 5; pointer-events: all; cursor: pointer;
+    transition: opacity .16s, stroke .16s;
+  }
+  .edge-label-txt {
+    font-size: 10px; font-weight: 700; fill: var(--on-muted);
+    text-anchor: middle; dominant-baseline: central;
+    pointer-events: none;
+  }
+  .edge-group.fk .edge-label-txt { fill: var(--fk); }
+  .edge-group.semantic .edge-label-txt { fill: var(--sem); }
+  .edge-group.visual .edge-label-txt { fill: var(--vis); }
+  .edge-group.cut .edge-label-txt { fill: var(--cut); }
+  .edge-group.dormant .edge-label-bg { opacity: 0.45; }
+  .edge-group.dormant .edge-label-txt { fill: var(--on-subtle); }
+  .edge-group.dim .edge-label-bg, .edge-group.dim .edge-label-txt { opacity: 0.14; }
+  .edge-group.hl .edge-label-bg, .edge-group.selected .edge-label-bg { stroke-width: 1.6px; opacity: 1; }
+
+  /* ── Entity Nodes ── */
+  .node {
+    position: absolute; z-index: 10;
+    background: var(--surface);
+    border: 1px solid var(--border-strong);
+    border-radius: 11px;
+    box-shadow: var(--shadow);
+    display: flex; flex-direction: column;
+    overflow: hidden;
+    transition: opacity .18s, border-color .16s, box-shadow .16s, filter .18s;
+  }
+  .node.flow-node {
+    position: relative; width: 100%; left: auto; top: auto;
+    box-shadow: none;
+  }
+  .node:hover { border-color: var(--accent-border); }
+  .node.selected {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 2px var(--accent-soft), var(--shadow);
+    z-index: 18;
+  }
+  .node.flow-node.selected { box-shadow: 0 0 0 2px var(--accent-soft); }
+  .node.hl { border-color: var(--accent-border); z-index: 16; }
+  .node.dim { opacity: 0.28; }
+  .node.dormant {
+    opacity: 0.42;
+    border-style: dashed;
+    filter: grayscale(0.6);
+  }
+  .node-head {
+    padding: 9px 11px;
+    background: var(--elevated);
+    border-bottom: 1px solid var(--divider);
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
+    cursor: grab;
+  }
+  .node.flow-node .node-head { cursor: pointer; }
+  .node-head:active { cursor: grabbing; }
+  .node-title {
+    display: flex; align-items: center; gap: 6px;
+    font-weight: 700; font-size: 13px; white-space: nowrap; min-width: 0;
+  }
+  .node-badge {
+    font-size: 10px; font-weight: 700; padding: 1.5px 6px; border-radius: 999px;
+    background: var(--control); color: var(--on-muted); border: 1px solid var(--border);
+    white-space: nowrap; flex: none;
+  }
+  .node-badge.accent { background: var(--accent-soft); color: var(--accent); border-color: var(--accent-border); }
+  .node-badge.vis { background: rgba(192, 132, 252, 0.14); color: var(--vis); border-color: rgba(192, 132, 252, 0.36); }
+  .node-badge.dormant { background: var(--sunken); color: var(--on-subtle); }
+
+  .node-body {
+    padding: 6px 8px 8px;
+    display: flex; flex-direction: column; gap: 4px;
+    cursor: pointer;
+  }
+  .fld {
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    padding: 3px 6px; border-radius: 5px;
+    font-size: 11.5px; border: 1px solid transparent;
+    transition: background .12s, border-color .12s, opacity .14s;
+  }
+  .fld:hover { background: var(--control); }
+  .fld.off-fld { opacity: 0.34; text-decoration: line-through; }
+  .fld-left { display: flex; align-items: center; gap: 5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .fld-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-weight: 600; font-size: 11px; }
+  .fld-type { font-size: 10.5px; color: var(--on-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fld-tags { display: inline-flex; align-items: center; gap: 3px; flex: none; max-width: 52%; overflow: hidden; }
+
+  .tag {
+    font-size: 9.5px; font-weight: 700; padding: 0.5px 4.5px; border-radius: 4px;
+    white-space: nowrap; border: 1px solid transparent;
+  }
+  .tag.rule { background: rgba(230, 180, 80, 0.14); color: var(--rule); border-color: rgba(230, 180, 80, 0.32); }
+  .tag.fk { background: var(--accent-soft); color: var(--fk); border-color: var(--accent-border); }
+  .tag.pub { background: var(--pub-soft); color: var(--pub); border-color: rgba(82, 196, 140, 0.30); }
+  .tag.spl { background: var(--spl-soft); color: var(--spl); border-color: rgba(180, 145, 247, 0.34); }
+  .tag.hid { background: var(--hid-soft); color: var(--hid); border-color: rgba(240, 113, 120, 0.34); }
+
+  /* Lens visibility rules */
+  .only-rule, .only-spoiler { display: none; }
+  [data-lens="rules"] .only-rule { display: inline-flex; }
+  [data-lens="rules"] .only-struct { display: none; }
+  [data-lens="spoiler"] .only-spoiler { display: inline-flex; }
+  [data-lens="spoiler"] .only-struct { display: none; }
+
+  [data-lens="spoiler"] .fld[data-sp="public"] { background: var(--pub-soft); border-color: rgba(82, 196, 140, 0.25); }
+  [data-lens="spoiler"] .fld[data-sp="spoiler"] { background: var(--spl-soft); border-color: rgba(180, 145, 247, 0.28); }
+  [data-lens="spoiler"] .fld[data-sp="hidden"] { background: var(--hid-soft); border-color: rgba(240, 113, 120, 0.32); }
+  [data-lens="rules"] .fld[data-rule="1"] { background: rgba(230, 180, 80, 0.09); border-color: rgba(230, 180, 80, 0.25); }
+
+  .kind-pills { display: flex; flex-wrap: wrap; gap: 4px; padding: 3px 3px 4px; }
+  .kind-pill {
+    font-size: 10px; font-weight: 700; padding: 1.5px 6px; border-radius: 999px;
+    background: var(--sunken); border: 1px solid var(--border-strong); color: var(--on);
+  }
+
+  /* Magnetic attached slices under characters */
+  .slices-dock {
+    border-top: 2px solid var(--accent-border);
+    background: var(--sunken);
+    padding: 7px 8px 8px;
+    display: flex; flex-direction: column; gap: 5px;
+  }
+  .slices-dock-label {
+    font-size: 10px; font-weight: 700; color: var(--accent);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .slice-card {
+    padding: 6px 8px; border-radius: 7px;
+    background: var(--surface);
+    border: 1px solid rgba(230, 180, 80, 0.38);
+    cursor: pointer; transition: all .14s;
+  }
+  .slice-card:hover { border-color: var(--rule); background: var(--elevated); }
+  .slice-card.selected { box-shadow: 0 0 0 2px rgba(230, 180, 80, 0.28); border-color: var(--rule); }
+  .slice-card.dormant { opacity: 0.34; border-style: dashed; border-color: var(--border); filter: grayscale(0.7); }
+  .slice-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; font-weight: 700; font-size: 11.5px; }
+  .slice-desc { font-size: 10.5px; color: var(--on-muted); margin-top: 2px; line-height: 1.38; }
+
+  /* ── Backdrop (mobile sheet) ── */
+  .sheet-backdrop {
+    display: none;
+    position: fixed; inset: 0; z-index: 48;
+    background: var(--backdrop);
+  }
+  .sheet-backdrop.show { display: block; }
+
+  /* ── Right Inspector Drawer (desktop) / Bottom Sheet (mobile) ── */
+  .drawer {
+    flex: none; width: 356px;
+    background: var(--surface);
+    border-left: 1px solid var(--border);
+    display: flex; flex-direction: column;
+    min-height: 0; overflow: hidden;
+    transition: width .18s ease, transform .2s ease;
+    z-index: 50;
+  }
+  .drawer.collapsed { width: 0; border-left: none; }
+  .sheet-grab { display: none; }
+  .drawer-head {
+    padding: 11px 14px;
+    background: var(--elevated);
+    border-bottom: 1px solid var(--divider);
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    flex: none;
+  }
+  .drawer-title { font-weight: 700; font-size: 13.5px; display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .drawer-body {
+    flex: 1 1 auto; overflow-y: auto; -webkit-overflow-scrolling: touch;
+    padding: 12px 14px calc(18px + env(safe-area-inset-bottom, 0px));
+    display: flex; flex-direction: column; gap: 11px;
+  }
+  .d-box {
+    padding: 10px 11px; border-radius: 9px;
+    background: var(--elevated); border: 1px solid var(--border);
+    display: flex; flex-direction: column; gap: 7px;
+  }
+  .d-box h4 {
+    margin: 0; font-size: 11.5px; font-weight: 700; color: var(--on-muted);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .d-box p { margin: 0; font-size: 12px; line-height: 1.5; }
+  .d-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+  .d-table th, .d-table td {
+    text-align: left; padding: 5px 5px; border-bottom: 1px solid var(--divider);
+    vertical-align: top; word-break: break-word;
+  }
+  .d-table th { font-size: 10.5px; color: var(--on-subtle); font-weight: 700; width: 64px; }
+  .d-table tr:last-child td { border-bottom: none; }
+  .jump-row { display: flex; flex-wrap: wrap; gap: 6px; }
+  .jump-btn {
+    display: inline-flex; align-items: center; gap: 4px;
+    min-height: 28px; padding: 0 10px; border-radius: 7px;
+    background: var(--accent-soft); color: var(--accent);
+    border: 1px solid var(--accent-border);
+    font-size: 12px; font-weight: 600;
+  }
+
+  pre.json {
+    margin: 0; padding: 9px 10px; border-radius: 8px;
+    background: var(--code-bg); border: 1px solid var(--divider);
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 11px; line-height: 1.5;
+    white-space: pre-wrap; word-break: break-word;
+    color: var(--on);
+  }
+
+  /* ── Bottom Legend ── */
+  .legend {
+    flex: none;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+    padding: 6px 14px calc(6px + env(safe-area-inset-bottom, 0px));
+    background: var(--surface);
+    border-top: 1px solid var(--border);
+    font-size: 11.5px; color: var(--on-muted);
+    z-index: 30;
+  }
+  .leg-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex: none; }
+  .leg-line { width: 20px; height: 0; border-top: 2px solid var(--on-muted); }
+  .leg-line.fk { border-color: var(--fk); }
+  .leg-line.sem { border-color: var(--sem); border-top-style: dashed; }
+  .leg-line.vis { border-color: var(--vis); border-top-style: dashed; }
+  .leg-line.cut { border-color: var(--cut); border-top-style: dashed; }
+  .leg-dot { width: 8px; height: 8px; border-radius: 50%; }
+  .leg-box { width: 10px; height: 10px; border-radius: 3px; border: 1.5px solid var(--rule); background: rgba(230, 180, 80, 0.16); }
+  .leg-hint { font-size: 11px; color: var(--on-subtle); }
+
+  /* ── 桌面抽屉打开时避让缩放条 ── */
+  @media (min-width: 901px) {
+    body.drawer-is-open .zoom-bar { right: 374px; }
+  }
+
+  /* ── 手机端专属适配（<= 900px） ── */
+  @media (max-width: 900px) {
+    .topbar { padding: 8px 10px; gap: 6px; }
+    .brand { font-size: 13.5px; }
+    .brand-long { display: none; }
+    .desk-only { display: none !important; }
+    .lens-wrap { display: none; }
+    .mobile-lens-row { display: flex; }
+    .btn { min-height: 30px; padding: 0 9px; font-size: 11.5px; }
+    .seg-btn { padding: 5px 10px; font-size: 12px; }
+    .module-bar {
+      padding: 6px 0 2px;
+      border-top: 1px solid var(--divider);
+    }
+    .bar-hint { display: none; }
+
+    /* Bottom Sheet */
+    .drawer {
+      position: fixed; left: 0; right: 0; bottom: 0; top: auto;
+      width: 100% !important;
+      max-height: 78dvh;
+      border-left: none;
+      border-top: 1px solid var(--border-strong);
+      border-radius: 18px 18px 0 0;
+      box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.38);
+      transform: translateY(0);
+    }
+    .drawer.collapsed {
+      width: 100% !important;
+      transform: translateY(105%);
+      pointer-events: none;
+    }
+    .sheet-grab {
+      display: flex; justify-content: center; padding: 7px 0 2px;
+      background: var(--elevated); flex: none;
+    }
+    .sheet-grab span {
+      width: 38px; height: 4px; border-radius: 999px; background: var(--border-strong);
+    }
+    .drawer-head { padding: 6px 14px 10px; }
+
+    /* 单行横滑图例 */
+    .legend {
+      flex-wrap: nowrap; overflow-x: auto; gap: 10px;
+      padding: 7px 12px calc(7px + env(safe-area-inset-bottom, 0px));
+      font-size: 11px;
+      scrollbar-width: none; -webkit-overflow-scrolling: touch;
+    }
+    .legend::-webkit-scrollbar { display: none; }
+    .leg-hint { display: none; }
+
+    .zoom-bar { right: 12px; bottom: 44px; }
+    .fld { font-size: 12px; padding: 4px 6px; }
+    .fld-name { font-size: 11.5px; }
+    .fld-type { font-size: 10.5px; }
+  }
+
+  /* 触屏上禁掉拖拽手势提示，保证滚屏不卡手 */
+  @media (pointer: coarse) {
+    .node-head { cursor: pointer; }
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <span>🧬 <span class="brand-long">卡密变量系统</span><span class="brand-pill">v5 图谱</span></span>
+      </div>
+      <div class="lens-wrap">
+        <div class="sep"></div>
+        <div class="seg" data-lens-group="desk" role="group" aria-label="高亮镜头">
+          <button type="button" class="seg-btn active" data-lens="structure">🕸️ 结构与连线</button>
+          <button type="button" class="seg-btn" data-lens="rules">✂️ 投影与引擎规则</button>
+          <button type="button" class="seg-btn" data-lens="spoiler">🙈 防剧透边界</button>
+        </div>
+      </div>
+      <div class="spacer"></div>
+      <button type="button" class="btn" id="btnLayout">🗺️ 全景图</button>
+      <button type="button" class="btn" id="btnModToggle">⚙️ 开关</button>
+      <button type="button" class="btn desk-only" id="btnReset">↺ 重置</button>
+      <button type="button" class="btn desk-only" id="btnDrawer">◧ 详情</button>
+      <button type="button" class="btn" id="btnTheme">🌙</button>
+    </div>
+    <div class="topbar-row scroll-x mobile-lens-row">
+      <div class="seg" data-lens-group="mob" role="group" aria-label="高亮镜头">
+        <button type="button" class="seg-btn active" data-lens="structure">🕸️ 结构连线</button>
+        <button type="button" class="seg-btn" data-lens="rules">✂️ 引擎规则</button>
+        <button type="button" class="seg-btn" data-lens="spoiler">🙈 防剧透</button>
+      </div>
+    </div>
+    <div class="module-bar" id="moduleBar"></div>
+  </header>
+
+  <div class="main">
+    <div class="viewport" id="viewport">
+      <!-- 竖屏流视图（手机默认，桌面可切换） -->
+      <div class="flow-view" id="flowView"></div>
+
+      <!-- 全景 ER 画布视图（桌面默认，手机可缩放浏览） -->
+      <div class="canvas-sizer" id="canvasSizer">
+        <div class="stage" id="stage">
+          <div class="layer-band band-sys"><span class="layer-tag">Layer 1 · 系统元数据与当下时空（Root / Scene）</span></div>
+          <div class="layer-band band-core"><span class="layer-tag">Layer 2 · 故事核心实体图谱（Entity Graph · @ID 寻址）</span></div>
+          <div class="isolation-line"><span class="isolation-label">✕ 刻意隔离边界：视觉资产域（纯英文 Tags）与叙事 / 背包装备域零耦合</span></div>
+          <div class="layer-band band-vis"><span class="layer-tag">Layer 3 · 独立视觉资产层（internal · 不进主叙事上下文）</span></div>
+          <svg class="edges" id="edgesSvg"></svg>
+          <div id="nodesLayer"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="zoom-bar" id="zoomBar" aria-label="画布缩放">
+      <button type="button" data-zoom="-" aria-label="缩小">−</button>
+      <span class="zoom-pct" id="zoomPct">100%</span>
+      <button type="button" data-zoom="fit">适应</button>
+      <button type="button" data-zoom="+" aria-label="放大">+</button>
+    </div>
+
+    <div class="sheet-backdrop" id="sheetBackdrop"></div>
+
+    <aside class="drawer" id="drawer" aria-label="详情检视">
+      <div class="sheet-grab"><span></span></div>
+      <div class="drawer-head">
+        <div class="drawer-title" id="drawerTitle">📋 节点与连线检视</div>
+        <button type="button" class="btn" style="min-height:26px;padding:0 9px;font-size:11.5px" id="btnCloseDrawer">收起</button>
+      </div>
+      <div class="drawer-body" id="drawerBody"></div>
+    </aside>
+  </div>
+
+  <footer class="legend">
+    <span class="leg-item"><span class="leg-line fk"></span>外键级联</span>
+    <span class="leg-item"><span class="leg-line sem"></span>语义升格/反查</span>
+    <span class="leg-item"><span class="leg-line vis"></span>视觉层引用</span>
+    <span class="leg-item"><span class="leg-line cut"></span>刻意断开</span>
+    <span class="leg-item"><span class="leg-box"></span>强依附切片</span>
+    <span class="leg-item"><span class="leg-dot" style="background:var(--pub)"></span>public</span>
+    <span class="leg-item"><span class="leg-dot" style="background:var(--spl)"></span>spoiler</span>
+    <span class="leg-item"><span class="leg-dot" style="background:var(--hid)"></span>hidden</span>
+    <div class="spacer desk-only"></div>
+    <span class="leg-hint">桌面可拖拽节点 · 悬停高亮依赖圈 · 点击看约束与算子示例</span>
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  const STAGE_W = 1260;
+  const STAGE_H = 830;
+  const isMobileScreen = () => window.innerWidth <= 900;
+  const isCoarsePointer = () => !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+
+  const DEFAULT_POS = {
+    meta:         { x: 64,  y: 44,  w: 230 },
+    scene:        { x: 356, y: 40,  w: 500 },
+    characters:   { x: 48,  y: 222, w: 326 },
+    threads:      { x: 468, y: 242, w: 298 },
+    world:        { x: 858, y: 222, w: 354 },
+    visual_char:  { x: 64,  y: 684, w: 296 },
+    outfits:      { x: 454, y: 684, w: 296 },
+    imagetags:    { x: 858, y: 684, w: 330 }
+  };
+
+  const NODE_META = {
+    meta: {
+      icon: '⚙️', title: 'meta', sub: '单例 · 只读元信息', badge: 'internal', badgeCls: '',
+      mod: null,
+      summary: '引擎级元信息，对主模型和副模型均只读（internal + readonly）。',
+      why: '将轮次编号交给 SOLVE 确定性引擎维护，避免 LLM 自己数错回合数；同时所有经历日志的 stamp 轮次戳自动读取 meta.round。',
+      fields: [
+        { k: 'schemaVersion', t: '5', sp: 'public', rule: 'readonly', note: 'Clean-Slate Schema v5 标识' },
+        { k: 'round', t: 'int >= 0', sp: 'public', rule: 'auto-round', note: 'round: "meta.round"，每回合自动递增' }
+      ],
+      sampleOp: '// 由引擎自动维护，模型写入会被拒绝\n// 供 stamps 自动读取：characters.*.profile.log -> { round, text }'
+    },
+    scene: {
+      icon: '🕰️', title: 'scene', sub: '当前时空快照与楼层归档', badge: 'scene', badgeCls: 'accent',
+      mod: 'scene',
+      summary: '保留卡密最强的 12 字段时空字典（驱动书眉时计与 399 词全屏天气），仅通过两个可选外键与角色、世界志软联动。',
+      why: '不采用 SOLVE 精简版 meta.time/weather，避免重复造轮子；删角色自动清理 present，删地点自动置空 locationId。',
+      fields: [
+        { k: 'current.calendar..temperature', t: '12 字段', sp: 'public', rule: 'clock', note: '历法/年/月/日/星期/节日/时/分/区域/地点/天气/温度' },
+        { k: 'current.present', t: 'ref[] → character', sp: 'public', rule: 'fk:remove', depMod: 'characters', note: '驱动 present 离场折叠与 related 人际裁剪' },
+        { k: 'current.locationId?', t: 'ref → world|null', sp: 'public', rule: 'fk:null', depMod: 'world', note: '驱动 neighborhood 地点邻域裁剪（仅注当前+上级+直连）' },
+        { k: 'floors.<floorKey>', t: 'record<Scene12>', sp: 'public', rule: 'internal', note: '按楼层存档，驱动各楼层时计与天气回溯' }
+      ],
+      sampleOp: '{\n  "$set": {\n    "scene.current.hour": "22",\n    "scene.current.weather": "暴雨",\n    "scene.current.locationId": "w_pier7"\n  },\n  "$push": { "scene.current.present": "lin_yue" }\n}'
+    },
+    characters: {
+      icon: '👥', title: 'characters.<id>', sub: '实体: character', badge: 'characters', badgeCls: 'accent',
+      mod: 'characters',
+      summary: '活人记忆核心实体。顶层直挂身份与状态方便 SOLVE 投影保留；内建叙事芯与极简 3 字段人际；底部磁吸 3 个强依附切片（无独立三态）。',
+      why: '取消容易与暗线重复记账的 plan[] 清单：长期执念放 goal、瞬时念头放 mind，一旦角色离场开始跨回合推进，立即升格为 threads 并用 links 反查回本卡。',
+      fields: [
+        { k: 'name / aliases', t: 'string / string[]', sp: 'public', rule: 'keep', note: '必填姓名与简称别名；离场折叠后仍保留' },
+        { k: 'tier', t: '主角|核心|配角|龙套', sp: 'public', rule: 'always', note: 'tier=主角 永不折叠且豁免前端剧透遮罩' },
+        { k: 'role / status', t: 'string', sp: 'public', rule: 'keep', note: '自由身份职业 + 此刻状态一句话（无 scene 时用于折叠回退）' },
+        { k: 'folder', t: 'string', sp: 'public', rule: 'internal', note: '仅 UI 资产分组使用，不注模型' },
+        { k: 'profile.ageGender / appearance', t: 'string', sp: 'public', rule: 'fold', note: '中文年龄/性别与外貌描述（严禁英文生图 Tags）' },
+        { k: 'profile.personality / speech / background', t: 'string', sp: 'public', rule: 'fold', note: '性格、口吻口癖与背景来历' },
+        { k: 'profile.goal', t: 'string', sp: 'spoiler', rule: 'fold', note: '长期执念/底色（不含进度格）' },
+        { k: 'profile.mind', t: 'string', sp: 'spoiler', rule: 'fold', note: '此刻一两回合的瞬时想法' },
+        { k: 'profile.log', t: '{round,text}[]', sp: 'public', rule: 'stamp·10/6', note: '经历时间线，自动打轮次戳，上限 10 / 预警 6' },
+        { k: 'relations.<charId>', t: 'record-key ref', sp: 'spoiler', rule: 'related·fk', note: '单向关系：label(public) / note(spoiler) / 可选 score' }
+      ],
+      sampleOp: '[\n  { "$createEntity": { "characters.lin_yue": {\n    "name": "林月", "tier": "核心", "role": "走私船长",\n    "status": "在场·警戒",\n    "profile": { "goal": "凑齐赎船尾款", "mind": "盐商今晚动了杀心" }\n  }}},\n  { "$push": { "@lin_yue.profile.log": "临时改到七号栈桥接头" } }\n]'
+    },
+    threads: {
+      icon: '⏳', title: 'threads.<id>', sub: '实体: thread', badge: 'threads', badgeCls: 'accent',
+      mod: 'threads',
+      summary: '世界后台时钟：统一承载所有跨回合、有进度、会引爆后果的幕后事件（包括离场角色和势力的推进动作）。',
+      why: '用 links 引用角色/世界志 ID，让角色卡与势力卡自动反向聚合展示关联暗线；同时保留自由文本 actor，无缝兼容「连日暴雨」等无实体事件。',
+      fields: [
+        { k: 'title / actor', t: 'string', sp: 'public', rule: 'list·8/4', note: '事件标题与主导方自由文本（活跃上限 8 / 预警 4）' },
+        { k: 'status', t: 'active|dormant|resolved', sp: 'public', rule: '', note: '活跃 / 休眠 / 已兑现' },
+        { k: 'progress', t: 'int 0..8', sp: 'public', rule: '±2·<=max', note: 'maxDelta: 2，validateState 强校验 <= maxSteps' },
+        { k: 'maxSteps', t: 'int 2..8', sp: 'public', rule: 'int', note: '满格阈值，默认 4' },
+        { k: 'stage / trigger', t: 'string', sp: 'spoiler', rule: '', note: '当前阶段描述与满格自然触发后果' },
+        { k: 'visibility', t: 'known|hidden', sp: 'hidden', rule: 'fog', note: 'hidden 暗线未暴露前主角不可察觉' },
+        { k: 'links', t: 'ref[] → char|world', sp: 'public', rule: 'fk:remove', note: '多目标外键，驱动角色卡与势力卡反向聚合' },
+        { k: 'log', t: '{round,text}[]', sp: 'public', rule: 'stamp·8/5', note: '推进日志，自动打轮次戳，上限 8 / 预警 5' }
+      ],
+      sampleOp: '{\n  "$inc": { "@t_patrol.progress": 1 },\n  "$push": { "@t_patrol.log": "防波堤方向亮起绿灯信号" },\n  "$set": { "@t_patrol.stage": "两艘快艇已驶入防波堤" }\n}'
+    },
+    world: {
+      icon: '🌐', title: 'world.<id>', sub: '实体: world · 一表通吃 5 类', badge: 'world', badgeCls: 'accent',
+      mod: 'world',
+      summary: '把原来 SOLVE 碎片化的 places / factions / lore / items / abilities 合并为唯一一张带 kind 分类的世界志实体图。',
+      why: '只有 1 套统一字段名，模型不再混写 desc/intro/content/truth/territory，玩家也不必开局猜测要启哪些表。',
+      fields: [
+        { k: 'name', t: 'string', sp: 'public', rule: 'keep', note: '必填条目名称' },
+        { k: 'kind', t: '地点|势力|设定|秘密|器物', sp: 'public', rule: 'list·40/32', note: '5 类统一模型，上限 40 / 预警 32' },
+        { k: 'summary', t: 'string', sp: 'public', rule: 'fold', note: '表层内容 / 公开描述' },
+        { k: 'secret?', t: 'string', sp: 'hidden', rule: 'fog', note: '幕后真相（防全知，前端隐藏）' },
+        { k: 'known', t: 'bool', sp: 'spoiler', rule: 'reveal', note: 'false 时整卡前端折叠防剧透' },
+        { k: 'status?', t: 'string', sp: 'public', rule: 'fold', note: '伏笔进度 / 势力立场 / 器物下落 / 地点封锁态' },
+        { k: 'parent?', t: 'ref → world|null', sp: 'public', rule: 'fk:null', note: '层级归属（地点→区域、分舵→总教、子规→总则）' },
+        { k: 'links', t: 'ref[] → char|world', sp: 'public', rule: 'fk:remove', note: '相邻地点 / 领袖 / 持有者 / 秘密相关人' },
+        { k: 'source', t: '剧情|玩家', sp: 'public', rule: 'protect', note: '玩家确立的铁律受保护，AI 禁止篡改或删除' }
+      ],
+      sampleOp: '{\n  "$createEntity": {\n    "world.w_copper_key": {\n      "name": "残缺铜匙", "kind": "器物",\n      "summary": "旧式海运铁库钥匙，齿纹磨去一角",\n      "secret": "对应海关厅地下第三号死档铁柜",\n      "known": true, "links": ["lin_yue", "w_gull_case"]\n    }\n  }\n}'
+    },
+    visual_char: {
+      icon: '🎨', title: 'characters.*.visual', sub: 'NAI V5 视觉外貌域', badge: 'internal', badgeCls: 'vis',
+      mod: 'illustration',
+      summary: '完整保留卡密现有的 NovelAI V5 10 维外貌与穿搭微调体系。与叙事层和 rpg.bag 彻底解耦。',
+      why: '绝不引入 SOLVE 原版 imagePrompt/thumb，也不让模型在「穿衣绘图」和「背包道具」之间双头同步。',
+      fields: [
+        { k: 'kind / nameTag / copyright', t: 'oc|fandom + Tags', sp: 'public', rule: 'internal', note: '同人与原创双轨' },
+        { k: 'traits', t: 'record<10维, string[]>', sp: 'public', rule: 'internal', note: '纯英文 Danbooru 外貌 Tags' },
+        { k: 'activeOutfitId', t: 'string', sp: 'public', rule: 'auto-reset', note: '软引用 outfits；变更时自动清空 outfitOverride' },
+        { k: 'outfitOverride', t: '{ add[], remove[] }', sp: 'public', rule: 'internal', note: '永久穿搭微调' },
+        { k: 'defaultUc', t: 'string[]', sp: 'public', rule: 'internal', note: '角色默认负面词' }
+      ],
+      sampleOp: '// 仅在插图二次处理通道中由副模型维护\n{ "$set": { "@lin_yue.visual.activeOutfitId": "o_rain_coat" } }\n// 引擎 onStateCommitted 自动清空 outfitOverride'
+    },
+    outfits: {
+      icon: '👗', title: 'outfits.<id>', sub: '实体: outfit · 共享衣柜', badge: 'internal', badgeCls: 'vis',
+      mod: 'illustration',
+      summary: '全局共享衣柜定义，多位角色可引用同一套服装 ID，未被引用的服装在投影时自动折叠为精简头。',
+      why: '保持软引用（不挂强外键），兼容内置 builtin-outfit-* 与同人 __fandom_default__。',
+      fields: [
+        { k: 'name / folder', t: 'string', sp: 'public', rule: 'internal', note: '服装名与 UI 分类文件夹' },
+        { k: 'parts', t: 'record<8部位, string[]>', sp: 'public', rule: 'referenced', note: '未被角色引用时自动折叠' },
+        { k: 'uc', t: 'string[]', sp: 'public', rule: 'internal', note: '需排除的遮挡衣物 Tags' }
+      ],
+      sampleOp: '{ "$createEntity": { "outfits.o_rain_coat": {\n  "name": "防风油布雨衣",\n  "parts": { "outer": ["yellow raincoat", "hood"] }\n}}}'
+    },
+    imagetags: {
+      icon: '🖼️', title: 'imagetags + folders', sub: '楼层分镜与资产目录', badge: 'internal', badgeCls: 'vis',
+      mod: 'illustration',
+      summary: '保存每楼层的生图分镜指令与 UI 文件夹结构，仅视觉与面板消费，完全不进入主叙事上下文。',
+      why: '隔离在 Layer 3 避免任何英文提示词或 UI 元数据污染主剧情 Token。',
+      fields: [
+        { k: 'imagetags.<floorId>', t: '{ items: any[] }', sp: 'public', rule: 'internal', note: '楼层生图队列' },
+        { k: 'folders', t: '{ characters[], outfits[] }', sp: 'public', rule: 'internal', note: 'UI 侧资产文件夹列表' }
+      ],
+      sampleOp: '// 由前端与插图二次处理服务直接读写'
+    }
+  };
+
+  const SLICE_META = {
+    score: {
+      icon: '💗', title: '切片：好感数值', sub: 'characters.*.relations.*.score',
+      summary: '挂在单向人际 relations 下的量化好感度切片。关闭后仅保留定性 label + note，零数字干扰。',
+      why: '适合喜欢「直观关系变化」的玩家；纯粹文学向可一键关掉数字，只留印象描述。',
+      fields: [
+        { k: 'relations.<charId>.score', t: 'int -100..100', sp: 'public', rule: '±10', note: 'maxDelta: 10 防止单回合情绪暴走' }
+      ],
+      sampleOp: '{ "$inc": { "@lin_yue.relations.shen_zhou.score": 8 } }'
+    },
+    rpg: {
+      icon: '🎲', title: '切片：数值与背包 (rpg)', sub: 'characters.*.rpg',
+      summary: '彻底放弃硬编码 DND/COC/WOD/FATE/FU 规则书，改为题材无关的「通用语义容器」，修仙、西幻、赛博、末日零配置通吃。',
+      why: '作为 characters 的强依附切片，随角色同启停、同直出/二次，彻底消灭「主模型改状态、副模型改血条」的割裂。',
+      fields: [
+        { k: 'rank?', t: 'string', sp: 'public', rule: '', note: '位阶/境界/等级（如 筑基中期 / Lv.5）' },
+        { k: 'meters.<名>', t: '{cur,max?} | string', sp: 'public', rule: 'oneOf', note: '数值条与伤势文字描写合一（支持 $inc）' },
+        { k: 'stats.<名>', t: 'number | string', sp: 'public', rule: 'open', note: '开放属性键值，免选规则书' },
+        { k: 'skills.<名>', t: 'string', sp: 'public', rule: 'inline', note: '键=技能名，值=等级与效果（免建双表）' },
+        { k: 'effects.<名>', t: 'string', sp: 'public', rule: 'chip', note: '临时状态/Buff/伤病，结束即 $unset' },
+        { k: 'wallet.<币种>', t: 'number', sp: 'public', rule: '$transfer', note: '货币/资源，支持 $transfer 总数守恒' },
+        { k: 'bag.<itemId>', t: '{name,count?,equipped?,note?}', sp: 'spoiler', rule: 'inline', note: '随身物品一步写入；装备态 public' }
+      ],
+      sampleOp: '{\n  "$transfer": { "@shen_zhou.rpg.wallet.银币": { "@lin_yue.rpg.wallet.银币": 10 } },\n  "$inc": { "@lu_chi.rpg.meters.灵力.cur": -15 },\n  "$unset": "@lu_chi.rpg.effects.药力未化"\n}'
+    },
+    nsfw: {
+      icon: '🌙', title: '切片：亲密域 (nsfw)', sub: 'characters.*.nsfw',
+      summary: '轻叙事 4 字段亲密切片，默认关闭（清水局 0 Token 痕迹）。',
+      why: '替代旧版写死在 narrative 里的扁平字段，也剔除原 SOLVE 过重的分部位开发度表。',
+      fields: [
+        { k: 'style', t: 'string', sp: 'spoiler', rule: '', note: '亲密定位与反应气质' },
+        { k: 'prefs', t: 'string[]', sp: 'spoiler', rule: '', note: '已知偏好/敏感点' },
+        { k: 'hiddenPrefs', t: 'string[]', sp: 'hidden', rule: 'fog', note: '潜在倾向（防全知隐藏）' },
+        { k: 'state', t: 'string', sp: 'spoiler', rule: '', note: '当前亲密状态短句（日常留空）' }
+      ],
+      sampleOp: '{ "$set": { "@lin_yue.nsfw.state": "呼吸微乱" } }'
+    }
+  };
+
+  const EDGES = [
+    {
+      id: 'e_present', from: 'scene', to: 'characters', kind: 'fk', label: 'present (remove)',
+      deps: ['scene', 'characters'],
+      fromSide: 'bottom', toSide: 'top', tFrom: 0.25, tTo: 0.52,
+      detail: {
+        title: 'scene.current.present → characters',
+        type: '外键数组 (ref[] · array)',
+        cascade: 'onDelete: "remove"（删角色自动从在场名单移除）',
+        projection: '驱动 SOLVE present 规则：离场非主角自动折叠为精简头，同时驱动 related 裁剪人际。',
+        fallback: '关闭 scene 时：roles 依据自身 status 字段关键字（离场/暂离/失联等）无损回退折叠。'
+      }
+    },
+    {
+      id: 'e_loc', from: 'scene', to: 'world', kind: 'fk', label: 'locationId (null)',
+      deps: ['scene', 'world'],
+      fromSide: 'right', toSide: 'top', tFrom: 0.65, tTo: 0.35,
+      detail: {
+        title: 'scene.current.locationId → world (kind=地点)',
+        type: '可选单值外键 (ref | null · single)',
+        cascade: 'onDelete: "null"（删地点自动置空）',
+        projection: '驱动 SOLVE neighborhood 规则：只注入当前地点 + 上级区域链 + 直连 links 地点。',
+        fallback: '关闭 world 时：locationId 休眠，scene 仅凭原生 12 字段 region / place 照常运行。'
+      }
+    },
+    {
+      id: 'e_rel_self', from: 'characters', to: 'characters', kind: 'fk', label: 'relations ↻',
+      deps: ['characters'], selfLoop: 'left',
+      detail: {
+        title: 'characters.*.relations.<charId> ↻ characters',
+        type: '自环字典键外键 (record-key)',
+        cascade: 'onDelete: "unset"（删角色自动清理他人对它的关系条目）',
+        projection: '驱动 SOLVE related 规则：主模型只注入在场角色与主角相关的关系条目。',
+        fallback: '关闭 characters 时整体休眠；关闭「好感数值」切片时仍保留 label + note。'
+      }
+    },
+    {
+      id: 'e_goal_thread', from: 'characters', to: 'threads', kind: 'semantic', label: '跨回合升格 ⇢',
+      deps: ['characters', 'threads'],
+      fromSide: 'right', toSide: 'left', tFrom: 0.30, tTo: 0.28,
+      detail: {
+        title: '角色意图 → 剧情暗线（语义升格分工）',
+        type: '设计约定（零重复记账）',
+        cascade: '无硬外键；消除旧版 plan[] 与 threads 的双头记账',
+        projection: '离场角色照常折叠省 Token，但她在幕后推进的事由 threads 持续接力推进。',
+        fallback: '关闭 threads 时，角色仍保有 profile.goal / mind 维持动机一致性。'
+      }
+    },
+    {
+      id: 'e_thr_char', from: 'threads', to: 'characters', kind: 'fk', label: 'links / 反查',
+      deps: ['threads', 'characters'],
+      fromSide: 'left', toSide: 'right', tFrom: 0.68, tTo: 0.56,
+      detail: {
+        title: 'threads.*.links → characters（反向聚合）',
+        type: '多目标外键数组 (ref[] · array)',
+        cascade: 'onDelete: "remove"（删角色自动移除暗线关联）',
+        projection: '前端打开角色卡时，自动反查 links 包含该角色的活跃暗线并聚合展示。',
+        fallback: '关闭 characters 时，暗线靠自由文本 actor 独立运行（也兼容暴雨等无实体事件）。'
+      }
+    },
+    {
+      id: 'e_thr_world', from: 'threads', to: 'world', kind: 'fk', label: 'links / 反查',
+      deps: ['threads', 'world'],
+      fromSide: 'right', toSide: 'left', tFrom: 0.50, tTo: 0.48,
+      detail: {
+        title: 'threads.*.links → world（势力/地点反查）',
+        type: '多目标外键数组 (ref[] · array)',
+        cascade: 'onDelete: "remove"（删世界条目自动清理关联）',
+        projection: '前端打开「势力」或「地点」卡时，自动聚合指向它的活跃暗线。',
+        fallback: '关闭 world 时，暗线靠自由文本 actor 独立运行。'
+      }
+    },
+    {
+      id: 'e_world_self', from: 'world', to: 'world', kind: 'fk', label: 'parent / links ↻',
+      deps: ['world'], selfLoop: 'right',
+      detail: {
+        title: 'world.*.parent & links ↻ world',
+        type: '自环外键（层级树 + 关联图）',
+        cascade: 'parent onDelete: "null"；links onDelete: "remove"',
+        projection: '地点→区域、分舵→总教、子规则→大世界观；配合 locationId 实现邻域裁剪。',
+        fallback: '关闭 world 时整表休眠 0 Token。'
+      }
+    },
+    {
+      id: 'e_world_char', from: 'world', to: 'characters', kind: 'fk', label: 'links (领袖/持有者)',
+      deps: ['world', 'characters'],
+      fromSide: 'bottom', toSide: 'bottom', tFrom: 0.48, tTo: 0.85, curveDrop: 74,
+      detail: {
+        title: 'world.*.links → characters',
+        type: '多目标外键数组 (ref[] · array)',
+        cascade: 'onDelete: "remove"',
+        projection: '绑定势力领袖、秘密相关人、关键神器持有者；日常物品留 rpg.bag，关键神器入 world 藏 secret。',
+        fallback: '关闭 characters 时仅保留世界志内部 links 或文字描述。'
+      }
+    },
+    {
+      id: 'e_vis_outfit', from: 'visual_char', to: 'outfits', kind: 'visual', label: 'activeOutfitId (软引用)',
+      deps: ['illustration'],
+      fromSide: 'right', toSide: 'left', tFrom: 0.50, tTo: 0.50,
+      detail: {
+        title: 'characters.*.visual.activeOutfitId → outfits',
+        type: '软引用（不挂强外键，兼容全局内置服装）',
+        cascade: '切换 activeOutfitId 时由 onStateCommitted 自动清空 outfitOverride',
+        projection: '未被任何角色穿用的服装通过 referenced 规则自动折叠。',
+        fallback: '关闭 illustration 时整个视觉层休眠。'
+      }
+    },
+    {
+      id: 'e_bag_vis_cut', from: 'characters', to: 'visual_char', kind: 'cut', label: '✕ 刻意解耦',
+      deps: ['characters', 'illustration'],
+      fromSide: 'bottom', toSide: 'top', tFrom: 0.30, tTo: 0.48,
+      detail: {
+        title: 'rpg.bag ✕ characters.*.visual（刻意断开）',
+        type: '架构边界：零同步 / 零耦合',
+        cascade: '无关联',
+        projection: 'visual 只管画什么衣服（纯英文 Danbooru），rpg.bag 只管剧情里带了什么（纯中文）。',
+        fallback: '两者可完全独立开启或关闭，避免双头同步与中英污染。'
+      }
+    }
+  ];
+
+  const initMob = isMobileScreen();
+  const state = {
+    theme: 'dark',
+    lens: 'structure',
+    layout: initMob ? 'flow' : 'canvas',
+    zoom: 1,
+    mods: { scene: true, characters: true, threads: true, world: true, illustration: true },
+    slices: { score: true, rpg: true, nsfw: false },
+    pos: JSON.parse(JSON.stringify(DEFAULT_POS)),
+    selected: initMob ? null : { type: 'node', id: 'characters' },
+    hoverNode: null,
+    drawerOpen: !initMob,
+    moduleBarOpen: !initMob
+  };
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+  function isNodeOn(id) {
+    const m = NODE_META[id];
+    return !m.mod || !!state.mods[m.mod];
+  }
+  function isEdgeOn(e) {
+    return e.deps.every(d => !!state.mods[d]);
+  }
+  function tagForSp(sp) {
+    if (sp === 'public') return '<span class="tag pub only-spoiler">public</span>';
+    if (sp === 'spoiler') return '<span class="tag spl only-spoiler">spoiler</span>';
+    if (sp === 'hidden') return '<span class="tag hid only-spoiler">hidden</span>';
+    return '';
+  }
+
+  function applyZoom() {
+    const vp = document.getElementById('viewport');
+    const sizer = document.getElementById('canvasSizer');
+    const stage = document.getElementById('stage');
+    const pct = document.getElementById('zoomPct');
+    const z = Math.max(0.28, Math.min(1.6, state.zoom));
+    state.zoom = z;
+    sizer.style.width = Math.round(STAGE_W * z) + 'px';
+    sizer.style.height = Math.round(STAGE_H * z) + 'px';
+    stage.style.transform = `scale(${z})`;
+    pct.textContent = Math.round(z * 100) + '%';
+    void vp;
+  }
+  function computeFitZoom() {
+    const vp = document.getElementById('viewport');
+    const availW = Math.max(280, vp.clientWidth - 16);
+    const availH = Math.max(300, vp.clientHeight - 16);
+    return Math.min(1, availW / STAGE_W, isMobileScreen() ? (availW / STAGE_W) : (availH / STAGE_H));
+  }
+
+  /* ───────────── 渲染模块开关栏 ───────────── */
+  function renderModuleBar() {
+    const mainMods = [
+      ['scene', '🕰️ scene'],
+      ['characters', '👥 characters'],
+      ['threads', '⏳ threads'],
+      ['world', '🌐 world'],
+      ['illustration', '🎨 illustration']
+    ];
+    const slices = [['score', '好感数值'], ['rpg', 'rpg'], ['nsfw', 'nsfw']];
+    const charOn = state.mods.characters;
+    const onCnt = mainMods.filter(([id]) => state.mods[id]).length;
+    const toggleBtn = document.getElementById('btnModToggle');
+    toggleBtn.textContent = `⚙️ 开关 (${onCnt}/5)`;
+    toggleBtn.classList.toggle('active', state.moduleBarOpen);
+
+    const bar = document.getElementById('moduleBar');
+    bar.classList.toggle('collapsed', !state.moduleBarOpen);
+    bar.innerHTML = `
+      <span class="bar-label">主干：</span>
+      ${mainMods.map(([id, lbl]) =>
+        `<button type="button" class="toggle-chip ${state.mods[id] ? 'on' : ''}" data-act="toggle-mod" data-id="${id}"><span class="chip-dot"></span>${lbl}</button>`
+      ).join('')}
+      <span class="bar-label" style="margin-left:4px">↳ 切片：</span>
+      ${slices.map(([id, lbl]) =>
+        `<button type="button" class="toggle-chip slice ${state.slices[id] && charOn ? 'on' : ''} ${!charOn ? 'disabled' : ''}" data-act="toggle-slice" data-id="${id}" ${!charOn ? 'disabled' : ''}><span class="chip-dot"></span>${lbl}</button>`
+      ).join('')}
+      <div class="spacer"></div>
+      <span class="bar-hint" style="font-size:11px;color:var(--on-subtle)">点击切换休眠态，观察连线无损降级</span>`;
+  }
+
+  function renderFieldRow(f) {
+    const depOff = f.depMod && !state.mods[f.depMod];
+    const hasRule = f.rule ? '1' : '0';
+    const isFk = f.rule && f.rule.includes('fk');
+    return `
+      <div class="fld ${depOff ? 'off-fld' : ''}" data-sp="${f.sp}" data-rule="${hasRule}" title="${esc(f.note || '')}">
+        <span class="fld-left"><span class="fld-name">${esc(f.k)}</span></span>
+        <span class="fld-tags">
+          <span class="fld-type only-struct">${esc(f.t)}</span>
+          ${f.rule ? `<span class="tag ${isFk ? 'fk' : 'rule'} only-rule">${esc(f.rule)}</span>` : ''}
+          ${tagForSp(f.sp)}
+        </span>
+      </div>`;
+  }
+
+  function buildNodeInner(id, isFlow) {
+    const m = NODE_META[id];
+    const on = isNodeOn(id);
+    const extraTop = id === 'world'
+      ? `<div class="kind-pills">${['📍地点', '🏛️势力', '📜设定', '🔒秘密', '🗡️器物'].map(k => `<span class="kind-pill">${k}</span>`).join('')}</div>`
+      : '';
+    let slicesHtml = '';
+    if (id === 'characters') {
+      const scOn = on && state.slices.score;
+      const rpgOn = on && state.slices.rpg;
+      const nsfwOn = on && state.slices.nsfw;
+      const sCard = (sid, active) => {
+        const sm = SLICE_META[sid];
+        const sSel = state.selected && state.selected.type === 'slice' && state.selected.id === sid;
+        return `
+          <div class="slice-card ${active ? '' : 'dormant'} ${sSel ? 'selected' : ''}" data-act="select-slice" data-id="${sid}">
+            <div class="slice-head">
+              <span>${sm.icon} ${sid === 'score' ? '好感数值 (relations.*.score)' : sid === 'rpg' ? 'rpg 通用语义容器' : 'nsfw 轻叙事 4 字段'}</span>
+              <span class="node-badge ${active ? '' : 'dormant'}">${active ? '随角色' : '休眠'}</span>
+            </div>
+            ${sid === 'rpg' ? '<div class="slice-desc">rank · oneOf meters · stats · skills · effects · wallet($transfer) · bag</div>' : ''}
+            ${sid === 'nsfw' ? '<div class="slice-desc">style · prefs · hiddenPrefs(hidden) · state</div>' : ''}
+          </div>`;
+      };
+      slicesHtml = `
+        <div class="slices-dock">
+          <div class="slices-dock-label"><span>↳ 强依附切片（无独立三态）</span><span>parent: characters</span></div>
+          ${sCard('score', scOn)}${sCard('rpg', rpgOn)}${sCard('nsfw', nsfwOn)}
+        </div>`;
+    }
+
+    let relDock = '';
+    if (isFlow) {
+      const relatedEdges = EDGES.filter(e => e.from === id || e.to === id);
+      if (relatedEdges.length) {
+        relDock = `
+          <div class="rel-dock">
+            <div class="rel-dock-title">关联关系（点击查看级联 / 降级说明）</div>
+            <div class="rel-chips">
+              ${relatedEdges.map(e => {
+                const eOn = isEdgeOn(e);
+                const dir = e.from === e.to ? '↻ 自环' : (e.from === id ? '→ ' + NODE_META[e.to].title.split('.')[0] : '← ' + NODE_META[e.from].title.split('.')[0]);
+                return `<button type="button" class="rel-chip ${eOn ? e.kind : 'dormant'}" data-act="select-edge" data-id="${e.id}">${esc(dir)} · ${esc(e.label)}${eOn ? '' : ' (降级)'}</button>`;
+              }).join('')}
+            </div>
+          </div>`;
+      }
+    }
+
+    return `
+      <div class="node-head" ${isFlow ? `data-act="select-node" data-id="${id}"` : `data-drag="${id}"`}>
+        <span class="node-title">${m.icon} ${esc(m.title)}</span>
+        <span class="node-badge ${on ? m.badgeCls : 'dormant'}">${on ? esc(m.badge) : '休眠 0 tok'}</span>
+      </div>
+      <div class="node-body" data-act="select-node" data-id="${id}">
+        ${extraTop}
+        ${m.fields.map(renderFieldRow).join('')}
+      </div>
+      ${slicesHtml}
+      ${relDock}`;
+  }
+
+  function renderFlowView() {
+    const flow = document.getElementById('flowView');
+    if (state.layout !== 'flow') return;
+    const card = id => {
+      const on = isNodeOn(id);
+      const isSel = state.selected && state.selected.type === 'node' && state.selected.id === id;
+      return `<article class="node flow-node ${on ? '' : 'dormant'} ${isSel ? 'selected' : ''}" id="flow-node-${id}" data-node="${id}">${buildNodeInner(id, true)}</article>`;
+    };
+    flow.innerHTML = `
+      <div class="flow-group sys">
+        <div class="flow-group-title"><span>Layer 1 · 系统元数据与当下时空</span><span>Root / Scene</span></div>
+        ${card('meta')}${card('scene')}
+      </div>
+      <div class="flow-group core">
+        <div class="flow-group-title"><span>Layer 2 · 故事核心实体图谱</span><span>@ID 寻址</span></div>
+        ${card('characters')}${card('threads')}${card('world')}
+      </div>
+      <div class="flow-iso"><span>✕ 隔离边界：视觉层与叙事 / 背包零耦合</span></div>
+      <div class="flow-group vis">
+        <div class="flow-group-title"><span>Layer 3 · 独立视觉资产层</span><span>internal</span></div>
+        ${card('visual_char')}${card('outfits')}${card('imagetags')}
+      </div>`;
+  }
+
+  function renderNodes() {
+    if (state.layout !== 'canvas') return;
+    const layer = document.getElementById('nodesLayer');
+    const hlNode = state.hoverNode || (state.selected && state.selected.type === 'node' ? state.selected.id : null);
+    const connectedSet = new Set();
+    if (hlNode) {
+      connectedSet.add(hlNode);
+      EDGES.forEach(e => {
+        if (e.from === hlNode || e.to === hlNode) { connectedSet.add(e.from); connectedSet.add(e.to); }
+      });
+    }
+    layer.innerHTML = Object.keys(NODE_META).map(id => {
+      const p = state.pos[id];
+      const on = isNodeOn(id);
+      const isSel = state.selected && state.selected.type === 'node' && state.selected.id === id;
+      const isHl = hlNode && connectedSet.has(id) && !isSel;
+      const isDim = hlNode && !connectedSet.has(id);
+      return `<article class="node ${on ? '' : 'dormant'} ${isSel ? 'selected' : ''} ${isHl ? 'hl' : ''} ${isDim ? 'dim' : ''}"
+                id="node-${id}" data-node="${id}" style="left:${p.x}px;top:${p.y}px;width:${p.w}px;">${buildNodeInner(id, false)}</article>`;
+    }).join('');
+  }
+
+  function getNodeRect(id) {
+    const el = document.getElementById('node-' + id);
+    if (!el) return { x: 0, y: 0, w: 0, h: 0 };
+    return { x: state.pos[id].x, y: state.pos[id].y, w: el.offsetWidth, h: el.offsetHeight };
+  }
+  function anchorPt(rect, side, t) {
+    if (side === 'top') return { x: rect.x + rect.w * t, y: rect.y };
+    if (side === 'bottom') return { x: rect.x + rect.w * t, y: rect.y + rect.h };
+    if (side === 'left') return { x: rect.x, y: rect.y + rect.h * t };
+    return { x: rect.x + rect.w, y: rect.y + rect.h * t };
+  }
+  function bezierPath(e) {
+    if (e.selfLoop) {
+      const r = getNodeRect(e.from);
+      if (e.selfLoop === 'left') {
+        const x = r.x, y1 = r.y + r.h * 0.44, y2 = r.y + r.h * 0.62, dx = 40;
+        return { d: `M ${x} ${y1} C ${x - dx} ${y1 - 12}, ${x - dx} ${y2 + 12}, ${x} ${y2}`, lx: x - dx - 4, ly: (y1 + y2) / 2 };
+      }
+      const x = r.x + r.w, y1 = r.y + r.h * 0.34, y2 = r.y + r.h * 0.56, dx = 44;
+      return { d: `M ${x} ${y1} C ${x + dx} ${y1 - 16}, ${x + dx} ${y2 + 16}, ${x} ${y2}`, lx: x + dx - 4, ly: (y1 + y2) / 2 };
+    }
+    const r1 = getNodeRect(e.from), r2 = getNodeRect(e.to);
+    const a = anchorPt(r1, e.fromSide, e.tFrom ?? 0.5);
+    const b = anchorPt(r2, e.toSide, e.tTo ?? 0.5);
+    if (e.curveDrop) {
+      const dropY = Math.max(r1.y + r1.h, r2.y + r2.h) + 34;
+      return { d: `M ${a.x} ${a.y} C ${a.x} ${dropY}, ${b.x} ${dropY}, ${b.x} ${b.y}`, lx: (a.x + b.x) / 2, ly: dropY - 12 };
+    }
+    const dx = Math.abs(b.x - a.x), dy = Math.abs(b.y - a.y);
+    const bend = Math.max(46, Math.min(130, (dx + dy) * 0.32));
+    const vec = s => s === 'top' ? [0, -1] : s === 'bottom' ? [0, 1] : s === 'left' ? [-1, 0] : [1, 0];
+    const v1 = vec(e.fromSide), v2 = vec(e.toSide);
+    const c1 = { x: a.x + v1[0] * bend, y: a.y + v1[1] * bend };
+    const c2 = { x: b.x + v2[0] * bend, y: b.y + v2[1] * bend };
+    return {
+      d: `M ${a.x} ${a.y} C ${c1.x} ${c1.y}, ${c2.x} ${c2.y}, ${b.x} ${b.y}`,
+      lx: 0.125 * a.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * b.x,
+      ly: 0.125 * a.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * b.y
+    };
+  }
+
+  function renderEdges() {
+    if (state.layout !== 'canvas') return;
+    const svg = document.getElementById('edgesSvg');
+    const hlNode = state.hoverNode || (state.selected && state.selected.type === 'node' ? state.selected.id : null);
+    const selEdge = state.selected && state.selected.type === 'edge' ? state.selected.id : null;
+    const defs = `<defs>${[['fk', 'var(--fk)'], ['sem', 'var(--sem)'], ['vis', 'var(--vis)'], ['off', 'var(--on-subtle)']].map(([k, col]) =>
+      `<marker id="arr-${k}" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse"><path d="M 1 1 L 9 5 L 1 9 z" fill="${col}"></path></marker>`
+    ).join('')}</defs>`;
+    svg.innerHTML = defs + EDGES.map(e => {
+      const on = isEdgeOn(e);
+      const { d, lx, ly } = bezierPath(e);
+      const isSel = selEdge === e.id;
+      const isHl = hlNode && (e.from === hlNode || e.to === hlNode);
+      const isDim = (hlNode && !isHl) || (selEdge && !isSel);
+      const markerKey = !on ? 'off' : e.kind === 'semantic' ? 'sem' : e.kind === 'visual' ? 'vis' : 'fk';
+      const markerEnd = e.kind === 'cut' ? '' : `marker-end="url(#arr-${markerKey})"`;
+      const lbl = on ? e.label : (e.label + ' · 降级');
+      const lw = Math.max(54, lbl.length * 7.6 + 14);
+      const cls = ['edge-group', e.kind, !on ? 'dormant' : '', isSel ? 'selected' : '', isHl ? 'hl' : '', isDim ? 'dim' : ''].filter(Boolean).join(' ');
+      return `<g class="${cls}" data-act="select-edge" data-id="${e.id}">
+        <path class="edge-hit" d="${d}"></path>
+        <path class="edge-line" d="${d}" ${markerEnd}></path>
+        <rect class="edge-label-bg" x="${lx - lw / 2}" y="${ly - 9.5}" width="${lw}" height="19"></rect>
+        <text class="edge-label-txt" x="${lx}" y="${ly}">${esc(lbl)}</text>
+      </g>`;
+    }).join('');
+  }
+
+  function renderDrawer() {
+    const drawer = document.getElementById('drawer');
+    const backdrop = document.getElementById('sheetBackdrop');
+    const open = !!state.drawerOpen;
+    drawer.classList.toggle('collapsed', !open);
+    document.body.classList.toggle('drawer-is-open', open && !isMobileScreen());
+    backdrop.classList.toggle('show', open && isMobileScreen());
+
+    const tEl = document.getElementById('drawerTitle');
+    const bEl = document.getElementById('drawerBody');
+    const sel = state.selected;
+    if (!sel) {
+      tEl.textContent = '📋 节点与连线检视';
+      bEl.innerHTML = '<div class="d-box"><p>点击任意实体卡片、强依附切片或关系连线，查看完整字段约束、级联策略与 SOLVE 算子示例。</p></div>';
+      return;
+    }
+
+    if (sel.type === 'edge') {
+      const e = EDGES.find(x => x.id === sel.id);
+      const on = isEdgeOn(e);
+      tEl.textContent = '🔗 关系连线详情';
+      const jumps = [...new Set([e.from, e.to])].map(nid =>
+        `<button type="button" class="jump-btn" data-act="jump-node" data-id="${nid}">${NODE_META[nid].icon} 跳到 ${esc(NODE_META[nid].title.split('.')[0])}</button>`
+      ).join('');
+      bEl.innerHTML = `
+        <div class="d-box">
+          <h4><span>${esc(e.detail.title)}</span></h4>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span class="node-badge ${on ? 'accent' : 'dormant'}">${on ? '当前已联动' : '单开降级态'}</span>
+          </div>
+          <div class="jump-row">${jumps}</div>
+        </div>
+        <div class="d-box">
+          <h4>关系属性</h4>
+          <table class="d-table">
+            <tr><th>类型</th><td>${esc(e.detail.type)}</td></tr>
+            <tr><th>级联策略</th><td>${esc(e.detail.cascade)}</td></tr>
+            <tr><th>投影规则</th><td>${esc(e.detail.projection)}</td></tr>
+            <tr><th>无损降级</th><td>${esc(e.detail.fallback)}</td></tr>
+          </table>
+        </div>`;
+      return;
+    }
+
+    const meta = sel.type === 'slice' ? SLICE_META[sel.id] : NODE_META[sel.id];
+    tEl.textContent = `${meta.icon} ${meta.title}`;
+    bEl.innerHTML = `
+      <div class="d-box">
+        <h4><span>${esc(meta.sub)}</span></h4>
+        <p>${esc(meta.summary)}</p>
+      </div>
+      <div class="d-box">
+        <h4>设计取舍</h4>
+        <p>${esc(meta.why)}</p>
+      </div>
+      <div class="d-box">
+        <h4>字段明细与引擎规则（${meta.fields.length}）</h4>
+        <table class="d-table">
+          <thead><tr><th>字段 / 类型</th><th>约束与剧透</th></tr></thead>
+          <tbody>
+            ${meta.fields.map(f => `
+              <tr>
+                <td>
+                  <div class="mono" style="font-weight:700;font-size:11px">${esc(f.k)}</div>
+                  <div style="font-size:10.5px;color:var(--on-subtle)">${esc(f.t)}</div>
+                </td>
+                <td>
+                  <div style="display:flex;flex-wrap:wrap;gap:3px;margin-bottom:3px">
+                    ${f.rule ? `<span class="tag ${f.rule.includes('fk') ? 'fk' : 'rule'}">${esc(f.rule)}</span>` : ''}
+                    <span class="tag ${f.sp === 'public' ? 'pub' : f.sp === 'spoiler' ? 'spl' : 'hid'}">${f.sp}</span>
+                  </div>
+                  <div style="font-size:11px;color:var(--on-muted)">${esc(f.note)}</div>
+                </td>
+              </tr>`).join('')}
+          </tbody>
+        </table>
+      </div>
+      <div class="d-box">
+        <h4>SOLVE 算子示例</h4>
+        <pre class="json">${esc(meta.sampleOp)}</pre>
+      </div>`;
+  }
+
+  function renderAll() {
+    document.documentElement.setAttribute('data-theme', state.theme);
+    document.documentElement.setAttribute('data-lens', state.lens);
+    document.documentElement.setAttribute('data-layout', state.layout);
+    document.getElementById('btnTheme').textContent = state.theme === 'dark' ? '🌙' : '☀️';
+    document.getElementById('btnLayout').textContent = state.layout === 'flow' ? '🗺️ 全景图' : '📱 竖屏流';
+    document.querySelectorAll('[data-lens]').forEach(b => {
+      b.classList.toggle('active', b.dataset.lens === state.lens);
+    });
+    renderModuleBar();
+    renderFlowView();
+    renderNodes();
+    if (state.layout === 'canvas') {
+      applyZoom();
+      renderEdges();
+    }
+    renderDrawer();
+  }
+
+  /* ───────────── 交互事件 ───────────── */
+  document.body.addEventListener('click', (e) => {
+    const lensBtn = e.target.closest('[data-lens]');
+    if (lensBtn) { state.lens = lensBtn.dataset.lens; renderAll(); return; }
+
+    const zoomBtn = e.target.closest('[data-zoom]');
+    if (zoomBtn) {
+      const z = zoomBtn.dataset.zoom;
+      if (z === 'fit') state.zoom = computeFitZoom();
+      else if (z === '+') state.zoom += 0.12;
+      else if (z === '-') state.zoom -= 0.12;
+      applyZoom();
+      return;
+    }
+
+    const actEl = e.target.closest('[data-act]');
+    if (!actEl) return;
+    const act = actEl.dataset.act;
+    if (act === 'toggle-mod') {
+      state.mods[actEl.dataset.id] = !state.mods[actEl.dataset.id];
+      renderAll();
+    } else if (act === 'toggle-slice' && !actEl.disabled) {
+      state.slices[actEl.dataset.id] = !state.slices[actEl.dataset.id];
+      renderAll();
+    } else if (act === 'select-slice') {
+      e.stopPropagation();
+      state.selected = { type: 'slice', id: actEl.dataset.id };
+      state.drawerOpen = true;
+      renderAll();
+    } else if (act === 'select-node') {
+      state.selected = { type: 'node', id: actEl.dataset.id };
+      state.drawerOpen = true;
+      renderAll();
+    } else if (act === 'select-edge') {
+      e.stopPropagation();
+      state.selected = { type: 'edge', id: actEl.dataset.id };
+      state.drawerOpen = true;
+      renderAll();
+    } else if (act === 'jump-node') {
+      const id = actEl.dataset.id;
+      state.selected = { type: 'node', id };
+      if (isMobileScreen()) state.drawerOpen = false;
+      renderAll();
+      requestAnimationFrame(() => {
+        const target = document.getElementById(state.layout === 'flow' ? ('flow-node-' + id) : ('node-' + id));
+        if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'center' });
+      });
+    }
+  });
+
+  document.getElementById('btnLayout').addEventListener('click', () => {
+    state.layout = state.layout === 'flow' ? 'canvas' : 'flow';
+    if (state.layout === 'canvas' && isMobileScreen()) {
+      state.zoom = 0.34;
+    }
+    renderAll();
+    if (state.layout === 'canvas') {
+      requestAnimationFrame(() => {
+        if (isMobileScreen()) state.zoom = computeFitZoom();
+        applyZoom();
+        renderEdges();
+      });
+    }
+  });
+  document.getElementById('btnModToggle').addEventListener('click', () => {
+    state.moduleBarOpen = !state.moduleBarOpen;
+    renderModuleBar();
+  });
+  document.getElementById('btnReset').addEventListener('click', () => {
+    state.pos = JSON.parse(JSON.stringify(DEFAULT_POS));
+    state.zoom = isMobileScreen() ? computeFitZoom() : 1;
+    renderAll();
+  });
+  document.getElementById('btnDrawer').addEventListener('click', () => {
+    state.drawerOpen = !state.drawerOpen;
+    renderDrawer();
+    requestAnimationFrame(renderEdges);
+  });
+  document.getElementById('btnCloseDrawer').addEventListener('click', () => {
+    state.drawerOpen = false;
+    renderDrawer();
+    requestAnimationFrame(renderEdges);
+  });
+  document.getElementById('sheetBackdrop').addEventListener('click', () => {
+    state.drawerOpen = false;
+    renderDrawer();
+  });
+  document.getElementById('btnTheme').addEventListener('click', () => {
+    state.theme = state.theme === 'dark' ? 'light' : 'dark';
+    renderAll();
+  });
+
+  /* 桌面悬停高亮与拖拽 */
+  const stage = document.getElementById('stage');
+  let drag = null;
+  stage.addEventListener('pointerover', (e) => {
+    if (drag || isCoarsePointer()) return;
+    const card = e.target.closest('[data-node]');
+    const nextHover = card ? card.dataset.node : null;
+    if (nextHover !== state.hoverNode) {
+      state.hoverNode = nextHover;
+      renderNodes();
+      renderEdges();
+    }
+  });
+  stage.addEventListener('pointerleave', () => {
+    if (state.hoverNode) { state.hoverNode = null; renderNodes(); renderEdges(); }
+  });
+  stage.addEventListener('pointerdown', (e) => {
+    if (isCoarsePointer()) return;
+    const head = e.target.closest('[data-drag]');
+    if (!head) return;
+    const id = head.dataset.drag;
+    drag = { id, sx: e.clientX, sy: e.clientY, ox: state.pos[id].x, oy: state.pos[id].y, moved: false };
+    head.setPointerCapture(e.pointerId);
+  });
+  stage.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const dx = (e.clientX - drag.sx) / state.zoom;
+    const dy = (e.clientY - drag.sy) / state.zoom;
+    if (Math.abs(dx) > 2 || Math.abs(dy) > 2) drag.moved = true;
+    const el = document.getElementById('node-' + drag.id);
+    const maxX = STAGE_W - (el ? el.offsetWidth : 200) - 8;
+    const maxY = STAGE_H - (el ? el.offsetHeight : 100) - 8;
+    state.pos[drag.id].x = Math.max(8, Math.min(maxX, drag.ox + dx));
+    state.pos[drag.id].y = Math.max(8, Math.min(maxY, drag.oy + dy));
+    if (el) {
+      el.style.left = state.pos[drag.id].x + 'px';
+      el.style.top = state.pos[drag.id].y + 'px';
+    }
+    renderEdges();
+  });
+  stage.addEventListener('pointerup', () => {
+    if (drag && !drag.moved) {
+      state.selected = { type: 'node', id: drag.id };
+      state.drawerOpen = true;
+      renderAll();
+    }
+    drag = null;
+  });
+
+  window.addEventListener('resize', () => {
+    renderDrawer();
+    if (state.layout === 'canvas') {
+      applyZoom();
+      renderEdges();
+    }
+  });
+
+  renderAll();
+  requestAnimationFrame(() => {
+    if (state.layout === 'canvas') {
+      if (isMobileScreen()) state.zoom = computeFitZoom();
+      applyZoom();
+      renderEdges();
+    }
+  });
+})();
+</script>
+</body>
+</html>

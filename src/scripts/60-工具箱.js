@@ -2707,6 +2707,10 @@
         tab = t;
         try { if (HOST.KamiToolbox && typeof HOST.KamiToolbox.setTab === 'function') { HOST.KamiToolbox.setTab(t); } } catch (e) { }
       },
+      onOpenVars: function (t) {
+        if (HOST.KamiVars && typeof HOST.KamiVars.open === 'function') { HOST.KamiVars.open(t || 'overview'); }
+        else { toast('warning', '「🧬 变量」脚本未运行，请先启用'); }
+      },
       onClose: close, onManualSearch: manualSearch
     }));
     isOpen = true;
@@ -2789,7 +2793,7 @@
         name: HUB_NAME,
         __kamiNext: HUB_NAME,
         order: HUB_ORDER,
-        tip: '工具箱：压缩、网络搜索、二次处理、生图、其他功能、更新（点击展开面板）',
+        tip: '工具箱：压缩、网络搜索、生图、其他功能、更新（点击展开面板）',
         ping: Date.now(),
         alive: function () { return !disposed; },
         label: buttonLabel,

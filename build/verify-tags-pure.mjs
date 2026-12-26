@@ -64,7 +64,7 @@ ok(!/^\s*export\s/m.test(code), '④ 产物里没有行首 export（内联规则
 
 /* ⑤ 标签登记表：官方名单（预设条目「🧩 标签格式」）一个都不能少 */
 const TAGS = ['out_body', 'introduction', 'content', 'appendix', 'think', 'nyaruko_think',
-  'medium', 'medium_content', 'summary', 'char_setting', 'options', 'image', 'image_Tag',
+  'medium', 'medium_content', 'summary', 'kami_vars', 'kami_vars_mutual', 'char_setting', 'options', 'image', 'image_Tag',
   'MakeImage', 'god', 'search_results'];
 const lostTags = TAGS.filter(t => code.indexOf("tag: '" + t + "'") < 0);
 ok(lostTags.length === 0, '⑤ 标签登记表与预设「🧩 标签格式」对齐（' + TAGS.length + ' 个）', lostTags.join('、') || '全在');

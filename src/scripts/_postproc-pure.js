@@ -109,10 +109,10 @@ export var DEFAULT_POSTPROC_WARDROBE_PROMPT = [
   '### 角色视觉域与共享衣柜操作（SOLVE 原生算子 `solve_ops`）',
   '- 你通过输出 JSON 中的 `solve_ops` 数组直接调用 SOLVE 原生算子维护**当前聊天**的角色与衣柜（引擎会先执行 `solve_ops`，再渲染本楼 `imagetags`，所以新角色/新衣服建好后可立即在本楼分镜 `ref` / `activeOutfitId` 中引用）。',
   '- 仅允许 4 个算子：`$set`（对象自动递归深合并，不会覆盖未写字段）、`$push`（向数组追加**单个**元素）、`$pull`（移除数组匹配元素）、`$unset`（删除键，数组形式）。',
-  '- 路径白名单：`visual.characters.<id>`、`visual.outfits.<id>`、`visual.folders.characters`、`visual.folders.outfits`（严禁操作 `imagetags.*` 或容器根节点）。',
+  '- 路径白名单：`characters.<id>.visual.*`、`outfits.<id>`、`folders.characters`、`folders.outfits`（严禁操作 `imagetags.*` 或容器根节点）。',
   '- **分层铁律**：',
-  '  - **永久外貌变更**（剪发/染发/新伤疤等）→ `$set` 改 `visual.characters.<id>.traits.<维度>` 或 `$push/$pull`；',
-  '  - **正式换装 / 持续脱衣或全脱**（延续到后续楼层）→ `$set` 改 `visual.characters.<id>.activeOutfitId`（**设为本楼正文结束时**角色的最终穿着；切换 `activeOutfitId` 时引擎会自动清空旧衣服的 `outfitOverride`，无需手动重置，除非新衣服本身也要永久增减部件）；',
+  '  - **永久外貌变更**（剪发/染发/新伤疤等）→ `$set` 改 `characters.<id>.visual.traits.<维度>` 或 `$push/$pull`；',
+  '  - **正式换装 / 持续脱衣或全脱**（延续到后续楼层）→ `$set` 改 `characters.<id>.visual.activeOutfitId`（**设为本楼正文结束时**角色的最终穿着；切换 `activeOutfitId` 时引擎会自动清空旧衣服的 `outfitOverride`，无需手动重置，除非新衣服本身也要永久增减部件）；',
   '  - **【硬规则】单楼多次换装 / 逐帧穿搭独立绑定**：`imagetags[].characters[]` 中**每一帧都必须按该帧对应段落（`anchor.p`）那一刻的实际穿着显式填写 `outfit` 字段**，严禁省略 `outfit` 依赖楼尾最终 `activeOutfitId`！若同一回复内 P1 穿旧衣 `o_uniform` → P3 换 `o_swimsuit` → P5 全脱 `builtin-outfit-nude`，必须先把中途出现的新衣服用 `solve_ops` 建档（或在该帧用 `clothingMode: "new"` + `clothing`），然后 P1 填 `outfit: "o_uniform"`、P3 填 `outfit: "o_swimsuit"`、P5 填 `outfit: "builtin-outfit-nude"`，而 `solve_ops` 只把 `activeOutfitId` 更新为 P5 结束时的 `builtin-outfit-nude`。同人角色某帧穿原作常服时填 `outfit: "__fandom_default__"`。',
   '  - **单帧临时状态**（掀裙、湿衣、解扣、半脱、拨开内裤、乳头滑出等）→ 不调 `solve_ops`，只在 `imagetags[].characters[]` 用 `clothingMode: "modified"` + 显式 `outfit` + `tempRemove`（**必须移除冲突的遮挡衣物词**）+ `tempAdd`（**必须写全暴露出的身体部位与状态词**）；',
   '  - **优先复用全局库**：全局角色（如 `builtin-faceless-male`）和全局衣柜（如 `builtin-outfit-nude` / `builtin-outfit-topless` / `builtin-outfit-naked-apron` / `builtin-outfit-naked-shirt` / `builtin-outfit-sailor`）可直接被 `ref` / `activeOutfitId` 引用，无需用 `solve_ops` 重复抄入当前聊天。',
@@ -124,8 +124,15 @@ export var DEFAULT_POSTPROC_WARDROBE_PROMPT = [
   '- **角色建档细则**：',
   '  - 原创：`kind: "oc"`、`nameTag: ""`，在 10 维 `traits`（`gender / age / body / hairColor / hairStyle / eyes / face / species / accessories / extra`）中填入丰富英文标签，核心辨识特征大胆加权（如 `1.4::silver hair::`、`1.3::mole under eye::`）；`gender` 写 `girl` / `boy`（不带数字，防干扰总人数）；可附带 `narrativeHint`（一句中文简述，仅当角色无叙事记录时落入 `narrative`）。',
   '  - 同人：`kind: "fandom"`、`nameTag` 填标准 Danbooru 角色 Tag（如 `furina (genshin impact)`），`copyright` 填作品 Tag；穿原作常服时 `useDefaultOutfit: true`。',
-  '- **新衣服签名细则**：`visual.outfits.<id>` 含 `name`、`parts`（`top / bottom / dress / outer / legwear / footwear / accessories / extra`）、`uc`；每件服装写明颜色 + 款式 + 长度（裙/靴/袜/外套必标长度），核心材质与主色大胆加权 `1.2~1.5::...::`。',
+  '- **新衣服签名细则**：`outfits.<id>` 含 `name`、`parts`（`top / bottom / dress / outer / legwear / footwear / accessories / extra`）、`uc`；每件服装写明颜色 + 款式 + 长度（裙/靴/袜/外套必标长度），核心材质与主色大胆加权 `1.2~1.5::...::`。',
   '- 无任何新增或永久变更时，`solve_ops` 返回 `[]`。'
+].join('\n');
+
+export var DEFAULT_POSTPROC_VARS_TASK = [
+  '你是互动小说的「统一变量与状态维护执行器」。请严格依据 <target_message> 中的本轮最新正文与当前状态，一次性输出单个合法 JSON 对象维护已启用的状态模块。',
+  '- 不要续写剧情，不要输出闲聊或解释。',
+  '- 若本轮无任何变更，对应字段返回空数组 `[]` 或 `null`。',
+  '- 仅操作当前协议声明的已启用模块路径；严禁修改 `meta.*`、`imagetags.*`、`scene.floors.*`、`folders.*`。'
 ].join('\n');
 
 export var DEFAULT_POSTPROC_TASK = [
@@ -346,7 +353,7 @@ function ppPickFields(src, allowed) {
   return has ? out : null;
 }
 
-var PP_NARRATIVE_FIELDS = ['name', 'role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits'];
+var PP_NARRATIVE_FIELDS = ['name', 'role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits', 'log'];
 var PP_VISUAL_FIELDS = ['kind', 'name', 'folder', 'aliases', 'nameTag', 'copyright', 'useDefaultOutfit', 'traits', 'activeOutfitId', 'outfitOverride', 'base', 'wardrobe', 'outfits', 'defaultUc'];
 var PP_ALLOWED_SOLVE_OPS = ['$set', '$push', '$pull', '$unset'];
 var PP_ALLOWED_NARR_HINT_FIELDS = ['name', 'role', 'appearanceText', 'tier'];
@@ -357,22 +364,56 @@ function ppIsSafeId(seg) {
 }
 
 function ppClassifyPath(rawPath) {
-  var p = ppTrim(rawPath).replace(/^\//, '').replace(/\//g, '.');
+  var p = ppTrim(rawPath);
   if (!p) { return { ok: false, reason: '空路径' }; }
+  if (p.charAt(0) === '@') {
+    var aSegs = p.slice(1).split('.');
+    if (!ppIsSafeId(aSegs[0])) { return { ok: false, reason: '非法实体 ID：' + aSegs[0] }; }
+    var id = aSegs[0];
+    if (aSegs.length === 1) { return { ok: true, kind: 'entity', id: id, path: '@' + id, segs: ['characters', id] }; }
+    if (aSegs[1] === 'narrative') {
+      return { ok: true, kind: 'narrative', id: id, path: 'characters.' + id + '.' + aSegs.slice(1).join('.'), segs: ['characters', id].concat(aSegs.slice(1)) };
+    }
+    if (aSegs[1] === 'visual') {
+      return { ok: true, kind: 'characters', id: id, path: 'characters.' + id + '.' + aSegs.slice(1).join('.'), segs: ['characters', id].concat(aSegs.slice(1)) };
+    }
+    if (aSegs[1] === 'name' || aSegs[1] === 'aliases' || aSegs[1] === 'folder') {
+      return { ok: true, kind: 'shared', id: id, path: 'characters.' + id + '.' + aSegs[1], segs: ['characters', id, aSegs[1]] };
+    }
+    if (PP_THREAD_FIELDS.indexOf(aSegs[1]) >= 0) {
+      return { ok: true, kind: 'threads', id: id, field: aSegs[1], path: 'threads.' + id + '.' + aSegs[1], segs: ['threads', id, aSegs[1]] };
+    }
+    if (aSegs[1] === 'parts' || aSegs[1] === 'uc') {
+      return { ok: true, kind: 'outfits', id: id, path: 'outfits.' + id + '.' + aSegs.slice(1).join('.'), segs: ['outfits', id].concat(aSegs.slice(1)) };
+    }
+    return { ok: false, reason: '路径不在白名单内：' + p };
+  }
+  p = p.replace(/^\//, '').replace(/\//g, '.');
   var segs = p.split('.');
-  if (segs[0] === 'imagetags') { return { ok: false, reason: '禁止直接操作 imagetags.*' }; }
-  if (segs[0] === 'visual' && segs[1] === 'folders' && (segs[2] === 'characters' || segs[2] === 'outfits') && segs.length === 3) {
+  if (segs[0] === 'imagetags' || segs[0] === 'meta') { return { ok: false, reason: '禁止直接操作 ' + segs[0] + '.*' }; }
+  if (segs[0] === 'folders' && (segs[1] === 'characters' || segs[1] === 'outfits') && segs.length === 2) {
     return { ok: true, kind: 'folders', path: p, segs: segs };
   }
-  if (segs[0] === 'visual' && (segs[1] === 'characters' || segs[1] === 'outfits')) {
-    if (segs.length < 3) { return { ok: false, reason: '禁止覆写或删除容器根节点 ' + p }; }
-    if (!ppIsSafeId(segs[2])) { return { ok: false, reason: '非法实体 ID：' + segs[2] }; }
-    return { ok: true, kind: segs[1], id: segs[2], path: p, segs: segs };
+  if (segs[0] === 'outfits') {
+    if (segs.length < 2) { return { ok: false, reason: '禁止覆写或删除容器根节点 outfits' }; }
+    if (!ppIsSafeId(segs[1])) { return { ok: false, reason: '非法衣服 ID：' + segs[1] }; }
+    return { ok: true, kind: 'outfits', id: segs[1], path: p, segs: segs };
   }
-  if (segs[0] === 'narrative' && segs[1] === 'characters') {
-    if (segs.length < 3) { return { ok: false, reason: '禁止覆写或删除容器根节点 ' + p }; }
-    if (!ppIsSafeId(segs[2])) { return { ok: false, reason: '非法实体 ID：' + segs[2] }; }
-    return { ok: true, kind: 'narrative', id: segs[2], path: p, segs: segs };
+  if (segs[0] === 'threads') {
+    if (segs.length < 2) { return { ok: false, reason: '禁止覆写或删除容器根节点 threads' }; }
+    if (!ppIsSafeId(segs[1])) { return { ok: false, reason: '非法暗线 ID：' + segs[1] }; }
+    return { ok: true, kind: 'threads', id: segs[1], field: segs[2] || '', path: p, segs: segs };
+  }
+  if (segs[0] === 'characters') {
+    if (segs.length < 2) { return { ok: false, reason: '禁止覆写或删除容器根节点 characters' }; }
+    if (!ppIsSafeId(segs[1])) { return { ok: false, reason: '非法角色 ID：' + segs[1] }; }
+    if (segs.length >= 3 && segs[2] === 'narrative') {
+      return { ok: true, kind: 'narrative', id: segs[1], path: p, segs: segs };
+    }
+    if (segs.length >= 3 && (segs[2] === 'name' || segs[2] === 'aliases' || segs[2] === 'folder')) {
+      return { ok: true, kind: 'shared', id: segs[1], path: p, segs: segs };
+    }
+    return { ok: true, kind: 'characters', id: segs[1], path: p, segs: segs };
   }
   return { ok: false, reason: '路径不在白名单内：' + p };
 }
@@ -402,7 +443,10 @@ function ppNormalizeSetLeafValue(segs, val) {
   if ((prev === 'traits' || prev === 'parts' || prev === 'outfitOverride' || PP_TAG_ARRAY_LEAF_KEYS[last]) && (typeof val === 'string' || Array.isArray(val))) {
     return ppSplitWeightedTags(val);
   }
-  if (segs.length === 3 && (segs[1] === 'characters' || segs[1] === 'outfits') && val && typeof val === 'object' && !Array.isArray(val)) {
+  if (segs.length === 2 && (segs[0] === 'characters' || segs[0] === 'outfits') && val && typeof val === 'object' && !Array.isArray(val)) {
+    return ppNormalizeTagArraysInObject(val, '');
+  }
+  if (segs.length === 3 && segs[0] === 'characters' && segs[2] === 'visual' && val && typeof val === 'object' && !Array.isArray(val)) {
     return ppNormalizeTagArraysInObject(val, '');
   }
   if ((last === 'traits' || last === 'parts' || last === 'outfitOverride') && val && typeof val === 'object' && !Array.isArray(val)) {
@@ -489,7 +533,7 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
             }
             continue;
           }
-          if (cls.kind === 'characters' && cls.segs.length === 3 && val && typeof val === 'object' && !Array.isArray(val)) {
+          if (cls.kind === 'characters' && cls.segs.length === 3 && cls.segs[2] === 'visual' && val && typeof val === 'object' && !Array.isArray(val)) {
             var vObj = Object.assign({}, val);
             var hint = typeof vObj.narrativeHint === 'string' ? ppTrim(vObj.narrativeHint) : '';
             delete vObj.narrativeHint;
@@ -505,8 +549,7 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
             }
             var setC = {}; setC[cls.path] = normV;
             if (hint && !existingNarr[cls.id]) {
-              setC['narrative.characters.' + cls.id] = {
-                name: ppTrim(normV.name) || cls.id,
+              setC['characters.' + cls.id + '.narrative'] = {
                 role: '',
                 appearanceText: hint
               };
@@ -514,14 +557,14 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
             ops.push({ $set: setC });
             continue;
           }
-          if (cls.kind === 'outfits' && cls.segs.length === 3 && val && typeof val === 'object' && !Array.isArray(val)) {
+          if (cls.kind === 'outfits' && cls.segs.length === 2 && val && typeof val === 'object' && !Array.isArray(val)) {
             var normO = ppNormalizeSetLeafValue(cls.segs, val);
             normO.id = cls.id;
             var setO = {}; setO[cls.path] = normO;
             ops.push({ $set: setO });
             continue;
           }
-          if (cls.kind === 'characters' && cls.segs.length >= 4) {
+          if (cls.kind === 'characters' && cls.segs.length >= 4 && cls.segs[2] === 'visual') {
             if (cls.segs[3] === 'outfitOverride') {
               charOverrideTouched[cls.id] = true;
             } else if (cls.segs.length === 4 && cls.segs[3] === 'activeOutfitId') {
@@ -563,7 +606,7 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
     var cid = changedIds[ci];
     if (!charOverrideTouched[cid]) {
       var resetOv = {};
-      resetOv['visual.characters.' + cid + '.outfitOverride'] = { add: [], remove: [] };
+      resetOv['characters.' + cid + '.visual.outfitOverride'] = { add: [], remove: [] };
       ops.push({ $set: resetOv });
     }
   }
@@ -826,14 +869,26 @@ function ppFilterByFolders(list, selectedFolders) {
 }
 
 function ppBuildDynamicProtocolText(opts) {
-  var allowSize = !!opts.allowModelSize;
-  var maintainWardrobe = !!opts.maintainWardrobe;
+  var activeMods = Array.isArray(opts.activeModules) && opts.activeModules.length
+    ? opts.activeModules.slice()
+    : ['illustration'];
+  var hasChar = activeMods.indexOf('characters') >= 0;
+  var hasThread = activeMods.indexOf('threads') >= 0;
+  var hasWorld = activeMods.indexOf('world') >= 0;
+  var hasScene = activeMods.indexOf('scene') >= 0;
+  var hasIllust = activeMods.indexOf('illustration') >= 0;
+  var allowSize = hasIllust && !!opts.allowModelSize;
+  var maintainWardrobe = hasIllust && !!opts.maintainWardrobe;
   var minCount = opts.minCount;
   var maxCount = opts.maxCount;
+  var needSolveOps = hasChar || hasThread || hasWorld || maintainWardrobe;
+  var charSlices = opts.charSlices && typeof opts.charSlices === 'object' ? opts.charSlices : {};
   var lines = [];
 
-  lines.push('### 动态本次要求');
-  lines.push('- 建议生成插图数量：' + minCount + '~' + maxCount + ' 张（若正文无值得配图的视觉信息，可返回 `"shouldDraw": false` 与空数组）。');
+  if (hasIllust) {
+    lines.push('### 动态本次要求');
+    lines.push('- 建议生成插图数量：' + minCount + '~' + maxCount + ' 张（若正文无值得配图的视觉信息，可返回 `"shouldDraw": false` 与空 `imagetags`）。');
+  }
 
   if (allowSize) {
     lines.push('');
@@ -841,39 +896,118 @@ function ppBuildDynamicProtocolText(opts) {
     lines.push('- 为每张插图输出 `size` 字段，从 `portrait`（竖图：单人立绘/纵深/上下互动）、`landscape`（横图：多人并列/床榻横构图/大场景）、`square`（方图：对称/聚焦特写）、`tall`（超长竖）、`wide`（超宽幅）中择一。');
   }
 
+  if (needSolveOps) {
+    lines.push('');
+    lines.push('### 共享 SOLVE 算子说明（Schema v5 · `solve_ops`）');
+    lines.push('- 仅使用单个 JSON 数组 `solve_ops` 维护启用模块；支持 `$createEntity` / `$set` / `$inc` / `$transfer` / `$push` / `$pull` / `$unset` / `$deleteEntity` / `$group`。');
+    lines.push('- 已有实体可用 `@id.字段` 寻址；严禁写入 `meta.*`、`imagetags.*`、`scene.floors.*`、`folders.*`。');
+  }
+
+  if (hasChar) {
+    lines.push('');
+    lines.push('### 角色档案维护（`characters`）');
+    lines.push('- 新建角色用 `$createEntity`: `{ "characters.<id>": { "$from": "@tpl_npc_minor", "name": "中文名", "tier": "配角", "role": "...", "status": "...", "profile": { ... } } }`（`tier`: 主角/核心/配角/龙套）。');
+    lines.push('- 更新现有角色优先用 `@<id>.tier` / `@<id>.role` / `@<id>.status` / `@<id>.profile.*`（`ageGender/appearance/personality/speech/background/goal/mind`）；长期执念写 `goal`、瞬时想法写 `mind`，离场跨回合推进升格为 `threads` 暗线并挂 `links`。');
+    lines.push('- 单向人际用 `@<id>.relations.<对方ID>` 维护（`label` / `note`' + (charSlices.char_score !== false ? ' / 可选 `score`: -100..100 单次 ±10 内' : '') + '）。');
+    if (charSlices.char_rpg) {
+      lines.push('- 数值与背包（`rpg`）：`rank` 位阶；`meters.<名>` 弹性量表（`{cur, max?}` 或纯文字描写）；`stats.<名>` 开放属性；`skills.<名>`；`effects.<名>`（结束即 `$unset`）；`wallet.<币种>` 转移用 `$transfer` 守恒；`bag.<id>` 一步写入 `{name, count?, equipped?, note?}`。');
+    }
+    if (charSlices.char_nsfw) {
+      lines.push('- 亲密域（`nsfw`）：`style` / `prefs[]` / `hiddenPrefs[]`（防全知） / `state`（日常留空）。');
+    }
+    lines.push('- 关键经历用 `$push` 向 `@<id>.profile.log` 追加纯中文短句字符串（引擎自动附带当前轮次 `round`）。');
+  }
+
+  if (hasThread) {
+    lines.push('');
+    lines.push('### 剧情暗线维护（`threads`）');
+    lines.push('- 新建暗线用 `$createEntity`: `{ "threads.<id>": { "$from": "@tpl_thread_clock", "title": "...", "actor": "...", "maxSteps": 4, "stage": "...", "trigger": "...", "links": ["<角色或世界志ID>"] } }`（上限 8 条）。');
+    lines.push('- 推进暗线用 `$inc`: `{ "@<id>.progress": 1 }`（单次变化上限 ±2）；推进日志用 `$push` 向 `@<id>.log` 追加纯中文短句字符串（引擎自动附带 `round`）；状态变更用 `$set` 改 `status`（`active`/`dormant`/`resolved`）、`stage`、`visibility`（`known`/`hidden`）、`links`。');
+  }
+
+  if (hasWorld) {
+    lines.push('');
+    lines.push('### 世界志维护（`world`）');
+    lines.push('- 统一世界志承载 5 类条目（`kind`: `地点` / `势力` / `设定` / `秘密` / `器物`，上限 40 条）；建议 `w_` 前缀 ID，新建可带 `"$from": "@tpl_world_entry"`。');
+    lines.push('- 统一字段：`name`、`kind`、`summary`、`secret`（隐藏真相，防全知）、`known`（主角是否已知）、`status`、`parent`（上级世界志 ID 或 `null`）、`links`（关联角色或世界志 ID）、`source`（`剧情` 或 `玩家`）。');
+    lines.push('- 严禁改写或删除 `source` 为「玩家」的世界志铁律条目。');
+  }
+
+  if (hasScene) {
+    lines.push('');
+    lines.push('### 场景时钟（顶层 `"scene"` 对象）');
+    lines.push('- 输出顶层 `"scene"` 对象，包含 12 个标准中文键：`历法`、`年`、`月`、`日`、`星期`、`节日`、`时`、`分`、`区域`、`地点`、`天气`、`温度`（无变化可沿用当前值，未知留空 `""`），并可选 `"在场": ["<角色ID>"]`' + (hasWorld ? ' 与 `"地点ID": "<世界志地点ID或null>"`' : '') + '。');
+  }
+
   if (maintainWardrobe) {
     lines.push('');
     lines.push(ppTrim(opts.wardrobePrompt) || DEFAULT_POSTPROC_WARDROBE_PROMPT);
   }
 
-  var sampleChar = {
-    ref: 'lin_yue',
-    clothingMode: 'modified',
-    outfit: 'o_trench',
-    tempAdd: ['1.3::wet coat::'],
-    tempRemove: [],
-    prompt: '1.4::source#wall slam::, leaning forward, looking at another, 1.3::narrowed eyes::',
-    center: '',
-    uc: ''
-  };
-  var sampleImg = {
-    id: 'img1',
-    title: '雨巷对峙',
-    anchor: { p: 2, quote: '该段逐字原文10到25字' }
-  };
-  if (allowSize) { sampleImg.size = 'landscape'; }
-  sampleImg.scene = '1girl, 1boy, 1.3::medium shot::, wet narrow alley, 1.4::neon reflections::, a woman pins a man against a wet brick wall while closing an umbrella';
-  sampleImg.negative = '';
-  sampleImg.characters = [sampleChar];
-
-  var schemaObj = { shouldDraw: true };
-  if (maintainWardrobe) {
-    schemaObj.solve_ops = [
-      { $set: { 'visual.outfits.o_trench': { name: '米色风衣', parts: { outer: ['1.3::beige long trench coat::'] }, uc: [] } } },
-      { $set: { 'visual.characters.lin_yue': { name: '林月', kind: 'oc', aliases: ['月姐'], traits: { gender: ['girl'], hairColor: ['1.4::silver hair::'], eyes: ['1.3::amber eyes::'] }, activeOutfitId: 'o_trench', defaultUc: [] } } }
-    ];
+  if (opts.solveSchema && ppTrim(opts.solveSchema)) {
+    lines.push('');
+    lines.push('<kami_vars_schema>\n' + ppTrim(opts.solveSchema) + '\n</kami_vars_schema>');
   }
-  schemaObj.imagetags = [sampleImg];
+  if (opts.solveGuide && ppTrim(opts.solveGuide)) {
+    lines.push('');
+    lines.push('<kami_vars_guide>\n' + ppTrim(opts.solveGuide) + '\n</kami_vars_guide>');
+  }
+  if (Array.isArray(opts.solveFeedback) && opts.solveFeedback.length) {
+    var fbLines = ['<kami_vars_feedback>'];
+    for (var fi = 0; fi < opts.solveFeedback.length; fi++) {
+      var fb = opts.solveFeedback[fi];
+      if (!fb || typeof fb !== 'object') { continue; }
+      fbLines.push('- ' + (fb.level || 'L2') + (fb.code ? (' [' + fb.code + ']') : '') + ' ' + (fb.message || '') + (fb.path ? (' (' + fb.path + ')') : ''));
+    }
+    fbLines.push('</kami_vars_feedback>');
+    if (fbLines.length > 2) { lines.push(''); lines.push(fbLines.join('\n')); }
+  }
+
+  var schemaObj = {};
+  if (hasIllust) { schemaObj.shouldDraw = true; }
+  if (needSolveOps) {
+    var opsSample = [];
+    if (hasChar) {
+      opsSample.push({ $set: { '@lin_yue.status': '在雨巷对峙' } });
+    }
+    if (hasThread) {
+      opsSample.push({ $inc: { '@t_audit.progress': 1 } });
+    }
+    if (hasWorld) {
+      opsSample.push({ $createEntity: { 'world.w_alley': { '$from': '@tpl_world_entry', name: '雨巷', kind: '地点', summary: '老城区湿冷石板巷', known: true } } });
+    }
+    if (maintainWardrobe) {
+      opsSample.push({ $set: { 'outfits.o_trench': { name: '米色风衣', parts: { outer: ['1.3::beige long trench coat::'] }, uc: [] } } });
+      opsSample.push({ $set: { 'characters.lin_yue': { name: '林月', aliases: ['月姐'], visual: { kind: 'oc', traits: { gender: ['girl'], hairColor: ['1.4::silver hair::'], eyes: ['1.3::amber eyes::'] }, activeOutfitId: 'o_trench', defaultUc: [] } } } });
+    }
+    schemaObj.solve_ops = opsSample;
+  }
+  if (hasScene) {
+    schemaObj.scene = { '历法': '公历', '年': 2026, '月': 10, '日': 12, '星期': '一', '节日': '', '时': 21, '分': 30, '区域': '老城区', '地点': '雨巷', '天气': '小雨', '温度': '16°C', '在场': ['lin_yue'] };
+    if (hasWorld) { schemaObj.scene['地点ID'] = 'w_alley'; }
+  }
+  if (hasIllust) {
+    var sampleChar = {
+      ref: 'lin_yue',
+      clothingMode: 'modified',
+      outfit: 'o_trench',
+      tempAdd: ['1.3::wet coat::'],
+      tempRemove: [],
+      prompt: '1.4::source#wall slam::, leaning forward, looking at another, 1.3::narrowed eyes::',
+      center: '',
+      uc: ''
+    };
+    var sampleImg = {
+      id: 'img1',
+      title: '雨巷对峙',
+      anchor: { p: 2, quote: '该段逐字原文10到25字' }
+    };
+    if (allowSize) { sampleImg.size = 'landscape'; }
+    sampleImg.scene = '1girl, 1boy, 1.3::medium shot::, wet narrow alley, 1.4::neon reflections::, a woman pins a man against a wet brick wall while closing an umbrella';
+    sampleImg.negative = '';
+    sampleImg.characters = [sampleChar];
+    schemaObj.imagetags = [sampleImg];
+  }
 
   lines.push('');
   lines.push('### 输出 JSON 结构（严格遵守，不要包含多余字段）');
@@ -881,10 +1015,18 @@ function ppBuildDynamicProtocolText(opts) {
   return lines.join('\n');
 }
 
-/* 6 段式完整拼装：模型适配顶 → 任务说明与协议 → 角色库与共享衣柜 → 聊天参考 → 编号目标楼层 → 模型适配底 */
+/* 6 段式完整拼装：模型适配顶 → 任务说明与协议 → 状态/角色库与共享衣柜 → 聊天参考 → 目标楼层 → 模型适配底 */
 export function buildIllustrationPromptMessages(opts) {
   opts = opts || {};
   var cfg = Object.assign({}, DEFAULT_POSTPROC_PROMPT_CONFIG, opts.promptConfig || {});
+  var activeMods = Array.isArray(opts.activeModules) && opts.activeModules.length
+    ? opts.activeModules.slice()
+    : ['illustration'];
+  var hasChar = activeMods.indexOf('characters') >= 0;
+  var hasThread = activeMods.indexOf('threads') >= 0;
+  var hasWorld = activeMods.indexOf('world') >= 0;
+  var hasScene = activeMods.indexOf('scene') >= 0;
+  var hasIllust = activeMods.indexOf('illustration') >= 0;
   var adapterId = cfg.modelAdapter === 'auto'
     ? detectPostProcModelAdapter(opts.activeModelName || '')
     : (POSTPROC_MODEL_ADAPTERS[cfg.modelAdapter] ? cfg.modelAdapter : 'none');
@@ -908,82 +1050,105 @@ export function buildIllustrationPromptMessages(opts) {
   }
 
   /* ② 任务说明与动态条件协议 */
-  var taskCore = ppTrim(opts.taskText) || DEFAULT_POSTPROC_TASK;
+  var taskCore = hasIllust
+    ? (ppTrim(opts.taskText) || DEFAULT_POSTPROC_TASK)
+    : DEFAULT_POSTPROC_VARS_TASK;
   var dynamicProto = ppBuildDynamicProtocolText({
+    activeModules: activeMods,
+    charSlices: opts.charSlices,
     allowModelSize: !!opts.allowModelSize,
     maintainWardrobe: !!opts.maintainWardrobe,
     wardrobePrompt: cfg.wardrobePrompt,
     minCount: typeof opts.minCount === 'number' ? opts.minCount : 4,
-    maxCount: typeof opts.maxCount === 'number' ? opts.maxCount : 8
+    maxCount: typeof opts.maxCount === 'number' ? opts.maxCount : 8,
+    solveSchema: opts.solveSchema || '',
+    solveGuide: opts.solveGuide || '',
+    solveFeedback: opts.solveFeedback || []
   });
   messages.push({ role: 'system', content: taskCore + '\n\n' + dynamicProto, section: 'task_protocol' });
 
-  /* ③ 角色库与共享衣柜（三层紧凑结构 + 文件夹筛选 + 可选角色卡参考） */
-  var libSections = [];
+  var userParts = [];
+  if (opts.solveToon && ppTrim(opts.solveToon)) {
+    userParts.push('<kami_state format="toon">\n' + ppTrim(opts.solveToon) + '\n</kami_state>');
+  }
+
+  /* ③ 角色库与共享衣柜（插图开启时完整注入；非插图仅按需带角色卡参考） */
   var chatChars = Array.isArray(opts.chatCharacters) ? opts.chatCharacters : [];
-  if (chatChars.length) {
-    var chatSnap = chatChars.map(function (c) {
-      var v = c.visual || {};
-      var n = c.narrative || {};
-      var itemSnap = {
-        id: c.id,
-        name: n.name || v.name || c.id,
-        aliases: Array.isArray(v.aliases) ? v.aliases : [],
-        kind: v.kind || 'oc',
-        nameTag: v.nameTag || '',
-        copyright: v.copyright || '',
-        useDefaultOutfit: !!v.useDefaultOutfit,
-        activeOutfitId: v.activeOutfitId || '',
-        folder: v.folder || '',
-        traits: ppCompactTraitsSummary(v.traits),
-        role: n.role || ''
-      };
-      if (v.outfitOverride && typeof v.outfitOverride === 'object') {
-        var ovAdd = Array.isArray(v.outfitOverride.add) ? v.outfitOverride.add : [];
-        var ovRem = Array.isArray(v.outfitOverride.remove) ? v.outfitOverride.remove : [];
-        if (ovAdd.length || ovRem.length) {
-          itemSnap.outfitOverride = { add: ovAdd, remove: ovRem };
-        }
-      }
-      return itemSnap;
-    });
-    libSections.push('#### 当前聊天角色（详表，可直接使用 ref 或用 solve_ops 增量更新）\n' + JSON.stringify(chatSnap));
-  } else {
-    libSections.push('#### 当前聊天角色\n（暂无）');
-  }
-
-  var globalChars = cfg.includeGlobalChars ? ppFilterByFolders(opts.globalCharacters || [], cfg.globalCharFolders) : [];
-  if (globalChars.length) {
-    var gCharIdx = globalChars.map(function (c) {
-      return { id: c.id, name: c.name, aliases: c.aliases || [], kind: c.kind || 'oc', folder: c.folder || '' };
-    });
-    libSections.push('#### 全局角色模板索引（只读，可直接填 ref 复用，勿重复建档）\n' + JSON.stringify(gCharIdx));
-  }
-
+  var globalChars = [];
   var outfitLines = [];
-  var chatOutfits = opts.chatOutfits && typeof opts.chatOutfits === 'object' ? opts.chatOutfits : {};
-  var coKeys = Object.keys(chatOutfits);
-  for (var coi = 0; coi < coKeys.length; coi++) {
-    var co = chatOutfits[coKeys[coi]];
-    if (!co) { continue; }
-    outfitLines.push({ id: co.id || coKeys[coi], scope: 'chat', name: co.name || coKeys[coi], folder: co.folder || '', kw: ppOutfitKeywords(co) });
-  }
-  var globalOutfits = cfg.includeGlobalOutfits ? ppFilterByFolders(opts.globalOutfits || [], cfg.globalOutfitFolders) : [];
-  for (var goi = 0; goi < globalOutfits.length; goi++) {
-    var go = globalOutfits[goi];
-    if (!go || chatOutfits[go.id]) { continue; }
-    outfitLines.push({ id: go.id, scope: 'global', name: go.name || go.id, folder: go.folder || '', kw: ppOutfitKeywords(go) });
-  }
-  if (outfitLines.length) {
-    libSections.push('#### 可用共享衣柜索引（聊天 + 全局，可直接填 activeOutfitId / outfit 复用）\n' + JSON.stringify(outfitLines));
-  }
+  var cardText = '';
+  if (hasIllust) {
+    var libSections = [];
+    if (chatChars.length) {
+      var chatSnap = chatChars.map(function (c) {
+        var v = c.visual || {};
+        var n = c.narrative || {};
+        var itemSnap = {
+          id: c.id,
+          name: n.name || v.name || c.id,
+          aliases: Array.isArray(v.aliases) ? v.aliases : [],
+          kind: v.kind || 'oc',
+          nameTag: v.nameTag || '',
+          copyright: v.copyright || '',
+          useDefaultOutfit: !!v.useDefaultOutfit,
+          activeOutfitId: v.activeOutfitId || '',
+          folder: v.folder || '',
+          traits: ppCompactTraitsSummary(v.traits),
+          role: n.role || ''
+        };
+        if (v.outfitOverride && typeof v.outfitOverride === 'object') {
+          var ovAdd = Array.isArray(v.outfitOverride.add) ? v.outfitOverride.add : [];
+          var ovRem = Array.isArray(v.outfitOverride.remove) ? v.outfitOverride.remove : [];
+          if (ovAdd.length || ovRem.length) {
+            itemSnap.outfitOverride = { add: ovAdd, remove: ovRem };
+          }
+        }
+        return itemSnap;
+      });
+      libSections.push('#### 当前聊天角色（详表，可直接使用 ref 或用 solve_ops 增量更新）\n' + JSON.stringify(chatSnap));
+    } else {
+      libSections.push('#### 当前聊天角色\n（暂无）');
+    }
 
-  var cardText = cfg.includeCardRef ? ppTruncate(opts.cardRefText || '', 1200) : '';
-  if (cardText) {
-    libSections.push('#### 角色卡与用户人设外貌参考（辅助开局建档，勿擅自当成当前楼层事件出图）\n<character_card_reference>\n' + cardText + '\n</character_card_reference>');
-  }
+    globalChars = cfg.includeGlobalChars ? ppFilterByFolders(opts.globalCharacters || [], cfg.globalCharFolders) : [];
+    if (globalChars.length) {
+      var gCharIdx = globalChars.map(function (c) {
+        return { id: c.id, name: c.name, aliases: c.aliases || [], kind: c.kind || 'oc', folder: c.folder || '' };
+      });
+      libSections.push('#### 全局角色模板索引（只读，可直接填 ref 复用，勿重复建档）\n' + JSON.stringify(gCharIdx));
+    }
 
-  var userParts = ['<reference_library>\n' + libSections.join('\n\n') + '\n</reference_library>'];
+    var chatOutfits = opts.chatOutfits && typeof opts.chatOutfits === 'object' ? opts.chatOutfits : {};
+    var coKeys = Object.keys(chatOutfits);
+    for (var coi = 0; coi < coKeys.length; coi++) {
+      var co = chatOutfits[coKeys[coi]];
+      if (!co) { continue; }
+      outfitLines.push({ id: co.id || coKeys[coi], scope: 'chat', name: co.name || coKeys[coi], folder: co.folder || '', kw: ppOutfitKeywords(co) });
+    }
+    var globalOutfits = cfg.includeGlobalOutfits ? ppFilterByFolders(opts.globalOutfits || [], cfg.globalOutfitFolders) : [];
+    for (var goi = 0; goi < globalOutfits.length; goi++) {
+      var go = globalOutfits[goi];
+      if (!go || chatOutfits[go.id]) { continue; }
+      outfitLines.push({ id: go.id, scope: 'global', name: go.name || go.id, folder: go.folder || '', kw: ppOutfitKeywords(go) });
+    }
+    if (outfitLines.length) {
+      libSections.push('#### 可用共享衣柜索引（聊天 + 全局，可直接填 activeOutfitId / outfit 复用）\n' + JSON.stringify(outfitLines));
+    }
+
+    cardText = cfg.includeCardRef ? ppTruncate(opts.cardRefText || '', 1200) : '';
+    if (cardText) {
+      libSections.push('#### 角色卡与用户人设外貌参考（辅助开局建档，勿擅自当成当前楼层事件出图）\n<character_card_reference>\n' + cardText + '\n</character_card_reference>');
+    }
+    userParts.push('<reference_library>\n' + libSections.join('\n\n') + '\n</reference_library>');
+  } else if (hasChar) {
+    cardText = cfg.includeCardRef ? ppTruncate(opts.cardRefText || '', 1200) : '';
+    if (cardText) {
+      userParts.push('<character_card_reference>\n' + cardText + '\n</character_card_reference>');
+    }
+  }
+  if (hasScene && opts.currentScene && typeof opts.currentScene === 'object') {
+    userParts.push('<current_scene_reference>\n' + JSON.stringify(opts.currentScene) + '\n</current_scene_reference>');
+  }
 
   /* ④ 聊天参考（可选，默认最近 6 楼 + 强 XML 隔离 + 可选上楼防重） */
   var historyUsed = 0;
@@ -1023,11 +1188,11 @@ export function buildIllustrationPromptMessages(opts) {
     }
     if (histBlocks.length) {
       historyUsed = histBlocks.length;
-      userParts.push('<chat_history_reference note="仅供理解指代、场景连续性与穿搭变化，严禁为历史楼层出图或摘录锚点">\n' + histBlocks.join('\n\n') + '\n</chat_history_reference>');
+      userParts.push('<chat_history_reference note="仅供理解指代、场景连续性与状态变化，严禁为历史楼层重复执行变更">\n' + histBlocks.join('\n\n') + '\n</chat_history_reference>');
     }
   }
 
-  var prevShots = cfg.includePrevFloor && Array.isArray(opts.prevFloorShots) ? opts.prevFloorShots : [];
+  var prevShots = hasIllust && cfg.includePrevFloor && Array.isArray(opts.prevFloorShots) ? opts.prevFloorShots : [];
   if (prevShots.length) {
     var shotSummary = prevShots.map(function (sh, idx) {
       return (idx + 1) + '. ' + (sh.title || '未命名') + (sh.size ? (' [' + sh.size + ']') : '') + ' — ' + ppTruncate(sh.scene || '', 90);
@@ -1035,11 +1200,14 @@ export function buildIllustrationPromptMessages(opts) {
     userParts.push('<previous_floor_shots note="上一楼已画分镜，供主动错开景别/角度/构图">\n' + shotSummary + '\n</previous_floor_shots>');
   }
 
-  /* ⑤ 待插图目标楼层（编号段落） */
+  /* ⑤ 目标楼层（含插图时用 [P1][P2]... 编号段落） */
   var targetClean = cleanChatMessageForPostProc(opts.targetText || '', opts.openDelim, opts.closeDelim);
-  var numberedTarget = numberParagraphsForPostProc(targetClean);
+  var targetBody = hasIllust ? (numberParagraphsForPostProc(targetClean) || targetClean) : targetClean;
   var floorLabel = typeof opts.targetFloor === 'number' && opts.targetFloor >= 0 ? String(opts.targetFloor + 1) : '?';
-  userParts.push('<target_message floor="' + floorLabel + '" note="仅针对以下 [P1][P2]... 编号段落出图与摘录 anchor.quote">\n' + (numberedTarget || targetClean) + '\n</target_message>');
+  var targetNote = hasIllust
+    ? '仅针对以下 [P1][P2]... 编号段落处理与摘录 anchor.quote'
+    : '仅依据以下本轮最新正文更新已启用变量模块';
+  userParts.push('<target_message floor="' + floorLabel + '" note="' + targetNote + '">\n' + targetBody + '\n</target_message>');
 
   messages.push({ role: 'user', content: userParts.join('\n\n'), section: 'payload' });
 
@@ -1078,10 +1246,15 @@ export function buildIllustrationPromptMessages(opts) {
       globalCharCount: globalChars.length,
       outfitCount: outfitLines.length,
       hasCardRef: !!cardText,
-      hasPrevShots: prevShots.length > 0
+      hasPrevShots: prevShots.length > 0,
+      hasThreadModule: hasThread,
+      hasWorldModule: hasWorld,
+      hasSceneModule: hasScene,
+      activeModules: activeMods.slice()
     }
   };
 }
+export var buildUnifiedPostProcPromptMessages = buildIllustrationPromptMessages;
 
 export function parsePostProcJson(rawText, opts) {
   opts = opts || {};
@@ -1143,7 +1316,35 @@ export function parsePostProcJson(rawText, opts) {
     if (!narr && !vis) { continue; }
     characterOps.push({ id: id, narrative: narr, visual: vis });
   }
-  return { shouldDraw: shouldDraw, imagetags: imagetags, solveOps: solveOps, characterOps: characterOps };
+  var rawScene = (data.scene && typeof data.scene === 'object' && !Array.isArray(data.scene)) ? data.scene : null;
+  var scene = null;
+  if (rawScene) {
+    var scKeys = ['历法', '年', '月', '日', '星期', '节日', '时', '分', '区域', '地点', '天气', '温度', 'calendar', 'year', 'month', 'day', 'weekday', 'festival', 'hour', 'minute', 'region', 'place', 'weather', 'temperature'];
+    var scOut = {};
+    var scAny = false;
+    for (var ski = 0; ski < scKeys.length; ski++) {
+      var sk = scKeys[ski];
+      if (Object.prototype.hasOwnProperty.call(rawScene, sk)) {
+        var sv = rawScene[sk];
+        if (sv !== undefined && sv !== null && sv !== '') {
+          scOut[sk] = (typeof sv === 'number' && Number.isFinite(sv)) ? sv : String(sv).trim();
+          if (scOut[sk] !== '') { scAny = true; }
+        }
+      }
+    }
+    var rawPresent = Array.isArray(rawScene['在场']) ? rawScene['在场'] : (Array.isArray(rawScene.present) ? rawScene.present : null);
+    if (rawPresent) {
+      scOut.present = rawPresent.map(function (x) { return ppTrim(x).replace(/^@/, ''); }).filter(Boolean);
+      if (scOut.present.length) { scAny = true; }
+    }
+    if (Object.prototype.hasOwnProperty.call(rawScene, '地点ID') || Object.prototype.hasOwnProperty.call(rawScene, 'locationId')) {
+      var rawLoc = Object.prototype.hasOwnProperty.call(rawScene, '地点ID') ? rawScene['地点ID'] : rawScene.locationId;
+      scOut.locationId = rawLoc ? ppTrim(rawLoc).replace(/^@/, '') : null;
+      scAny = true;
+    }
+    if (scAny) { scene = scOut; }
+  }
+  return { shouldDraw: shouldDraw, imagetags: imagetags, solveOps: solveOps, characterOps: characterOps, scene: scene };
 }
 
 export function buildSolveOpsFromPostProc(opts) {
@@ -1157,10 +1358,14 @@ export function buildSolveOpsFromPostProc(opts) {
       if (!op || !op.id) { continue; }
       if (op.narrative) {
         var curN = existingNarr[op.id] || {};
-        setMap['narrative.characters.' + op.id] = Object.assign({
-          name: op.id, role: '', tier: '配角', status: '', ageGender: '', appearanceText: '',
-          personality: '', background: '', relationships: '', speech: '', motivation: '', nsfwModel: '', nsfwTraits: ''
+        var nName = ppTrim(op.narrative.name) || ppTrim(curN.name) || op.id;
+        var nCopy = Object.assign({
+          role: '', tier: '配角', status: '', ageGender: '', appearanceText: '',
+          personality: '', background: '', relationships: '', speech: '', motivation: '', nsfwModel: '', nsfwTraits: '', log: []
         }, curN, op.narrative);
+        delete nCopy.name;
+        setMap['characters.' + op.id + '.name'] = nName;
+        setMap['characters.' + op.id + '.narrative'] = nCopy;
       }
       if (op.visual) {
         var curV = existingVis[op.id] || {};
@@ -1174,13 +1379,19 @@ export function buildSolveOpsFromPostProc(opts) {
           }
         }
         var merged = Object.assign({
-          name: op.id, aliases: [], kind: 'oc', nameTag: '', copyright: '', useDefaultOutfit: false,
+          kind: 'oc', nameTag: '', copyright: '', useDefaultOutfit: false,
           traits: {}, activeOutfitId: '', outfitOverride: { add: [], remove: [] },
           base: '', wardrobe: '', outfits: {}, defaultUc: []
         }, curV, op.visual);
+        if (merged.name) {
+          if (!setMap['characters.' + op.id + '.name']) { setMap['characters.' + op.id + '.name'] = merged.name; }
+          delete merged.name;
+        }
+        if (merged.aliases) { setMap['characters.' + op.id + '.aliases'] = merged.aliases; delete merged.aliases; }
+        if (merged.folder !== undefined) { setMap['characters.' + op.id + '.folder'] = merged.folder; delete merged.folder; }
         merged.outfits = mergedOutfits;
         if (Object.keys(mergedTraits).length) { merged.traits = mergedTraits; }
-        setMap['visual.characters.' + op.id] = merged;
+        setMap['characters.' + op.id + '.visual'] = merged;
       }
     }
   }
@@ -1189,7 +1400,7 @@ export function buildSolveOpsFromPostProc(opts) {
     for (var oi = 0; oi < oIds.length; oi++) {
       var oid = oIds[oi];
       if (oid && opts.outfitOps[oid] && typeof opts.outfitOps[oid] === 'object') {
-        setMap['visual.outfits.' + oid] = Object.assign({ id: oid }, opts.outfitOps[oid]);
+        setMap['outfits.' + oid] = Object.assign({ id: oid }, opts.outfitOps[oid]);
       }
     }
   }
@@ -1347,11 +1558,11 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
               continue;
             }
             delete pendingNarr[clsU.id];
-            ops.push({ $unset: ['narrative.characters.' + clsU.id] });
+            ops.push({ $unset: ['characters.' + clsU.id + '.narrative'] });
             touched[clsU.id] = 1;
           } else if (clsU.segs.length === 4 && PP_NARRATIVE_FIELDS.indexOf(clsU.segs[3]) >= 0) {
             if (!Object.prototype.hasOwnProperty.call(pendingNarr, clsU.id)) { continue; }
-            ops.push({ $unset: ['narrative.characters.' + clsU.id + '.' + clsU.segs[3]] });
+            ops.push({ $unset: ['characters.' + clsU.id + '.narrative.' + clsU.segs[3]] });
             touched[clsU.id] = 1;
           } else {
             warnings.push('已拦截非白名单叙事删除路径：' + clsU.path);
@@ -1368,35 +1579,52 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
         var rawPath = paths[pi];
         var val = body[rawPath];
         var cls = ppClassifyPath(rawPath);
-        if (!cls.ok || cls.kind !== 'narrative') {
+        if (!cls.ok || (cls.kind !== 'narrative' && !(cls.kind === 'shared' && cls.segs[2] === 'name'))) {
           warnings.push('主模型禁止写入非叙事域路径：' + rawPath);
           continue;
         }
-        if (cls.segs.length === 3 && val && typeof val === 'object' && !Array.isArray(val)) {
+        if (cls.kind === 'shared' && cls.segs[2] === 'name') {
+          if (val === undefined || val === null) { continue; }
+          var sName = ppTrim(val);
+          if (!sName) { continue; }
+          var alignedByName = ppFindAlignedCharId(cls.id, sName, pendingNarr, existingVisual);
+          var existsForName = Object.prototype.hasOwnProperty.call(pendingNarr, alignedByName) || Object.prototype.hasOwnProperty.call(existingVisual, alignedByName);
+          pendingNarr[alignedByName] = Object.assign({}, pendingNarr[alignedByName] || {}, { name: sName });
+          var setNameObj = {};
+          if (existsForName) { setNameObj['characters.' + alignedByName + '.name'] = sName; }
+          else { setNameObj['characters.' + alignedByName] = { name: sName }; }
+          ops.push({ $set: setNameObj });
+          touched[alignedByName] = 1;
+        } else if (cls.segs.length === 3 && val && typeof val === 'object' && !Array.isArray(val)) {
           var picked = ppPickFields(val, PP_NARRATIVE_FIELDS);
           if (!picked) { warnings.push('忽略空或非白名单叙事对象：' + cls.path); continue; }
           var cleanObj = {};
           var pKeys = Object.keys(picked);
+          var nName = '';
           for (var pj = 0; pj < pKeys.length; pj++) {
             var pk = pKeys[pj];
-            cleanObj[pk] = typeof picked[pk] === 'string' ? picked[pk] : String(picked[pk]);
+            if (pk === 'name') { nName = ppTrim(picked[pk]); continue; }
+            cleanObj[pk] = pk === 'log' ? picked[pk] : (typeof picked[pk] === 'string' ? picked[pk] : String(picked[pk]));
           }
-          var alignedId = ppFindAlignedCharId(cls.id, cleanObj.name, pendingNarr, existingVisual);
-          pendingNarr[alignedId] = Object.assign({}, pendingNarr[alignedId] || {}, cleanObj);
+          var alignedId = ppFindAlignedCharId(cls.id, nName, pendingNarr, existingVisual);
+          pendingNarr[alignedId] = Object.assign({}, pendingNarr[alignedId] || {}, cleanObj, nName ? { name: nName } : {});
           var setObj = {};
-          setObj['narrative.characters.' + alignedId] = cleanObj;
+          if (nName) { setObj['characters.' + alignedId + '.name'] = nName; }
+          if (Object.keys(cleanObj).length) { setObj['characters.' + alignedId + '.narrative'] = cleanObj; }
           ops.push({ $set: setObj });
           touched[alignedId] = 1;
         } else if (cls.segs.length === 4 && PP_NARRATIVE_FIELDS.indexOf(cls.segs[3]) >= 0) {
           if (val === undefined || val === null) { continue; }
-          var strVal = typeof val === 'string' ? val : String(val);
+          var isNameField = cls.segs[3] === 'name';
+          var strVal = cls.segs[3] === 'log' ? val : (typeof val === 'string' ? val : String(val));
           var leafPatch = {};
           leafPatch[cls.segs[3]] = strVal;
           var haveCharacter = Object.prototype.hasOwnProperty.call(pendingNarr, cls.id);
           pendingNarr[cls.id] = Object.assign({}, pendingNarr[cls.id] || {}, leafPatch);
           var setLeaf = {};
-          if (haveCharacter) { setLeaf['narrative.characters.' + cls.id + '.' + cls.segs[3]] = strVal; }
-          else { setLeaf['narrative.characters.' + cls.id] = leafPatch; }
+          if (isNameField) { setLeaf['characters.' + cls.id + '.name'] = strVal; }
+          else if (haveCharacter) { setLeaf['characters.' + cls.id + '.narrative.' + cls.segs[3]] = strVal; }
+          else { setLeaf['characters.' + cls.id + '.narrative'] = leafPatch; }
           ops.push({ $set: setLeaf });
           touched[cls.id] = 1;
         } else {
@@ -1408,7 +1636,209 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
   return { ok: true, ops: ops, touchedIds: Object.keys(touched), warnings: warnings };
 }
 
-var PP_THREAD_FIELDS = ['title', 'actor', 'status', 'progress', 'maxSteps', 'stage', 'trigger', 'visibility'];
+var PP_THREAD_FIELDS = ['title', 'actor', 'status', 'progress', 'maxSteps', 'stage', 'trigger', 'visibility', 'log'];
+
+/* 提取并校验主模型 <kami_vars>...</kami_vars> 统一 SOLVE 算子块（Schema v5） */
+export function extractKamiVarsBlocks(mesText) {
+  var src = ppStripThinking(mesText);
+  var re = /<(\/?)kami_vars\s*>/gi, m, start = -1, blocks = [];
+  while ((m = re.exec(src))) {
+    if (!m[1]) { start = re.lastIndex; continue; }
+    if (start < 0) { continue; }
+    var inner = ppTrim(src.slice(start, m.index));
+    if (inner) { blocks.push(inner); }
+    start = -1;
+  }
+  return blocks;
+}
+
+export function extractKamiVarsBlock(mesText) {
+  var blocks = extractKamiVarsBlocks(mesText);
+  return blocks[blocks.length - 1] || '';
+}
+
+function ppIsBlockedMainPath(rawPath) {
+  var p = ppTrim(rawPath).replace(/^@/, '').replace(/^\//, '').replace(/\//g, '.');
+  if (!p) { return true; }
+  var segs = p.split('.');
+  if (segs[0] === 'meta' || segs[0] === 'outfits' || segs[0] === 'folders' || segs[0] === 'imagetags') { return true; }
+  if (segs[0] === 'scene' && segs[1] === 'floors') { return true; }
+  if (segs[0] === 'characters' && segs[2] === 'visual') { return true; }
+  if (segs[0] === 'characters' && segs[2] === 'folder') { return true; }
+  if (segs.indexOf('visual') >= 0 && segs.length >= 2) { return true; }
+  return false;
+}
+
+export function sanitizeMainKamiVarsOps(rawTextOrOps, opts) {
+  opts = opts || {};
+  var existingChars = opts.existingCharacters && typeof opts.existingCharacters === 'object' ? opts.existingCharacters : {};
+  var existingThreads = opts.existingThreads && typeof opts.existingThreads === 'object' ? opts.existingThreads : {};
+  var existingWorld = opts.existingWorld && typeof opts.existingWorld === 'object' ? opts.existingWorld : {};
+  var allowChars = opts.allowCharacters !== false;
+  var allowThreads = opts.allowThreads !== false;
+  var allowWorld = opts.allowWorld !== false;
+  var allowScore = opts.allowScore !== false;
+  var allowRpg = opts.allowRpg !== false;
+  var allowNsfw = opts.allowNsfw !== false;
+  var parsed = rawTextOrOps;
+  if (typeof rawTextOrOps === 'string') {
+    var s = ppStripThinking(rawTextOrOps);
+    if (!s) { return { ok: true, ops: [], warnings: [] }; }
+    var fenceM = /```(?:json)?\s*([\s\S]*?)```/i.exec(s);
+    if (fenceM) { s = ppTrim(fenceM[1]); }
+    try {
+      parsed = typeof opts.parseOperations === 'function' ? opts.parseOperations(s) : JSON.parse(ppRepairJson(s));
+    } catch (e1) {
+      return { ok: false, ops: [], warnings: ['<kami_vars> JSON 解析失败：' + (e1 && e1.message ? e1.message : String(e1))] };
+    }
+  }
+  var list = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? [parsed] : []);
+  var warnings = [];
+  function charNarrSubKeys() { return ['tier', 'role', 'status', 'profile', 'relations', 'rpg', 'nsfw', 'narrative']; }
+  function isProtectedPlayerWorld(rawPath) {
+    var p = ppTrim(rawPath).replace(/^\//, '').replace(/\//g, '.');
+    var wid = '';
+    if (p.charAt(0) === '@') { wid = p.slice(1).split('.')[0]; }
+    else if (p.indexOf('world.') === 0) { wid = p.split('.')[1] || ''; }
+    return !!(wid && existingWorld[wid] && existingWorld[wid].source === '玩家');
+  }
+  function isWorldPath(kp) {
+    return kp.indexOf('world.') === 0 || (kp.charAt(0) === '@' && !!existingWorld[kp.slice(1).split('.')[0]]);
+  }
+  function isCharPath(kp) {
+    if (kp.indexOf('characters.') === 0) { return true; }
+    if (kp.charAt(0) === '@') {
+      var aid = kp.slice(1).split('.')[0];
+      if (existingChars[aid]) { return true; }
+      return /\.(?:narrative|profile|relations|rpg|nsfw|tier|role|status)(?:\.|$)/.test(kp);
+    }
+    return false;
+  }
+  function isThreadPath(kp) {
+    return kp.indexOf('threads.') === 0 || (kp.charAt(0) === '@' && !!existingThreads[kp.slice(1).split('.')[0]]);
+  }
+  function stripDisallowedCharSlices(kp, val) {
+    var p = ppTrim(kp).replace(/^\//, '').replace(/\//g, '.');
+    if (p.indexOf('characters.') === 0 || (p.charAt(0) === '@' && isCharPath(p))) {
+      var parts = p.split('.');
+      var sub = p.charAt(0) === '@' ? parts[1] : parts[2];
+      if (sub === 'rpg' && !allowRpg) { warnings.push('数值与背包切片未开启，已跳过：' + kp); return { skip: true }; }
+      if (sub === 'nsfw' && !allowNsfw) { warnings.push('亲密域切片未开启，已跳过：' + kp); return { skip: true }; }
+      if (sub === 'relations' && parts[p.charAt(0) === '@' ? 3 : 4] === 'score' && !allowScore) {
+        warnings.push('好感数值切片未开启，已跳过：' + kp); return { skip: true };
+      }
+      if (val && typeof val === 'object' && !Array.isArray(val) && ((p.charAt(0) !== '@' && parts.length === 2) || (p.charAt(0) === '@' && parts.length === 1))) {
+        var cp = Object.assign({}, val);
+        if (Object.prototype.hasOwnProperty.call(cp, 'visual')) { delete cp.visual; warnings.push('已剥离主模型写入角色中的 visual 字段：' + kp); }
+        if (!allowRpg && Object.prototype.hasOwnProperty.call(cp, 'rpg')) { delete cp.rpg; warnings.push('已剥离未开启 rpg 切片：' + kp); }
+        if (!allowNsfw && Object.prototype.hasOwnProperty.call(cp, 'nsfw')) { delete cp.nsfw; warnings.push('已剥离未开启 nsfw 切片：' + kp); }
+        if (!allowScore && cp.relations && typeof cp.relations === 'object') {
+          var rc = {};
+          Object.keys(cp.relations).forEach(function (rk) {
+            var rv = cp.relations[rk];
+            if (rv && typeof rv === 'object') { var item = Object.assign({}, rv); delete item.score; rc[rk] = item; }
+          });
+          cp.relations = rc;
+        }
+        return { skip: false, val: cp };
+      }
+    }
+    return { skip: false, val: val };
+  }
+  function filterObj(stmt) {
+    if (!stmt || typeof stmt !== 'object' || Array.isArray(stmt)) { return null; }
+    var out = {};
+    var keys = Object.keys(stmt);
+    for (var ki = 0; ki < keys.length; ki++) {
+      var op = keys[ki];
+      var body = stmt[op];
+      if (op === '$group') {
+        if (!Array.isArray(body)) { continue; }
+        var gOut = [];
+        for (var gi = 0; gi < body.length; gi++) {
+          var sub = filterObj(body[gi]);
+          if (sub) { gOut.push(sub); }
+        }
+        if (gOut.length) { out.$group = gOut; }
+        continue;
+      }
+      if (op === '$deleteEntity' || op === '$unset') {
+        var targets = typeof body === 'string' ? [body] : (Array.isArray(body) ? body : []);
+        var kept = [];
+        for (var ti = 0; ti < targets.length; ti++) {
+          var tRaw = ppTrim(targets[ti]);
+          if (ppIsBlockedMainPath(tRaw)) { warnings.push('主模型禁止删除内部路径：' + tRaw); continue; }
+          if (isProtectedPlayerWorld(tRaw)) { warnings.push('已保护玩家确立的世界志铁律，禁止删除：' + tRaw); continue; }
+          var tid = tRaw.charAt(0) === '@' ? tRaw.slice(1).split('.')[0] : '';
+          var cRec = tid ? existingChars[tid] : null;
+          var isFullCharDel = (tRaw.charAt(0) === '@' && tRaw.indexOf('.') < 0 && !!cRec) || /^characters\.[^.]+$/.test(tRaw);
+          var delId = tid || (isFullCharDel ? tRaw.split('.')[1] : '');
+          var hasVis = !!(delId && existingChars[delId] && existingChars[delId].visual && Object.keys(existingChars[delId].visual).some(function (vk) {
+            var vv = existingChars[delId].visual[vk];
+            return vv && (typeof vv === 'string' ? !!vv : (Array.isArray(vv) ? vv.length > 0 : (typeof vv === 'object' ? Object.keys(vv).length > 0 : true)));
+          }));
+          if (isFullCharDel && hasVis) {
+            /* 保护视觉资产：有 visual 的角色被主模型删除时，仅清空叙事相关字段 */
+            warnings.push('已保护角色视觉资产，删除降级为仅清理叙事域：' + delId);
+            var existingKeys = charNarrSubKeys().filter(function (nk) { return existingChars[delId][nk] !== undefined; });
+            var unsetList = existingKeys.length ? existingKeys.map(function (nk) { return 'characters.' + delId + '.' + nk; }) : ['characters.' + delId + '.profile'];
+            out.$unset = (out.$unset || []).concat(unsetList);
+            continue;
+          }
+          if (!allowChars && isCharPath(tRaw)) { continue; }
+          if (!allowThreads && isThreadPath(tRaw)) { continue; }
+          if (!allowWorld && isWorldPath(tRaw)) { continue; }
+          kept.push(tRaw);
+        }
+        if (kept.length) { out[op] = (out[op] || []).concat(kept); }
+        continue;
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) { continue; }
+      if (op === '$transfer') {
+        if (!allowChars || !allowRpg) { warnings.push('数值与背包切片未开启，已拦截 $transfer'); continue; }
+        var trOut = {};
+        Object.keys(body).forEach(function (srcP) {
+          if (ppIsBlockedMainPath(srcP) || !body[srcP] || typeof body[srcP] !== 'object') { return; }
+          var dsts = {};
+          Object.keys(body[srcP]).forEach(function (dstP) {
+            if (!ppIsBlockedMainPath(dstP)) { dsts[dstP] = body[srcP][dstP]; }
+          });
+          if (Object.keys(dsts).length) { trOut[srcP] = dsts; }
+        });
+        if (Object.keys(trOut).length) { out.$transfer = trOut; }
+        continue;
+      }
+      if (op === '$createEntity' || op === '$set' || op === '$inc' || op === '$push' || op === '$pull') {
+        var mapOut = {};
+        var bKeys = Object.keys(body);
+        for (var bi = 0; bi < bKeys.length; bi++) {
+          var kp = bKeys[bi];
+          if (ppIsBlockedMainPath(kp)) { warnings.push('主模型禁止写入内部路径：' + kp); continue; }
+          if (isProtectedPlayerWorld(kp)) { warnings.push('已保护玩家确立的世界志铁律，禁止修改：' + kp); continue; }
+          var charHit = isCharPath(kp);
+          var threadHit = isThreadPath(kp);
+          var worldHit = isWorldPath(kp);
+          if (!allowChars && charHit) { warnings.push('角色档案未处于直出模式，已跳过：' + kp); continue; }
+          if (!allowThreads && threadHit) { warnings.push('剧情暗线未处于直出模式，已跳过：' + kp); continue; }
+          if (!allowWorld && worldHit) { warnings.push('世界志未处于直出模式，已跳过：' + kp); continue; }
+          var sliced = stripDisallowedCharSlices(kp, body[kp]);
+          if (sliced.skip) { continue; }
+          mapOut[kp] = sliced.val;
+        }
+        if (Object.keys(mapOut).length) { out[op] = mapOut; }
+        continue;
+      }
+      warnings.push('主模型忽略不支持的算子：' + op);
+    }
+    return Object.keys(out).length ? out : null;
+  }
+  var cleanOps = [];
+  for (var i = 0; i < list.length; i++) {
+    var filtered = filterObj(list[i]);
+    if (filtered) { cleanOps.push(filtered); }
+  }
+  return { ok: true, ops: cleanOps, warnings: warnings };
+}
 
 /* 只读取正文里闭合的暗线块，跳过思考中的草稿与未完成的流式输出。 */
 export function extractWorldThreadsBlocks(mesText) {
@@ -1432,16 +1862,26 @@ export function extractWorldThreadsBlock(mesText) {
 function ppClassifyThreadPath(rawPath) {
   var p = ppTrim(rawPath);
   if (!p) { return { ok: false, path: '' }; }
-  var segs = p.charAt(0) === '/' ? p.slice(1).split('/') : p.split('.');
-  segs = segs.map(ppTrim);
-  if (segs[0] !== 'narrative' || segs[1] !== 'threads' || !segs[2]) {
+  if (p.charAt(0) === '@') {
+    var aSegs = p.slice(1).split('.').map(ppTrim);
+    var aid = aSegs[0].replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
+    if (!aid || aid === '__proto__' || aid === 'prototype' || aid === 'constructor') { return { ok: false, path: p }; }
+    if (aSegs.length === 1) { return { ok: true, segs: ['threads', aid], id: aid, field: '', path: 'threads.' + aid }; }
+    if (aSegs.length === 2 && PP_THREAD_FIELDS.indexOf(aSegs[1]) >= 0) {
+      return { ok: true, segs: ['threads', aid, aSegs[1]], id: aid, field: aSegs[1], path: 'threads.' + aid + '.' + aSegs[1] };
+    }
     return { ok: false, path: p };
   }
-  var id = ppTrim(segs[2]).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
+  var segs = p.charAt(0) === '/' ? p.slice(1).split('/') : p.split('.');
+  segs = segs.map(ppTrim);
+  if (segs[0] !== 'threads' || !segs[1]) {
+    return { ok: false, path: p };
+  }
+  var id = ppTrim(segs[1]).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
   if (!id || id === '__proto__' || id === 'prototype' || id === 'constructor') { return { ok: false, path: p }; }
-  if (segs.length === 3) { return { ok: true, segs: ['narrative', 'threads', id], id: id, field: '', path: 'narrative.threads.' + id }; }
-  if (segs.length === 4 && PP_THREAD_FIELDS.indexOf(segs[3]) >= 0) {
-    return { ok: true, segs: ['narrative', 'threads', id, segs[3]], id: id, field: segs[3], path: 'narrative.threads.' + id + '.' + segs[3] };
+  if (segs.length === 2) { return { ok: true, segs: ['threads', id], id: id, field: '', path: 'threads.' + id }; }
+  if (segs.length === 3 && PP_THREAD_FIELDS.indexOf(segs[2]) >= 0) {
+    return { ok: true, segs: ['threads', id, segs[2]], id: id, field: segs[2], path: 'threads.' + id + '.' + segs[2] };
   }
   return { ok: false, path: p };
 }
@@ -1504,9 +1944,9 @@ function ppThreadEntries(body) {
         path = 'narrative.threads';
       }
     }
-    if ((path === 'narrative.threads' || path === '/narrative/threads') && value && typeof value === 'object' && !Array.isArray(value)) {
+    if ((path === 'threads' || path === '/threads') && value && typeof value === 'object' && !Array.isArray(value)) {
       Object.keys(value).forEach(function (id) {
-        if (!/[./]/.test(id)) { result.push(['narrative.threads.' + id, value[id]]); }
+        if (!/[./]/.test(id)) { result.push(['threads.' + id, value[id]]); }
       });
     } else { result.push([key, value]); }
   });
@@ -1551,7 +1991,7 @@ export function sanitizeMainWorldThreadBlocks(blocks, opts) {
         var targets = typeof body === 'string' ? [body] : (Array.isArray(body) ? body : []);
         for (var ti = 0; ti < targets.length; ti++) {
           var clsU = ppClassifyThreadPath(targets[ti]);
-          if (!clsU.ok || clsU.segs.length !== 3) {
+          if (!clsU.ok || clsU.segs.length !== 2) {
             warnings.push('已拦截非白名单暗线删除路径：' + String(targets[ti]));
             continue;
           }
@@ -1575,7 +2015,7 @@ export function sanitizeMainWorldThreadBlocks(blocks, opts) {
           var incPath = paths[ii];
           var clsI = ppClassifyThreadPath(incPath);
           if (!clsI.ok || clsI.field !== 'progress') {
-            warnings.push('暗线 $inc 仅允许 narrative.threads.<id>.progress：' + incPath);
+            warnings.push('暗线 $inc 仅允许 threads.<id>.progress：' + incPath);
             continue;
           }
           var delta = ppThreadNumber(body[incPath]);
@@ -1643,7 +2083,7 @@ export function sanitizeMainWorldThreadBlocks(blocks, opts) {
         pendingState[cls.id] = Object.assign({}, prev, patch);
         /* 旧版内核也支持整条新建，已有记录按字段合并。 */
         var setObj = {};
-        setObj['narrative.threads.' + cls.id] = patch;
+        setObj['threads.' + cls.id] = patch;
         ops.push({ $set: setObj });
         touched[cls.id] = 1;
       }
@@ -1653,4 +2093,271 @@ export function sanitizeMainWorldThreadBlocks(blocks, opts) {
   var expected = Object.create(null);
   touchedIds.forEach(function (id) { expected[id] = pendingState[id] || null; });
   return { ok: true, ops: ops, touchedIds: touchedIds, warnings: warnings, expected: expected };
+}
+
+/* 统一二次处理 SOLVE 算子多域白名单（Schema v5）：
+   严格按已启用模块放行 characters（tier/role/status/profile/relations/rpg/nsfw/visual）、threads、world、outfits、scene.current，
+   保护 source==='玩家' 的世界志铁律与未授权域数据，支持 $transfer 货币守恒转移，并拦截一切内部路径。 */
+export function sanitizeUnifiedPostProcSolveOps(rawTextOrOps, opts) {
+  opts = opts || {};
+  var allowChar = !!opts.allowCharacters;
+  var allowThread = !!opts.allowThreads;
+  var allowWorld = !!opts.allowWorld;
+  var allowScene = !!opts.allowScene;
+  var allowVisual = !!opts.allowVisual;
+  var allowScore = opts.allowScore !== false;
+  var allowRpg = opts.allowRpg !== false;
+  var allowNsfw = opts.allowNsfw !== false;
+  var existingNarr = (opts.existingNarrative && typeof opts.existingNarrative === 'object') ? opts.existingNarrative : {};
+  var existingVis = (opts.existingVisual && typeof opts.existingVisual === 'object') ? opts.existingVisual : {};
+  var existingThreads = (opts.existingThreads && typeof opts.existingThreads === 'object') ? opts.existingThreads : {};
+  var existingWorld = (opts.existingWorld && typeof opts.existingWorld === 'object') ? opts.existingWorld : {};
+  var parsed = rawTextOrOps;
+  var emptyCounts = { characters: 0, threads: 0, world: 0, visual: 0, scene: 0 };
+  if (typeof rawTextOrOps === 'string') {
+    var s = ppStripThinking(rawTextOrOps);
+    if (!s) { return { ok: true, ops: [], warnings: [], counts: emptyCounts }; }
+    var fenceM = /```(?:json)?\s*([\s\S]*?)```/i.exec(s);
+    if (fenceM) { s = ppTrim(fenceM[1]); }
+    try {
+      parsed = typeof opts.parseOperations === 'function' ? opts.parseOperations(s) : JSON.parse(ppRepairJson(s));
+    } catch (e1) {
+      return { ok: false, ops: [], warnings: ['solve_ops JSON 解析失败：' + (e1 && e1.message ? e1.message : String(e1))], counts: emptyCounts };
+    }
+  }
+  var list = Array.isArray(parsed) ? parsed : (parsed && typeof parsed === 'object' ? [parsed] : []);
+  var warnings = [];
+  var counts = { characters: 0, threads: 0, world: 0, visual: 0, scene: 0 };
+
+  function normSegs(rawPath) {
+    var p = ppTrim(rawPath).replace(/^\//, '').replace(/\//g, '.');
+    if (!p) { return null; }
+    if (p.charAt(0) === '@') {
+      var aParts = p.slice(1).split('.').map(ppTrim).filter(Boolean);
+      if (!aParts.length) { return null; }
+      var eid = aParts[0];
+      if (existingThreads[eid]) { return ['threads'].concat(aParts); }
+      if (existingWorld[eid]) { return ['world'].concat(aParts); }
+      if (existingNarr[eid] || existingVis[eid]) { return ['characters'].concat(aParts); }
+      return ['characters'].concat(aParts);
+    }
+    var segs = p.split('.').map(ppTrim).filter(Boolean);
+    return segs.length ? segs : null;
+  }
+  function isInternalSegs(segs) {
+    if (!segs || !segs.length) { return true; }
+    if (segs[0] === 'meta' || segs[0] === 'imagetags' || segs[0] === 'folders') { return true; }
+    if (segs[0] === 'scene' && segs[1] === 'floors') { return true; }
+    return false;
+  }
+  function isProtectedPlayerWorldSegs(segs) {
+    return segs && segs[0] === 'world' && segs[1] && existingWorld[segs[1]] && existingWorld[segs[1]].source === '玩家';
+  }
+  function hasNonEmpty(obj) {
+    if (!obj || typeof obj !== 'object') { return false; }
+    var ks = Object.keys(obj);
+    for (var i = 0; i < ks.length; i++) {
+      var v = obj[ks[i]];
+      if (v === undefined || v === null || v === '') { continue; }
+      if (Array.isArray(v) && !v.length) { continue; }
+      if (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length) { continue; }
+      return true;
+    }
+    return false;
+  }
+  var NARR_SUBKEYS = ['narrative', 'profile', 'relations', 'tier', 'role', 'status', 'rpg', 'nsfw'];
+  function filterWritePath(rawPath, op, val) {
+    var segs = normSegs(rawPath);
+    if (!segs || isInternalSegs(segs)) {
+      warnings.push('已拦截内部/只读路径：' + rawPath);
+      return null;
+    }
+    var root = segs[0];
+    if (root === 'threads') {
+      if (!allowThread) { warnings.push('暗线模块未启用二次处理，已拦截：' + rawPath); return null; }
+      counts.threads++;
+      return { path: rawPath, val: val };
+    }
+    if (root === 'world') {
+      if (!allowWorld) { warnings.push('世界志模块未启用二次处理，已拦截：' + rawPath); return null; }
+      if (isProtectedPlayerWorldSegs(segs)) { warnings.push('已保护玩家确立的世界志铁律，禁止修改：' + rawPath); return null; }
+      counts.world++;
+      return { path: rawPath, val: val };
+    }
+    if (root === 'outfits') {
+      if (!allowVisual) { warnings.push('视觉/衣柜模块未启用，已拦截：' + rawPath); return null; }
+      counts.visual++;
+      return { path: rawPath, val: val };
+    }
+    if (root === 'scene') {
+      if (!allowScene || segs[1] !== 'current') { warnings.push('场景模块未启用或路径越界，已拦截：' + rawPath); return null; }
+      counts.scene++;
+      return { path: rawPath, val: val };
+    }
+    if (root === 'characters') {
+      var sub = segs[2];
+      if (NARR_SUBKEYS.indexOf(sub) >= 0) {
+        if (!allowChar) { warnings.push('角色叙事模块未启用二次处理，已拦截：' + rawPath); return null; }
+        if (sub === 'rpg' && !allowRpg) { warnings.push('数值与背包切片未开启，已拦截：' + rawPath); return null; }
+        if (sub === 'nsfw' && !allowNsfw) { warnings.push('亲密域切片未开启，已拦截：' + rawPath); return null; }
+        if (sub === 'relations' && segs[4] === 'score' && !allowScore) { warnings.push('好感数值切片未开启，已拦截：' + rawPath); return null; }
+        counts.characters++;
+        return { path: rawPath, val: val };
+      }
+      if (sub === 'visual' || sub === 'folder') {
+        if (!allowVisual) { warnings.push('角色视觉模块未启用，已拦截：' + rawPath); return null; }
+        counts.visual++;
+        return { path: rawPath, val: val };
+      }
+      if (sub === 'name' || sub === 'aliases') {
+        if (!allowChar && !allowVisual) { warnings.push('无权修改角色基本信息：' + rawPath); return null; }
+        if (allowChar) { counts.characters++; } else { counts.visual++; }
+        return { path: rawPath, val: val };
+      }
+      if (segs.length === 2 && val && typeof val === 'object' && !Array.isArray(val)) {
+        var nextVal = Object.assign({}, val);
+        var hasAllowed = false;
+        for (var ni = 0; ni < NARR_SUBKEYS.length; ni++) {
+          var nk = NARR_SUBKEYS[ni];
+          if (!Object.prototype.hasOwnProperty.call(nextVal, nk)) { continue; }
+          if (!allowChar) { delete nextVal[nk]; warnings.push('已剥离未授权 ' + nk + ' 字段：' + rawPath); }
+          else if (nk === 'rpg' && !allowRpg) { delete nextVal.rpg; warnings.push('已剥离未开启 rpg 切片：' + rawPath); }
+          else if (nk === 'nsfw' && !allowNsfw) { delete nextVal.nsfw; warnings.push('已剥离未开启 nsfw 切片：' + rawPath); }
+          else { hasAllowed = true; counts.characters++; }
+        }
+        if (Object.prototype.hasOwnProperty.call(nextVal, 'visual')) {
+          if (!allowVisual) { delete nextVal.visual; warnings.push('已剥离未授权 visual 字段：' + rawPath); }
+          else { hasAllowed = true; counts.visual++; }
+        }
+        if (Object.prototype.hasOwnProperty.call(nextVal, 'folder') && !allowVisual) {
+          delete nextVal.folder; warnings.push('已剥离未授权 folder 字段：' + rawPath);
+        }
+        if (allowChar || allowVisual) {
+          if (nextVal.name || nextVal.aliases || nextVal.$from) { hasAllowed = true; }
+        }
+        if (!hasAllowed) { return null; }
+        return { path: rawPath, val: nextVal };
+      }
+      warnings.push('已拦截未知角色路径：' + rawPath);
+      return null;
+    }
+    warnings.push('已拦截非白名单根路径：' + rawPath);
+    return null;
+  }
+
+  function filterStmt(stmt) {
+    if (!stmt || typeof stmt !== 'object' || Array.isArray(stmt)) { return null; }
+    var out = {};
+    var keys = Object.keys(stmt);
+    for (var ki = 0; ki < keys.length; ki++) {
+      var op = keys[ki];
+      var body = stmt[op];
+      if (op === '$group') {
+        if (!Array.isArray(body)) { continue; }
+        var grp = [];
+        for (var gi = 0; gi < body.length; gi++) {
+          var sub = filterStmt(body[gi]);
+          if (sub) { grp.push(sub); }
+        }
+        if (grp.length) { out.$group = grp; }
+        continue;
+      }
+      if (op === '$deleteEntity' || op === '$unset') {
+        var targets = typeof body === 'string' ? [body] : (Array.isArray(body) ? body : []);
+        var kept = [];
+        for (var ti = 0; ti < targets.length; ti++) {
+          var tRaw = ppTrim(targets[ti]);
+          var segs = normSegs(tRaw);
+          if (!segs || isInternalSegs(segs)) { warnings.push('已拦截内部/只读删除路径：' + tRaw); continue; }
+          if (segs[0] === 'threads') {
+            if (!allowThread) { warnings.push('暗线模块未启用，禁止删除：' + tRaw); continue; }
+            kept.push(tRaw); counts.threads++; continue;
+          }
+          if (segs[0] === 'world') {
+            if (!allowWorld) { warnings.push('世界志模块未启用，禁止删除：' + tRaw); continue; }
+            if (isProtectedPlayerWorldSegs(segs)) { warnings.push('已保护玩家确立的世界志铁律，禁止删除：' + tRaw); continue; }
+            kept.push(tRaw); counts.world++; continue;
+          }
+          if (segs[0] === 'outfits') {
+            if (!allowVisual) { warnings.push('视觉模块未启用，禁止删除衣柜：' + tRaw); continue; }
+            kept.push(tRaw); counts.visual++; continue;
+          }
+          if (segs[0] === 'scene') {
+            if (!allowScene || segs[1] !== 'current') { warnings.push('场景模块未启用，禁止删除：' + tRaw); continue; }
+            kept.push(tRaw); counts.scene++; continue;
+          }
+          if (segs[0] === 'characters') {
+            var cid = segs[1];
+            if (segs.length === 2) {
+              var hasN = hasNonEmpty(existingNarr[cid]);
+              var hasV = hasNonEmpty(existingVis[cid]);
+              if (allowChar && allowVisual) {
+                kept.push(tRaw); counts.characters++; counts.visual++;
+              } else if (allowChar && !allowVisual) {
+                if (hasV) {
+                  warnings.push('已保护角色视觉资产，删除降级为仅清理叙事域：' + cid);
+                  out.$unset = (out.$unset || []).concat(['characters.' + cid + '.narrative']);
+                  counts.characters++;
+                } else { kept.push(tRaw); counts.characters++; }
+              } else if (!allowChar && allowVisual) {
+                if (hasN) {
+                  warnings.push('已保护角色叙事资产，删除降级为仅清理 visual：' + cid);
+                  out.$unset = (out.$unset || []).concat(['characters.' + cid + '.visual']);
+                  counts.visual++;
+                } else { kept.push(tRaw); counts.visual++; }
+              } else {
+                warnings.push('无权删除角色：' + tRaw);
+              }
+            } else if (NARR_SUBKEYS.indexOf(segs[2]) >= 0) {
+              if (!allowChar) { warnings.push('无权删除角色叙事字段：' + tRaw); continue; }
+              kept.push(tRaw); counts.characters++;
+            } else if (segs[2] === 'visual' || segs[2] === 'folder') {
+              if (!allowVisual) { warnings.push('无权删除角色视觉字段：' + tRaw); continue; }
+              kept.push(tRaw); counts.visual++;
+            }
+            continue;
+          }
+          warnings.push('已拦截非白名单删除路径：' + tRaw);
+        }
+        if (kept.length) { out[op] = (out[op] || []).concat(kept); }
+        continue;
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) { continue; }
+      if (op === '$transfer') {
+        if (!allowChar || !allowRpg) { warnings.push('数值与背包切片未开启，已拦截 $transfer'); continue; }
+        var trOut = {};
+        Object.keys(body).forEach(function (srcP) {
+          var sSegs = normSegs(srcP);
+          if (!sSegs || isInternalSegs(sSegs) || !body[srcP] || typeof body[srcP] !== 'object') { return; }
+          var dsts = {};
+          Object.keys(body[srcP]).forEach(function (dstP) {
+            var dSegs = normSegs(dstP);
+            if (dSegs && !isInternalSegs(dSegs)) { dsts[dstP] = body[srcP][dstP]; }
+          });
+          if (Object.keys(dsts).length) { trOut[srcP] = dsts; counts.characters++; }
+        });
+        if (Object.keys(trOut).length) { out.$transfer = trOut; }
+        continue;
+      }
+      if (op === '$createEntity' || op === '$set' || op === '$inc' || op === '$push' || op === '$pull') {
+        var mapOut = {};
+        var bKeys = Object.keys(body);
+        for (var bi = 0; bi < bKeys.length; bi++) {
+          var res = filterWritePath(bKeys[bi], op, body[bKeys[bi]]);
+          if (res) { mapOut[res.path] = res.val; }
+        }
+        if (Object.keys(mapOut).length) { out[op] = mapOut; }
+        continue;
+      }
+      warnings.push('忽略不支持的算子：' + op);
+    }
+    return Object.keys(out).length ? out : null;
+  }
+
+  var cleanOps = [];
+  for (var i = 0; i < list.length; i++) {
+    var f = filterStmt(list[i]);
+    if (f) { cleanOps.push(f); }
+  }
+  return { ok: true, ops: cleanOps, warnings: warnings, counts: counts };
 }
