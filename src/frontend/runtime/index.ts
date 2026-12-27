@@ -14,6 +14,7 @@ import { validateManifest, type SkinManifest } from '../skin-engine/package';
 import { createLayer, type Layer } from '../surfaces/layer';
 import { MessageMounts, mountSurface, nthTag, type MessageMountOptions } from '../surfaces/messages';
 import { ChatFrontend, type ChatFrontendOptions } from '../message/tavern';
+import { upsertSceneStateInRaw } from '../message/scene-clock';
 import { MsgResume } from '../message/msg-resume';
 import { MsgPart } from '../message/view';
 import { FALLBACK_SKIN } from './fallback-skin';
@@ -50,6 +51,8 @@ export interface Runtime {
   chatFrontend(o: Omit<ChatFrontendOptions, 'hub' | 'doc' | 'attrs' | 'icons' | 'onRoot'> & { doc?: Document }): ChatFrontend;
   /** 独立消息表面挂载（供消息前端关闭时仍保持 Shadow DOM + 皮肤同步） */
   mountSurface(el: Element, render: () => React.ReactNode, opts?: { doc?: Document; colors?: () => 'skin' | 'tavern' }): { update(): void; stop(): void };
+  /** 原地更新消息原文中的 <scene_state> JSON 块 */
+  upsertSceneStateInRaw: typeof upsertSceneStateInRaw;
   /** 皮肤管理器（设置按皮肤分别保存，变化交给 applySkin）；由「🧪 显示」脚本实例化 */
   SkinManager: typeof SkinManager;
   /** 现成的面板（脚本用 React.createElement 挂到 layer() 上） */
@@ -217,6 +220,7 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
       };
     },
     SkinManager,
+    upsertSceneStateInRaw,
     panels: { DisplayPanel, SkinChoices, PresetPanel, GuidePanel, GuardPanel, ToolboxPanel, ManualSearchDialog, UpdateAskDialog, UpdateProgressDialog, MergeReviewDialog, MsgResume, MsgPart },
     engine: { resolveScheme, auditScheme, validateManifest, composeSkin, nthTag },
     dispose() {

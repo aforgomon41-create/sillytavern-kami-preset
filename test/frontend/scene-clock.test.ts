@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { parseSceneClockFromRaw, buildSceneClockView, classifySceneWeather, SCENE_WEATHER_GROUPS, SCENE_CLOCK_PROMPT_ID, type SceneClockFields } from '../../src/frontend/message/scene-clock';
+import { upsertSceneStateInRaw, parseSceneClockFromRaw, buildSceneClockView, classifySceneWeather, SCENE_WEATHER_GROUPS, SCENE_CLOCK_PROMPT_ID, type SceneClockFields } from '../../src/frontend/message/scene-clock';
 
 const wrap = (json: string): string => '<out_body><introduction>\n<!-- 奈亚子做前锋了~ -->\n<scene_state>' + json + '</scene_state>\n</introduction><content>\u3000\u3000正文内容。</content></out_body>';
 
@@ -176,4 +176,14 @@ test('版式：时间类独占第一行、天气温度地点在第二行、整�
   assert.ok(!pBlock.includes("'seg'"), 'parts 清单不再含 seg');
   assert.ok(pBlock.includes("'row'") && pBlock.includes("'sep'"), 'parts 清单保留 row 与 sep');
   assert.ok(pBlock.includes("'date-group'"), 'parts 清单含 date-group');
+});
+
+test('时钟编辑仅改最后一个有效前言时钟，保留额外资料、正文和坏块', () => {
+  const raw = wrap('{"年":2026,"天气":"晴","额外":[1,2]}').replace('</introduction>', '<scene_state>{bad}</scene_state></introduction>');
+  const fields = parseSceneClockFromRaw(raw)!;
+  const out = upsertSceneStateInRaw(raw, { ...fields, weather: '小雪' });
+  assert.equal(out, raw.replace('晴','小雪'));
+  assert.equal(parseSceneClockFromRaw(out)?.weather,'小雪');
+  assert.equal(upsertSceneStateInRaw('普通正文',fields),'普通正文');
+  assert.throws(() => upsertSceneStateInRaw(raw,{...fields, weather:'雨'.repeat(81)}));
 });

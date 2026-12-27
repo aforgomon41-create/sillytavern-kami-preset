@@ -7,7 +7,8 @@
  */
 import * as React from 'react';
 import { k, part } from '../ds/hooks';
-import { buildSceneClockView, parseSceneClockFromRaw, type SceneClockData, type SceneClockFields, type SceneWeatherKind } from './scene-clock';
+import { Button, Dialog, Field, ICONS, PortalProvider, TextField } from '../ds';
+import { buildSceneClockView, parseSceneClockFromRaw, SCENE_CLOCK_FIELD_NAMES, type SceneClockData, type SceneClockFields, type SceneWeatherKind } from './scene-clock';
 
 const WeatherSvg = ({ kind }: { kind: SceneWeatherKind }): React.JSX.Element => {
   const p = {
@@ -69,15 +70,86 @@ const WeatherSvg = ({ kind }: { kind: SceneWeatherKind }): React.JSX.Element => 
 
 type Variant = 'clock' | 'date' | 'meta';
 
-export function SceneClock({ fields, className = '', fallback = false }: { fields: SceneClockFields | null | undefined; className?: string; fallback?: boolean }) {
+export interface SceneClockEditorApi {
+  begin?(): void;
+  save(mesId: number, fields: SceneClockFields): Promise<unknown>;
+}
+
+const SCENE_FIELD_KEYS: ReadonlyArray<readonly [typeof SCENE_CLOCK_FIELD_NAMES[number], keyof SceneClockFields]> = [
+  ['历法', 'calendar'], ['年', 'year'], ['月', 'month'], ['日', 'day'],
+  ['星期', 'weekday'], ['节日', 'festival'], ['时', 'hour'], ['分', 'minute'],
+  ['区域', 'region'], ['地点', 'place'], ['天气', 'weather'], ['温度', 'temperature']
+];
+
+export function SceneClock({ fields, className = '', fallback = false, mesId, editor = null, dialogPortal = null }: {
+  fields: SceneClockFields | null | undefined;
+  className?: string;
+  fallback?: boolean;
+  mesId?: number;
+  editor?: SceneClockEditorApi | null;
+  dialogPortal?: HTMLElement | null;
+}) {
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState<SceneClockFields | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const [errMsg, setErrMsg] = React.useState('');
+
   const v = fields ? buildSceneClockView(fields) : null;
-  if (!v) { return null; }
+  if (!v || !fields) { return null; }
   const variant: Variant = v.time ? 'clock' : (v.dateMain || v.weekday || v.calendar) ? 'date' : 'meta';
   const hasWeather = v.hasWeather;
   const hasClockDate = !!(v.time || v.dateMain || v.weekday || v.calendar || v.festival);
   const hasPlace = !!v.placeFull;
+  const canEdit = !!editor && typeof mesId === 'number';
+  const Pen = ICONS['pen'];
+
+  const openEdit = (ev: React.MouseEvent): void => {
+    ev.stopPropagation();
+    if (!canEdit || !editor || typeof mesId !== 'number') { return; }
+    editor.begin?.();
+    setDraft({ ...fields });
+    setErrMsg('');
+    setEditing(true);
+  };
+
+  const handleSave = (): void => {
+    if (!draft || !editor || typeof mesId !== 'number' || saving) { return; }
+    setSaving(true);
+    setErrMsg('');
+    void Promise.resolve(editor.save(mesId, draft)).then(() => {
+      setEditing(false);
+    }).catch((err: unknown) => {
+      setErrMsg(err && (err as Error).message ? (err as Error).message : String(err));
+    }).finally(() => setSaving(false));
+  };
 
   const inlineStyle = { '--sc-tint': v.tint } as React.CSSProperties;
+
+  const dialogNode = editing && draft ? (
+    <PortalProvider container={dialogPortal ?? null}>
+      <Dialog clean open onOpenChange={(o) => { if (!o && !saving) { setEditing(false); } }}
+        title="编辑场景时钟" size="md"
+        footer={<>
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => setEditing(false)}>取消</Button>
+          <Button size="sm" variant="primary" busy={saving} disabled={saving} onClick={handleSave}>保存</Button>
+        </>}>
+        <div style={{ display: 'grid', gap: 10 }}>
+          {errMsg ? <p style={{ margin: 0, fontSize: 12, color: 'var(--k-danger-text, var(--k-danger))' }} role="alert">{errMsg}</p> : null}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+            {SCENE_FIELD_KEYS.map(([label, key]) => (
+              <Field key={key} label={label}>
+                <TextField size="sm" value={draft[key]} onChange={(e) => {
+                  const val = e.target.value;
+                  setDraft((prev) => (prev ? { ...prev, [key]: val } : prev));
+                }} />
+              </Field>
+            ))}
+          </div>
+          <small>保存会改写本条回复的场景时钟，其他候选回复保持原样。</small>
+        </div>
+      </Dialog>
+    </PortalProvider>
+  ) : null;
 
   return (
     <div
@@ -90,6 +162,11 @@ export function SceneClock({ fields, className = '', fallback = false }: { field
       data-fallback={fallback ? '1' : undefined}
       data-kami-nocopy="true"
     >
+      {canEdit ? (
+        <button type="button" {...part('edit')} aria-label="编辑场景时钟" title="编辑场景时钟" onClick={openEdit}>
+          {Pen ? <Pen width={12} height={12} strokeWidth={1.75} /> : '✎'}
+        </button>
+      ) : null}
       {hasClockDate ? (
         <div {...part('row')} data-row="time">
           <span {...part('datetime')}>
@@ -136,6 +213,7 @@ export function SceneClock({ fields, className = '', fallback = false }: { field
           ) : null}
         </div>
       ) : null}
+      {dialogNode}
     </div>
   );
 }

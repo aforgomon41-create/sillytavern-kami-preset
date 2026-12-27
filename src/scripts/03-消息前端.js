@@ -10,7 +10,7 @@
  */
 (function () {
   /* @@KAMI_SKINS_NEXT_DEFAULT@@ */
-  var VERSION = '0.6';
+  var VERSION = '0.7';
   var ENABLE_KEY = 'kami.msgfe';   /* localStorage：'0' = 关（显示面板「消息前端」开关） */
   var PARTS_KEY = 'kami.msgfe.parts';   /* localStorage：分块开关 {"body":false,…}，只记关掉的；显示面板「消息前端」下面那一组 */
   var PART_IDS = ['body', 'think', 'search', 'options'];
@@ -41,7 +41,207 @@
   })();
   var HDOC = HOST.document;
   var disposed = false, cf = null, unsubs = [], timer = null, rtRef = null, hideHandler = null, readyHandler = null;
+  var thRecObserver = null, thRecChatEl = null, thRecRetryTimer = null, thRecUnsubs = [];
+  var thRecRecovered = new WeakSet(), thRecPending = new Map(), thRecLastAt = new Map();
+  var TH_REC_DEBOUNCE_MS = 180, TH_REC_COOLDOWN_MS = 500;
   function log(msg) { try { console.log('[消息前端] ' + msg); } catch (e) { } }
+
+  /* ── .TH-render 静默被冲掉后的轻量恢复守卫（即使关闭消息前端外壳也工作） ──
+     典型场景：RUBY 的 formatMarks / sex-combat 直接调 ST 的 updateMessageBlock(idx, m)
+     而不派发 MESSAGE_UPDATED / CHARACTER_MESSAGE_RENDERED，导致酒馆助手（JS-Slash-Runner）
+     的 .TH-render 与 iframe 全部退化成裸 <pre><code><!doctype html>...</code></pre>。 */
+  function jsrRenderConfig() {
+    var c = ctx();
+    var r = c && c.extensionSettings && c.extensionSettings.tavern_helper && c.extensionSettings.tavern_helper.render;
+    if (!r || r.enabled === false) { return null; }
+    var d = (typeof r.depth === 'number' && isFinite(r.depth)) ? Math.max(0, Math.floor(r.depth)) : 0;
+    return {
+      allowStreaming: r.allow_streaming === true,
+      depth: d,
+      depthIgnoreHidden: r.depth_ignore_hidden === true
+    };
+  }
+  function isInJsrDepth(mesId, cfg, chatArr) {
+    if (cfg.depth <= 0) { return true; }
+    if (!cfg.depthIgnoreHidden) { return mesId >= chatArr.length - cfg.depth; }
+    var counted = 0, i;
+    for (i = chatArr.length - 1; i >= 0; i--) {
+      var msg = chatArr[i];
+      if (!msg || msg.is_system) { continue; }
+      counted++;
+      if (i === mesId) { return true; }
+      if (counted >= cfg.depth) { break; }
+    }
+    return false;
+  }
+  function looksLikeFrontendHtml(src) {
+    return src.indexOf('html>') >= 0 || src.indexOf('<head>') >= 0 || src.indexOf('<body') >= 0;
+  }
+  function markExistingPresKnown(mesId) {
+    var cfg = jsrRenderConfig();
+    if (!cfg || !cfg.allowStreaming) { return; }
+    var scope = null;
+    if (typeof mesId === 'number' && isFinite(mesId) && mesId >= 0) {
+      scope = HDOC.querySelector('#chat > .mes[mesid="' + mesId + '"] .mes_text');
+      if (!scope) { return; }
+      var pres1 = scope.querySelectorAll('pre');
+      for (var i = 0; i < pres1.length; i++) { thRecRecovered.add(pres1[i]); }
+      return;
+    }
+    var chat = HDOC.getElementById('chat');
+    if (!chat) { return; }
+    var pres = chat.querySelectorAll('.mes .mes_text pre');
+    for (var j = 0; j < pres.length; j++) { thRecRecovered.add(pres[j]); }
+  }
+  function scheduleFloorThCheck(mesId, delayMs) {
+    if (disposed || !(typeof mesId === 'number' && isFinite(mesId) && mesId >= 0)) { return; }
+    var prev = thRecPending.get(mesId);
+    if (prev) { clearTimeout(prev); }
+    var waitMs = (typeof delayMs === 'number' && delayMs >= 0) ? delayMs : TH_REC_DEBOUNCE_MS;
+    thRecPending.set(mesId, setTimeout(function () {
+      thRecPending.delete(mesId);
+      checkFloorTh(mesId);
+    }, waitMs));
+  }
+  function checkFloorTh(mesId) {
+    if (disposed) { return; }
+    var cfg = jsrRenderConfig();
+    if (!cfg) { return; }
+    var c = ctx();
+    var chatArr = c && c.chat;
+    if (!Array.isArray(chatArr) || mesId < 0 || mesId >= chatArr.length) { return; }
+    var m = chatArr[mesId];
+    if (!m || m.is_user || m.is_system) { return; }
+    if (!isInJsrDepth(mesId, cfg, chatArr)) { return; }
+    if (stopVisible() && mesId === chatArr.length - 1) { return; }
+    var mes = HDOC.querySelector('#chat > .mes[mesid="' + mesId + '"]');
+    if (!mes || mes.getAttribute('is_user') === 'true' || mes.getAttribute('is_system') === 'true') { return; }
+    if (mes.querySelector('.mes_streaming')) { return; }
+    var text = mes.querySelector('.mes_text');
+    if (!text) { return; }
+    var curEdit = HDOC.getElementById('curEditTextarea');
+    if (text.querySelector('textarea') || (curEdit && curEdit.closest('.mes_text') === text)) { return; }
+    var pres = text.querySelectorAll('pre');
+    if (!pres.length) { return; }
+    var orphans = [];
+    for (var i = 0; i < pres.length; i++) {
+      var pre = pres[i];
+      if (pre.closest('.TH-render')) { continue; }
+      if (pre.hasAttribute('data-kami-msg-hidden') || pre.closest('[data-kami-msg-hidden]')) { continue; }
+      if (thRecRecovered.has(pre)) { continue; }
+      if (looksLikeFrontendHtml(pre.textContent || '')) { orphans.push(pre); }
+    }
+    if (!orphans.length) { return; }
+    var now = Date.now();
+    var elapsed = now - (thRecLastAt.get(mesId) || 0);
+    if (elapsed < TH_REC_COOLDOWN_MS) {
+      scheduleFloorThCheck(mesId, TH_REC_COOLDOWN_MS - elapsed + 20);
+      return;
+    }
+    for (var j = 0; j < orphans.length; j++) { thRecRecovered.add(orphans[j]); }
+    thRecLastAt.set(mesId, now);
+    var evTypes = c.eventTypes || {};
+    var evName = cfg.allowStreaming ? evTypes.CHARACTER_MESSAGE_RENDERED : evTypes.MESSAGE_UPDATED;
+    if (evName && c.eventSource && typeof c.eventSource.emit === 'function') {
+      try {
+        Promise.resolve(c.eventSource.emit(evName, mesId)).catch(function () { });
+      } catch (e) { }
+    }
+  }
+  function onThMutations(records) {
+    if (disposed || !records || !records.length) { return; }
+    var touched = new Set();
+    for (var i = 0; i < records.length; i++) {
+      var r = records[i];
+      var el = r.target && (r.target.nodeType === 1 ? r.target : r.target.parentElement);
+      if (!el) { continue; }
+      if (el.closest('.TH-render, [data-kami-msg-host], [data-kami-img-host], [data-kami-resume-bar]')) { continue; }
+      var mesText = el.closest('.mes_text');
+      if (mesText) {
+        if (mesText.querySelector('pre')) {
+          var mes = mesText.closest('.mes[mesid]');
+          if (mes) {
+            var id = Number(mes.getAttribute('mesid'));
+            if (isFinite(id) && id >= 0) { touched.add(id); }
+          }
+        }
+        continue;
+      }
+      if (r.type === 'childList' && r.addedNodes && r.addedNodes.length) {
+        for (var j = 0; j < r.addedNodes.length; j++) {
+          var n = r.addedNodes[j];
+          if (!n || n.nodeType !== 1) { continue; }
+          if (n.matches && n.matches('.mes[mesid]') && n.querySelector('.mes_text pre')) {
+            var nid = Number(n.getAttribute('mesid'));
+            if (isFinite(nid) && nid >= 0) { touched.add(nid); }
+          } else if (n.querySelectorAll) {
+            var nested = n.querySelectorAll('.mes[mesid]');
+            for (var k = 0; k < nested.length; k++) {
+              if (nested[k].querySelector('.mes_text pre')) {
+                var kid = Number(nested[k].getAttribute('mesid'));
+                if (isFinite(kid) && kid >= 0) { touched.add(kid); }
+              }
+            }
+          }
+        }
+      }
+    }
+    touched.forEach(function (mid) { scheduleFloorThCheck(mid, TH_REC_DEBOUNCE_MS); });
+  }
+  function attachThObserver() {
+    if (disposed) { return false; }
+    var chat = HDOC.getElementById('chat');
+    if (!chat) { return false; }
+    if (thRecObserver && thRecChatEl === chat) { return true; }
+    if (thRecObserver) { try { thRecObserver.disconnect(); } catch (e) { } thRecObserver = null; }
+    var MO = HOST.MutationObserver || MutationObserver;
+    if (!MO) { return false; }
+    thRecChatEl = chat;
+    thRecObserver = new MO(onThMutations);
+    thRecObserver.observe(chat, { childList: true, subtree: true });
+    return true;
+  }
+  function startThRecovery() {
+    stopThRecovery();
+    if (disposed) { return; }
+    if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined') {
+      var sub = function (name, fn) {
+        var ev = tavern_events[name];
+        if (!ev) { return; }
+        try { var s = eventOn(ev, fn); if (s) { thRecUnsubs.push(s); } } catch (e) { }
+      };
+      sub('CHAT_CHANGED', function () {
+        thRecLastAt.clear();
+        attachThObserver();
+        setTimeout(function () { if (!disposed) { markExistingPresKnown(); } }, 0);
+      });
+      sub('CHARACTER_MESSAGE_RENDERED', function (id) {
+        var n = Number(id);
+        setTimeout(function () {
+          if (!disposed) { markExistingPresKnown(isFinite(n) && String(id) !== '' && typeof id !== 'object' ? n : undefined); }
+        }, 0);
+      });
+    }
+    if (!attachThObserver()) {
+      var tries = 0;
+      (function retryAttach() {
+        if (disposed || attachThObserver()) { thRecRetryTimer = null; return; }
+        if (++tries < 50) { thRecRetryTimer = setTimeout(retryAttach, 200); }
+      })();
+    } else {
+      markExistingPresKnown();
+    }
+  }
+  function stopThRecovery() {
+    if (thRecRetryTimer) { clearTimeout(thRecRetryTimer); thRecRetryTimer = null; }
+    if (thRecObserver) { try { thRecObserver.disconnect(); } catch (e) { } thRecObserver = null; }
+    thRecChatEl = null;
+    thRecPending.forEach(function (tid) { try { clearTimeout(tid); } catch (e) { } });
+    thRecPending.clear();
+    thRecLastAt.clear();
+    thRecUnsubs.forEach(function (u) { try { if (typeof u === 'function') { u(); } else if (u && typeof u.stop === 'function') { u.stop(); } } catch (e) { } });
+    thRecUnsubs = [];
+  }
 
   /* 酒馆的 getContext() 每次都新拼一个大对象：流式时每个片段都要扫描，一轮里取消息、数楼层、渲染各叫一次，手机上很显眼。
      同一轮（同一个任务）里复用一次（chat 是活数组，取到的始终是最新内容；下一个微任务就作废） */
@@ -170,6 +370,7 @@
     unsubs.forEach(function (u) { try { if (typeof u === 'function') { u(); } else if (u && typeof u.stop === 'function') { u.stop(); } } catch (e) { } });
     unsubs = [];
     if (cf) { try { cf.stop(); } catch (e) { } cf = null; }
+    startThRecovery();
     /* 皮肤归「🎨 显示」管（它记住用户选的皮肤）；它没在运行、运行库还是兜底皮肤时，才先套内置的默认皮肤（series.json 的 default） */
     var skin = (SKINS_NEXT || [])[0];   /* 构建只内联默认皮肤（series.json 的 default） */
     var managed = false;
@@ -250,6 +451,42 @@
       },
       parts: partsPref,
       sceneClockEnabled: sceneClockEntryEnabled,
+      sceneClockEditor: function (id) {
+        var chatId, msg, swipe, raw;
+        return {
+          begin: function () {
+            var c = ctx();
+            chatId = c && c.chatId;
+            msg = c && c.chat && c.chat[id];
+            swipe = msg && msg.swipe_id;
+            raw = msg && msg.mes;
+          },
+          save: async function (mesId, fields) {
+            var c = ctx();
+            if (disposed || !c || c.chatId !== chatId || !msg || id !== mesId || !c.chat ||
+                c.chat[id] !== msg || msg.swipe_id !== swipe || msg.mes !== raw) {
+              throw new Error('聊天或回复已改变，请重新打开时钟');
+            }
+            var save = c.saveChat || c.saveChatConditional;
+            if (typeof save !== 'function') { throw new Error('当前无法保存聊天'); }
+            var next = rt.upsertSceneStateInRaw(raw, fields);
+            if (next === raw) { return; }
+            var swipes = msg.swipes;
+            var hasSwipe = Array.isArray(swipes) && Number.isInteger(swipe) && swipe >= 0 && swipe < swipes.length;
+            var before = hasSwipe ? swipes[swipe] : null;
+            msg.mes = next;
+            if (hasSwipe) { swipes[swipe] = next; }
+            try {
+              if ((await save.call(c)) === false) { throw new Error('聊天未保存，请重试'); }
+            } catch (err) {
+              if (msg.swipe_id === swipe && msg.mes === next) { msg.mes = raw; }
+              if (hasSwipe && swipes[swipe] === next) { swipes[swipe] = before; }
+              throw err;
+            }
+            if (cf && ctx() && ctx().chat[id] === msg) { cf.touch(id); }
+          }
+        };
+      },
       skinColors: function () { try { return HOST.localStorage.getItem('kami.msg.skincolors') !== '0'; } catch (e) { return true; } },
       liveThink: function () { try { return HOST.KamiCot && typeof HOST.KamiCot.live === 'function' ? HOST.KamiCot.live() : null; } catch (e) { return null; } },
       count: function () { var c = ctx(); return c ? c.chat.length : 0; },
@@ -305,6 +542,7 @@
     if (timer) { clearTimeout(timer); timer = null; }
     unsubs.forEach(function (u) { try { if (typeof u === 'function') { u(); } else if (u && typeof u.stop === 'function') { u.stop(); } } catch (e) { } });
     unsubs = [];
+    stopThRecovery();
     if (cf) { try { cf.stop(); } catch (e) { } cf = null; oldScripts('scan'); }
     try { if (HOST.KamiChatFrontend && HOST.KamiChatFrontend.shutdown === shutdown) { delete HOST.KamiChatFrontend; } } catch (e) { }
     try { if (hideHandler) { window.removeEventListener('pagehide', hideHandler); hideHandler = null; } } catch (e) { }
@@ -319,5 +557,6 @@
   };
   try { window.addEventListener('pagehide', hideHandler); } catch (e) { }
   try { if (HDOC) { HDOC.addEventListener('kami-runtime-ready', readyHandler); } } catch (e) { }
+  startThRecovery();
   wait();
 })();

@@ -312,3 +312,30 @@ export function buildSceneClockView(f: SceneClockFields): SceneClockViewModel | 
     time, dateMain, dateCompact, regionText, placeText, placeFull, flavor, kicker, title
   };
 }
+
+/** 只修改解析器实际展示的那一块，保留其他字段和所有正文。 */
+export function upsertSceneStateInRaw(raw: string, fields: SceneClockFields): string {
+  if (!parseSceneClockFromRaw(raw)) return raw;
+  const intros = Array.from(raw.matchAll(/<introduction>([\s\S]*?)<\/introduction>/g)).reverse();
+  for (const intro of intros) {
+    const blocks = Array.from(intro[1]!.matchAll(/<scene_state>([\s\S]*?)<\/scene_state>/g)).reverse();
+    for (const block of blocks) {
+      const current = tryParseJsonBlock(block[1]!);
+      if (!current) continue;
+      const cleaned = block[1]!.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
+      const data = JSON.parse(cleaned) as Record<string, unknown>;
+      for (const [label, key] of FIELD_MAP) {
+        const name = key as keyof SceneClockFields;
+        const value = fields[name].trim();
+        if (value === current[name]) continue;
+        if (value.length > MAX_FIELD_LEN) throw new Error(label + '不能超过 ' + MAX_FIELD_LEN + ' 个字符');
+        data[label] = value;
+      }
+      const json = JSON.stringify(data).replace(/</g, '\\u003c');
+      if (!tryParseJsonBlock(json)) throw new Error('请至少保留一项场景信息，并检查内容长度');
+      const start = intro.index! + '<introduction>'.length + block.index! + '<scene_state>'.length;
+      return raw.slice(0, start) + json + raw.slice(start + block[1]!.length);
+    }
+  }
+  throw new Error('回复尚未完整生成，请稍后再编辑时钟');
+}
