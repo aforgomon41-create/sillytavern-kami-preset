@@ -37,6 +37,10 @@ for (const mobile of [false, true]) {
         for (let i = 0; i < 10 && step() !== 'pictures'; i++) click('下一步');
       } else click('插图与生图');
       assert.equal(step(), 'pictures');
+      const terms = doc.querySelector<HTMLElement>('[data-guide-step="pictures"] [data-guide-terms]');
+      assert.ok(terms && terms.children.length > 1);
+      assert.equal(terms.style.gridTemplateColumns, 'minmax(0, 1fr)', '每组说明独占整行，不把相邻说明挤到屏幕外');
+      assert.equal(terms.querySelectorAll(':scope > div > dd').length, terms.children.length);
       click('打开二次处理');
       click('打开生图');
       assert.deepEqual(opened, ['postproc', 'image']);

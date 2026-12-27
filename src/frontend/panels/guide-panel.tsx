@@ -57,7 +57,7 @@ const Intro = ({ children }: { children: React.ReactNode }): React.JSX.Element =
 const Stack = ({ children }: { children: React.ReactNode }): React.JSX.Element => <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-section)' }}>{children}</div>;
 /** 名词 + 说明的列表（按钮条地图、消息各部分、工具） */
 const Terms = ({ rows }: { rows: ReadonlyArray<readonly [string, string] | string[]> }): React.JSX.Element => (
-  <dl data-guide-terms="" style={{ display: 'grid', gridTemplateColumns: 'minmax(7em, max-content) minmax(0, 1fr)', gap: '8px 16px', margin: 0 }}>
+  <dl data-guide-terms="" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: '8px', margin: 0 }}>
     {rows.map((r) => <div key={r[0]} style={{ display: 'flex', gap: '4px 16px', flexWrap: 'wrap' }}><dt style={{ flex: '0 0 8em', fontWeight: 'var(--k-fw-strong)' as unknown as number }}>{r[0]}</dt><dd style={{ flex: '1 1 19em', minWidth: 0, margin: 0, color: 'var(--k-on-muted)' }}>{r[1]}</dd></div>)}
   </dl>
 );
