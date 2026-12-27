@@ -141,17 +141,7 @@ export interface PostProcPromptPreview {
     hasPrevShots: boolean;
   };
 }
-export interface PostProcRunLog {
-  at: number;
-  floor: number;
-  modules: string[];
-  ms: number;
-  summary: string;
-  error: string;
-  warnings: string[];
-}
 export interface PostProcState {
-  activeModules?: string[];
   illustration: {
     enabled: boolean;
     autoRun: boolean;
@@ -170,7 +160,7 @@ export interface PostProcState {
     availableGlobalCharFolders?: string[];
     availableGlobalOutfitFolders?: string[];
   };
-  runtime: { running: boolean; status: string; lastAt: number; lastMs: number; lastError: string; lastSummary: string; floor: number; history?: PostProcRunLog[] };
+  runtime: { running: boolean; status: string; lastAt: number; lastMs: number; lastError: string; lastSummary: string; floor: number };
   solve: SolveStatusView;
 }
 export interface PostProcBridge {

@@ -1366,13 +1366,6 @@ export function createKamiImageService(env) {
     for (var i = 0; i < keys.length; i++) {
       if (Object.prototype.hasOwnProperty.call(patch, keys[i])) { state[keys[i]] = patch[keys[i]]; }
     }
-    if (Object.prototype.hasOwnProperty.call(patch, 'solveCustomSource')) {
-      try {
-        if (host && host.KamiVars && typeof host.KamiVars.setSolveCustomSource === 'function') {
-          host.KamiVars.setSolveCustomSource(patch.solveCustomSource);
-        }
-      } catch (e) { }
-    }
     if (Object.prototype.hasOwnProperty.call(patch, 'activeArtistPresetId')) {
       state.artistPresetExplicitNone = !patch.activeArtistPresetId;
     }
@@ -1837,9 +1830,7 @@ export function createKamiImageService(env) {
           enabled: state.enabled, wrapperEnabled: state.wrapperEnabled, openDelim: state.openDelim, closeDelim: state.closeDelim,
           autoGenerateLatest: state.autoGenerateLatest, webpStorage: state.webpStorage,
           vibesEnabled: state.vibesEnabled, followPresetVibes: state.followPresetVibes, useWardrobe: state.useWardrobe,
-          solveCustomSource: (host && host.KamiVars && typeof host.KamiVars.getSolveCustomSource === 'function')
-            ? host.KamiVars.getSolveCustomSource()
-            : state.solveCustomSource,
+          solveCustomSource: state.solveCustomSource,
           concurrencyEnabled: state.concurrencyEnabled, maxConcurrency: state.maxConcurrency, minIntervalMs: state.minIntervalMs,
           presetWidth: state.presetWidth, presetHeight: state.presetHeight, allowModelSize: state.allowModelSize, lockOpus1Mp: state.lockOpus1Mp,
           globalSampling: Object.assign({}, state.globalSampling),
