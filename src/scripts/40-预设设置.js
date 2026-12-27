@@ -2594,7 +2594,15 @@
     var api = bridge();
     if (!api) { toast('warning', '预设设置还没就绪，面板读不到预设'); return; }
     try { api.reload(); } catch (e) { }
-    rt.layer().open(LAYER_ID, rt.React.createElement(rt.panels.PresetPanel, { api: api, styleCopy: api.copy, onClose: close }));
+    rt.layer().open(LAYER_ID, rt.React.createElement(rt.panels.PresetPanel, {
+      api: api,
+      styleCopy: api.copy,
+      onOpenGuide: function () {
+        if (HOST.KamiGuide && typeof HOST.KamiGuide.open === 'function') { HOST.KamiGuide.open(); }
+        else { toast('info', '「🧭 引导」脚本未运行，可在酒馆助手脚本列表启用'); }
+      },
+      onClose: close
+    }));
     isOpen = true;
   }
   function close() {

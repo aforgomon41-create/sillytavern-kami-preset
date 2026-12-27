@@ -8,7 +8,7 @@
  *      → 长文与截断 → 网络搜索 → 其他工具 → 完成。
  * 每一页都直接改真实设置：模型 / 条目 / 数值走 PresetApi（40 号 presetBridge），皮肤走 SkinManager（04 号「🎨 显示」），
  * 压缩走 60 号的读写桥，防截断走 20 号的 AntiTruncation。缺哪个就那一项显示降级说明。
- * 电脑：左侧步骤列表（走过的步骤可以点回去）；手机：顶部进度条。文案唯一真相 design/copy/guide-copy.json。
+ * 电脑：左侧步骤列表（确认后可直接跳转）；手机：顶部进度条和步骤选择器。文案唯一真相 design/copy/guide-copy.json。
  */
 import { switchIllustration } from './illustration-switch';
 import * as React from 'react';
@@ -17,7 +17,7 @@ import { Markdown } from '../message/markdown';
 import { MessageView, type OptionMode } from '../message/view';
 import type { SkinManager } from '../skin-engine/manager';
 import { SkinChoices } from './display-panel';
-import { EntryLabel } from '../ds';
+import { EntryLabel, Select } from '../ds';
 import { GroupCards, ModelPicker, VarFields, info, plain, type Act, type Group, type Item, type State, type Tab } from './preset-parts';
 import type { PresetApi } from './preset-panel';
 import type { Live } from './toolbox-types';
@@ -58,7 +58,7 @@ const Stack = ({ children }: { children: React.ReactNode }): React.JSX.Element =
 /** 名词 + 说明的列表（按钮条地图、消息各部分、工具） */
 const Terms = ({ rows }: { rows: ReadonlyArray<readonly [string, string] | string[]> }): React.JSX.Element => (
   <dl data-guide-terms="" style={{ display: 'grid', gridTemplateColumns: 'minmax(7em, max-content) minmax(0, 1fr)', gap: '8px 16px', margin: 0 }}>
-    {rows.map((r) => <React.Fragment key={r[0]}><dt style={{ fontWeight: 'var(--k-fw-strong)' as unknown as number }}>{r[0]}</dt><dd style={{ margin: 0, color: 'var(--k-on-muted)' }}>{r[1]}</dd></React.Fragment>)}
+    {rows.map((r) => <div key={r[0]} style={{ display: 'flex', gap: '4px 16px', flexWrap: 'wrap' }}><dt style={{ flex: '0 0 8em', fontWeight: 'var(--k-fw-strong)' as unknown as number }}>{r[0]}</dt><dd style={{ flex: '1 1 19em', minWidth: 0, margin: 0, color: 'var(--k-on-muted)' }}>{r[1]}</dd></div>)}
   </dl>
 );
 
@@ -153,7 +153,6 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
     setAgree(accepted);
     if (!accepted) { setI(0); }
   }, [accepted]);
-  const [seen, setSeen] = React.useState(i);
   const [, force] = React.useReducer((x: number) => x + 1, 0);
   const [toast, setToast] = React.useState<{ msg: string; n: number } | null>(null);
   const timer = React.useRef(0);
@@ -283,6 +282,7 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
           <Intro>{G.messageIntro}</Intro>
           <SampleMessage />
           <SettingSection title="每一块是什么"><Terms rows={G.messageParts} /></SettingSection>
+          <SettingSection title={G.sceneTitle}><Terms rows={G.sceneRows} /></SettingSection>
           <Intro>{G.messageMore}</Intro>
           <OpenBtn label={G.openDisplay} onClick={open.display} />
         </Stack>
@@ -307,17 +307,16 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
             </div>
             {long.compress && long.compress.open ? <div><Button size="sm" onClick={() => long.compress!.open!()}>{G.compressOpenPanel}</Button></div> : null}
           </SettingSection>
+          <SettingSection title={G.guardMoreTitle}>
+            <Intro>{G.guardMoreIntro}</Intro>
+            <Terms rows={G.guardMoreRows} />
+            <OpenBtn label={G.openGuard} onClick={open.guard} />
+          </SettingSection>
           <SettingSection title={G.antitruncPageTitle}>
             {long.antitrunc && anti !== null ? (
               <SettingRow label={anti ? G.antitruncOn : G.antitruncOff} description={G.antitruncPageIntro}
                 control={<Switch checked={anti} onCheckedChange={(x) => { void Promise.resolve(long.antitrunc!.set(x)).then(force); }} aria-label={G.antitruncPageTitle} />} />
             ) : <Intro>{G.antitruncDegrade}</Intro>}
-          </SettingSection>
-          {/* 2026-11-19：反截断并入「🛡 防护」后，这里顺带介绍另外三个开关，并给一个直达按钮 */}
-          <SettingSection title={G.guardMoreTitle}>
-            <Intro>{G.guardMoreIntro}</Intro>
-            <Terms rows={G.guardMoreRows} />
-            <OpenBtn label={G.openGuard} onClick={open.guard} />
           </SettingSection>
         </Stack>
       )
@@ -329,6 +328,19 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
           <Intro>{G.searchIntro}</Intro>
           <Terms rows={G.searchHow} />
           <OpenBtn label={G.openSearch} onClick={open.toolbox ? () => open.toolbox!('search') : undefined} />
+        </Stack>
+      )
+    },
+    {
+      id: 'pictures', title: G.pictureTitle,
+      body: () => (
+        <Stack>
+          <Intro>{G.pictureIntro}</Intro>
+          <Terms rows={G.pictureRows} />
+          {open.toolbox ? <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            <Button size="sm" onClick={() => open.toolbox!('postproc')}>{G.openPostProc}</Button>
+            <Button size="sm" onClick={() => open.toolbox!('image')}>{G.openImage}</Button>
+          </div> : null}
         </Stack>
       )
     },
@@ -372,7 +384,7 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
   ];
 
   const go = (n: number): void => {
-    setI(n); setSeen((s) => Math.max(s, n));
+    setI(n);
     const w = body.current?.ownerDocument.defaultView || window;   /* 宿主窗口的 rAF：脚本 iframe 是隐藏的，它的 rAF 可能不触发 */
     w.requestAnimationFrame(() => {
       const el = body.current?.closest('[data-k-part="body"]'); if (el) { el.scrollTop = 0; }
@@ -403,15 +415,22 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
     <Panel onNarrowChange={setNarrow} title={G.wizardTitle} actions={compact ? undefined : <Badge>{counter}</Badge>} onClose={() => close(false)} closable={confirmed} footer={footer} defaultSize={{ w: 960, h: 780 }}>
       <div ref={body} data-guide-step={step.id} data-guide-locked={confirmed ? undefined : ''} style={compact ? undefined : { display: 'grid', gridTemplateColumns: '180px minmax(0, 1fr)', gap: 'var(--k-gap-section)', alignItems: 'start' }}>
         {compact ? (
+          <>
           <div role="progressbar" aria-label={fill(G.progressAria, { n: i + 1, total: STEPS.length })} aria-valuemin={1} aria-valuemax={STEPS.length} aria-valuenow={i + 1}
             style={{ display: 'flex', gap: 3, marginBottom: 'var(--k-gap-group)' }}>
             {STEPS.map((s, n) => <span key={s.id} style={{ flex: 1, height: 4, borderRadius: 2, background: n <= i ? 'var(--k-accent)' : 'var(--k-divider)' }} />)}
           </div>
+          {confirmed ? <div style={{ marginBottom: 'var(--k-gap-group)' }}>
+            <Select size="sm" aria-label="跳到引导步骤" value={step.id}
+              options={STEPS.map((item, n) => ({ value: item.id, label: (n + 1) + '. ' + item.title }))}
+              onValueChange={(id) => { const n = STEPS.findIndex((item) => item.id === id); if (n >= 0) go(n); }} />
+          </div> : null}
+          </>
         ) : (
           <div ref={nav} data-guide-nav="" style={{ position: 'sticky', top: 0, ...(navMax ? { maxHeight: navMax, overflowY: 'auto', overscrollBehavior: 'contain' } : {}) }}>
             <NavList layout="sidebar" label="引导步骤" current={step.id}
-              items={STEPS.map((s, n) => ({ id: s.id, label: (n + 1) + '. ' + s.title, ...(n < i ? { meta: '✓' } : {}) }))}
-              onSelect={(id) => { const n = STEPS.findIndex((s) => s.id === id); if (confirmed && n >= 0 && n <= Math.max(seen, i)) { go(n); } else if (!confirmed && n > 0) { notify(G.disclaimerLockedToast); } }} />
+              items={STEPS.map((s, n) => ({ id: s.id, label: (n + 1) + '. ' + s.title, ...(s.id === 'disclaimer' && confirmed ? { meta: '✓' } : {}) }))}
+              onSelect={(id) => { const n = STEPS.findIndex((s) => s.id === id); if (confirmed && n >= 0) { go(n); } else if (!confirmed && n > 0) { notify(G.disclaimerLockedToast); } }} />
           </div>
         )}
         <div style={{ minWidth: 0 }}>

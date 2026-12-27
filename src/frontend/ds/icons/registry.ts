@@ -4,7 +4,7 @@
  */
 import {
   Accessibility, AlertTriangle, ArrowDownToLine, ArrowUpToLine, Ban, Beer, BookMarked, BookOpen, Bot, Brain, BrickWall, Brush, Cat, Check, CheckSquare,
-  ChevronLeft, ChevronRight, Clapperboard, ClipboardList, Contrast, Copy, Cpu, Crosshair, Dices, Drama, ExternalLink, Eye, EyeOff, Feather, Fish, Flame, Flower2, FolderOpen, FolderPlus, Footprints, Frown, Gamepad2,
+  ChevronLeft, ChevronRight, Clapperboard, ClipboardList, Compass, Contrast, Copy, Cpu, Crosshair, Dices, Drama, ExternalLink, Eye, EyeOff, Feather, Fish, Flame, Flower2, FolderOpen, FolderPlus, Footprints, Frown, Gamepad2,
   Gem, Ghost, Globe, HandFist, Heart, HeartHandshake, HelpCircle, Image as ImageIcon, Images, Info, Languages, Laugh, Layers, Library, Link2, Map as MapIcon, Maximize2, MessageCircle,
   MessagesSquare, Mic, Moon, MoonStar, Mountain, Orbit, Palette, Pen, PenLine, Pin, Play, Plus, Puzzle, RefreshCw, ScrollText, Search, Settings, Shield,
   Shuffle, Skull, SlidersHorizontal, Slice, Smile, Sparkle, Sparkles, Square, Swords, Target, Telescope, Theater, Trash2, Upload, UserCheck, Video, Volume2, Wand2, Waves, Wrench, X,
@@ -17,7 +17,7 @@ export type IconComponent = LucideIcon;
 export const ICONS: Record<string, IconComponent> = {
   accessibility: Accessibility, alert: AlertTriangle, 'section-end': ArrowDownToLine, 'section-start': ArrowUpToLine, ban: Ban, beer: Beer,
   'book-marked': BookMarked, book: BookOpen, bot: Bot, brain: Brain, bricks: BrickWall, brush: Brush, cat: Cat, check: CheckSquare, 'check-mark': Check,
-  'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, clapperboard: Clapperboard, list: ClipboardList, 'yin-yang': Contrast, copy: Copy, cpu: Cpu, crosshair: Crosshair, dice: Dices, drama: Drama, 'external-link': ExternalLink, eye: Eye, 'eye-off': EyeOff, feather: Feather,
+  'chevron-left': ChevronLeft, 'chevron-right': ChevronRight, clapperboard: Clapperboard, list: ClipboardList, compass: Compass, 'yin-yang': Contrast, copy: Copy, cpu: Cpu, crosshair: Crosshair, dice: Dices, drama: Drama, 'external-link': ExternalLink, eye: Eye, 'eye-off': EyeOff, feather: Feather,
   fish: Fish, flame: Flame, flower: Flower2, folder: FolderOpen, 'folder-plus': FolderPlus, footprints: Footprints, frown: Frown, gamepad: Gamepad2, gem: Gem, ghost: Ghost,
   globe: Globe, fist: HandFist, heart: Heart, 'heart-hands': HeartHandshake, help: HelpCircle, image: ImageIcon, images: Images, info: Info, languages: Languages, laugh: Laugh,
   layers: Layers, library: Library, link: Link2, map: MapIcon, maximize: Maximize2, message: MessageCircle, dialogue: MessagesSquare, moon: Moon, 'moon-star': MoonStar,

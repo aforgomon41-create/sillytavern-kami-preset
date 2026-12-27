@@ -2,7 +2,7 @@
  * 🧭 引导   v1.0
  * 酒馆助手（TavernHelper / JS-Slash-Runner）脚本
  * ------------------------------------------------------------
- * 首次使用本预设时自动弹出的引导向导；也可以随时点按钮条上的「🧭 引导」重看。
+ * 首次使用本预设时自动弹出的引导向导；也可以随时从「预设设置」标题栏点击「引导」重看。
  * 先确认免责声明与开源许可（确认前关不掉，按钮条上其他按钮也先跳到这里），再按功能逐页介绍预设的每一项，每一页都直接改真实设置：
  *   · 免责声明正文：现读预设里的免责条目（注释部分）
  *   · 模型 / 语言 / 数值 → 🌟 预设设置 的 KamiPreset.presetBridge()；皮肤 → 🎨 显示 的 SkinManager
@@ -30,8 +30,6 @@
   }
 
   var VERSION = '1.0';
-  var HUB_NAME = '🧭 引导';
-  var HUB_ORDER = 10;
   var LAYER_ID = 'kami-guide';
   var API_NAME = 'KamiGuide';
   var VARS_KEY = 'kami-guide';
@@ -71,7 +69,7 @@
     }
     return window;
   })();
-  var disposed = false, rt = null, ownDef = null, timer = null, isOpen = false, pingTimer = null, hideHandler = null, readyHandler = null;
+  var disposed = false, rt = null, timer = null, isOpen = false, hideHandler = null, readyHandler = null;
   var seen = 0, autoOpened = false, readyTimer = null, openTimer = null;
   function log(msg) { try { console.log('[引导] ' + msg); } catch (e) { } }
   function toast(kind, msg) {
@@ -350,7 +348,7 @@
     };
     rt.layer().open(LAYER_ID, rt.React.createElement(rt.panels.GuidePanel, {
       disclaimer: text, copy: GUIDE_COPY || null, preset: preset, skins: skins, long: long, live: tb ? [tb] : [],
-      accepted: isAccepted(), defaults: GUIDE_DEFAULTS || null, open: open,
+      accepted: isAccepted(), initialStep: isAccepted() ? 1 : 0, defaults: GUIDE_DEFAULTS || null, open: open,
       onConfirm: function () { saveAccept(textHash(text || '')); markVisit({ shown: true, confirmed: true }); },
       onClose: function (completed) {
         markVisit(completed ? { shown: true, completed: true } : { shown: true });
@@ -442,33 +440,11 @@
     try { HOST[API_NAME] = api; } catch (e) { }
   }
 
-  function registerButton() {
-    try {
-      var defs = HOST.__hubDefs || (HOST.__hubDefs = []);
-      for (var i = defs.length - 1; i >= 0; i -= 1) { if (defs[i] && defs[i].name === HUB_NAME) { defs.splice(i, 1); } }
-      ownDef = {
-        name: HUB_NAME,
-        order: HUB_ORDER,
-        tip: '新手引导（点击打开向导，可随时重看）',
-        ping: Date.now(),
-        alive: function () { return !disposed; },
-        label: function () { return HUB_NAME; },
-        ready: function () { return !!rt; },
-        absent: '引导还没就绪（🧩 运行库 是否开着？）',
-        click: function () { toggle(); }
-      };
-      defs.push(ownDef);
-      try { var ev = HOST.document.createEvent('Event'); ev.initEvent('kami-hub-def', false, false); HOST.dispatchEvent(ev); } catch (e) { }
-    } catch (e) { log('⚠ 登记按钮失败：' + e.message); }
-  }
-
   function boot(r) {
     if (disposed) { return; }
     if (timer) { clearTimeout(timer); timer = null; }
-    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     rt = r;
-    registerButton();
-    pingTimer = setInterval(function () { if (ownDef && !disposed) { ownDef.ping = Date.now(); } }, 2500);
+    /* 顶层按钮已迁入「🌟 预设设置」标题栏，不再向 __hubDefs 注册独立「🧭 引导」按钮 */
     log('启动 v' + VERSION + '（产物 ' + BUILD_N + '）');
     waitForTavernReady(function (name) {
       log('酒馆就绪：当前预设「' + name + '」');
@@ -492,16 +468,9 @@
     if (identityAbort) { try { identityAbort.abort(); } catch (e) { } identityAbort = null; }
     if (identityTimer) { clearTimeout(identityTimer); identityTimer = null; }
     if (timer) { clearTimeout(timer); timer = null; }
-    if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     if (readyTimer) { clearInterval(readyTimer); readyTimer = null; }
     if (openTimer) { clearTimeout(openTimer); openTimer = null; }
     closeWizard();
-    try {
-      var defs = HOST.__hubDefs || [];
-      for (var j = defs.length - 1; j >= 0; j -= 1) { if (defs[j] === ownDef) { defs.splice(j, 1); } }
-      var ev = HOST.document.createEvent('Event'); ev.initEvent('kami-hub-def', false, false); HOST.dispatchEvent(ev);
-    } catch (e) { }
-    ownDef = null;
     try { if (HOST[API_NAME] && HOST[API_NAME].shutdown === shutdown) { delete HOST[API_NAME]; } } catch (e) { }
     try { if (hideHandler) { window.removeEventListener('pagehide', hideHandler); hideHandler = null; } } catch (e) { }
     try { if (readyHandler && HOST.document) { HOST.document.removeEventListener('kami-runtime-ready', readyHandler); readyHandler = null; } } catch (e) { }
