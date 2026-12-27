@@ -7,7 +7,8 @@
  */
 import * as React from 'react';
 import { k, part } from '../ds/hooks';
-import { buildSceneClockView, parseSceneClockFromRaw, type SceneClockData, type SceneClockFields, type SceneWeatherKind } from './scene-clock';
+import { Button, Dialog, Field, ICONS, PortalProvider, Select, TextField } from '../ds';
+import { buildSceneClockView, parseSceneClockFromRaw, SCENE_CLOCK_FIELD_NAMES, type SceneClockData, type SceneClockFields, type SceneWeatherKind } from './scene-clock';
 
 const WeatherSvg = ({ kind }: { kind: SceneWeatherKind }): React.JSX.Element => {
   const p = {
@@ -69,15 +70,145 @@ const WeatherSvg = ({ kind }: { kind: SceneWeatherKind }): React.JSX.Element => 
 
 type Variant = 'clock' | 'date' | 'meta';
 
-export function SceneClock({ fields, className = '', fallback = false }: { fields: SceneClockFields | null | undefined; className?: string; fallback?: boolean }) {
+export interface SceneClockEditMeta {
+  isLatest: boolean;
+  present?: string[];
+  locationId?: string | null;
+  characters?: Array<{ id: string; name: string }>;
+  places?: Array<{ id: string; name: string }>;
+}
+
+export interface SceneClockEditorApi {
+  getMeta?(mesId: number): SceneClockEditMeta;
+  save(mesId: number, fields: SceneClockFields, extra?: { present?: string[]; locationId?: string | null }): Promise<unknown>;
+}
+
+const SCENE_FIELD_KEYS: ReadonlyArray<readonly [typeof SCENE_CLOCK_FIELD_NAMES[number], keyof SceneClockFields]> = [
+  ['历法', 'calendar'], ['年', 'year'], ['月', 'month'], ['日', 'day'],
+  ['星期', 'weekday'], ['节日', 'festival'], ['时', 'hour'], ['分', 'minute'],
+  ['区域', 'region'], ['地点', 'place'], ['天气', 'weather'], ['温度', 'temperature']
+];
+
+const NO_PLACE_VALUE = '__none__';
+
+export function SceneClock({ fields, className = '', fallback = false, mesId, editor = null, dialogPortal = null }: {
+  fields: SceneClockFields | null | undefined;
+  className?: string;
+  fallback?: boolean;
+  mesId?: number;
+  editor?: SceneClockEditorApi | null;
+  dialogPortal?: HTMLElement | null;
+}) {
+  const [editing, setEditing] = React.useState(false);
+  const [draft, setDraft] = React.useState<SceneClockFields | null>(null);
+  const [meta, setMeta] = React.useState<SceneClockEditMeta>({ isLatest: false });
+  const [present, setPresent] = React.useState<string[]>([]);
+  const [locationId, setLocationId] = React.useState<string | null>(null);
+  const [saving, setSaving] = React.useState(false);
+  const [errMsg, setErrMsg] = React.useState('');
+
   const v = fields ? buildSceneClockView(fields) : null;
-  if (!v) { return null; }
+  if (!v || !fields) { return null; }
   const variant: Variant = v.time ? 'clock' : (v.dateMain || v.weekday || v.calendar) ? 'date' : 'meta';
   const hasWeather = v.hasWeather;
   const hasClockDate = !!(v.time || v.dateMain || v.weekday || v.calendar || v.festival);
   const hasPlace = !!v.placeFull;
+  const canEdit = !!editor && typeof mesId === 'number';
+  const Pen = ICONS['pen'];
+
+  const openEdit = (ev: React.MouseEvent): void => {
+    ev.stopPropagation();
+    if (!canEdit || !editor || typeof mesId !== 'number') { return; }
+    const nextMeta = editor.getMeta ? editor.getMeta(mesId) : { isLatest: false };
+    setMeta(nextMeta);
+    setDraft({ ...fields });
+    setPresent(Array.isArray(nextMeta.present) ? nextMeta.present.slice() : []);
+    setLocationId(nextMeta.locationId ?? null);
+    setErrMsg('');
+    setEditing(true);
+  };
+
+  const togglePresent = (cid: string): void => {
+    setPresent((prev) => (prev.includes(cid) ? prev.filter((x) => x !== cid) : [...prev, cid]));
+  };
+
+  const handlePlaceChange = (val: string): void => {
+    if (!draft) { return; }
+    const nextLoc = val === NO_PLACE_VALUE ? null : val;
+    const prevPlace = meta.places?.find((p) => p.id === locationId);
+    const nextPlace = nextLoc ? meta.places?.find((p) => p.id === nextLoc) : undefined;
+    const shouldFill = !!nextPlace && (!draft.place.trim() || (!!prevPlace && draft.place.trim() === prevPlace.name));
+    setLocationId(nextLoc);
+    if (shouldFill && nextPlace) {
+      setDraft({ ...draft, place: nextPlace.name });
+    }
+  };
+
+  const handleSave = (): void => {
+    if (!draft || !editor || typeof mesId !== 'number' || saving) { return; }
+    setSaving(true);
+    setErrMsg('');
+    const extra = meta.isLatest ? { present, locationId } : undefined;
+    void Promise.resolve(editor.save(mesId, draft, extra)).then(() => {
+      setEditing(false);
+    }).catch((err: unknown) => {
+      setErrMsg(err && (err as Error).message ? (err as Error).message : String(err));
+    }).finally(() => setSaving(false));
+  };
 
   const inlineStyle = { '--sc-tint': v.tint } as React.CSSProperties;
+
+  const dialogNode = editing && draft ? (
+    <PortalProvider container={dialogPortal ?? null}>
+      <Dialog clean open onOpenChange={(o) => { if (!o && !saving) { setEditing(false); } }}
+        title="编辑场景时钟" size="md"
+        footer={<>
+          <Button size="sm" variant="ghost" disabled={saving} onClick={() => setEditing(false)}>取消</Button>
+          <Button size="sm" variant="primary" busy={saving} disabled={saving} onClick={handleSave}>保存</Button>
+        </>}>
+        <div style={{ display: 'grid', gap: 10 }}>
+          {errMsg ? <p style={{ margin: 0, fontSize: 12, color: 'var(--k-danger-text, var(--k-danger))' }} role="alert">{errMsg}</p> : null}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
+            {SCENE_FIELD_KEYS.map(([label, key]) => (
+              <Field key={key} label={label}>
+                <TextField size="sm" value={draft[key]} onChange={(e) => {
+                  const val = e.target.value;
+                  setDraft((prev) => (prev ? { ...prev, [key]: val } : prev));
+                }} />
+              </Field>
+            ))}
+          </div>
+          {meta.isLatest && meta.places && meta.places.length > 0 ? (
+            <Field label="绑定地点">
+              <Select size="sm" aria-label="绑定地点"
+                value={locationId && meta.places.some((p) => p.id === locationId) ? locationId : NO_PLACE_VALUE}
+                options={[
+                  { value: NO_PLACE_VALUE, label: '（不绑定）' },
+                  ...meta.places.map((p) => ({ value: p.id, label: p.name }))
+                ]}
+                onValueChange={handlePlaceChange} />
+            </Field>
+          ) : null}
+          {meta.isLatest && meta.characters && meta.characters.length > 0 ? (
+            <div style={{ display: 'grid', gap: 6 }}>
+              <span style={{ fontSize: 12, color: 'var(--k-text-muted)' }}>在场角色</span>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {meta.characters.map((ch) => {
+                  const active = present.includes(ch.id);
+                  return (
+                    <Button key={ch.id} size="sm" variant={active ? 'primary' : 'default'}
+                      aria-pressed={active} onClick={() => togglePresent(ch.id)}>
+                      {ch.name}
+                    </Button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+        </div>
+      </Dialog>
+    </PortalProvider>
+  ) : null;
 
   return (
     <div
@@ -90,6 +221,11 @@ export function SceneClock({ fields, className = '', fallback = false }: { field
       data-fallback={fallback ? '1' : undefined}
       data-kami-nocopy="true"
     >
+      {canEdit ? (
+        <button type="button" {...part('edit')} aria-label="编辑场景时钟" title="编辑场景时钟" onClick={openEdit}>
+          {Pen ? <Pen width={12} height={12} strokeWidth={1.75} /> : '✎'}
+        </button>
+      ) : null}
       {hasClockDate ? (
         <div {...part('row')} data-row="time">
           <span {...part('datetime')}>
@@ -136,6 +272,7 @@ export function SceneClock({ fields, className = '', fallback = false }: { field
           ) : null}
         </div>
       ) : null}
+      {dialogNode}
     </div>
   );
 }

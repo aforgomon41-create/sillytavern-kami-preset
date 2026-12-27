@@ -7,7 +7,15 @@ import { createKamiLlmSettingsController, createKamiLlmBridge } from '../../src/
 import { createKamiLlmPool } from '../../src/scripts/_llm-pool.js';
 import { createKamiSearchService } from '../../src/scripts/_search-service.js';
 import { createKamiManualSearchUi } from '../../src/scripts/_search-manual-ui.js';
+import { checkCond, checkEdit, checkCreate, checkActions } from '../../src/scripts/_solve-interact.js';
+import { compileStructure, KAMI_OFFICIAL_STRUCTURE } from '../../src/scripts/_solve-structure.js';
 import { buildKamiSolveDefinition, createKamiSolveBridge, DEFAULT_SOLVE_KERNEL_SOURCES, fetchVerifiedSolveKernel, formatKamiNarrativeContext, formatKamiThreadsContext } from '../../src/scripts/_solve-kami.js';
+globalThis.checkCond = checkCond;
+globalThis.checkEdit = checkEdit;
+globalThis.checkCreate = checkCreate;
+globalThis.checkActions = checkActions;
+globalThis.compileStructure = compileStructure;
+globalThis.KAMI_OFFICIAL_STRUCTURE = KAMI_OFFICIAL_STRUCTURE;
 import * as searchPure from '../../src/scripts/_search-pure.js';
 import * as searchProviders from '../../src/scripts/_search-providers.js';
 import * as naiPure from '../../src/scripts/_nai-pure.js';
@@ -254,15 +262,15 @@ function makeHost(ls, fetchImpl) {
   eq(ppDefault.getState().illustration.autoRun, false, '默认关闭自动运行二次处理');
   ppDefault.shutdown();
 
-  /* 预设按钮区「🖼 插图」自动注册与撤下（排在最右侧 order 90） */
+  /* 预设按钮区「⚡ 二次处理」自动注册与撤下（排在最右侧 order 90） */
   pp2.setIllustrationLink(true);
-  const hubBtn = (host.__hubDefs || []).find(d => d && d.name === '🖼 插图');
-  ok(!!hubBtn && hubBtn.order === 90, '开启插图二次处理时在预设按钮区注册「🖼 插图」(order 90)');
+  const hubBtn = (host.__hubDefs || []).find(d => d && d.name === '⚡ 二次处理');
+  ok(!!hubBtn && hubBtn.order === 90, '开启插图二次处理时在预设按钮区注册「⚡ 二次处理」(order 90)');
   pp2.setIllustrationLink(false);
-  ok(!(host.__hubDefs || []).some(d => d && d.name === '🖼 插图'), '关闭插图二次处理时撤下按钮');
+  ok(!(host.__hubDefs || []).some(d => d && d.name === '⚡ 二次处理'), '关闭插图二次处理时撤下按钮');
   pp2.setIllustrationLink(true);
   pp2.shutdown();
-  ok(!(host.__hubDefs || []).some(d => d && d.name === '🖼 插图'), '注销时自动撤下「🖼 插图」按钮');
+  ok(!(host.__hubDefs || []).some(d => d && d.name === '⚡ 二次处理'), '注销时自动撤下「⚡ 二次处理」按钮');
 
   /* 旧版未自定义内置提示词在导入新预设时自动被新版默认提示词覆盖，同时保留开关与自定义模型 */
   const lsUpg = makeMemLs();
@@ -316,10 +324,12 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const ilUpg2 = ppUpg2.getState().illustration;
-  eq(ilUpg2.defaultPromptRev, 4, 'rev2 状态升级到当前默认提示词版本 4');
+  eq(ilUpg2.defaultPromptRev, 9, 'rev2 状态升级到当前默认提示词版本 9');
   eq(ilUpg2.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev2 旧默认任务提示词升级为新版');
   eq(ilUpg2.promptTpls.find(t => t.name === '默认').task, postprocPure.DEFAULT_POSTPROC_TASK, '「默认」模板同步换成新版');
   eq(ilUpg2.promptTpls.find(t => t.name === '我的模板').task, '保留我的自定义任务', '自定义任务模板不被升级覆盖');
+  eq(ilUpg2.promptConfig.historyPerFloorChars, 3000, 'rev2 默认单楼上限升级为 3000');
+  eq(ilUpg2.promptConfig.historyTotalChars, 18000, 'rev2 默认总计上限升级为 18000');
   eq(ilUpg2.taskCustom, false, '未自定义的默认任务升级后继续跟随新版');
   ppUpg2.shutdown();
 
@@ -343,10 +353,41 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const ilUpg3 = ppUpg3.getState().illustration;
-  eq(ilUpg3.defaultPromptRev, 4, 'rev3 状态平滑升级到 rev4');
+  eq(ilUpg3.defaultPromptRev, 9, 'rev3 状态平滑升级到 rev9');
   eq(ilUpg3.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev3 未自定义默认任务同步更新至含换装提醒的新版');
   eq(ilUpg3.promptTpls.find(t => t.name === '定制').task, '保留定制模板', 'rev3 升级保留自定义模板');
   ppUpg3.shutdown();
+
+  /* v7 服务层验证：默认 8 条内置任务条目 + 模板保存切换 + rev-6 插槽自动剔除 */
+  const lsV7 = makeMemLs();
+  lsV7.setItem('kami-store-v1:local:postproc', JSON.stringify({
+    _ts: 3000, v2: true,
+    illustration: {
+      enabled: false, autoRun: false, minChars: 80, writeMode: 'solve', maintainWardrobe: true,
+      defaultPromptRev: 6,
+      promptConfig: { modelAdapter: 'gemini', historyPerFloorChars: 3000, historyTotalChars: 18000 },
+      promptEntries: [
+        { id: 'pp_adapter_head', name: '模型适配·顶', kind: 'slot', role: 'system', position: 'head', scope: 'always', enabled: true, separate: true, source: 'slot', content: '', builtin: true },
+        { id: 'pp_threads', name: '剧情线维护', role: 'system', position: 'protocol', scope: 'threads', enabled: true, source: 'custom', content: 'USER_THREAD_V6', builtin: true },
+        { id: 'pp_chat_history', name: '聊天历史参考', kind: 'slot', role: 'user', position: 'protocol', scope: 'always', enabled: true, source: 'slot', content: '', builtin: true }
+      ]
+    }
+  }));
+  const ppV7 = createKamiPostProcService({
+    host: makeHost(lsV7), localStorage: () => lsV7, llmPool: pool,
+    readVariables: () => ({}), writeVariables: () => {},
+    createLocalStore: createKamiLocalStore
+  });
+  eq(ppV7.getState().illustration.defaultPromptRev, 9, 'rev6 状态平滑升级到 rev9');
+  const v7Entries = ppV7.getState().illustration.promptEntries;
+  eq(v7Entries.length, 9, 'rev6 升级后自动剔除插槽并保留 9 条任务条目（含 pp_map）');
+  eq(v7Entries.find(e => e.id === 'pp_threads').content, 'USER_THREAD_V6', 'rev6 用户自定义条目无损保留');
+  ppV7.bridge().savePresetTemplate('精简版');
+  ppV7.bridge().resetPromptConfig();
+  eq(ppV7.getState().illustration.promptEntries.find(e => e.id === 'pp_threads').source, 'builtin', 'resetPromptConfig 恢复内置默认');
+  ppV7.bridge().switchPresetTemplate('精简版');
+  eq(ppV7.getState().illustration.promptEntries.find(e => e.id === 'pp_threads').content, 'USER_THREAD_V6', '切换模板正常恢复自定义内容');
+  ppV7.shutdown();
 
   /* 主模型 <char_setting> 独立于二次处理开关落库、幂等去重与叙事注入解耦 */
   const submittedOps = [];
@@ -532,7 +573,9 @@ function makeHost(ls, fetchImpl) {
   /* ⑪ 回归：Bug #2 过去楼层插图不向 submitOps 传楼层 index，且 SOLVE 脏态时 fail-fast 不调 LLM 也不静默改原文 */
   const pastRes = await ppBug1.runForFloor(0, 'manual');
   eq(pastRes.ok, true, '历史楼层手动插图成功');
-  eq(submitArgs.every(a => a.length === 1), true, '所有 solve.submitOps 调用均不传递 targetIndex');
+  eq(submitArgs.every(a => a.length === 2 && typeof a[1] === 'object' && !('targetIndex' in a[1]) &&
+    typeof a[1].guard === 'function' && a[1].authorInputs.sourceTag === 'postproc-image'), true,
+    '插图提交携带过期检查和来源，不能传递 targetIndex 或旧式楼层下标');
   ok((floorData.f0_s0 || []).length === 1, '历史楼层 imagetags 写入并可回读');
 
   let llmHit = 0;
@@ -561,24 +604,22 @@ function makeHost(ls, fetchImpl) {
 
 /* ⑫ 回归：SOLVE 世界暗线时钟（narrative.threads）schema、算子白名单校验、注入与 threadsApi */
 {
+  const fakeNode = () => ({ nullable() { return this; }, int() { return this; }, min() { return this; }, max() { return this; }, optional() { return this; }, default(v) { this._def = v; return this; }, prefault(v) { this._def = v; return this; }, passthrough() { return this; } });
   const fakeZ = {
-    object: (shape) => ({ _shape: shape, optional() { return this; }, default(v) { this._def = v; return this; }, passthrough() { return this; } }),
-    string: () => ({ nullable() { return this; }, optional() { return this; }, default() { return this; } }),
-    number: () => ({ int() { return this; }, min() { return this; }, max() { return this; }, optional() { return this; }, default() { return this; } }),
-    boolean: () => ({ optional() { return this; }, default() { return this; } }),
-    array: () => ({ optional() { return this; }, default() { return this; } }),
-    record: () => ({ optional() { return this; }, default() { return this; } }),
-    enum: () => ({ optional() { return this; }, default() { return this; } }),
-    union: () => ({ optional() { return this; }, default() { return this; } }),
-    any: () => ({ optional() { return this; } })
+    object: (shape) => Object.assign(fakeNode(), { _shape: shape }),
+    string: fakeNode,
+    number: fakeNode,
+    boolean: fakeNode,
+    array: fakeNode,
+    record: fakeNode,
+    enum: fakeNode,
+    union: fakeNode,
+    any: fakeNode
   };
   const def = buildKamiSolveDefinition(fakeZ);
-  ok(def.initialData.threads && typeof def.initialData.threads === 'object', 'SOLVE v5 initialData 含 threads');
-  ok(def.initialData.world && typeof def.initialData.world === 'object', 'SOLVE v5 initialData 含 world');
-  ok(def.initialData.characters && typeof def.initialData.characters === 'object', 'SOLVE v5 initialData 含 characters');
-  ok(def.initialData.scene && def.initialData.scene.current && typeof def.initialData.scene.floors === 'object', 'SOLVE v5 initialData 含 scene');
-  eq(def.initialData.meta?.schemaVersion, 5, 'SOLVE initialData 含 meta.schemaVersion === 5');
-  ok(Array.isArray(def.internal) && def.internal.includes('meta') && def.internal.includes('outfits') && def.internal.includes('imagetags'), 'SOLVE v5 internal 包含 meta / outfits / imagetags（主模型不可见）');
+  eq(def.id, 'kami-official-v1', 'SOLVE v6 定义 ID 为 kami-official-v1');
+  ok(Array.isArray(def.internal) && def.internal.includes('outfits') && def.internal.includes('imagetags'), 'SOLVE v6 internal 包含 outfits / imagetags（主模型不可见）');
+  ok(def.modules && def.modules.scene && def.modules.characters && def.modules.threads && def.modules.map && def.modules.world && def.modules.illustration, 'SOLVE v6 包含 6 大顶层模块');
 
   const rawMsg = '正文。<world_threads>[{"$set":{"threads.audit":{"title":"旧校舍追查","actor":"风纪部","progress":3,"maxSteps":4,"stage":"逼近","trigger":"封锁活动室","visibility":"hidden"},"characters.hack.visual":{"nameTag":"bad"}}},{"$inc":{"threads.audit.progress":5}},{"$set":{"threads.done_t":{"title":"已完结","status":"resolved","progress":2,"maxSteps":2}}}]</world_threads>';
   const blk = postprocPure.extractWorldThreadsBlock(rawMsg);
@@ -678,16 +719,17 @@ function makeHost(ls, fetchImpl) {
 
 /* ── SOLVE bridge session 错误透传与真实 kernel 历史迁移回归 ── */
 {
+  const fakeNode = () => ({ nullable() { return this; }, int() { return this; }, min() { return this; }, max() { return this; }, optional() { return this; }, default(v) { this._def = v; return this; }, prefault(v) { this._def = v; return this; }, passthrough() { return this; } });
   const fakeZ = {
-    object: (shape) => ({ _shape: shape, optional() { return this; }, default(v) { this._def = v; return this; }, passthrough() { return this; } }),
-    string: () => ({ nullable() { return this; }, optional() { return this; }, default() { return this; } }),
-    number: () => ({ int() { return this; }, min() { return this; }, max() { return this; }, optional() { return this; }, default() { return this; } }),
-    boolean: () => ({ optional() { return this; }, default() { return this; } }),
-    array: () => ({ optional() { return this; }, default() { return this; } }),
-    record: () => ({ optional() { return this; }, default() { return this; } }),
-    enum: () => ({ optional() { return this; }, default() { return this; } }),
-    union: () => ({ optional() { return this; }, default() { return this; } }),
-    any: () => ({ optional() { return this; } })
+    object: (shape) => Object.assign(fakeNode(), { _shape: shape }),
+    string: fakeNode,
+    number: fakeNode,
+    boolean: fakeNode,
+    array: fakeNode,
+    record: fakeNode,
+    enum: fakeNode,
+    union: fakeNode,
+    any: fakeNode
   };
   let sessListener = null;
   let mockSessStatus = { phase: 'loading', reason: '加载中', chatId: 'c1' };
@@ -800,15 +842,18 @@ function makeHost(ls, fetchImpl) {
         llmPool: createKamiLlmPool({ localStorage: () => ls, onSave: () => {} }),
         createLocalStore: createKamiLocalStore
       });
-      const raw = '<char_setting>{"$set":{"characters.lin.name":"林月"}}</char_setting>'
-        + '<think><world_threads>{"$set":{"threads.draft":{"title":"草稿"}}}</world_threads></think>'
+      const raw = '<think><world_threads>{"$set":{"threads.draft":{"title":"草稿"}}}</world_threads></think>'
         + '<WORLD_THREADS >{"$set":{"threads.audit.title":"追查","threads.audit.progress":"1"}}</WORLD_THREADS>'
         + '<world_threads>无</world_threads>'
         + '<world_threads>[{"$inc":{"/threads/audit/progress":"+1"}},{"$set":{"threads":{"plan":{"title":"计划"}},"characters":{"bad":{}}}}]</world_threads>'
         + "<world_threads>{'$set':{'threads.plan.stage':'核对'}}</world_threads>";
       ctx.chat[2].mes = ctx.chat[2].swipes[0] = raw;
-      const [character, result] = await Promise.all([pp.ingestMainCharSetting(2), pp.ingestMainWorldThreads(2), pp.ingestMainWorldThreads(-1)]);
-      ok(character.ok && bridge.getNarrativeCharacters().lin?.name === '林月', '同楼角色与暗线并发提交，分字段建档成功');
+      const [charRes, result] = await Promise.all([
+        bridge.submitOps({ $createEntity: { 'characters.lin': { name: '林月', role: '核心角色' } } }).then(() => ({ ok: true })),
+        pp.ingestMainWorldThreads(2),
+        pp.ingestMainWorldThreads(-1)
+      ]);
+      ok(charRes.ok && bridge.getNarrativeCharacters().lin?.name === '林月', '同楼角色与暗线并发提交，分字段建档成功');
       ok(result.ok, '真实内核入库成功 ' + JSON.stringify(result));
       eq(Object.keys(bridge.getNarrativeThreads()).sort(), ['audit', 'plan'], '合并有效块，忽略草稿和无效块');
       eq(Object.keys(bridge.getNarrativeCharacters()), ['lin'], '暗线嵌套写入不可越界');
@@ -835,9 +880,9 @@ function makeHost(ls, fetchImpl) {
       await bridge.setModule('illustration', true);
       await bridge.submitOps({
         $createEntity: {
-          'characters.rin': { name: '白石凛', tier: '主角', role: '女主', status: '在教室', visual: { kind: 'oc', activeOutfitId: 'o_sailor' } },
+          'characters.rin': { name: '白石凛', role: '用户角色', condition: '在教室', visual: { kind: 'oc', activeOutfitId: 'o_sailor' } },
           'threads.t_stolen': { title: '失窃案', actor: '风纪部', progress: 2, maxSteps: 4 },
-          'world.w_school': { name: '旧校舍', kind: '地点', summary: '教学楼' },
+          'lore.l_school': { title: '旧校舍', kind: '世界观', content: '教学楼' },
           'outfits.o_sailor': { id: 'o_sailor', name: '水手服', folder: '校服' }
         }
       });
@@ -846,7 +891,7 @@ function makeHost(ls, fetchImpl) {
         { is_user: true, is_system: false, mes: 'Next turn', extra: {} },
         { is_user: false, is_system: false, mes: 'Reply A', swipe_id: 0, swipes: ['Reply A'], swipe_info: [{}], extra: {}, variables: [{}] }
       );
-      await bridge.submitOps({ $set: { '@rin.role': '女主1' } });
+      await bridge.submitOps({ $set: { '@rin.condition': '走廊1' } });
       ctx.chat[4].swipes.push('Reply B');
       ctx.chat[4].swipe_info.push({ extra: {} });
       ctx.chat[4].variables.push({});
@@ -855,19 +900,19 @@ function makeHost(ls, fetchImpl) {
       ctx.chat[4].extra = {};
       ctx.eventSource.emit('MESSAGE_SWIPED', 4);
       await new Promise(r => setTimeout(r, 40));
-      await bridge.submitOps({ $set: { '@rin.role': '女主2' } });
+      await bridge.submitOps({ $set: { '@rin.condition': '天台2' } });
       await bridge.dispose();
       delete host.__SOLVE_KERNEL__;
 
       installKernel({ scope: host });
       const bridge2 = createKamiSolveBridge({ host });
-      ok(await bridge2.connect() && bridge2.ready(), 'v5 重开后 bridge 就绪（error=' + bridge2.status().error + '）');
-      eq(bridge2.getNarrativeCharacters().rin?.name, '白石凛', 'v5 重开保留角色');
-      eq(bridge2.getNarrativeCharacters().rin?.role, '女主2', 'v5 多 swipe 保留最新角色状态');
-      eq(bridge2.getVisualOutfits().o_sailor?.name, '水手服', 'v5 重开保留衣柜');
-      eq(bridge2.getNarrativeThreads().t_stolen?.title, '失窃案', 'v5 重开保留暗线');
-      eq(bridge2.getWorldEntries().w_school?.name, '旧校舍', 'v5 重开保留世界志');
-      eq(bridge2.getFloorImagetags('floor_2').length, 1, 'v5 重开保留 imagetags');
+      ok(await bridge2.connect() && bridge2.ready(), 'v6 重开后 bridge 就绪（error=' + bridge2.status().error + '）');
+      eq(bridge2.getNarrativeCharacters().rin?.name, '白石凛', 'v6 重开保留角色');
+      eq(bridge2.getNarrativeCharacters().rin?.status, '天台2', 'v6 多 swipe 保留最新角色状态');
+      eq(bridge2.getVisualOutfits().o_sailor?.name, '水手服', 'v6 重开保留衣柜');
+      eq(bridge2.getNarrativeThreads().t_stolen?.title, '失窃案', 'v6 重开保留剧情线');
+      eq(bridge2.getWorldEntries().l_school?.name, '旧校舍', 'v6 重开保留世界设定');
+      eq(bridge2.getFloorImagetags('floor_2').length, 1, 'v6 重开保留 imagetags');
       await bridge2.dispose();
       delete host.__SOLVE_KERNEL__;
     }

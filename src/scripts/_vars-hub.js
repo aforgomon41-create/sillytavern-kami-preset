@@ -1,43 +1,52 @@
-/* 卡密统一变量中枢（Schema v5 · 5 主干三态 + 3 强依附角色切片 + 一键风格预设 + 防剧透开关）：
- * - 五大主干模块：characters（角色档案）/ threads（剧情暗线）/ world（统一世界志）/ scene（场景时钟）/ illustration（插图与衣柜）
- * - 每个主干支持三态：'off'（关闭·SOLVE原生模块休眠） / 'inline'（随正文直出） / 'postproc'（统一二次处理）
- * - 三大角色强依附切片（parent:'characters'，无独立三态）：char_score（好感数值）/ char_rpg（通用语义容器）/ char_nsfw（轻叙事亲密域）
+/* 卡密统一变量中枢（Schema v6 · 六大模块，角色与世界子开关）
+ * 角色、剧情线、地图、世界按运行方式选择唯一写入者；场景时钟与插图分开处理。
  * - 自动联动：共享算子说明条目（prompt_kami_solve_ops_protocol）与伴生推理工具随 inline 状态自动启停
  * - 零外部依赖，行首 export，供 55-变量.js 内联与 Node 离线单测共用。 */
 
-export var KAMI_VAR_MODULE_IDS = ['characters', 'threads', 'world', 'scene', 'illustration'];
+export var KAMI_VAR_MODULE_IDS = ['scene', 'characters', 'threads', 'map', 'world', 'illustration'];
 export var KAMI_VAR_MODES = ['off', 'inline', 'postproc'];
-export var KAMI_SOLVE_OP_MODULE_IDS = ['characters', 'threads', 'world'];
-export var KAMI_CHAR_SLICE_IDS = ['char_score', 'char_rpg', 'char_nsfw'];
+export var KAMI_SOLVE_OP_MODULE_IDS = ['characters', 'threads', 'map', 'world'];
+export var KAMI_CHAR_SLICE_IDS = ['drives', 'social', 'rp', 'assets', 'nsfw'];
+export var KAMI_WORLD_SLICE_IDS = ['lore', 'factions', 'buildings'];
+export var KAMI_ALL_SLICE_IDS = KAMI_CHAR_SLICE_IDS.concat(KAMI_WORLD_SLICE_IDS);
+export var KAMI_ATTR_SYSTEM_IDS = ['attr_none', 'attr_dnd', 'attr_wod', 'attr_fate', 'attr_fu', 'attr_coc'];
+export var KAMI_SCALE_MODE_IDS = ['scale_num', 'scale_text'];
 export var KAMI_SOLVE_PROTOCOL_PROMPT_ID = 'prompt_kami_solve_ops_protocol';
 
 export var KAMI_VAR_MODULES = {
+  scene: {
+    id: 'scene',
+    label: '场景时钟',
+    defaultMode: 'inline',
+    primaryPromptId: 'prompt_kami_scene_clock',
+    companionPromptIds: []
+  },
   characters: {
     id: 'characters',
-    label: '角色档案',
+    label: '角色与社交',
     defaultMode: 'inline',
     primaryPromptId: '3ef16a01-56ce-4c5a-ba6c-4310361bbdda',
     companionPromptIds: ['b4d90a34-14e3-41ed-b13a-69e573fcb60e']
   },
   threads: {
     id: 'threads',
-    label: '剧情暗线',
+    label: '剧情线',
     defaultMode: 'inline',
     primaryPromptId: 'prompt_kami_world_threads_task',
     companionPromptIds: ['prompt_kami_world_threads_think']
   },
-  world: {
-    id: 'world',
-    label: '世界志',
+  map: {
+    id: 'map',
+    label: '地图',
     defaultMode: 'inline',
-    primaryPromptId: 'prompt_kami_world_codex_task',
+    primaryPromptId: 'prompt_kami_map_task',
     companionPromptIds: []
   },
-  scene: {
-    id: 'scene',
-    label: '场景时钟',
+  world: {
+    id: 'world',
+    label: '世界',
     defaultMode: 'inline',
-    primaryPromptId: 'prompt_kami_scene_clock',
+    primaryPromptId: 'prompt_kami_world_codex_task',
     companionPromptIds: []
   },
   illustration: {
@@ -50,30 +59,14 @@ export var KAMI_VAR_MODULES = {
 };
 
 export var KAMI_CHAR_SLICE_DEFAULTS = {
-  char_score: true,
-  char_rpg: false,
-  char_nsfw: false
-};
-
-export var KAMI_VAR_PRESETS = {
-  light: {
-    id: 'light',
-    label: '轻叙事',
-    modes: { scene: 'inline', characters: 'inline', threads: 'off', world: 'inline', illustration: 'off' },
-    slices: { char_score: true, char_rpg: false, char_nsfw: false }
-  },
-  living: {
-    id: 'living',
-    label: '活世界·推荐',
-    modes: { scene: 'inline', characters: 'inline', threads: 'inline', world: 'inline', illustration: 'off' },
-    slices: { char_score: true, char_rpg: false, char_nsfw: false }
-  },
-  adventure: {
-    id: 'adventure',
-    label: '冒险数值',
-    modes: { scene: 'inline', characters: 'inline', threads: 'inline', world: 'inline', illustration: 'off' },
-    slices: { char_score: true, char_rpg: true, char_nsfw: false }
-  }
+  drives: true,
+  social: true,
+  rp: false,
+  assets: false,
+  nsfw: false,
+  lore: true,
+  factions: true,
+  buildings: true
 };
 
 function vhTrim(v) { return String(v === undefined || v === null ? '' : v).trim(); }
@@ -95,7 +88,7 @@ function vhHasAnySceneField(obj) {
   return false;
 }
 
-export function extractSceneStateBlock(rawText) {
+export function extractSceneStateBlock(rawText, opts) {
   var s = String(rawText === undefined || rawText === null ? '' : rawText);
   if (!s || s.indexOf('scene_state') < 0) { return null; }
   s = s
@@ -113,7 +106,12 @@ export function extractSceneStateBlock(rawText) {
   try { parsed = JSON.parse(inner); } catch (e) { return null; }
   if (!vhIsObj(parsed)) { return null; }
   var norm = typeof normalizeSceneState === 'function' ? normalizeSceneState(parsed, null) : parsed;
-  return vhHasAnySceneField(norm) ? norm : null;
+  if (!vhHasAnySceneField(norm)) { return null; }
+  // 入库时保留缺省与显式清空的区别，交给写入端与上一场景合并。
+  if (opts && opts.sparse) { return parsed; }
+  if (parsed.present === undefined && parsed['在场'] === undefined) { delete norm.present; }
+  if (parsed.locationId === undefined && parsed['地点ID'] === undefined) { delete norm.locationId; }
+  return norm;
 }
 
 function vhDefaultModes() {
@@ -156,7 +154,7 @@ export function createKamiVarsHub(env) {
   var onChanged = env.onChanged || function () { };
   var onIllustrationModeChange = typeof env.onIllustrationModeChange === 'function' ? env.onIllustrationModeChange : null;
   var onNarrativeUpdated = typeof env.onNarrativeUpdated === 'function' ? env.onNarrativeUpdated : function () { };
-  var syncInlineScene = !!env.syncInlineScene;
+  var syncInlineScene = env.syncInlineScene !== false;
   var log = typeof env.log === 'function' ? env.log : function () { };
   var STORAGE_KEY = 'kami-vars';
   var disposed = false;
@@ -189,21 +187,75 @@ export function createKamiVarsHub(env) {
     return '';
   }
 
+  var DEFAULT_SOLVE_LISTS = {
+    threads: { label: '剧情线', warn: 20, max: 30 },
+    lore: { label: '设定', warn: 64, max: 80 },
+    'characters.*.tags': { label: '角色身份', warn: 12, max: 16 },
+    'characters.*.plan': { label: '角色规划', warn: 9, max: 12 },
+    'characters.*.relations.*.labels': { label: '关系标签', warn: 8, max: 10 },
+    'characters.*.relations.*.promises': { label: '约定', warn: 9, max: 12 },
+    'characters.*.relations.*.keyEvents': { label: '关键事件', warn: 16, max: 20 },
+    'threads.*.log': { label: '剧情线推进日志', warn: 24, max: 30 }
+  };
+  var DEFAULT_SOLVE_MAX_DELTA = {
+    'threads.*.progress': 2,
+    'characters.*.relations.*.affection': 10,
+    'factions.*.reputation.*.value': 10
+  };
+  function normSolveSettings(raw) {
+    var out = { lists: {}, maxDelta: {} };
+    if (!vhIsObj(raw)) { return out; }
+    if (vhIsObj(raw.lists)) {
+      var lk = Object.keys(raw.lists);
+      for (var i = 0; i < lk.length; i++) {
+        var k = lk[i];
+        var v = raw.lists[k];
+        if (!vhIsObj(v)) { continue; }
+        var maxN = Math.round(Number(v.max));
+        var warnN = Math.round(Number(v.warn));
+        if (Number.isFinite(maxN) && maxN >= 1) {
+          maxN = Math.max(1, Math.min(9999, maxN));
+          warnN = Number.isFinite(warnN) ? Math.max(0, Math.min(maxN, warnN)) : 0;
+          out.lists[k] = { max: maxN, warn: warnN };
+        }
+      }
+    }
+    if (vhIsObj(raw.maxDelta)) {
+      var dk = Object.keys(raw.maxDelta);
+      for (var j = 0; j < dk.length; j++) {
+        var dKey = dk[j];
+        var dv = raw.maxDelta[dKey];
+        if (typeof dv === 'number' && Number.isFinite(dv) && dv >= 0) {
+          out.maxDelta[dKey] = Math.round(dv);
+        }
+      }
+    }
+    return out;
+  }
+
   function defaultState() {
     return {
-      schemaVersion: 3,
+      schemaVersion: 4,
       modes: vhDefaultModes(),
       slices: Object.assign({}, KAMI_CHAR_SLICE_DEFAULTS),
+      attrSystem: 'attr_dnd',
+      scaleMode: 'scale_num',
       spoilerMode: true,
+      hideDormantTabs: true,
       solveCustomSource: '',
-      forceInjectNarrative: false
+      forceInjectNarrative: false,
+      solveSettings: { lists: {}, maxDelta: {} },
+      settingsPresets: []
     };
   }
 
   function loadState() {
     var d = defaultState();
     var all = readVars() || {};
-    var saved = store ? (store.load().data) : all[STORAGE_KEY];
+    var loadRes = store ? store.load() : { data: all[STORAGE_KEY], source: vhIsObj(all[STORAGE_KEY]) ? 'vars' : 'none', ts: 0 };
+    var saved = loadRes.data;
+    var hasSaved = store ? (loadRes.source !== 'none' && vhIsObj(saved)) : vhIsObj(saved);
+    var needsBackfill = !!(store && !all[STORAGE_KEY] && store.getLoadedTs() > 0);
     var migratedSource = false;
     if (vhIsObj(saved)) {
       if (vhIsObj(saved.modes)) {
@@ -215,12 +267,31 @@ export function createKamiVarsHub(env) {
         }
       }
       if (vhIsObj(saved.slices)) {
-        for (var si = 0; si < KAMI_CHAR_SLICE_IDS.length; si++) {
-          var sid = KAMI_CHAR_SLICE_IDS[si];
+        for (var si = 0; si < KAMI_ALL_SLICE_IDS.length; si++) {
+          var sid = KAMI_ALL_SLICE_IDS[si];
           if (typeof saved.slices[sid] === 'boolean') {
             d.slices[sid] = saved.slices[sid];
           }
         }
+        /* 兼容旧切片名 char_rpg -> rp, char_nsfw -> nsfw */
+        if (saved.slices.rp === undefined && typeof saved.slices.char_rpg === 'boolean') {
+          d.slices.rp = saved.slices.char_rpg;
+        }
+        if (saved.slices.nsfw === undefined && typeof saved.slices.char_nsfw === 'boolean') {
+          d.slices.nsfw = saved.slices.char_nsfw;
+        }
+      }
+      if (typeof saved.hideDormantTabs === 'boolean') {
+        d.hideDormantTabs = saved.hideDormantTabs;
+      }
+      if (typeof saved.attrSystem === 'string' && KAMI_ATTR_SYSTEM_IDS.indexOf(saved.attrSystem) >= 0) {
+        d.attrSystem = saved.attrSystem;
+      }
+      if (typeof saved.scaleMode === 'string' && KAMI_SCALE_MODE_IDS.indexOf(saved.scaleMode) >= 0) {
+        d.scaleMode = saved.scaleMode;
+      }
+      if (Array.isArray(saved.settingsPresets)) {
+        d.settingsPresets = saved.settingsPresets.filter(function (p) { return p && typeof p.id === 'string' && typeof p.name === 'string'; });
       }
       if (typeof saved.spoilerMode === 'boolean') {
         d.spoilerMode = saved.spoilerMode;
@@ -231,6 +302,9 @@ export function createKamiVarsHub(env) {
       if (typeof saved.forceInjectNarrative === 'boolean') {
         d.forceInjectNarrative = saved.forceInjectNarrative;
       }
+      if (vhIsObj(saved.solveSettings)) {
+        d.solveSettings = normSolveSettings(saved.solveSettings);
+      }
     }
     if (!d.solveCustomSource) {
       var legacySrc = readLegacySolveSource(store ? store.getScope() : 'local');
@@ -240,19 +314,32 @@ export function createKamiVarsHub(env) {
       }
     }
     d._migratedSource = migratedSource;
+    d._hasSaved = hasSaved;
+    d._needsBackfill = needsBackfill;
     return d;
   }
 
   var state = loadState();
+  function captureDefaults() {
+    return { slices: Object.assign({}, state.slices), attrSystem: state.attrSystem, scaleMode: state.scaleMode, modes: Object.assign({}, state.modes) };
+  }
+  var defaults = captureDefaults();
+  var usingChat = false;
   var didMigrateSource = !!state._migratedSource;
+  var hasSavedState = !!state._hasSaved;
+  var didNeedBackfill = !!state._needsBackfill;
   delete state._migratedSource;
+  delete state._hasSaved;
+  delete state._needsBackfill;
+  var lastPresetOn = Object.create(null);
 
   var subs = [];
   var threadSubs = [];
   var worldSubs = [];
   var sceneSubs = [];
   var ingestedVarsSigs = new Set();
-  var ingestedSceneSigs = new Set();
+  var pendingScenes = new Set();
+  var lastScene = null;
 
   function emitList(arr) {
     var list = arr.slice();
@@ -283,16 +370,23 @@ export function createKamiVarsHub(env) {
 
   function buildPayload() {
     return {
-      schemaVersion: 3,
-      modes: Object.assign({}, state.modes),
-      slices: Object.assign({}, state.slices),
+      schemaVersion: 4,
+      modes: Object.assign({}, usingChat ? defaults.modes : state.modes),
+      slices: Object.assign({}, usingChat ? defaults.slices : state.slices),
+      attrSystem: usingChat ? defaults.attrSystem : state.attrSystem,
+      scaleMode: usingChat ? defaults.scaleMode : state.scaleMode,
       spoilerMode: !!state.spoilerMode,
+      hideDormantTabs: state.hideDormantTabs !== false,
       solveCustomSource: state.solveCustomSource,
-      forceInjectNarrative: !!state.forceInjectNarrative
+      forceInjectNarrative: !!state.forceInjectNarrative,
+      solveSettings: normSolveSettings(state.solveSettings),
+      settingsPresets: Array.isArray(state.settingsPresets) ? state.settingsPresets.slice() : []
     };
   }
   function save(opts) {
     if (disposed) { return; }
+    hasSavedState = true;
+    if (!usingChat) { defaults = captureDefaults(); }
     var payload = buildPayload();
     if (store) {
       store.save(payload, opts);
@@ -302,7 +396,7 @@ export function createKamiVarsHub(env) {
     all[STORAGE_KEY] = payload;
     writeVars(all);
   }
-  if (didMigrateSource) {
+  if (didMigrateSource || didNeedBackfill) {
     save({ silentDirty: true });
   }
 
@@ -312,13 +406,28 @@ export function createKamiVarsHub(env) {
       var local = store.readLocal();
       if (local && local.data && typeof local.data === 'object' && local.ts > store.getLoadedTs()) {
         var next = loadState();
+        hasSavedState = hasSavedState || !!next._hasSaved;
         delete next._migratedSource;
+        delete next._hasSaved;
+        delete next._needsBackfill;
         state.modes = next.modes;
         state.slices = next.slices;
+        state.attrSystem = next.attrSystem;
+        state.scaleMode = next.scaleMode;
+        state.settingsPresets = next.settingsPresets;
+        defaults = captureDefaults();
+        usingChat = false;
         state.spoilerMode = next.spoilerMode;
+        state.hideDormantTabs = next.hideDormantTabs;
         state.solveCustomSource = next.solveCustomSource;
         state.forceInjectNarrative = next.forceInjectNarrative;
+        state.solveSettings = next.solveSettings;
         save({ silentDirty: true });
+        applyModesToPreset();
+        if (solve && solve.ready()) {
+          syncModulesToSolve().catch(function () { });
+          syncSettingsToSolve().catch(function () { });
+        }
         notify();
       }
     } else {
@@ -362,13 +471,69 @@ export function createKamiVarsHub(env) {
   }
 
   var moduleSyncChain = Promise.resolve(false);
-  async function syncModulesToSolveNow() {
-    if (disposed || !solve || !solve.ready() || typeof solve.setModule !== 'function') { return false; }
+  async function syncModulesToSolveNow(opts) {
+    if (disposed || !solve || !solve.ready()) { return false; }
     var currentList = typeof solve.getModules === 'function' ? (solve.getModules() || []) : [];
     var curMap = {};
     for (var i = 0; i < currentList.length; i++) {
       if (currentList[i] && currentList[i].name) { curMap[currentList[i].name] = !!currentList[i].enabled; }
     }
+    var onChatSwitch = !!(opts && opts.onChatSwitch);
+    var hasHistory = false;
+    if (onChatSwitch && typeof solve.getHistory === 'function') {
+      try {
+        var hist = solve.getHistory();
+        hasHistory = Array.isArray(hist) && hist.some(function (row) {
+          return row && (!Array.isArray(row.actions) || row.actions.length > 0);
+        });
+      } catch (e) { hasHistory = false; }
+    }
+    if (onChatSwitch && hasHistory) {
+      /* 已有提交历史的聊天（含导入演示存档）：被动读取该聊天的子开关与互斥体系到内存，不向聊天写入多余 MODULE_CHANGED，也不覆盖本地保存的全局默认值 */
+      usingChat = true;
+      var adopted = false;
+      KAMI_VAR_MODULE_IDS.forEach(function (name) {
+        if (!Object.prototype.hasOwnProperty.call(curMap, name)) { return; }
+        var mode = !curMap[name] ? 'off' : defaults.modes[name];
+        if (mode === 'off' && curMap[name] && name !== 'illustration') { mode = 'inline'; }
+        if (state.modes[name] !== mode) { state.modes[name] = mode; adopted = true; }
+      });
+      for (var as = 0; as < KAMI_ALL_SLICE_IDS.length; as++) {
+        var asid = KAMI_ALL_SLICE_IDS[as];
+        if (Object.prototype.hasOwnProperty.call(curMap, asid) && !!state.slices[asid] !== !!curMap[asid]) {
+          state.slices[asid] = !!curMap[asid];
+          adopted = true;
+        }
+      }
+      for (var aa = 0; aa < KAMI_ATTR_SYSTEM_IDS.length; aa++) {
+        var aaid = KAMI_ATTR_SYSTEM_IDS[aa];
+        if (curMap[aaid] && state.attrSystem !== aaid) {
+          state.attrSystem = aaid;
+          adopted = true;
+          break;
+        }
+      }
+      for (var asc = 0; asc < KAMI_SCALE_MODE_IDS.length; asc++) {
+        var ascid = KAMI_SCALE_MODE_IDS[asc];
+        if (curMap[ascid] && state.scaleMode !== ascid) {
+          state.scaleMode = ascid;
+          adopted = true;
+          break;
+        }
+      }
+      if (adopted) { applyModesToPreset(); notify(); }
+      return adopted;
+    }
+    if (onChatSwitch && usingChat) {
+      usingChat = false;
+      state.slices = Object.assign({}, defaults.slices);
+      state.attrSystem = defaults.attrSystem;
+      state.scaleMode = defaults.scaleMode;
+      state.modes = Object.assign({}, defaults.modes);
+      applyModesToPreset();
+      notify();
+    }
+    if (typeof solve.setModule !== 'function') { return false; }
     var changed = false;
     for (var j = 0; j < KAMI_VAR_MODULE_IDS.length; j++) {
       var id = KAMI_VAR_MODULE_IDS[j];
@@ -393,12 +558,169 @@ export function createKamiVarsHub(env) {
         log('同步切片状态失败（' + sid + '）：' + ((e && e.message) || e));
       }
     }
+    var worldActive = state.modes.world !== 'off';
+    for (var wi = 0; wi < KAMI_WORLD_SLICE_IDS.length; wi++) {
+      var wid = KAMI_WORLD_SLICE_IDS[wi];
+      var wantWSlice = worldActive && !!state.slices[wid];
+      if (Object.prototype.hasOwnProperty.call(curMap, wid) && curMap[wid] === wantWSlice) { continue; }
+      try {
+        await solve.setModule(wid, wantWSlice);
+        changed = true;
+      } catch (e) {
+        log('同步世界子模块状态失败（' + wid + '）：' + ((e && e.message) || e));
+      }
+    }
+    var rpActive = charActive && !!state.slices.rp;
+    if (rpActive) {
+      for (var ai = 0; ai < KAMI_ATTR_SYSTEM_IDS.length; ai++) {
+        var aid = KAMI_ATTR_SYSTEM_IDS[ai];
+        var wantAttr = state.attrSystem === aid;
+        if (wantAttr && (!Object.prototype.hasOwnProperty.call(curMap, aid) || !curMap[aid])) {
+          try { await solve.setModule(aid, true); changed = true; } catch (e) { log('同步属性体系失败（' + aid + '）：' + ((e && e.message) || e)); }
+        }
+      }
+      for (var sci = 0; sci < KAMI_SCALE_MODE_IDS.length; sci++) {
+        var scid = KAMI_SCALE_MODE_IDS[sci];
+        var wantScale = state.scaleMode === scid;
+        if (wantScale && (!Object.prototype.hasOwnProperty.call(curMap, scid) || !curMap[scid])) {
+          try { await solve.setModule(scid, true); changed = true; } catch (e) { log('同步量表模式失败（' + scid + '）：' + ((e && e.message) || e)); }
+        }
+      }
+    }
     return changed;
   }
-  function syncModulesToSolve() {
-    var next = moduleSyncChain.then(syncModulesToSolveNow, syncModulesToSolveNow);
+  function syncModulesToSolve(opts) {
+    var next = moduleSyncChain.then(function () { return syncModulesToSolveNow(opts); }, function () { return syncModulesToSolveNow(opts); });
     moduleSyncChain = next.then(function () { return false; }, function () { return false; });
     return next;
+  }
+
+  var settingsSyncChain = Promise.resolve(false);
+  async function syncSettingsToSolveNow() {
+    if (disposed || !solve || !solve.ready() || typeof solve.setSettings !== 'function') { return false; }
+    var saved = normSolveSettings(state.solveSettings);
+    var savedListKeys = Object.keys(saved.lists);
+    var savedDeltaKeys = Object.keys(saved.maxDelta);
+    if (!savedListKeys.length && !savedDeltaKeys.length) { return false; }
+    var cur = typeof solve.getSettings === 'function' ? (solve.getSettings() || {}) : {};
+    var patchLists = {};
+    var patchDelta = {};
+    var hasPatch = false;
+    for (var i = 0; i < savedListKeys.length; i++) {
+      var lk = savedListKeys[i];
+      var wantL = saved.lists[lk];
+      var curL = cur.lists && cur.lists[lk];
+      if (!curL || curL.max !== wantL.max || curL.warn !== wantL.warn) {
+        patchLists[lk] = { max: wantL.max, warn: wantL.warn };
+        hasPatch = true;
+      }
+    }
+    for (var j = 0; j < savedDeltaKeys.length; j++) {
+      var dk = savedDeltaKeys[j];
+      var wantD = saved.maxDelta[dk];
+      var curD = cur.maxDelta && cur.maxDelta[dk];
+      var curVal = vhIsObj(curD) ? curD.value : curD;
+      if (curVal !== wantD) {
+        patchDelta[dk] = wantD;
+        hasPatch = true;
+      }
+    }
+    if (!hasPatch) { return false; }
+    var patch = {};
+    if (Object.keys(patchLists).length) { patch.lists = patchLists; }
+    if (Object.keys(patchDelta).length) { patch.maxDelta = patchDelta; }
+    try {
+      await solve.setSettings(patch);
+      return true;
+    } catch (e) {
+      log('同步 SOLVE 高级设置失败：' + ((e && e.message) || e));
+      return false;
+    }
+  }
+  function syncSettingsToSolve() {
+    var next = settingsSyncChain.then(syncSettingsToSolveNow, syncSettingsToSolveNow);
+    settingsSyncChain = next.then(function () { return false; }, function () { return false; });
+    return next;
+  }
+
+  function getMergedSettings() {
+    var saved = normSolveSettings(state.solveSettings);
+    var live = (solve && typeof solve.getSettings === 'function') ? solve.getSettings() : null;
+    var listsOut = {};
+    var deltaOut = {};
+    var baseLists = (live && vhIsObj(live.lists)) ? live.lists : DEFAULT_SOLVE_LISTS;
+    var lKeys = Object.keys(baseLists);
+    for (var i = 0; i < lKeys.length; i++) {
+      var lk = lKeys[i];
+      var b = baseLists[lk] || {};
+      var defInfo = vhIsObj(b.default) ? b.default : { warn: b.warn ?? DEFAULT_SOLVE_LISTS[lk]?.warn ?? 0, max: b.max ?? DEFAULT_SOLVE_LISTS[lk]?.max ?? 30 };
+      var ov = saved.lists[lk];
+      listsOut[lk] = {
+        label: b.label || (DEFAULT_SOLVE_LISTS[lk] && DEFAULT_SOLVE_LISTS[lk].label) || lk,
+        warn: ov ? ov.warn : (b.warn ?? defInfo.warn),
+        max: ov ? ov.max : (b.max ?? defInfo.max),
+        default: { warn: defInfo.warn, max: defInfo.max }
+      };
+    }
+    var baseDelta = (live && vhIsObj(live.maxDelta)) ? live.maxDelta : DEFAULT_SOLVE_MAX_DELTA;
+    var dKeys = Object.keys(baseDelta);
+    for (var j = 0; j < dKeys.length; j++) {
+      var dk = dKeys[j];
+      var bd = baseDelta[dk];
+      var defVal = vhIsObj(bd) ? (bd.default ?? bd.value ?? DEFAULT_SOLVE_MAX_DELTA[dk] ?? 2) : (typeof bd === 'number' ? bd : (DEFAULT_SOLVE_MAX_DELTA[dk] ?? 2));
+      var curVal = vhIsObj(bd) ? (bd.value ?? defVal) : defVal;
+      var ovD = Object.prototype.hasOwnProperty.call(saved.maxDelta, dk) ? saved.maxDelta[dk] : undefined;
+      deltaOut[dk] = {
+        value: ovD !== undefined ? ovD : curVal,
+        default: defVal
+      };
+    }
+    var extraKeys = Object.keys(saved.maxDelta);
+    for (var ek = 0; ek < extraKeys.length; ek++) {
+      var xk = extraKeys[ek];
+      if (!Object.prototype.hasOwnProperty.call(deltaOut, xk)) {
+        deltaOut[xk] = { value: saved.maxDelta[xk], default: DEFAULT_SOLVE_MAX_DELTA[xk] ?? 2 };
+      }
+    }
+    return { lists: listsOut, maxDelta: deltaOut };
+  }
+
+  async function setPersistedSettings(patch) {
+    if (!vhIsObj(patch)) { return getMergedSettings(); }
+    var next = normSolveSettings(state.solveSettings);
+    if (vhIsObj(patch.lists)) {
+      var lk = Object.keys(patch.lists);
+      for (var i = 0; i < lk.length; i++) {
+        var k = lk[i];
+        var v = patch.lists[k];
+        if (v === null) {
+          delete next.lists[k];
+        } else if (vhIsObj(v)) {
+          var maxN = Math.max(1, Math.min(9999, Math.round(Number(v.max) || (DEFAULT_SOLVE_LISTS[k] ? DEFAULT_SOLVE_LISTS[k].max : 30))));
+          var warnN = Math.max(0, Math.min(maxN, Math.round(Number(v.warn) || 0)));
+          next.lists[k] = { max: maxN, warn: warnN };
+        }
+      }
+    }
+    if (vhIsObj(patch.maxDelta)) {
+      var dk = Object.keys(patch.maxDelta);
+      for (var j = 0; j < dk.length; j++) {
+        var dKey = dk[j];
+        var dv = patch.maxDelta[dKey];
+        if (dv === null) {
+          delete next.maxDelta[dKey];
+        } else if (typeof dv === 'number' && Number.isFinite(dv) && dv >= 0) {
+          next.maxDelta[dKey] = Math.round(dv);
+        }
+      }
+    }
+    if (solve && solve.ready() && typeof solve.setSettings === 'function') {
+      await solve.setSettings(patch);
+    }
+    state.solveSettings = next;
+    save();
+    notify();
+    return getMergedSettings();
   }
 
   function presetEnabledOf(mod) {
@@ -412,15 +734,59 @@ export function createKamiVarsHub(env) {
     return null;
   }
 
-  function syncFromPreset() {
+  function applyModesToPreset() {
+    if (disposed || !presetSync || typeof presetSync.setPromptEnabled !== 'function') {
+      return { applied: false, pending: true };
+    }
+    if (typeof presetSync.isReady === 'function' && !presetSync.isReady()) {
+      return { applied: false, pending: true };
+    }
+    var changedAny = false;
+    for (var i = 0; i < KAMI_VAR_MODULE_IDS.length; i++) {
+      var id = KAMI_VAR_MODULE_IDS[i];
+      var mod = KAMI_VAR_MODULES[id];
+      var wantInline = state.modes[id] === 'inline';
+      if (mod.primaryPromptId) {
+        try {
+          var cur = typeof presetSync.isPromptEnabled === 'function' ? presetSync.isPromptEnabled(mod.primaryPromptId) : null;
+          if (cur !== wantInline) {
+            if (presetSync.setPromptEnabled(mod.primaryPromptId, wantInline)) { changedAny = true; }
+          }
+          lastPresetOn[id] = wantInline;
+        } catch (e) { }
+      }
+      syncCompanionsForModule(mod, wantInline);
+      if (id === 'illustration' && onIllustrationModeChange) {
+        try { onIllustrationModeChange(state.modes[id]); } catch (e2) { }
+      }
+    }
+    if (syncSolveProtocolPrompt()) { changedAny = true; }
+    return { applied: true, pending: false, changed: changedAny };
+  }
+
+  function reconcileBoot() {
+    if (hasSavedState) {
+      return applyModesToPreset();
+    }
+    var changed = syncFromPreset({ force: true });
+    return { applied: true, pending: false, changed: changed };
+  }
+
+  function syncFromPreset(opts) {
     if (disposed || !presetSync) { return false; }
+    var force = !!(opts && opts.force);
     var changed = false;
     for (var i = 0; i < KAMI_VAR_MODULE_IDS.length; i++) {
       var id = KAMI_VAR_MODULE_IDS[i];
       var mod = KAMI_VAR_MODULES[id];
       var on = presetEnabledOf(mod);
       if (on === null) { continue; }
+      var hadPrev = Object.prototype.hasOwnProperty.call(lastPresetOn, id);
+      var prevOn = lastPresetOn[id];
+      lastPresetOn[id] = on;
+      if (!force && hasSavedState && (!hadPrev || on === prevOn)) { continue; }
       var cur = state.modes[id];
+      if (on !== (cur === 'inline')) { defaults.modes[id] = on ? 'inline' : 'off'; }
       if (on && cur !== 'inline') {
         state.modes[id] = 'inline';
         syncCompanionsForModule(mod, true);
@@ -460,8 +826,8 @@ export function createKamiVarsHub(env) {
 
   function getSlices() { return Object.assign({}, state.slices); }
   function setSlice(id, enabled) {
-    if (KAMI_CHAR_SLICE_IDS.indexOf(id) < 0) {
-      return { ok: false, msg: '无效的角色切片' };
+    if (KAMI_ALL_SLICE_IDS.indexOf(id) < 0) {
+      return { ok: false, msg: '无效的子模块开关' };
     }
     var want = !!enabled;
     var prev = !!state.slices[id];
@@ -473,24 +839,117 @@ export function createKamiVarsHub(env) {
     notify();
     return { ok: true, id: id, enabled: want, changed: prev !== want };
   }
-  function applyPreset(presetId) {
-    var preset = KAMI_VAR_PRESETS[presetId];
-    if (!preset) { return { ok: false, msg: '未知风格预设' }; }
-    for (var i = 0; i < KAMI_VAR_MODULE_IDS.length; i++) {
-      var mid = KAMI_VAR_MODULE_IDS[i];
-      if (preset.modes[mid] !== undefined && mid !== 'illustration') {
-        setModuleMode(mid, preset.modes[mid], {});
-      }
-    }
-    for (var si = 0; si < KAMI_CHAR_SLICE_IDS.length; si++) {
-      var sid = KAMI_CHAR_SLICE_IDS[si];
-      if (preset.slices[sid] !== undefined) {
-        setSlice(sid, preset.slices[sid]);
-      }
-    }
+  function saveSlicesAsGlobalDefault() {
+    defaults.slices = Object.assign({}, state.slices);
+    defaults.attrSystem = state.attrSystem;
+    defaults.scaleMode = state.scaleMode;
+    save();
     notify();
-    return { ok: true, preset: presetId };
+    return { ok: true, slices: Object.assign({}, state.slices), attrSystem: state.attrSystem, scaleMode: state.scaleMode };
   }
+  function getHideDormantTabs() { return state.hideDormantTabs !== false; }
+  function setHideDormantTabs(val) {
+    state.hideDormantTabs = !!val;
+    save();
+    notify();
+    return state.hideDormantTabs;
+  }
+  function getAttrSystem() { return state.attrSystem || 'attr_dnd'; }
+  function setAttrSystem(id) {
+    if (KAMI_ATTR_SYSTEM_IDS.indexOf(id) < 0) { return { ok: false, msg: '无效的属性体系' }; }
+    var prev = state.attrSystem;
+    state.attrSystem = id;
+    if (solve && solve.ready() && typeof solve.setModule === 'function') {
+      syncModulesToSolve().catch(function () { });
+    }
+    save();
+    notify();
+    return { ok: true, id: id, changed: prev !== id };
+  }
+  function getScaleMode() { return state.scaleMode || 'scale_num'; }
+  function setScaleMode(id) {
+    if (KAMI_SCALE_MODE_IDS.indexOf(id) < 0) { return { ok: false, msg: '无效的量表模式' }; }
+    var prev = state.scaleMode;
+    state.scaleMode = id;
+    if (solve && solve.ready() && typeof solve.setModule === 'function') {
+      syncModulesToSolve().catch(function () { });
+    }
+    save();
+    notify();
+    return { ok: true, id: id, changed: prev !== id };
+  }
+  var settingsPresetsApi = {
+    list: function () { return (state.settingsPresets || []).map(function (p) { return { id: p.id, name: p.name, savedAt: p.savedAt || 0 }; }); },
+    save: function (name) {
+      var nm = vhTrim(name);
+      if (!nm) { return { ok: false, error: '名称不能为空' }; }
+      var snap = {
+        id: 'sp_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
+        name: nm,
+        savedAt: Date.now(),
+        modes: Object.assign({}, state.modes),
+        slices: Object.assign({}, state.slices),
+        attrSystem: state.attrSystem,
+        scaleMode: state.scaleMode,
+        solveSettings: normSolveSettings(state.solveSettings)
+      };
+      state.settingsPresets = (state.settingsPresets || []).concat([snap]);
+      save();
+      notify();
+      return { ok: true, id: snap.id };
+    },
+    overwrite: function (id) {
+      var idx = (state.settingsPresets || []).findIndex(function (p) { return p.id === id; });
+      if (idx < 0) { return { ok: false, error: '未找到该存档' }; }
+      var cur = state.settingsPresets[idx];
+      state.settingsPresets[idx] = {
+        id: cur.id,
+        name: cur.name,
+        savedAt: Date.now(),
+        modes: Object.assign({}, state.modes),
+        slices: Object.assign({}, state.slices),
+        attrSystem: state.attrSystem,
+        scaleMode: state.scaleMode,
+        solveSettings: normSolveSettings(state.solveSettings)
+      };
+      save();
+      notify();
+      return { ok: true };
+    },
+    remove: function (id) {
+      state.settingsPresets = (state.settingsPresets || []).filter(function (p) { return p.id !== id; });
+      save();
+      notify();
+    },
+    apply: async function (id) {
+      var p = (state.settingsPresets || []).find(function (x) { return x.id === id; });
+      if (!p) { return { ok: false, error: '这套存档已经不在了' }; }
+      if (vhIsObj(p.modes)) {
+        for (var i = 0; i < KAMI_VAR_MODULE_IDS.length; i++) {
+          var mid = KAMI_VAR_MODULE_IDS[i];
+          if (p.modes[mid] !== undefined) { state.modes[mid] = vhNormMode(p.modes[mid], KAMI_VAR_MODULES[mid].defaultMode); }
+        }
+      }
+      if (vhIsObj(p.slices)) {
+        for (var si = 0; si < KAMI_ALL_SLICE_IDS.length; si++) {
+          var sid = KAMI_ALL_SLICE_IDS[si];
+          if (typeof p.slices[sid] === 'boolean') { state.slices[sid] = p.slices[sid]; }
+        }
+      }
+      if (typeof p.attrSystem === 'string' && KAMI_ATTR_SYSTEM_IDS.indexOf(p.attrSystem) >= 0) { state.attrSystem = p.attrSystem; }
+      if (typeof p.scaleMode === 'string' && KAMI_SCALE_MODE_IDS.indexOf(p.scaleMode) >= 0) { state.scaleMode = p.scaleMode; }
+      if (vhIsObj(p.solveSettings)) { state.solveSettings = normSolveSettings(p.solveSettings); }
+      defaults.modes = Object.assign({}, state.modes);
+      applyModesToPreset();
+      save();
+      if (solve && solve.ready()) {
+        await syncModulesToSolve().catch(function () { });
+        await syncSettingsToSolve().catch(function () { });
+      }
+      notify();
+      return { ok: true };
+    }
+  };
   function getSpoilerMode() { return !!state.spoilerMode; }
   function setSpoilerMode(val) {
     state.spoilerMode = !!val;
@@ -513,10 +972,14 @@ export function createKamiVarsHub(env) {
       return { ok: true, mode: mode, changed: false };
     }
     state.modes[id] = mode;
+    defaults.modes[id] = mode;
     if (!opts.skipPreset && presetSync && typeof presetSync.setPromptEnabled === 'function') {
       var wantInline = mode === 'inline';
       if (mod.primaryPromptId) {
-        try { presetSync.setPromptEnabled(mod.primaryPromptId, wantInline); } catch (e) { }
+        try {
+          presetSync.setPromptEnabled(mod.primaryPromptId, wantInline);
+          lastPresetOn[id] = wantInline;
+        } catch (e) { }
       }
       syncCompanionsForModule(mod, wantInline);
       syncSolveProtocolPrompt();
@@ -581,19 +1044,40 @@ export function createKamiVarsHub(env) {
     }
     if (!solve || !solve.ready()) { return { ok: false, offline: true }; }
     try { await syncModulesToSolve(); } catch (eSync) { }
+    if (state.modes.characters !== 'off' && typeof solve.ensureUserCharacter === 'function') {
+      try { await solve.ensureUserCharacter(); } catch (eUser) { }
+    }
     var existingChars = solve.getUnifiedCharacters ? solve.getUnifiedCharacters() : {};
     var existingThreads = solve.getNarrativeThreads ? solve.getNarrativeThreads() : {};
     var existingWorld = solve.getWorldEntries ? solve.getWorldEntries() : {};
+    var existingPlaces = solve.getPlaces ? solve.getPlaces() : {};
+    var existingFactions = solve.getFactions ? solve.getFactions() : {};
+    var existingBuildings = solve.getBuildings ? solve.getBuildings() : {};
+    var existingItems = solve.getItems ? solve.getItems() : {};
+    var existingAbilities = solve.getAbilities ? solve.getAbilities() : {};
     var cleaned = sanitizeMainKamiVarsOps(block, {
       existingCharacters: existingChars,
       existingThreads: existingThreads,
       existingWorld: existingWorld,
+      existingPlaces: existingPlaces,
+      existingFactions: existingFactions,
+      existingBuildings: existingBuildings,
+      existingItems: existingItems,
+      existingAbilities: existingAbilities,
       allowCharacters: state.modes.characters === 'inline',
       allowThreads: state.modes.threads === 'inline',
+      allowMap: state.modes.map === 'inline',
+      allowScene: state.modes.scene === 'inline',
       allowWorld: state.modes.world === 'inline',
-      allowScore: state.modes.characters === 'inline' && !!state.slices.char_score,
-      allowRpg: state.modes.characters === 'inline' && !!state.slices.char_rpg,
-      allowNsfw: state.modes.characters === 'inline' && !!state.slices.char_nsfw,
+      allowLore: state.modes.world === 'inline' && state.slices.lore !== false,
+      allowFactions: state.modes.world === 'inline' && state.slices.factions !== false,
+      allowBuildings: state.modes.world === 'inline' && state.slices.buildings !== false,
+      allowScore: state.modes.characters === 'inline' && state.slices.social !== false,
+      allowDrives: state.modes.characters === 'inline' && state.slices.drives !== false,
+      allowSocial: state.modes.characters === 'inline' && state.slices.social !== false,
+      allowRpg: state.modes.characters === 'inline' && !!(state.slices.rp || state.slices.char_rpg),
+      allowAssets: state.modes.characters === 'inline' && !!state.slices.assets,
+      allowNsfw: state.modes.characters === 'inline' && !!(state.slices.nsfw || state.slices.char_nsfw),
       parseOperations: solve.parseOperations
     });
     if (!cleaned.ok || !cleaned.ops.length) {
@@ -602,7 +1086,7 @@ export function createKamiVarsHub(env) {
     }
     ingestedVarsSigs.add(sig);
     try {
-      await solve.submitOps(cleaned.ops);
+      await solve.submitOps(cleaned.ops, { authorInputs: { sourceTag: 'main-inline', kamiModes: getModes() } });
     } catch (err) {
       ingestedVarsSigs.delete(sig);
       return { ok: false, error: (err && err.message) || String(err) };
@@ -623,33 +1107,63 @@ export function createKamiVarsHub(env) {
     var idx = resolveLatestAiIndex(ctx.chat, mesIndex);
     if (idx < 0) { return { ok: false, skipped: true }; }
     var msg = ctx.chat[idx];
-    var parsed = extractSceneStateBlock(msg.mes || '');
+    var parsed = extractSceneStateBlock(msg.mes || '', { sparse: true });
     if (!parsed) { return { ok: true, skipped: true }; }
     var chatId = ctx.chatId || '';
     var fk = vhFloorKeyOf(msg, idx);
     var sig = JSON.stringify([chatId, fk, parsed]);
-    if (ingestedSceneSigs.has(sig)) { return { ok: true, dedup: true }; }
+    if (pendingScenes.has(sig)) { return { ok: true, dedup: true }; }
     if (solve && !solve.ready()) {
       try { await solve.connect(); } catch (e) { }
     }
     if (!solve || !solve.ready() || typeof solve.setFloorScene !== 'function') { return { ok: false, offline: true }; }
-    ingestedSceneSigs.add(sig);
+    var ctrl = solve.getController && solve.getController();
+    // 内核先完成本轮角色与地点建档，再同步同一候选的场景。
+    if (ctrl && ctrl.getStatus) {
+      for (var i = 0; i < 120; i++) {
+        var status = ctrl.getStatus();
+        if (!status.generating && !status.busy) { break; }
+        await new Promise(function (done) { setTimeout(done, 50); });
+        if (disposed || solve.getController() !== ctrl) { return { ok: false, skipped: true }; }
+      }
+      if (i === 120) { return { ok: false, error: '本轮变量尚未写入，场景未同步' }; }
+    }
+    var now = contextFn();
+    if (!now || (now.chatId || '') !== chatId || !now.chat || !now.chat[idx] ||
+        vhFloorKeyOf(now.chat[idx], idx) !== fk || JSON.stringify([chatId, fk, extractSceneStateBlock(now.chat[idx].mes, { sparse: true })]) !== sig ||
+        pendingScenes.has(sig)) { return { ok: false, skipped: true }; }
+    if (!force && (state.modes.scene !== 'inline' || idx !== resolveLatestAiIndex(now.chat, -1))) { return { ok: false, skipped: true }; }
+    var head = solve.getHeadId && solve.getHeadId();
+    if (!force && head && lastScene && lastScene.sig === sig && lastScene.head === head && lastScene.ctrl === ctrl) {
+      return { ok: true, dedup: true };
+    }
+    if (!force && state.modes.characters !== 'inline') { delete parsed.present; delete parsed['在场']; }
+    if (!force && state.modes.map !== 'inline') { delete parsed.locationId; delete parsed['地点ID']; }
+    pendingScenes.add(sig);
     try {
-      await solve.setFloorScene(fk, parsed, { updateCurrent: idx === resolveLatestAiIndex(ctx.chat, -1) });
+      await solve.setFloorScene(fk, parsed, { updateCurrent: idx === resolveLatestAiIndex(now.chat, -1),
+        expectedHead: head, keepLocation: !force && state.modes.map === 'postproc',
+        keepPresent: !force && state.modes.characters !== 'inline', authorInputs: { sourceTag: 'scene-inline' } });
+      lastScene = { sig: sig, head: solve.getHeadId && solve.getHeadId(), ctrl: ctrl };
     } catch (err) {
-      ingestedSceneSigs.delete(sig);
       return { ok: false, error: (err && err.message) || String(err) };
+    } finally {
+      pendingScenes.delete(sig);
     }
     notify();
     return { ok: true, floorKey: fk, scene: parsed };
   }
 
   async function ingestAssistantMessage(mesIndex) {
+    if (!disposed && state.modes.characters !== 'off' && solve && solve.ready() && typeof solve.ensureUserCharacter === 'function') {
+      try { await solve.ensureUserCharacter(); } catch (eUser) { }
+    }
     var rScene = syncInlineScene ? await ingestMainSceneState(mesIndex) : { ok: true, skipped: true };
     /* 当 SOLVE 内核启用 blockTags.model 时，由内核 GENERATION_ENDED 独占解析 <kami_vars>，避免与 MESSAGE_RECEIVED 双写竞态 */
     var kernelOwnsBlocks = !!(solve && solve.blockTags && solve.blockTags.model);
     var rVars = kernelOwnsBlocks ? { ok: true, handledByKernel: true } : await ingestMainKamiVars(mesIndex);
     if (rVars && rVars.error) { log('变量入库失败：' + rVars.error); }
+    if (rScene && rScene.error) { log('时钟未同步：' + rScene.error); }
     return { vars: rVars, scene: rScene };
   }
 
@@ -670,7 +1184,7 @@ export function createKamiVarsHub(env) {
 
   function getPromptInjections() {
     var empty = {
-      stateBlock: '', schemaBlock: '', guideBlock: '', feedbackBlock: '',
+      stateBlock: '', userActionsBlock: '', schemaBlock: '', guideBlock: '', feedbackBlock: '',
       charBlock: '', threadBlock: '', sceneBlock: '',
       blocks: [], stripTags: []
     };
@@ -682,8 +1196,18 @@ export function createKamiVarsHub(env) {
         var sid = KAMI_CHAR_SLICE_IDS[si];
         if (state.slices[sid]) { schemaMods.push(sid); }
       }
+      if (state.slices.rp) {
+        if (state.attrSystem) { schemaMods.push(state.attrSystem); }
+        if (state.scaleMode) { schemaMods.push(state.scaleMode); }
+      }
     }
-    var anyActive = state.modes.characters !== 'off' || state.modes.threads !== 'off' || state.modes.world !== 'off' || state.modes.scene === 'postproc' || !!state.forceInjectNarrative;
+    if (inlineSolveMods.indexOf('world') >= 0) {
+      for (var wi = 0; wi < KAMI_WORLD_SLICE_IDS.length; wi++) {
+        var wid = KAMI_WORLD_SLICE_IDS[wi];
+        if (state.slices[wid] !== false) { schemaMods.push(wid); }
+      }
+    }
+    var anyActive = state.modes.characters !== 'off' || state.modes.threads !== 'off' || state.modes.map !== 'off' || state.modes.world !== 'off' || state.modes.scene === 'postproc' || !!state.forceInjectNarrative;
     var stateBlock = '';
     if (anyActive && typeof solve.projectToon === 'function') {
       var rawToon = vhTrim(solve.projectToon('main_narrative'));
@@ -692,6 +1216,13 @@ export function createKamiVarsHub(env) {
       }
       if (rawToon) {
         stateBlock = '<kami_state format="toon">\n' + rawToon + '\n</kami_state>';
+      }
+    }
+    var userActionsBlock = '';
+    if (typeof solve.getPendingNarrations === 'function') {
+      var pendings = solve.getPendingNarrations() || [];
+      if (pendings.length) {
+        userActionsBlock = '<kami_player_actions>\n' + pendings.map(function (ln) { return '- ' + ln; }).join('\n') + '\n</kami_player_actions>';
       }
     }
     var schemaBlock = '';
@@ -710,18 +1241,20 @@ export function createKamiVarsHub(env) {
     }
     var feedbackBlock = '';
     if (inlineSolveMods.length && typeof solve.getLastFeedback === 'function') {
-      var fb = solve.getLastFeedback() || [];
+      var fb = (solve.getLastFeedback() || []).filter(function (entry) { return entry && entry.code !== 'MODULE_CHANGED'; });
       if (fb.length) {
         feedbackBlock = formatFeedbackBlock(fb);
       }
     }
     var blocks = [];
     if (stateBlock) { blocks.push(stateBlock); }
+    if (userActionsBlock) { blocks.push(userActionsBlock); }
     if (schemaBlock) { blocks.push(schemaBlock); }
     if (guideBlock) { blocks.push(guideBlock); }
     if (feedbackBlock) { blocks.push(feedbackBlock); }
     return {
       stateBlock: stateBlock,
+      userActionsBlock: userActionsBlock,
       schemaBlock: schemaBlock,
       guideBlock: guideBlock,
       feedbackBlock: feedbackBlock,
@@ -744,6 +1277,8 @@ export function createKamiVarsHub(env) {
     if (threadsApiCache) { return threadsApiCache; }
     threadsApiCache = {
       enabled: function () { return state.modes.threads !== 'off'; },
+      getSpoilerMode: getSpoilerMode,
+      setSpoilerMode: setSpoilerMode,
       mode: function () { return state.modes.threads; },
       solveStatus: solveStatus,
       list: function () {
@@ -756,11 +1291,12 @@ export function createKamiVarsHub(env) {
           var t = raw[id];
           if (!t || typeof t !== 'object') { continue; }
           var maxRaw = Number(t.maxSteps);
-          var maxSteps = Number.isFinite(maxRaw) ? Math.max(2, Math.min(8, Math.round(maxRaw))) : 4;
+          var maxSteps = Number.isFinite(maxRaw) ? Math.max(1, Math.round(maxRaw)) : 4;
           var progRaw = Number(t.progress);
           var progress = Number.isFinite(progRaw) ? Math.max(0, Math.min(maxSteps, Math.round(progRaw))) : 0;
-          var st = t.status === 'dormant' || t.status === 'resolved' ? t.status : 'active';
-          var vis = t.visibility === 'known' ? 'known' : 'hidden';
+          var stRaw = String(t.status || 'active');
+          var st = (stRaw === 'dormant' || stRaw === 'paused') ? 'paused' : ((stRaw === 'resolved' || stRaw === 'failed') ? stRaw : 'active');
+          var vis = (t.visibility === 'known' || t.visibility === 'parallel') ? t.visibility : 'hidden';
           out.push({
             id: id,
             title: String(t.title || id),
@@ -775,9 +1311,14 @@ export function createKamiVarsHub(env) {
             log: Array.isArray(t.log) ? t.log.slice() : []
           });
         }
-        var rank = { active: 0, dormant: 1, resolved: 2 };
+        var rank = { active: 0, paused: 1, resolved: 2, failed: 3 };
         out.sort(function (a, b) {
           if (a.status !== b.status) { return rank[a.status] - rank[b.status]; }
+          if (a.status === 'active') {
+            var aFull = a.progress >= a.maxSteps ? 1 : 0;
+            var bFull = b.progress >= b.maxSteps ? 1 : 0;
+            if (aFull !== bFull) { return bFull - aFull; }
+          }
           return (b.progress / b.maxSteps) - (a.progress / a.maxSteps);
         });
         return out;
@@ -960,15 +1501,28 @@ export function createKamiVarsHub(env) {
     getModuleMode: getModuleMode,
     getSlices: getSlices,
     setSlice: setSlice,
-    applyPreset: applyPreset,
+    saveSlicesAsGlobalDefault: saveSlicesAsGlobalDefault,
+    getHideDormantTabs: getHideDormantTabs,
+    setHideDormantTabs: setHideDormantTabs,
+    ensureUserCharacter: function (opts) { return solve && solve.ensureUserCharacter ? solve.ensureUserCharacter(opts) : Promise.resolve({ ok: false, skipped: true }); },
+    mergeEntities: function (coll, keepId, dropId) { return solve && solve.mergeEntities ? solve.mergeEntities(coll, keepId, dropId) : Promise.resolve({ ok: false, error: 'SOLVE 未就绪' }); },
+    getAttrSystem: getAttrSystem,
+    setAttrSystem: setAttrSystem,
+    getScaleMode: getScaleMode,
+    setScaleMode: setScaleMode,
+    settingsPresets: settingsPresetsApi,
     getSpoilerMode: getSpoilerMode,
     setSpoilerMode: setSpoilerMode,
     getInlineSolveModules: getInlineSolveModules,
     getPostProcEnabledModules: getPostProcEnabledModules,
     setModuleMode: setModuleMode,
+    hasSavedState: function () { return !!hasSavedState; },
+    applyModesToPreset: applyModesToPreset,
+    reconcileBoot: reconcileBoot,
     syncFromPreset: syncFromPreset,
     syncSolveProtocolPrompt: syncSolveProtocolPrompt,
     syncModulesToSolve: syncModulesToSolve,
+    syncSettingsToSolve: syncSettingsToSolve,
     getSolveCustomSource: getSolveCustomSource,
     setSolveCustomSource: setSolveCustomSource,
     getForceInjectNarrative: function () { return !!state.forceInjectNarrative; },
@@ -998,10 +1552,18 @@ export function createKamiVarsHub(env) {
     rebuild: function () { return solve && solve.rebuild ? solve.rebuild() : Promise.reject(new Error('SOLVE 未就绪')); },
     getLastFeedback: function () { return solve && solve.getLastFeedback ? solve.getLastFeedback() : []; },
     getContextPreview: function (opts) { return solve && solve.getContextPreview ? solve.getContextPreview(opts) : null; },
-    getSettings: function () { return solve && solve.getSettings ? solve.getSettings() : null; },
-    setSettings: function (p) { return solve && solve.setSettings ? solve.setSettings(p) : Promise.reject(new Error('SOLVE 未就绪')); },
+    getSettings: getMergedSettings,
+    setSettings: setPersistedSettings,
     getModules: function () { return solve && solve.getModules ? solve.getModules() : []; },
     getRound: function () { return solve && solve.getRound ? solve.getRound() : 0; },
+    getDefinition: function () { return solve && solve.getDefinition ? solve.getDefinition() : null; },
+    getLogicalState: function () { return solve && solve.getLogicalState ? solve.getLogicalState() : null; },
+    getComputed: function () { return solve && solve.getComputed ? solve.getComputed() : {}; },
+    getDisplay: function () { return solve && solve.getDisplay ? solve.getDisplay() : null; },
+    getMigration: function () { return solve && solve.getMigration ? solve.getMigration() : undefined; },
+    getPendingNarrations: function () { return solve && solve.getPendingNarrations ? solve.getPendingNarrations() : []; },
+    runUserAction: function (req) { return solve && solve.runUserAction ? solve.runUserAction(req) : Promise.resolve({ ok: false, error: 'SOLVE 未就绪' }); },
+    getFilteredContext: function (opts) { return solve && solve.getFilteredContext ? solve.getFilteredContext(opts) : { schema: '', guide: '', migration: '', warnings: [] }; },
     setScope: setScope,
     subscribe: function (fn) {
       if (typeof fn !== 'function') { return function () { }; }

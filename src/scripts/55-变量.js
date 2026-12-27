@@ -14,6 +14,8 @@
 
   /* @@KAMI_USER_SCOPE@@ */
   /* @@KAMI_LOCAL_STORE@@ */
+  /* @@KAMI_SOLVE_INTERACT@@ */
+  /* @@KAMI_SOLVE_STRUCTURE@@ */
   /* @@KAMI_SOLVE_KAMI@@ */
   /* @@KAMI_POSTPROC_PURE@@ */
   /* @@KAMI_VARS_HUB@@ */
@@ -50,7 +52,7 @@
   var HDOC = HOST.document;
   var disposed = false, unsubs = [], presetSubOff = null, hideHandler = null, readyHandler = null;
   var SOLVE_BRIDGE = null, VARS_HUB = null;
-  var rt = null, ownDef = null, waitTimer = null, pingTimer = null, isOpen = false, curTab = 'overview';
+  var rt = null, ownDef = null, waitTimer = null, pingTimer = null, presetWaitTimer = null, isOpen = false, curTab = '主角';
   var uiVer = 0, uiSubs = [], varsUiBridge = null;
 
   function log(msg) { try { console.log('[变量] ' + msg); } catch (e) { } }
@@ -86,6 +88,7 @@
   }
 
   var presetSync = {
+    isReady: function () { return !!getPresetBridge(); },
     isPromptEnabled: function (id) {
       var pb = getPresetBridge();
       if (pb) {
@@ -138,12 +141,29 @@
         uiSubs.push(fn);
         return function () { uiSubs = uiSubs.filter(function (x) { return x !== fn; }); };
       },
-      status: function () { return VARS_HUB ? VARS_HUB.status() : { phase: 'offline', ready: false, mode: 'none', version: '', schemaVersion: 5, defId: 'kami-state-v3', error: '未就绪', characterCount: 0, threadCount: 0, worldCount: 0, outfitCount: 0 }; },
-      getModes: function () { return VARS_HUB ? VARS_HUB.getModes() : { characters: 'inline', threads: 'inline', world: 'inline', scene: 'inline', illustration: 'off' }; },
+      status: function () { return VARS_HUB ? VARS_HUB.status() : { phase: 'offline', ready: false, mode: 'none', version: '', schemaVersion: 6, defId: 'kami-official-v1', error: '未就绪', characterCount: 0, threadCount: 0, worldCount: 0, outfitCount: 0 }; },
+      getModes: function () { return VARS_HUB ? VARS_HUB.getModes() : { scene: 'inline', characters: 'inline', threads: 'inline', map: 'inline', world: 'inline', illustration: 'off' }; },
       setModuleMode: function (id, mode) { return VARS_HUB ? VARS_HUB.setModuleMode(id, mode) : { ok: false, msg: '未就绪' }; },
-      getSlices: function () { return VARS_HUB && VARS_HUB.getSlices ? VARS_HUB.getSlices() : { char_score: true, char_rpg: false, char_nsfw: false }; },
+      getSlices: function () { return VARS_HUB && VARS_HUB.getSlices ? VARS_HUB.getSlices() : { drives: true, social: true, rp: false, assets: false, nsfw: false, lore: true, factions: true, buildings: true }; },
       setSlice: function (id, enabled) { return VARS_HUB && VARS_HUB.setSlice ? VARS_HUB.setSlice(id, enabled) : { ok: false, msg: '未就绪' }; },
-      applyPreset: function (id) { return VARS_HUB && VARS_HUB.applyPreset ? VARS_HUB.applyPreset(id) : { ok: false, msg: '未就绪' }; },
+      saveSlicesAsGlobalDefault: function () { return VARS_HUB && VARS_HUB.saveSlicesAsGlobalDefault ? VARS_HUB.saveSlicesAsGlobalDefault() : { ok: false }; },
+      getHideDormantTabs: function () { return VARS_HUB && VARS_HUB.getHideDormantTabs ? VARS_HUB.getHideDormantTabs() : true; },
+      setHideDormantTabs: function (v) { return VARS_HUB && VARS_HUB.setHideDormantTabs ? VARS_HUB.setHideDormantTabs(v) : true; },
+      ensureUserCharacter: function (opts) { return VARS_HUB && VARS_HUB.ensureUserCharacter ? VARS_HUB.ensureUserCharacter(opts) : Promise.resolve({ ok: false, error: '未就绪' }); },
+      mergeEntities: function (coll, keepId, dropId) { return VARS_HUB && VARS_HUB.mergeEntities ? VARS_HUB.mergeEntities(coll, keepId, dropId) : Promise.resolve({ ok: false, error: '未就绪' }); },
+      getAttrSystem: function () { return VARS_HUB && VARS_HUB.getAttrSystem ? VARS_HUB.getAttrSystem() : 'attr_dnd'; },
+      setAttrSystem: function (id) { return VARS_HUB && VARS_HUB.setAttrSystem ? VARS_HUB.setAttrSystem(id) : { ok: false, msg: '未就绪' }; },
+      getScaleMode: function () { return VARS_HUB && VARS_HUB.getScaleMode ? VARS_HUB.getScaleMode() : 'scale_num'; },
+      setScaleMode: function (id) { return VARS_HUB && VARS_HUB.setScaleMode ? VARS_HUB.setScaleMode(id) : { ok: false, msg: '未就绪' }; },
+      get settingsPresets() { return VARS_HUB ? VARS_HUB.settingsPresets : null; },
+      getDefinition: function () { return VARS_HUB && VARS_HUB.getDefinition ? VARS_HUB.getDefinition() : null; },
+      getLogicalState: function () { return VARS_HUB && VARS_HUB.getLogicalState ? VARS_HUB.getLogicalState() : null; },
+      getComputed: function () { return VARS_HUB && VARS_HUB.getComputed ? VARS_HUB.getComputed() : {}; },
+      getDisplay: function () { return VARS_HUB && VARS_HUB.getDisplay ? VARS_HUB.getDisplay() : null; },
+      getMigration: function () { return VARS_HUB && VARS_HUB.getMigration ? VARS_HUB.getMigration() : undefined; },
+      getPendingNarrations: function () { return VARS_HUB && VARS_HUB.getPendingNarrations ? VARS_HUB.getPendingNarrations() : []; },
+      runUserAction: function (req) { return VARS_HUB && VARS_HUB.runUserAction ? VARS_HUB.runUserAction(req) : Promise.resolve({ ok: false, error: '未就绪' }); },
+      getFilteredContext: function (opts) { return VARS_HUB && VARS_HUB.getFilteredContext ? VARS_HUB.getFilteredContext(opts) : { schema: '', guide: '', migration: '', warnings: [] }; },
       getSpoilerMode: function () { return VARS_HUB && VARS_HUB.getSpoilerMode ? VARS_HUB.getSpoilerMode() : true; },
       setSpoilerMode: function (v) { return VARS_HUB && VARS_HUB.setSpoilerMode ? VARS_HUB.setSpoilerMode(v) : true; },
       getPostProcEnabledModules: function () { return VARS_HUB ? VARS_HUB.getPostProcEnabledModules() : []; },
@@ -252,7 +272,7 @@
         name: HUB_NAME,
         __kamiNext: HUB_NAME,
         order: HUB_ORDER,
-        tip: '变量中心：模块三态、统一二次处理、角色档案、暗线与场景、历史调试',
+        tip: '变量中心：模块开关、统一二次处理、角色档案、剧情线、世界志、历史调试',
         ping: Date.now(),
         alive: function () { return !disposed; },
         label: function () { return HUB_NAME; },
@@ -269,6 +289,7 @@
     if (disposed) { return; }
     if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+    if (presetWaitTimer) { clearInterval(presetWaitTimer); presetWaitTimer = null; }
     rt = r;
     registerButton();
     pingTimer = setInterval(function () { if (ownDef && !disposed) { ownDef.ping = Date.now(); } }, 2500);
@@ -298,6 +319,7 @@
     disposed = true;
     if (waitTimer) { clearTimeout(waitTimer); waitTimer = null; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
+    if (presetWaitTimer) { clearInterval(presetWaitTimer); presetWaitTimer = null; }
     closePanel();
     try {
       var defs = HOST.__hubDefs || [];
@@ -380,7 +402,27 @@
     HOST.KamiVarsUi = { __instance: INSTANCE_ID, open: openPanel, close: closePanel, toggle: togglePanel, isOpen: function () { return isOpen; }, alive: function () { return !disposed; } };
     emitReady();
 
-    VARS_HUB.syncFromPreset();
+    var bootRes = VARS_HUB.reconcileBoot();
+    if (bootRes && bootRes.pending) {
+      var pWaited = 0;
+      presetWaitTimer = setInterval(function () {
+        if (disposed || !VARS_HUB) {
+          if (presetWaitTimer) { clearInterval(presetWaitTimer); presetWaitTimer = null; }
+          return;
+        }
+        var pbNow = getPresetBridge();
+        if (pbNow) {
+          clearInterval(presetWaitTimer);
+          presetWaitTimer = null;
+          VARS_HUB.applyModesToPreset();
+          return;
+        }
+        if ((pWaited += 150) >= 10000) {
+          clearInterval(presetWaitTimer);
+          presetWaitTimer = null;
+        }
+      }, 150);
+    }
 
     if (typeof kamiResolveSharedScope === 'function') {
       kamiResolveSharedScope(HOST, typeof kamiUserHandle === 'function' ? kamiUserHandle : null, function () { return Promise.resolve({}); }).then(function (h) {
@@ -389,13 +431,30 @@
     }
 
     var lastSyncedCtrl = null;
+    function syncAllToSolve() {
+      if (disposed || !VARS_HUB || !SOLVE_BRIDGE || !SOLVE_BRIDGE.ready()) { return Promise.resolve(); }
+      return Promise.all([
+        VARS_HUB.syncModulesToSolve({ onChatSwitch: true }).catch(function () { }),
+        VARS_HUB.syncSettingsToSolve ? VARS_HUB.syncSettingsToSolve().catch(function () { }) : Promise.resolve()
+      ]);
+    }
+    function alignPostProcIllustration() {
+      try {
+        if (disposed || !VARS_HUB || !HOST.KamiPostProc || typeof HOST.KamiPostProc.setIllustrationLink !== 'function') { return; }
+        var want = VARS_HUB.getModuleMode('illustration') === 'postproc';
+        if (typeof HOST.KamiPostProc.isIllustrationLinked === 'function' && !!HOST.KamiPostProc.isIllustrationLinked() !== want) {
+          HOST.KamiPostProc.setIllustrationLink(want, { fromVarsHub: true });
+        }
+      } catch (e) { }
+    }
+    alignPostProcIllustration();
     if (SOLVE_BRIDGE && typeof SOLVE_BRIDGE.subscribe === 'function') {
       unsubs.push(SOLVE_BRIDGE.subscribe(function () {
         if (disposed || !VARS_HUB || !SOLVE_BRIDGE || !SOLVE_BRIDGE.ready()) { return; }
         var ctrl = typeof SOLVE_BRIDGE.getController === 'function' ? SOLVE_BRIDGE.getController() : null;
         if (ctrl && ctrl !== lastSyncedCtrl) {
           lastSyncedCtrl = ctrl;
-          VARS_HUB.syncModulesToSolve().catch(function () { });
+          syncAllToSolve();
         }
       }));
     }
@@ -406,7 +465,7 @@
           if (ok && !disposed && VARS_HUB) {
             var ctrlNow = typeof SOLVE_BRIDGE.getController === 'function' ? SOLVE_BRIDGE.getController() : null;
             if (ctrlNow) { lastSyncedCtrl = ctrlNow; }
-            return VARS_HUB.syncModulesToSolve();
+            return syncAllToSolve();
           }
         }).catch(function () { });
       }
@@ -414,14 +473,15 @@
 
     if (HDOC) {
       var onExtEv = function () { if (!disposed) { emitUiChange(); } };
+      var onPpEv = function () { if (!disposed) { alignPostProcIllustration(); emitUiChange(); } };
       try {
         HDOC.addEventListener('kami:solve-changed', onExtEv);
         HDOC.addEventListener('kami:vars-changed', onExtEv);
-        HDOC.addEventListener('kami:postproc-changed', onExtEv);
+        HDOC.addEventListener('kami:postproc-changed', onPpEv);
         unsubs.push(function () {
           try { HDOC.removeEventListener('kami:solve-changed', onExtEv); } catch (e) { }
           try { HDOC.removeEventListener('kami:vars-changed', onExtEv); } catch (e) { }
-          try { HDOC.removeEventListener('kami:postproc-changed', onExtEv); } catch (e) { }
+          try { HDOC.removeEventListener('kami:postproc-changed', onPpEv); } catch (e) { }
         });
       } catch (e) { }
     }
@@ -432,6 +492,12 @@
         if (!ev) { return; }
         try { var s = eventOn(ev, fn); if (s) { unsubs.push(s); } } catch (e) { }
       };
+      on('GENERATION_STARTED', function (_t, _o, dryRun) {
+        if (dryRun) { return; }
+        if (!disposed && VARS_HUB && VARS_HUB.getModuleMode('characters') !== 'off' && typeof VARS_HUB.ensureUserCharacter === 'function') {
+          VARS_HUB.ensureUserCharacter().catch(function () { });
+        }
+      });
       on('GENERATION_ENDED', function () {
         if (!disposed && VARS_HUB) {
           VARS_HUB.ingestAssistantMessage(-1).catch(function (err) { log('入库失败：' + msgOf(err)); });
@@ -443,10 +509,14 @@
           VARS_HUB.ingestAssistantMessage(targetId).catch(function (err) { log('入库失败：' + msgOf(err)); });
         }
       });
-      ['OAI_PRESET_CHANGED_AFTER', 'SETTINGS_UPDATED'].forEach(function (evName) {
-        on(evName, function () {
-          if (!disposed && VARS_HUB) { VARS_HUB.syncFromPreset(); }
-        });
+      on('OAI_PRESET_CHANGED_AFTER', function () {
+        if (!disposed && VARS_HUB) {
+          if (VARS_HUB.hasSavedState && VARS_HUB.hasSavedState()) { VARS_HUB.applyModesToPreset(); }
+          else { VARS_HUB.syncFromPreset(); }
+        }
+      });
+      on('SETTINGS_UPDATED', function () {
+        if (!disposed && VARS_HUB) { VARS_HUB.syncFromPreset(); }
       });
     }
 

@@ -1,6 +1,7 @@
 /**
  * 统一二次处理设置面板（挂载于「🧬 变量 → 二次处理」页签）：
- * - 单次副模型请求合并所有处于「二次处理」状态的模块（角色档案 / 暗线时钟 / 场景时钟 / 插图与衣柜）。
+ * - 单次副模型请求合并所有处于「二次处理」状态的模块（角色档案 / 剧情线 / 世界志 / 场景时钟 / 插图与衣柜）。
+ * - 「二次处理提示词」沿用旧版生图直观模式：模板栏 + 附加前置 + 随模块开关动态增减的任务提示词卡片 + 附加后置。
  * - Prompt 预览弹窗允许点击遮罩关闭（纯查看），其余弹窗默认不点遮罩关闭。
  */
 import { switchIllustration } from './illustration-switch';
@@ -8,7 +9,10 @@ import * as React from 'react';
 import {
   Badge, Button, CollapseCard, Dialog, InfoPopover, Segmented, Select, SettingRow, Switch, TextArea, TextField, ICONS
 } from '../ds';
-import type { LlmApi, PostProcBridge, PostProcPromptConfig, PostProcPromptPreview } from './toolbox-types';
+import type {
+  LlmApi, PostProcBridge, PostProcEntryPos, PostProcEntryScope,
+  PostProcPromptConfig, PostProcPromptEntry, PostProcPromptPreview
+} from './toolbox-types';
 
 const Row = ({ children }: { children: React.ReactNode }): React.JSX.Element => (
   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>{children}</div>
@@ -21,9 +25,10 @@ const Note = ({ children, tone }: { children: React.ReactNode; tone?: 'danger' |
 );
 
 const MOD_LABELS: Record<string, string> = {
-  characters: '角色档案',
-  threads: '剧情暗线',
-  world: '世界志',
+  characters: '角色与社交',
+  threads: '剧情线',
+  map: '地图',
+  world: '世界',
   scene: '场景时钟',
   illustration: '插图与衣柜'
 };
@@ -40,8 +45,8 @@ const DEFAULT_PROMPT_CFG: PostProcPromptConfig = {
   historyIncludeAi: true,
   historyIncludeUser: true,
   historyTrimMode: 'smart',
-  historyPerFloorChars: 1200,
-  historyTotalChars: 6000,
+  historyPerFloorChars: 3000,
+  historyTotalChars: 18000,
   includeCardRef: true,
   includePrevFloor: true,
   includeGlobalChars: true,
@@ -62,12 +67,42 @@ const SECTION_LABELS: Record<string, string> = {
   adapter_head: '① 模型适配·顶',
   extra_head: '① 附加前置',
   task_protocol: '② 任务说明与协议',
+  protocol_entry: '② 协议条目（自定义角色）',
   payload: '④⑤ 状态 / 角色库 / 聊天参考 / 目标正文',
   extra_tail: '⑥ 附加后置',
   adapter_tail: '⑥ 模型适配·底',
   adapter_cot: '⑥ Gemini 卡思维链',
   adapter_prefill: '⑥ Claude 预填'
 };
+
+const ROLE_OPTS: Array<{ value: PostProcPromptEntry['role']; label: string }> = [
+  { value: 'system', label: 'system' },
+  { value: 'user', label: 'user' },
+  { value: 'assistant', label: 'assistant' }
+];
+
+function isScopeActive(scope: PostProcEntryScope, activeMods: string[], maintainWardrobe: boolean): boolean {
+  const hasChar = activeMods.includes('characters');
+  const hasThread = activeMods.includes('threads');
+  const hasMap = activeMods.includes('map');
+  const hasWorld = activeMods.includes('world');
+  const hasScene = activeMods.includes('scene');
+  const hasIllust = activeMods.includes('illustration');
+  const needWardrobe = hasIllust && maintainWardrobe;
+  const needSolveOps = hasChar || hasThread || hasMap || hasWorld || needWardrobe;
+  switch (scope) {
+    case 'always': return true;
+    case 'vars_only': return !hasIllust;
+    case 'solve_ops': return needSolveOps;
+    case 'characters': return hasChar;
+    case 'threads': return hasThread;
+    case 'map': return hasMap;
+    case 'world': return hasWorld;
+    case 'scene': return hasScene;
+    case 'illustration': return hasIllust;
+    case 'wardrobe': return needWardrobe;
+  }
+}
 
 function MiniNum({ value, label, min, max, width = 76, onCommit }: {
   value: number; label: string; min: number; max: number; width?: number; onCommit: (n: number) => void;
@@ -151,6 +186,10 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
   const pc: PostProcPromptConfig = { ...DEFAULT_PROMPT_CFG, ...(il.promptConfig || {}) };
   const activeMods = activeModsProp || s.activeModules || (il.enabled ? ['illustration'] : []);
   const hasIllust = activeMods.includes('illustration');
+  const presetState = s.preset;
+  const entries: PostProcPromptEntry[] = presetState?.entries || [];
+  const defaultsMap: Record<string, string> = presetState?.defaults || {};
+
   const [conflictOpen, setConflictOpen] = React.useState(false);
   const [tplName, setTplName] = React.useState('');
   const [preview, setPreview] = React.useState<PostProcPromptPreview | null>(null);
@@ -194,11 +233,151 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
     setPreview(api.previewPrompt());
   };
 
-  const roleOpts = [
-    { value: 'system', label: 'system' },
-    { value: 'user', label: 'user' },
-    { value: 'assistant', label: 'assistant' }
-  ];
+  const updateEntries = (next: PostProcPromptEntry[]): void => {
+    if (api.setPresetEntries) { api.setPresetEntries(next); }
+  };
+
+  const patchEntry = (id: string, patch: Partial<PostProcPromptEntry>): void => {
+    updateEntries(entries.map((x) => (x.id === id ? { ...x, ...patch } : x)));
+  };
+
+  const moveWithinGroup = (pos: PostProcEntryPos, id: string, dir: -1 | 1): void => {
+    const groupIndices: number[] = [];
+    entries.forEach((e, i) => { if (e.position === pos) { groupIndices.push(i); } });
+    const gIdx = groupIndices.findIndex((i) => entries[i]?.id === id);
+    const gTo = gIdx + dir;
+    if (gIdx < 0 || gTo < 0 || gTo >= groupIndices.length) { return; }
+    const copy = entries.slice();
+    const a = groupIndices[gIdx]!;
+    const b = groupIndices[gTo]!;
+    const tmp = copy[a]!;
+    copy[a] = copy[b]!;
+    copy[b] = tmp;
+    updateEntries(copy);
+  };
+
+  const addExtraEntry = (pos: 'head' | 'tail'): void => {
+    const prefix = pos === 'head' ? 'extra_head_' : 'extra_tail_';
+    const item: PostProcPromptEntry = {
+      id: prefix + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 5),
+      name: (pos === 'head' ? '前置' : '后置') + '条目',
+      role: 'system',
+      position: pos,
+      scope: 'always',
+      enabled: true,
+      source: 'custom',
+      content: '',
+      builtin: false
+    };
+    updateEntries([...entries, item]);
+  };
+
+  const removeEntry = (id: string): void => {
+    updateEntries(entries.filter((x) => x.id !== id));
+  };
+
+  const headEntries = entries.filter((e) => e.position === 'head');
+  const tailEntries = entries.filter((e) => e.position === 'tail');
+  const protocolEntries = entries.filter((e) => e.position === 'protocol');
+  const activeTaskEntries = activeMods.length
+    ? protocolEntries.filter((e) => isScopeActive(e.scope, activeMods, il.maintainWardrobe))
+    : [];
+  const inactiveTaskEntries = activeMods.length
+    ? protocolEntries.filter((e) => !isScopeActive(e.scope, activeMods, il.maintainWardrobe))
+    : protocolEntries;
+
+  const renderExtraSection = (pos: 'head' | 'tail', list: PostProcPromptEntry[]): React.JSX.Element => {
+    const label = pos === 'head' ? '附加前置条目' : '附加后置条目';
+    return (
+      <CollapseCard title={label} persistKey={'postproc:common:extra-' + pos} meta={list.length + ' 条'} defaultOpen={false}>
+        <div style={{ display: 'grid', gap: 8 }}>
+          {list.map((entry, idx) => (
+            <div key={entry.id} data-pp-extra={pos} style={{ display: 'grid', gap: 6, padding: 8, borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
+              <Row>
+                <Switch size="sm" aria-label={'启用 ' + label + ' #' + (idx + 1)} checked={entry.enabled}
+                  onCheckedChange={(v) => patchEntry(entry.id, { enabled: v })} />
+                <span style={{ width: 108 }}>
+                  <Select size="sm" aria-label={label + ' #' + (idx + 1) + ' 角色'} options={ROLE_OPTS} value={entry.role}
+                    onValueChange={(v) => patchEntry(entry.id, { role: v as PostProcPromptEntry['role'] })} />
+                </span>
+                <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4 }}>
+                  <Button size="sm" variant="ghost" aria-label={'上移 ' + label + ' #' + (idx + 1)} disabled={idx <= 0}
+                    onClick={() => moveWithinGroup(pos, entry.id, -1)}>↑</Button>
+                  <Button size="sm" variant="ghost" aria-label={'下移 ' + label + ' #' + (idx + 1)} disabled={idx >= list.length - 1}
+                    onClick={() => moveWithinGroup(pos, entry.id, 1)}>↓</Button>
+                  <Button size="sm" variant="ghost" onClick={() => removeEntry(entry.id)}>删除</Button>
+                </span>
+              </Row>
+              <CommitArea rows={3} label={label + ' #' + (idx + 1) + ' 内容'} placeholder="输入要附加发送给副模型的提示词…"
+                value={entry.content} onCommit={(v) => patchEntry(entry.id, { content: v })} />
+            </div>
+          ))}
+          <Row>
+            <Button size="sm" onClick={() => addExtraEntry(pos)}>+ 添加{pos === 'head' ? '前置' : '后置'}条目</Button>
+          </Row>
+        </div>
+      </CollapseCard>
+    );
+  };
+
+  const renderTaskCard = (ent: PostProcPromptEntry, idx: number, total: number, isActiveScope: boolean): React.JSX.Element => {
+    const defText = defaultsMap[ent.id] || '';
+    const isCustom = ent.source === 'custom' && !!ent.content.trim();
+    const displayVal = isCustom ? ent.content : defText;
+    const metaText = !ent.enabled
+      ? '已停用'
+      : isCustom
+        ? (isActiveScope ? '已自定义 · 已注入' : '已自定义')
+        : (isActiveScope ? '默认 · 已注入' : '未启用模块');
+    return (
+      <div key={ent.id} data-pp-task={ent.id} data-pp-active={isActiveScope ? '1' : '0'}>
+        <CollapseCard
+          title={ent.name}
+          persistKey={'postproc:task:' + ent.id}
+          meta={metaText}
+          defaultOpen={false}>
+          <div style={{ display: 'grid', gap: 8 }}>
+            <Row>
+              <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 'var(--k-fs-xs)', cursor: 'pointer' }}>
+                <Switch size="sm" aria-label={'启用 ' + ent.name} checked={ent.enabled}
+                  onCheckedChange={(v) => patchEntry(ent.id, { enabled: v })} />
+                <span>{ent.enabled ? '启用' : '停用'}</span>
+              </label>
+              <span style={{ width: 108 }}>
+                <Select size="sm" aria-label={ent.name + ' 角色'} options={ROLE_OPTS} value={ent.role}
+                  onValueChange={(v) => patchEntry(ent.id, { role: v as PostProcPromptEntry['role'] })} />
+              </span>
+              <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4 }}>
+                <Button size="sm" variant="ghost" aria-label={'上移 ' + ent.name} disabled={idx <= 0}
+                  onClick={() => moveWithinGroup('protocol', ent.id, -1)}>↑</Button>
+                <Button size="sm" variant="ghost" aria-label={'下移 ' + ent.name} disabled={idx >= total - 1}
+                  onClick={() => moveWithinGroup('protocol', ent.id, 1)}>↓</Button>
+                {ent.builtin && api.resetPresetEntry ? (
+                  <Button size="sm" variant="ghost" onClick={() => {
+                    api.resetPresetEntry?.(ent.id);
+                    notify('已恢复「' + ent.name + '」默认提示词');
+                  }}>重置默认</Button>
+                ) : null}
+              </span>
+            </Row>
+            <CommitArea
+              rows={ent.id === 'pp_illust_task' || ent.id === 'pp_wardrobe' ? 8 : 6}
+              label={ent.name}
+              value={displayVal}
+              onCommit={(v) => {
+                const trimmed = v.trim();
+                if (ent.builtin && (!trimmed || trimmed === defText.trim())) {
+                  patchEntry(ent.id, { source: 'builtin', content: '' });
+                } else {
+                  patchEntry(ent.id, { source: 'custom', content: v });
+                }
+              }}
+            />
+          </div>
+        </CollapseCard>
+      </div>
+    );
+  };
 
   const historyList = Array.isArray(rt.history) ? rt.history : [];
 
@@ -219,7 +398,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
             {onJumpOverview ? <Button size="sm" onClick={onJumpOverview}>前往总览</Button> : null}
           </Row>
         ) : (
-          <Note>每次运行仅发起 1 次副模型请求，自动合并上述启用模块并按 Schema v5 白名单写回 SOLVE。</Note>
+          <Note>每次运行仅发起 1 次副模型请求，自动合并上述启用模块并按 Schema v6 白名单写回 SOLVE。</Note>
         )}
         <Row>
           {rt.running ? (
@@ -246,8 +425,8 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
       </div>
 
       {/* 副模型配置 */}
-      <CollapseCard title="统一二次处理副模型" persistKey="postproc:illustration:model" meta={modelMeta} defaultOpen={false}>
-        {renderModel(illLlm, '统一二次处理副模型', '所有处于「二次处理」状态的模块共用此副模型；自定义接口与本机密钥与压缩、手动搜索共用同一配置池。')}
+      <CollapseCard title="副模型" persistKey="postproc:illustration:model" meta={modelMeta} defaultOpen={false}>
+        {renderModel(illLlm, '副模型', '所有处于「二次处理」状态的模块共用此副模型；自定义接口与本机密钥与压缩、手动搜索共用同一配置池。')}
       </CollapseCard>
 
       {/* 自动触发与运行记录 */}
@@ -255,7 +434,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
         <div style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
           <SettingRow
             label="回复完成后自动运行"
-            description="会自动调用副模型" help="默认关闭；随时可点击预设按钮栏最右侧的快捷按钮（🖼 插图 / 🧬 后处理）或上方按钮手动处理最新回复"
+            description="会自动调用副模型" help="默认关闭；随时可点击预设按钮栏最右侧的快捷按钮（⚡ 二次处理）或上方按钮手动处理最新回复"
             control={<Switch size="sm" checked={il.autoRun} onCheckedChange={(v) => api.configure({ illustration: { autoRun: v } })} />}
           />
           <SettingRow
@@ -283,8 +462,8 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
         </div>
       </CollapseCard>
 
-      {/* 模型适配与聊天参考（所有模块共用） */}
-      <CollapseCard title="模型适配与聊天参考（共用）" persistKey="postproc:common:context" meta={adapterMeta + (pc.historyEnabled ? (' · 近 ' + pc.historyCount + ' 楼') : '')} defaultOpen={false}>
+      {/* 模型适配与聊天参考（共用） */}
+      <CollapseCard title="模型适配与聊天参考（共用）" persistKey="postproc:common:context" meta={adapterMeta + (pc.historyEnabled ? (' · 近 ' + pc.historyCount + ' 楼 · ' + pc.historyPerFloorChars + '/' + pc.historyTotalChars) : ' · 未注入历史')} defaultOpen={false}>
         <div style={{ display: 'grid', gap: 10 }}>
           <SettingRow
             label="适配预设"
@@ -339,9 +518,9 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
               <SettingRow label="字数上限（单楼 / 总计）"
                 control={
                   <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                    <MiniNum width={72} value={pc.historyPerFloorChars} label="单楼字数上限" min={150} max={8000} onCommit={(n) => patchPc({ historyPerFloorChars: n })} />
+                    <MiniNum width={76} value={pc.historyPerFloorChars} label="单楼字数上限" min={150} max={20000} onCommit={(n) => patchPc({ historyPerFloorChars: n })} />
                     <span style={{ color: 'var(--k-on-muted)', fontSize: 'var(--k-fs-xs)' }}>/</span>
-                    <MiniNum width={76} value={pc.historyTotalChars} label="总字数上限" min={300} max={24000} onCommit={(n) => patchPc({ historyTotalChars: n })} />
+                    <MiniNum width={82} value={pc.historyTotalChars} label="总字数上限" min={300} max={100000} onCommit={(n) => patchPc({ historyTotalChars: n })} />
                   </div>
                 } />
             </>
@@ -351,12 +530,66 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
         </div>
       </CollapseCard>
 
-      {/* 插图专项设置与 NAI V5 提示词 */}
+      {/* 二次处理提示词（沿用生图直观模式：模板栏 + 附加前置 + 随模块开关变化的任务提示词 + 附加后置） */}
       <CollapseCard
-        title="插图专项设置与 NAI V5 提示词"
-        persistKey="postproc:illustration:prompts"
-        meta={hasIllust ? '已启用插图二次处理' : '未启用插图二次处理'}
-        defaultOpen={hasIllust}>
+        title="二次处理提示词"
+        persistKey="postproc:common:prompts"
+        meta={(presetState?.currentTemplate || '默认') + ' · 当前生效 ' + activeTaskEntries.length + ' 条'}
+        defaultOpen={activeMods.length > 0}>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+            <span style={{ flex: '1 1 140px', minWidth: 0 }}>
+              <Select size="sm" aria-label="提示词模板"
+                options={(presetState?.templates || ['默认']).map((t) => ({ value: t, label: t }))}
+                value={presetState?.currentTemplate || '默认'}
+                onValueChange={(v) => { api.switchPresetTemplate?.(v); }} />
+            </span>
+            <span style={{ width: 132 }}>
+              <TextField size="sm" placeholder="新模板名" aria-label="模板名称" value={tplName} onChange={(e) => setTplName(e.target.value)} />
+            </span>
+            <Button size="sm" onClick={() => { if (api.savePresetTemplate?.(tplName)) { setTplName(''); } }}>存为模板</Button>
+            <Button size="sm" variant="ghost" onClick={() => { api.deletePresetTemplate?.(); }}>删除</Button>
+            {api.resetPromptConfig ? (
+              <Button size="sm" variant="ghost" onClick={() => { api.resetPromptConfig?.(); notify('已恢复二次处理默认提示词'); }}>恢复默认</Button>
+            ) : null}
+          </div>
+
+          {renderExtraSection('head', headEntries)}
+
+          <div style={{ display: 'grid', gap: 6 }}>
+            <Row>
+              <strong style={{ fontSize: 'var(--k-fs-xs)' }}>任务提示词</strong>
+              <Badge tone={activeTaskEntries.length ? 'accent' : 'neutral'}>当前生效 {activeTaskEntries.length} 条</Badge>
+            </Row>
+            {!activeMods.length ? (
+              <Note>当前没有模块设为「二次处理」。开启模块后，此处会自动显示对应任务提示词。</Note>
+            ) : (
+              activeTaskEntries.map((ent, idx) => renderTaskCard(ent, idx, activeTaskEntries.length, true))
+            )}
+          </div>
+
+          {inactiveTaskEntries.length ? (
+            <CollapseCard
+              title={'查看未启用模块条目 (' + inactiveTaskEntries.length + ')'}
+              persistKey="postproc:common:inactive-tasks"
+              meta="当前不注入"
+              defaultOpen={false}>
+              <div style={{ display: 'grid', gap: 6 }}>
+                {inactiveTaskEntries.map((ent, idx) => renderTaskCard(ent, idx, inactiveTaskEntries.length, false))}
+              </div>
+            </CollapseCard>
+          ) : null}
+
+          {renderExtraSection('tail', tailEntries)}
+        </div>
+      </CollapseCard>
+
+      {/* 插图专项设置（仅参数与索引筛选，提示词统一在上方管理） */}
+      <CollapseCard
+        title="插图专项设置"
+        persistKey="postproc:illustration:params"
+        meta={hasIllust ? '已启用' : '未启用'}
+        defaultOpen={false}>
         <div style={{ display: 'grid', gap: 10 }}>
           <SettingRow
             label="启用插图二次处理"
@@ -409,80 +642,6 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
           <SettingRow label="附带上一楼分镜简表" help="帮助副模型主动错开相邻楼层的景别与构图"
             control={<Switch size="sm" checked={pc.includePrevFloor} onCheckedChange={(v) => patchPc({ includePrevFloor: v })} />} />
 
-          {/* 模板与任务说明 */}
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
-            <span style={{ flex: '1 1 140px', minWidth: 0 }}>
-              <Select size="sm" aria-label="提示词模板" options={llmSnap.templates.map((t) => ({ value: t, label: t }))}
-                value={llmSnap.template} onValueChange={(v) => illLlm.switchTemplate(v)} />
-            </span>
-            <TextField size="sm" placeholder="新模板名" aria-label="模板名称" value={tplName} onChange={(e) => setTplName(e.target.value)} />
-            <Button size="sm" onClick={() => { illLlm.saveTemplate(tplName); if (tplName.trim()) { setTplName(''); } }}>存为模板</Button>
-            <Button size="sm" variant="ghost" onClick={() => illLlm.deleteTemplate()}>删除</Button>
-            {api.resetPromptConfig ? (
-              <Button size="sm" variant="ghost" onClick={() => { api.resetPromptConfig?.(); notify('已恢复插图提示词默认配置'); }}>恢复默认</Button>
-            ) : null}
-          </div>
-
-          <CollapseCard title="导演与分镜说明" persistKey="postproc:illustration:m-task" meta="自适应 · 纯 NAI V5" defaultOpen={false}>
-            <div style={{ display: 'grid', gap: 8 }}>
-              <CommitArea rows={7} label="插图任务与导演说明" value={llmSnap.prompts.task}
-                onCommit={(v) => illLlm.prompt('task', 0, 'content', v)} />
-              <Row>
-                <Button size="sm" variant="ghost" onClick={() => illLlm.resetTask()}>重置任务正文</Button>
-              </Row>
-              <CollapseCard title="附加自定义前置 / 后置条目" persistKey="postproc:illustration:m-extra" meta={(llmSnap.prompts.head.length + llmSnap.prompts.tail.length) + ' 条'} defaultOpen={false}>
-                <div style={{ display: 'grid', gap: 8 }}>
-                  {(['head', 'tail'] as const).map((listKey) => (
-                    <div key={listKey} style={{ display: 'grid', gap: 6 }}>
-                      <Row>
-                        <strong style={{ fontSize: 'var(--k-fs-xs)' }}>{listKey === 'head' ? '附加前置' : '附加后置'}</strong>
-                        <Badge>{llmSnap.prompts[listKey].length} 条</Badge>
-                        <Button size="sm" variant="ghost" onClick={() => illLlm.addPrompt(listKey)}>添加</Button>
-                      </Row>
-                      {llmSnap.prompts[listKey].map((entry, idx) => (
-                        <div key={idx} style={{ display: 'grid', gap: 4 }}>
-                          <Row>
-                            <span style={{ width: 108 }}>
-                              <Select size="sm" aria-label="条目角色" options={roleOpts} value={entry.role}
-                                onValueChange={(v) => illLlm.prompt(listKey, idx, 'role', v)} />
-                            </span>
-                            <Button size="sm" variant="ghost" onClick={() => illLlm.removePrompt(listKey, idx)}>删除</Button>
-                          </Row>
-                          <CommitArea rows={2} label="条目内容" value={entry.content} onCommit={(v) => illLlm.prompt(listKey, idx, 'content', v)} />
-                        </div>
-                      ))}
-                    </div>
-                  ))}
-                </div>
-              </CollapseCard>
-            </div>
-          </CollapseCard>
-
-          <CollapseCard
-            title="角色库与衣服串管理（SOLVE 算子）"
-            persistKey="postproc:illustration:m-wardrobe"
-            meta={il.maintainWardrobe ? ((pc.wardrobePrompt && pc.wardrobePrompt.trim()) ? '已自定义' : '默认 · 已注入') : '未开启'}
-            defaultOpen={false}>
-            <div style={{ display: 'grid', gap: 8 }}>
-              <CommitArea
-                rows={8}
-                label="角色库与衣服串管理提示词"
-                value={(pc.wardrobePrompt && pc.wardrobePrompt.trim()) ? pc.wardrobePrompt : (il.defaultWardrobePrompt || '')}
-                onCommit={(v) => {
-                  const trimmed = v.trim();
-                  const defTxt = (il.defaultWardrobePrompt || '').trim();
-                  patchPc({ wardrobePrompt: (!trimmed || trimmed === defTxt) ? '' : v });
-                }}
-              />
-              <Row>
-                <Button size="sm" variant="ghost" onClick={() => {
-                  patchPc({ wardrobePrompt: '' });
-                  notify('已恢复角色库与衣服串默认管理提示词');
-                }}>重置管理提示词</Button>
-              </Row>
-            </div>
-          </CollapseCard>
-
           <CollapseCard title="全局角色库与衣柜索引筛选" persistKey="postproc:illustration:m-library" meta={((pc.includeGlobalChars ? 1 : 0) + (pc.includeGlobalOutfits ? 1 : 0)) + '/2 全局索引'} defaultOpen={false}>
             <div style={{ display: 'grid', gap: 8 }}>
               <SettingRow label="注入全局角色索引" control={<Switch size="sm" checked={pc.includeGlobalChars} onCheckedChange={(v) => patchPc({ includeGlobalChars: v })} />} />
@@ -518,6 +677,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel, activeModules:
           footer={<>
             <span style={{ marginRight: 'auto', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>
               适配器：{ADAPTER_LABELS[preview.adapterId] || preview.adapterId}
+              {preview.stats.activeEntryCount !== undefined ? (' · 条目 ' + preview.stats.activeEntryCount) : ''}
               {' · '}历史 {preview.stats.historyCount} 楼 · 聊天角色 {preview.stats.charCount} · 全局角色 {preview.stats.globalCharCount} · 衣柜 {preview.stats.outfitCount}
             </span>
             <Button size="sm" variant="primary" onClick={() => setPreview(null)}>关闭</Button>

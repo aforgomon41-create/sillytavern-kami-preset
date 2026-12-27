@@ -276,13 +276,6 @@
   /* ───────── 注入 SOLVE 角色档案（narrative.characters）与世界暗线时钟（narrative.threads） ─────────
      精准锚定在 </CHAT_HISTORY> 之后、🧠 推理选项之前：前置预设/世界书/历史 100% 命中 KV-Cache，
      且紧贴最新对话与规则；自动剥离历史消息中的旧 <char_setting> / <world_threads> 去重。 */
-  var KAMI_STATE_BLOCK_RE = /(?:^|\n)[ \t]*<kami_state\b[^>]*>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_state>(?=\n|$)/;
-  var KAMI_SCHEMA_BLOCK_RE = /(?:^|\n)[ \t]*<kami_vars_schema>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_vars_schema>(?=\n|$)/;
-  var KAMI_GUIDE_BLOCK_RE = /(?:^|\n)[ \t]*<kami_vars_guide>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_vars_guide>(?=\n|$)/;
-  var KAMI_FEEDBACK_BLOCK_RE = /(?:^|\n)[ \t]*<kami_vars_feedback>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_vars_feedback>(?=\n|$)/;
-  var KAMI_CHAR_BLOCK_RE = /(?:^|\n)[ \t]*<kami_characters>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_characters>(?=\n|$)/;
-  var KAMI_THREAD_BLOCK_RE = /(?:^|\n)[ \t]*<kami_world_threads>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_world_threads>(?=\n|$)/;
-  var KAMI_SCENE_BLOCK_RE = /(?:^|\n)[ \t]*<kami_scene_state>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_scene_state>(?=\n|$)/;
   var CHAT_HISTORY_END_RE = /(^|\n)([ \t]*<\/CHAT_HISTORY>[ \t]*)(?=\n|$)/;
   function stripTagBlockText(txt, tag) {
     var re = new RegExp('<' + tag + '\\s*>[\\s\\S]*?<\\/' + tag + '\\s*>', 'gi');
@@ -305,11 +298,12 @@
       }
     }
   }
-  function chatHasBlock(chat, re) {
+  // 角色卡里可能自带同名标签的示例，只有本轮完整内容相同才算已注入。
+  function chatHasBlock(chat, block) {
     for (var i = 0; i < chat.length; i++) {
       var c = chat[i] && chat[i].content;
-      if (typeof c === 'string' && re.test(c)) { return true; }
-      if (Array.isArray(c) && c.some(function (p) { return p && typeof p.text === 'string' && re.test(p.text); })) { return true; }
+      if (typeof c === 'string' && c.includes(block)) { return true; }
+      if (Array.isArray(c) && c.some(function (p) { return p && typeof p.text === 'string' && p.text.includes(block); })) { return true; }
     }
     return false;
   }
@@ -319,11 +313,12 @@
       if (!Array.isArray(chat) || !chat.length) { return; }
       var vh = HOST && HOST.KamiVars;
       var pp = HOST && HOST.KamiPostProc;
-      var stateBlock = '', schemaBlock = '', guideBlock = '', feedbackBlock = '';
+      var stateBlock = '', userActionsBlock = '', schemaBlock = '', guideBlock = '', feedbackBlock = '';
       var charBlock = '', threadBlock = '', sceneBlock = '', extraStripTags = [];
       if (vh && typeof vh.getPromptInjections === 'function') {
         var inj = vh.getPromptInjections() || {};
         stateBlock = inj.stateBlock || '';
+        userActionsBlock = inj.userActionsBlock || '';
         schemaBlock = inj.schemaBlock || '';
         guideBlock = inj.guideBlock || '';
         feedbackBlock = inj.feedbackBlock || '';
@@ -344,13 +339,14 @@
         if (stTag && stTag !== 'char_setting' && stTag !== 'world_threads') { stripAssistantTag(chat, stTag); }
       }
       var toInject = [];
-      if (stateBlock && !chatHasBlock(chat, KAMI_STATE_BLOCK_RE)) { toInject.push(stateBlock); }
-      if (schemaBlock && !chatHasBlock(chat, KAMI_SCHEMA_BLOCK_RE)) { toInject.push(schemaBlock); }
-      if (guideBlock && !chatHasBlock(chat, KAMI_GUIDE_BLOCK_RE)) { toInject.push(guideBlock); }
-      if (feedbackBlock && !chatHasBlock(chat, KAMI_FEEDBACK_BLOCK_RE)) { toInject.push(feedbackBlock); }
-      if (charBlock && !chatHasBlock(chat, KAMI_CHAR_BLOCK_RE)) { toInject.push(charBlock); }
-      if (threadBlock && !chatHasBlock(chat, KAMI_THREAD_BLOCK_RE)) { toInject.push(threadBlock); }
-      if (sceneBlock && !chatHasBlock(chat, KAMI_SCENE_BLOCK_RE)) { toInject.push(sceneBlock); }
+      if (stateBlock && !chatHasBlock(chat, stateBlock)) { toInject.push(stateBlock); }
+      if (userActionsBlock && !chatHasBlock(chat, userActionsBlock)) { toInject.push(userActionsBlock); }
+      if (schemaBlock && !chatHasBlock(chat, schemaBlock)) { toInject.push(schemaBlock); }
+      if (guideBlock && !chatHasBlock(chat, guideBlock)) { toInject.push(guideBlock); }
+      if (feedbackBlock && !chatHasBlock(chat, feedbackBlock)) { toInject.push(feedbackBlock); }
+      if (charBlock && !chatHasBlock(chat, charBlock)) { toInject.push(charBlock); }
+      if (threadBlock && !chatHasBlock(chat, threadBlock)) { toInject.push(threadBlock); }
+      if (sceneBlock && !chatHasBlock(chat, sceneBlock)) { toInject.push(sceneBlock); }
       if (!toInject.length) { return; }
       var block = toInject.join('\n\n');
       /* 优先紧贴独立的 </CHAT_HISTORY> 行之后原地插入（跳过 assistant 引用与正文内行内提及） */

@@ -7,12 +7,12 @@ function makeEnv(): { dom: JSDOM; win: Window & typeof globalThis; cleanup: () =
   const dom = new JSDOM('<!doctype html><html><head></head><body><div id="chat"></div></body></html>', { url: 'http://localhost/' });
   const win = dom.window as unknown as Window & typeof globalThis;
   const g = globalThis as unknown as Record<string, unknown>;
-  const keys = ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'ShadowRoot', 'DocumentFragment', 'MutationObserver', 'CustomEvent', 'Event', 'getComputedStyle', 'localStorage', 'IS_REACT_ACT_ENVIRONMENT'];
+  const keys = ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'NodeFilter', 'ShadowRoot', 'DocumentFragment', 'MutationObserver', 'CustomEvent', 'Event', 'getComputedStyle', 'localStorage', 'IS_REACT_ACT_ENVIRONMENT'];
   const descs: Record<string, PropertyDescriptor | undefined> = {};
   for (const k of keys) { descs[k] = Object.getOwnPropertyDescriptor(g, k); }
   const setProp = (k: string, v: unknown) => { Object.defineProperty(g, k, { value: v, writable: true, configurable: true }); };
   setProp('window', win); setProp('document', win.document); setProp('navigator', win.navigator);
-  setProp('HTMLElement', win.HTMLElement); setProp('Element', win.Element); setProp('Node', win.Node);
+  setProp('HTMLElement', win.HTMLElement); setProp('Element', win.Element); setProp('Node', win.Node); setProp('NodeFilter', win.NodeFilter);
   setProp('ShadowRoot', win.ShadowRoot); setProp('DocumentFragment', win.DocumentFragment);
   setProp('MutationObserver', win.MutationObserver); setProp('CustomEvent', win.CustomEvent); setProp('Event', win.Event);
   setProp('getComputedStyle', win.getComputedStyle.bind(win)); setProp('localStorage', win.localStorage);
@@ -179,4 +179,89 @@ async function runSuite(): Promise<void> {
 
 test('场景时计消息前端集成（正文开/关/切换、条目开关、复制排除、看原文隐藏）', async (t) => {
   await t.test('jsdom suite', async () => { await runSuite(); });
+});
+
+test('场景时计内联编辑按钮打开弹窗、保存后实时更新 DOM 与天气信号', async () => {
+  const env = makeEnv();
+  try {
+    const { createRuntime } = await import('../../src/frontend/runtime/index');
+    const { upsertSceneStateInRaw } = await import('../../src/frontend/message/scene-clock');
+    const { currentSceneWeather } = await import('../../src/frontend/fx/weather');
+    const doc = env.dom.window.document;
+    const rt = createRuntime(env.win);
+    const chat = doc.getElementById('chat')!;
+    const msgs = [
+      { mes: '<out_body><introduction><scene_state>{"历法":"公历","年":2026,"月":12,"日":24,"时":22,"分":47,"地点":"三楼走廊","天气":"小雨","温度":14}</scene_state></introduction><content>雨声渐大。</content></out_body>', isUser: false, reasoning: '' }
+    ];
+    chat.innerHTML = '<div class="mes" mesid="0"><div class="mes_block"><div class="mes_text">雨声渐大。</div></div></div>';
+    let savedArgs: { mesId: number; place: string; weather: string } | null = null;
+    const cf = rt.chatFrontend({
+      chat: () => chat,
+      getMessage: (id) => msgs[id] ? { mes: msgs[id].mes, isUser: false, reasoning: '' } : undefined,
+      count: () => msgs.length,
+      generating: () => false,
+      parts: () => ({ body: true }),
+      sceneClockEnabled: () => true,
+      sceneClockEditor: () => ({
+        getMeta: () => ({ isLatest: true, present: [], locationId: null, characters: [], places: [] }),
+        save: async (mesId, fields) => {
+          savedArgs = { mesId, place: fields.place, weather: fields.weather };
+          msgs[mesId]!.mes = upsertSceneStateInRaw(msgs[mesId]!.mes, fields);
+          cf.touch(mesId);
+        }
+      }),
+      onPick: () => ({ ok: true, message: '' })
+    });
+    act(() => { cf.start(); });
+    await tick();
+    const mesText = chat.querySelector('.mes_text') as HTMLElement;
+    const editBtn = mesText.shadowRoot?.querySelector('[data-k="msg-clock"] [data-k-part="edit"]') as HTMLButtonElement | null;
+    assert.ok(editBtn, '场景时计内渲染编辑按钮');
+    await act(async () => { editBtn!.click(); await tick(); });
+
+    const portal = rt.layer(doc).portal;
+    const dlg = portal.querySelector('[role="dialog"]');
+    assert.ok(dlg, '点击编辑按钮弹出编辑场景时钟 Dialog');
+    assert.ok(dlg!.textContent?.includes('编辑场景时钟'), '弹窗标题正确');
+
+    const setField = (labelText: string, val: string): HTMLInputElement => {
+      const fields = Array.from(dlg!.querySelectorAll('[data-k="field"]'));
+      const target = fields.find((f) => f.querySelector('label')?.textContent?.trim() === labelText);
+      assert.ok(target, '存在字段 ' + labelText);
+      const input = target!.querySelector('input') as HTMLInputElement;
+      assert.ok(input, '字段有输入框 ' + labelText);
+      // esbuild hoists `import 'react-dom'` before makeEnv() installs JSDOM globals,
+      // so react-dom's module-init canUseDOM/isInputEventSupported are false in jsdom.
+      // Invoke React's bound __reactProps$*.onChange directly after updating input.value.
+      const setter = Object.getOwnPropertyDescriptor(env.win.HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, val);
+      const propsKey = Object.keys(input).find((k) => k.startsWith('__reactProps$'));
+      const props = propsKey ? (input as unknown as Record<string, { onChange?: (e: { target: HTMLInputElement; currentTarget: HTMLInputElement }) => void }>)[propsKey] : undefined;
+      assert.ok(props && typeof props.onChange === 'function', '输入框绑定了 React onChange: ' + labelText);
+      props!.onChange!({ target: input, currentTarget: input });
+      return input;
+    };
+
+    let placeInput!: HTMLInputElement;
+    let weatherInput!: HTMLInputElement;
+    await act(async () => {
+      placeInput = setField('地点', '天台');
+      weatherInput = setField('天气', '暴雨');
+      await tick();
+    });
+    assert.equal(placeInput.value, '天台', '受控输入框 地点 已更新为 天台');
+    assert.equal(weatherInput.value, '暴雨', '受控输入框 天气 已更新为 暴雨');
+    const saveBtn = Array.from(dlg!.querySelectorAll('button')).find((b) => b.textContent?.trim() === '保存') as HTMLButtonElement | undefined;
+    assert.ok(saveBtn, '弹窗含保存按钮');
+    await act(async () => { saveBtn!.click(); await tick(); await tick(); });
+
+    assert.deepEqual(savedArgs, { mesId: 0, place: '天台', weather: '暴雨' }, 'save 回调收到编辑后的地点和天气');
+    const clockAfter = mesText.shadowRoot?.querySelector('[data-k="msg-clock"]');
+    assert.ok(clockAfter?.textContent?.includes('天台') && clockAfter?.textContent?.includes('暴雨'), 'SceneClock DOM 实时更新');
+    assert.equal(currentSceneWeather(doc)?.kind, 'downpour', '全屏天气信号同步更新为 downpour');
+    act(() => { cf.stop(); });
+    rt.dispose();
+  } finally {
+    env.cleanup();
+  }
 });

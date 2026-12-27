@@ -5,6 +5,7 @@
 import resetCss from './css/reset.css';
 import baseCss from './css/base.css';
 import componentsCss from './css/components.css';
+import solveStatusbarCss from './css/solve-statusbar.css';
 import groupCss from './css/setting-groups.css';
 import galleryCss from './css/gallery.css';
 import panelCss from './css/panel.css';
@@ -39,5 +40,5 @@ const wrap = (layer: string, css: string): string => '@layer ' + layer + ' {\n' 
 export const DS_CSS: string = LAYER_ORDER + '\n' +
   wrap('k.reset', resetCss) +
   wrap('k.base', baseCss + '\n' + surfaceContextCss()) +
-  wrap('k.components', componentsCss) +
+  wrap('k.components', componentsCss + '\n' + solveStatusbarCss) +
   wrap('k.lock', lockCss + '\n' + panelCss + '\n' + galleryCss + '\n' + groupCss);

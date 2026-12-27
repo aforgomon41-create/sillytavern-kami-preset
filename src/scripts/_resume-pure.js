@@ -130,7 +130,7 @@ function stripResumeTailText(text) {
   out = out.replace(/<thinking_protocol\b[\s\S]*?<\/thinking_protocol>/gi, '');
   /* 移除尾部「卡思维链」与重启指示块 */
   if (/(?:卡思维链|nyaruko_cot_start|奈亚子做前锋了|<out_body>.*?纯\s*XML)/.test(out)) {
-    var hasProtected = /<(?:kami_state|kami_vars_schema|kami_vars_guide|kami_vars_feedback|kami_scene_state|kami_characters|kami_world_threads|god|search_results|INFORMATION|CHAT_HISTORY)\b/i.test(out);
+    var hasProtected = /<(?:kami_state|kami_player_actions|kami_vars_schema|kami_vars_guide|kami_vars_feedback|kami_scene_state|kami_characters|kami_world_threads|god|search_results|INFORMATION|CHAT_HISTORY)\b/i.test(out);
     if (!hasProtected) {
       out = '';
     } else {

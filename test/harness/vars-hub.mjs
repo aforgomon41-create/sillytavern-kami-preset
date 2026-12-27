@@ -1,31 +1,28 @@
 #!/usr/bin/env node
 /**
- * 统一变量中枢离线单测（Clean-Slate Schema v5 · 定义 kami-state-v3 · 真实 SOLVE Kernel 全量验收）：
- * - 5 主干模块（scene / characters / threads / world / illustration）+ 3 角色强依附切片（char_score / char_rpg / char_nsfw）
- * - 4 实体集合（characters / threads / world / outfits）+ 6 外键级联（refs）
- * - 主角 tier==='主角' 永不折叠 + 离场折叠 + related 人际裁剪 + world neighborhood 地点邻域裁剪
- * - 弹性 oneOf meters（数值条 + 文本描写）+ $transfer 货币守恒与透支拦截 +好感 ±10 限幅
- * - 玩家世界志铁律保护（source==='玩家'）
- * - _vars-hub.js：applyPreset / setSlice / spoilerMode / 共享算子协议联动 / 注入聚合
+ * 统一变量中枢离线单测（Schema v6 · 定义 kami-official-v1 · 真实 SOLVE Kernel 全量验收）：
+ * - 6 大顶层模块（scene / characters / threads / map / world / illustration）
+ * - 3 角色子开关（rp / assets / nsfw）+ 2 互斥组（attributes / scales）
+ * - 9 实体集合 + $move / $transfer + THREAD_PROGRESS_OVER_MAX 守卫
+ * - 玩家 lore 铁律保护（source === '玩家'）+ 剧情线明线/暗线/平行线
+ * - _vars-hub.js：setModuleMode / setSlice / setAttrSystem / setScaleMode / settingsPresets / 共享算子协议联动
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import vm from 'node:vm';
+import { checkCond, checkEdit, checkCreate, checkActions } from '../../src/scripts/_solve-interact.js';
+import { compileStructure, KAMI_OFFICIAL_STRUCTURE } from '../../src/scripts/_solve-structure.js';
 import {
   KAMI_SOLVE_SCHEMA_VERSION,
   KAMI_SOLVE_DEF_ID,
   KAMI_SOLVE_BLOCK_TAGS,
   buildKamiSolveDefinition,
-  createKamiSolveBridge,
-  attachOutfitOverrideResets,
-  normalizeSceneState
+  normalizeSceneState,
 } from '../../src/scripts/_solve-kami.js';
 import {
   KAMI_VAR_MODULE_IDS,
+  KAMI_CHAR_SLICE_IDS,
   KAMI_SOLVE_PROTOCOL_PROMPT_ID,
-  KAMI_VAR_MODULES,
-  extractSceneStateBlock,
-  createKamiVarsHub
+  createKamiVarsHub,
 } from '../../src/scripts/_vars-hub.js';
 import { createKamiLocalStore } from '../../src/scripts/_local-store.js';
 import * as postprocPure from '../../src/scripts/_postproc-pure.js';
@@ -34,9 +31,12 @@ let count = 0;
 function ok(cond, msg) { assert.ok(cond, msg); count++; }
 function eq(a, b, msg) { assert.deepEqual(a, b, msg); count++; }
 
-const injectedKeys = ['normalizeSceneState', 'extractKamiVarsBlock', 'sanitizeMainKamiVarsOps'];
-const prevDesc = new Map();
-for (const k of injectedKeys) { prevDesc.set(k, Object.getOwnPropertyDescriptor(globalThis, k)); }
+globalThis.checkCond = checkCond;
+globalThis.checkEdit = checkEdit;
+globalThis.checkCreate = checkCreate;
+globalThis.checkActions = checkActions;
+globalThis.compileStructure = compileStructure;
+globalThis.KAMI_OFFICIAL_STRUCTURE = KAMI_OFFICIAL_STRUCTURE;
 globalThis.normalizeSceneState = normalizeSceneState;
 globalThis.extractKamiVarsBlock = postprocPure.extractKamiVarsBlock;
 globalThis.sanitizeMainKamiVarsOps = postprocPure.sanitizeMainKamiVarsOps;
@@ -47,7 +47,7 @@ function makeMemLs() {
     getItem: (k) => (m.has(k) ? m.get(k) : null),
     setItem: (k, v) => { m.set(k, String(v)); },
     removeItem: (k) => { m.delete(k); },
-    _map: m
+    _map: m,
   };
 }
 
@@ -62,273 +62,418 @@ ok(kernel && kernel.abiVersion === 1 && kernel.engine, '真实 SOLVE Kernel v1 �
 
 const eng = kernel.engine;
 const def = buildKamiSolveDefinition(eng.z, eng);
-eq(def.id, KAMI_SOLVE_DEF_ID, '定义 ID 为 kami-state-v3');
-eq(KAMI_SOLVE_SCHEMA_VERSION, 5, 'Schema 版本为 5');
-eq(def.initialData.meta.schemaVersion, 5, 'initialData.meta.schemaVersion === 5');
-eq(KAMI_SOLVE_BLOCK_TAGS.model, 'kami_vars', '统一块标签为 kami_vars');
-eq(KAMI_SOLVE_BLOCK_TAGS.mutual, undefined, '省略 mutual 避免污染正文');
+eq(def.id, KAMI_SOLVE_DEF_ID, '定义 ID 为 kami-official-v1');
+eq(KAMI_SOLVE_SCHEMA_VERSION, 6, 'Schema 版本为 6');
+eq(KAMI_SOLVE_BLOCK_TAGS.model, 'kami_vars', 'model blockTag = kami_vars');
+eq(KAMI_SOLVE_BLOCK_TAGS.mutual, undefined, '省略 mutual 避免强制预先建锚与 NO_SWIPE_STATE');
 
 const compiled = await eng.compile(def);
-ok(compiled && compiled.fingerprint && !compiled.facets, 'kami-state-v3 真实 compile() 成功');
-eq(compiled.entities.length, 4, '已注册 4 类实体集合（characters/threads/world/outfits）');
-eq(compiled.refs.length, 6, '已注册 6 条 refs 外键级联');
+ok(compiled && compiled.fingerprint, 'kami-official-v1 真实 compile() 成功');
+eq(compiled.entities.length, 9, '已注册 9 类实体集合');
 
 const core = new eng.SolveCore(compiled);
 let state = await core.initialize();
-eq(state.engineState.activeModules, {
-  characters: true, char_score: true, char_rpg: false, char_nsfw: false,
-  threads: true, world: true, scene: true, illustration: false
-}, '默认 5 主干 + 3 子切片开关符合预期');
+eq(KAMI_VAR_MODULE_IDS, ['scene', 'characters', 'threads', 'map', 'world', 'illustration'], '6 大顶层模块清单正确');
+eq(KAMI_CHAR_SLICE_IDS, ['drives', 'social', 'rp', 'assets', 'nsfw'], '5 角色子开关清单正确');
 
-/* ① 条件指南：空角色库触发首次建档 */
-ok(eng.guide(compiled, state, 'characters').includes('首次建档'), '空角色库触发首次建档指南');
-
-/* ② 建档（主角/在场核心/离场配角/龙套模板）+ 世界志层级与邻域 + 暗线 links + 轮次戳 */
-let res = await core.execute([
-  { $createEntity: {
-    'characters.shen_zhou': { name: '沈舟', tier: '主角', role: '稽查文书', status: '离场·在家', profile: { goal: '查清白鸥号旧案', mind: '怀疑顾晏' } },
-    'characters.lin_yue': { name: '林月', tier: '核心', role: '走私船长', status: '在场·警戒', profile: { personality: '嘴硬心软', goal: '凑够尾款' } },
-    'characters.gu_yan': { name: '顾晏', tier: '核心', role: '副厅长', status: '离场·宴客', profile: { background: '税改操盘手' } },
-    'characters.guard_a': { $from: '@tpl_npc_minor', name: '门卫老张', role: '门卫', status: '在场' },
-    'world.w_harbor': { $from: '@tpl_world_entry', name: '灰港', kind: '地点', summary: '雾雨海港' },
-    'world.w_pier7': { $from: '@tpl_world_entry', name: '七号栈桥', kind: '地点', summary: '木质货桥', parent: 'w_harbor' },
-    'world.w_depot': { $from: '@tpl_world_entry', name: '废盐仓', kind: '地点', summary: '紧邻栈桥', parent: 'w_harbor', links: ['w_pier7'] },
-    'world.w_far': { $from: '@tpl_world_entry', name: '北灯岛', kind: '地点', summary: '远海荒岛' },
-    'world.w_rule': { $from: '@tpl_world_entry', name: '宵禁铁律', kind: '设定', summary: '子时禁航', source: '玩家' }
-  } },
-  { $set: { 'world.w_pier7.links': ['w_depot'] } },
-  { $createEntity: { 'threads.t_patrol': { $from: '@tpl_thread_clock', title: '巡逻艇封锁', actor: '盐商公会', progress: 1, maxSteps: 4, stage: '逼近', trigger: '封死栈桥', visibility: 'hidden', links: ['gu_yan', 'w_pier7'] } } },
-  { $set: {
-    '@lin_yue.relations.shen_zhou': { score: 20, label: '交易伙伴', note: '靠谱' },
-    '@lin_yue.relations.gu_yan': { score: -70, label: '死对头', note: '除名元凶' },
-    'scene.current.place': '七号栈桥',
-    'scene.current.weather': '暴雨',
-    'scene.current.present': ['lin_yue', 'guard_a'],
-    'scene.current.locationId': 'w_pier7'
-  } },
-  { $push: { '@lin_yue.profile.log': '暴雨夜改赴栈桥接头' } },
-  { $push: { '@t_patrol.log': '绿灯亮起' } }
-], state, { source: 'model', authorInputs: { solveRound: 3 } });
-ok(!res.feedback.some((f) => f.level === 'L3'), 'v5 批量建档无 L3 错误：' + JSON.stringify(res.feedback));
-state = res.state;
-eq(state.data.meta.round, 3, 'meta.round=3');
-eq(state.data.characters.lin_yue.profile.log, [{ round: 3, text: '暴雨夜改赴栈桥接头' }], 'profile.log 自动打轮次戳');
-eq(state.data.threads.t_patrol.log, [{ round: 3, text: '绿灯亮起' }], 'threads.log 自动打轮次戳');
-ok(eng.guide(compiled, state, 'world').includes('玩家铁律保护'), '存在 source=玩家 时触发玩家铁律保护指南');
-
-/* ③ main_narrative 投影：主角永不折叠 + 离场非主角折叠 + related 人际裁剪 + world neighborhood 邻域裁剪 */
-const proj = eng.project(compiled, state, { view: 'main_narrative' });
-ok(proj.characters['@shen_zhou']?.profile?.goal === '查清白鸥号旧案', '主角即使不在 present 也永不折叠');
-ok(proj.characters['@lin_yue']?.profile?.personality === '嘴硬心软', '在场核心全展开');
-ok(proj.characters['@gu_yan']?.status === '离场·宴客' && !proj.characters['@gu_yan']?.profile, '离场非主角自动折叠');
-ok(proj.characters['@lin_yue']?.relations?.shen_zhou && !proj.characters['@lin_yue']?.relations?.gu_yan, 'related 仅保留在场与主角人际');
-ok(proj.world['@w_pier7']?.summary === '木质货桥' && proj.world['@w_harbor']?.summary === '雾雨海港' && proj.world['@w_depot']?.summary === '紧邻栈桥', 'neighborhood 保留当前地点+上级区域+直连地点');
-ok(proj.world['@w_far']?.name === '北灯岛' && !proj.world['@w_far']?.summary, 'neighborhood 折叠远端地点');
-ok(proj.world['@w_rule']?.source === '玩家', '非地点世界志条目完整保留');
-
-/* ④ maxDelta 限幅：好感 ±10 / 暗线 ±2 + validateState 强拦 progress > maxSteps */
-res = await core.execute({ $inc: { '@lin_yue.relations.shen_zhou.score': 25 } }, state, { source: 'model', authorInputs: { solveRound: 4 } });
-eq(res.state.data.characters.lin_yue.relations.shen_zhou.score, 30, 'relations.*.score 单次限幅 +10（20 -> 30）');
-ok(res.feedback.some((f) => f.level === 'L2' && f.code === 'DELTA_CLAMPED'), '好感超幅产生 L2 DELTA_CLAMPED');
-state = res.state;
-
-const clampedProgRes = await core.execute({ $set: { '@t_patrol.progress': 5 } }, state, { source: 'model', authorInputs: { solveRound: 5 } });
-eq(clampedProgRes.state.data.threads.t_patrol.progress, 3, 'threads.*.progress 单次限幅 +2（1 -> 3）');
-ok(clampedProgRes.feedback.some((f) => f.level === 'L2' && f.code === 'DELTA_CLAMPED'), '暗线进度超幅产生 L2 DELTA_CLAMPED');
-
-const overMaxRes = await core.execute({ $set: { '@t_patrol.maxSteps': 2, '@t_patrol.progress': 3 } }, state, { source: 'model', authorInputs: { solveRound: 5 } });
-ok(overMaxRes.feedback.some((f) => f.level === 'L3' && f.code === 'THREAD_PROGRESS_OVER_MAX'), 'validateState 拦截 progress > maxSteps');
-
-/* ⑤ 强依附切片休眠隔离 + 启用 char_rpg 弹性 oneOf meters + $transfer 货币守恒 */
-const rpgBlocked = await core.execute({ $set: { '@shen_zhou.rpg': { rank: '凡人' } } }, state, { source: 'model', authorInputs: { solveRound: 5 } });
-ok(rpgBlocked.feedback.some((f) => f.code === 'MODULE_DORMANT'), 'char_rpg 默认休眠时拒绝写入');
-
-state = (await core.setModule('char_rpg', true, state)).state;
-res = await core.execute({
-  $set: {
-    '@shen_zhou.rpg': {
-      rank: '凡人',
-      meters: { '体力': { cur: 80, max: 100 }, '精神': '紧绷' },
-      stats: { '观察': 8 },
-      skills: { '复核': '熟练' },
-      effects: { '受寒': '微冷' },
-      wallet: { '银币': 42 },
-      bag: { umb: { name: '油纸伞', count: 1, equipped: true, note: '' } }
-    },
-    '@lin_yue.rpg': { rank: '船长', meters: {}, stats: {}, skills: {}, effects: {}, wallet: { '银币': 10 }, bag: {} }
-  }
-}, state, { source: 'model', authorInputs: { solveRound: 5 } });
-ok(!res.feedback.some((f) => f.level === 'L3'), '启用 char_rpg 后写入弹性量表与钱包成功：' + JSON.stringify(res.feedback));
-state = res.state;
-
-res = await core.execute({ $transfer: { '@shen_zhou.rpg.wallet.银币': { '@lin_yue.rpg.wallet.银币': 12 } } }, state, { source: 'model', authorInputs: { solveRound: 6 } });
-eq([res.state.data.characters.shen_zhou.rpg.wallet['银币'], res.state.data.characters.lin_yue.rpg.wallet['银币']], [30, 22], '$transfer 守恒（42+10 = 30+22）');
-state = res.state;
-
-const overdraft = await core.execute({ $transfer: { '@shen_zhou.rpg.wallet.银币': { '@lin_yue.rpg.wallet.银币': 999 } } }, state, { source: 'model', authorInputs: { solveRound: 6 } });
-ok(overdraft.feedback.some((f) => f.level === 'L3'), '$transfer 拦截透支');
-
-/* ⑥ 外键级联删除（6 条 refs） */
-res = await core.execute({ $deleteEntity: ['@guard_a'] }, state, { source: 'model', authorInputs: { solveRound: 7 } });
-state = res.state;
-eq(state.data.scene.current.present, ['lin_yue'], '删角色自动移出 scene.current.present');
-
-res = await core.execute({ $deleteEntity: ['@gu_yan'] }, state, { source: 'model', authorInputs: { solveRound: 7 } });
-state = res.state;
-ok(!state.data.characters.lin_yue.relations.gu_yan, '删角色自动 unset 他人 relations 键');
-eq(state.data.threads.t_patrol.links, ['w_pier7'], '删角色自动 remove threads.links 引用');
-
-res = await core.execute({ $deleteEntity: ['@w_pier7'] }, state, { source: 'model', authorInputs: { solveRound: 7 } });
-state = res.state;
-eq(state.data.scene.current.locationId, null, '删地点自动置空 scene.current.locationId');
-eq(state.data.world.w_depot.links, [], '删地点自动 remove world.links 引用');
-
-/* ⑦ schemaText 精准裁剪休眠切片 + illustration 视觉域换装清微调 */
-const schemaNoRpg = eng.schemaText(compiled, { ...state, engineState: { ...state.engineState, activeModules: { characters: true, char_score: true, char_rpg: false, char_nsfw: false, threads: false, world: true, scene: false, illustration: false } } });
-ok(schemaNoRpg.includes('世界志') && !schemaNoRpg.includes('数值与背包') && !schemaNoRpg.includes('亲密域'), 'schemaText 隐藏休眠切片');
-const schemaWithRpg = eng.schemaText(compiled, state);
-ok(schemaWithRpg.includes('数值与背包') && schemaWithRpg.includes('弹性量表'), 'schemaText 列出已开启 rpg 切片');
-
+/* 开启全部测试切片与 WOD */
+state = (await core.setModule('rp', true, state)).state;
+state = (await core.setModule('attr_wod', true, state)).state;
+state = (await core.setModule('assets', true, state)).state;
+state = (await core.setModule('nsfw', true, state)).state;
 state = (await core.setModule('illustration', true, state)).state;
-res = await core.execute([
-  { $createEntity: { 'outfits.o_coat': { $from: '@tpl_outfit_casual', name: '风衣', parts: { outer: ['trench coat'] } } } },
-  { $set: { '@lin_yue.visual': { kind: 'oc', activeOutfitId: 'o_coat', outfitOverride: { add: ['scarf'], remove: [] } } } }
-], state, { source: 'user' });
+
+/* 批量建档：主角/NPC/地点/物品/能力/设定/势力/建筑/剧情线 */
+const res = await core.execute([
+  { $createEntity: {
+    'places.p_forest': { name: '翡翠森林', kind: '区域', parent: null, links: [], desc: '古老林海', discovered: true },
+    'places.p_clearing': { name: '林间空地', kind: '地点', parent: 'p_forest', links: [], desc: '草木葳蕤', discovered: true },
+    'items.gold_coin': { name: '金币', type: '货币', unique: false, desc: '通用货币' },
+    'items.relic_ring': { name: '月影戒', type: '装备', unique: true, desc: '独一无二信物' },
+    'abilities.heal': { name: '愈合术', kind: '技能', desc: '治愈伤口', levels: { '1': '轻伤', '3': '重伤' } },
+    'lore.l_rule': { title: '森林守则', kind: '规则', content: '禁止伐木', known: true, source: '玩家' },
+    'factions.f_watch': { name: '守林人', tier: '地方霸权', intro: '守护林海' },
+    'buildings.b_vault': { name: '树屋地窖', kind: '仓库', vault: true, place: 'p_clearing', desc: '可寄存物品' },
+    'characters.player': {
+      name: '旅人', role: '用户角色', condition: '健康',
+      attributes_wod: { str: 3, dex: 4, sta: 3, int: 4, wits: 3, res: 4, pre: 3, man: 2, com: 3 },
+      items: { gold_coin: { count: 50, equipped: false }, relic_ring: { count: 1, equipped: true } },
+      abilities: { heal: { level: 1, progress: 20 } },
+    },
+    'characters.seraphina': {
+      name: 'Seraphina', role: '核心角色', condition: '温柔微笑',
+      relations: { player: { affection: 30, labels: ['恩人'], impression: '善良的旅人' } },
+      items: { gold_coin: { count: 10, equipped: false } },
+    },
+    'threads.t_known': { title: '寻找遗迹', actor: '旅人', status: 'active', progress: 1, maxSteps: 4, visibility: 'known', links: ['p_clearing'] },
+    'threads.t_hidden': { title: '暗影低语', actor: '未知', status: 'active', progress: 1, maxSteps: 3, visibility: 'hidden', links: ['seraphina'] },
+    'threads.t_parallel': { title: '王都换防', actor: '议会', status: 'active', progress: 1, maxSteps: 4, visibility: 'parallel', links: ['f_watch'] },
+  } },
+  { $set: {
+    'meta.location': 'p_clearing',
+    'meta.present': ['player', 'seraphina'],
+    'scene.floors.f1': { year: 2026, month: 12, day: 27, hour: 10, minute: 15, temperature: 18, place: '林间空地' },
+    'imagetags.f1': { items: [{ id: 'img1', title: '森林清晨', anchor: { p: 1, quote: '阳光穿透树冠' }, scene: '1girl', characters: [] }] },
+    'characters.seraphina.visual': { kind: 'fandom', traits: { age: ['young'], earsTail: ['pointed ears'] }, defaultUc: 'lowres' },
+  } },
+  { $transfer: { 'characters.player.items.gold_coin.count': { 'characters.seraphina.items.gold_coin.count': 15 } } },
+  { $move: { 'characters.player.items.relic_ring': 'characters.seraphina.items.relic_ring' } },
+], state, { source: 'model', authorInputs: { solveRound: 2 } });
+ok(!res.feedback.some((f) => f.level === 'L3'), 'kami-official-v1 建档 + $transfer + $move 无 L3：' + JSON.stringify(res.feedback));
 state = res.state;
-const withReset = attachOutfitOverrideResets({ $set: { '@lin_yue.visual.activeOutfitId': 'builtin-outfit-nude' } }, state.data);
-const changeRes = await core.execute(withReset, state, { source: 'user' });
-eq(changeRes.state.data.characters.lin_yue.visual.outfitOverride, { add: [], remove: [] }, '换装自动清空旧 outfitOverride');
+eq(state.data.characters.player.items.gold_coin.count, 35, '$transfer 后玩家金币=35');
+eq(state.data.characters.seraphina.items.gold_coin.count, 25, '$transfer 后 Seraphina 金币=25');
+eq(state.data.characters.player.items.relic_ring, undefined, '$move 后原持有者不再持有唯一物');
+ok(!!state.data.characters.seraphina.items.relic_ring, '$move 后新持有者持有唯一物');
+eq(state.data.threads.t_parallel.visibility, 'parallel', 'parallel 平行线正常保留');
 
-/* ⑧ 跨 iframe Realm 回归测试 */
-{
-  const foreignDef = vm.runInNewContext(`
-    ${fs.readFileSync(new URL('../../src/scripts/_solve-kami.js', import.meta.url), 'utf8').replace(/^export /gm, '')}
-    buildKamiSolveDefinition(__z, __eng, __host);
-  `, { __z: eng.z, __eng: eng, __host: globalThis, URL, Blob, TextDecoder, AbortController, setTimeout, clearTimeout, console });
-  const foreignCompiled = await eng.compile(foreignDef);
-  for (const vName of ['main_narrative', 'postproc_all', 'postproc_visual']) {
-    const tOut = eng.toToon(foreignCompiled, changeRes.state, { view: vName });
-    ok(tOut && tOut !== 'null' && tOut.includes('lin_yue'), '跨 realm toToon(' + vName + ') 正常且不为 null');
-  }
-}
+/* THREAD_PROGRESS_OVER_MAX 守卫（$createEntity 不受 maxDelta 截断，直接触发校验） */
+const over = await core.execute([{ $createEntity: { 'threads.t_over': { title: '超限测试', progress: 5, maxSteps: 3 } } }], state, { source: 'model' });
+ok(over.feedback.some((f) => f.code === 'THREAD_PROGRESS_OVER_MAX'), '剧情线进度超过 maxSteps 触发 L3 守卫');
 
-/* ⑨ _vars-hub.js v5 联动测试（5 主干 + 3 切片 + preset + spoilerMode） */
-const presetState = {
-  [KAMI_SOLVE_PROTOCOL_PROMPT_ID]: true,
-  [KAMI_VAR_MODULES.characters.primaryPromptId]: true,
-  [KAMI_VAR_MODULES.characters.companionPromptIds[0]]: true,
-  [KAMI_VAR_MODULES.threads.primaryPromptId]: true,
-  [KAMI_VAR_MODULES.threads.companionPromptIds[0]]: true,
-  [KAMI_VAR_MODULES.world.primaryPromptId]: true,
-  [KAMI_VAR_MODULES.scene.primaryPromptId]: true,
-  [KAMI_VAR_MODULES.illustration.primaryPromptId]: false
-};
-const solveCalls = [];
-const mockSolve = {
-  ready: () => true,
-  status: () => ({ phase: 'ready', ready: true, schemaVersion: 5, defId: 'kami-state-v3', round: 5, worldCount: 2 }),
-  getModules: () => Object.keys(state.engineState.activeModules).map((n) => ({ name: n, enabled: n !== 'illustration' && n !== 'char_rpg' && n !== 'char_nsfw' })),
-  setModule: async (n, on) => { solveCalls.push([n, on]); },
-  projectToon: () => 'characters:\n  "@lin_yue":\n    name: 林月',
-  getSchemaText: ({ onlyModules }) => '## schema(' + onlyModules.join(',') + ')',
-  getGuide: ({ onlyModules }) => '【提醒】' + onlyModules.join(','),
-  getLastFeedback: () => [{ level: 'L2', code: 'DELTA_CLAMPED', message: '单次变化上限', path: '/threads/t/progress' }],
-  subscribe: () => () => {}
+/* sanitizeMainKamiVarsOps / sanitizeUnifiedPostProcSolveOps 校验 */
+const sanMain = postprocPure.sanitizeMainKamiVarsOps([
+  { $set: { 'meta.round': 99, 'meta.location': 'p_clearing', 'lore.l_rule.content': '篡改' } },
+  { $move: { 'characters.seraphina.items.relic_ring': 'characters.player.items.relic_ring' } },
+], {
+  existingCharacters: state.data.characters,
+  existingThreads: state.data.threads,
+  existingWorld: { l_rule: { source: '玩家' } },
+  existingPlaces: state.data.places,
+  allowCharacters: true, allowThreads: true, allowMap: true, allowScene: true, allowWorld: true, allowAssets: true, allowRpg: true, allowNsfw: true,
+});
+eq(sanMain.ops[0].$set, { 'meta.location': 'p_clearing' }, '主模型拦截 meta.round 与玩家 lore，放行 meta.location');
+ok(!!sanMain.ops[1].$move, '开启 assets 时主模型放行 $move');
+
+const sanUni = postprocPure.sanitizeUnifiedPostProcSolveOps([
+  { $set: { 'meta.round': 10, 'meta.location': 'p_clearing', 'places.p_forest.discovered': true, 'lore.l_rule.content': '禁改' } },
+  { $move: { 'characters.seraphina.items.relic_ring': 'characters.player.items.relic_ring' } },
+], {
+  existingNarrative: state.data.characters,
+  existingWorld: { l_rule: { source: '玩家' } },
+  existingPlaces: state.data.places,
+  allowCharacters: true, allowThreads: true, allowMap: true, allowScene: true, allowWorld: true, allowAssets: true, allowRpg: true, allowNsfw: true,
+});
+eq(sanUni.ops[0].$set, { 'meta.location': 'p_clearing', 'places.p_forest.discovered': true }, '二次处理拦截 meta.round 与玩家 lore，放行 map 写入');
+ok(!!sanUni.ops[1].$move, '二次处理放行 $move');
+
+/* _vars-hub.js：模式持久化、子开关、互斥组、命名存档、共享算子协议联动 */
+const ls = makeMemLs();
+const promptFlags = { [KAMI_SOLVE_PROTOCOL_PROMPT_ID]: false };
+const presetSync = {
+  isReady: () => true,
+  isPromptEnabled: (id) => (id in promptFlags ? promptFlags[id] : true),
+  setPromptEnabled: (id, on) => { promptFlags[id] = !!on; return true; },
 };
 const hub = createKamiVarsHub({
-  host: {},
-  solve: mockSolve,
-  localStorage: makeMemLs,
+  host: { document: { dispatchEvent() {} } },
+  localStorage: () => ls,
+  readVariables: () => ({}),
+  writeVariables: () => {},
   createLocalStore: createKamiLocalStore,
-  presetSync: {
-    isPromptEnabled: (id) => (id in presetState ? presetState[id] : null),
-    setPromptEnabled: (id, on) => { presetState[id] = !!on; return true; }
-  }
+  presetSync,
+  solve: null,
+  context: () => ({ chatId: 'c1', chat: [] }),
 });
-eq(hub.getModes(), { characters: 'inline', threads: 'inline', world: 'inline', scene: 'inline', illustration: 'off' }, 'v5 默认 5 主干模式对齐');
-eq(hub.getSlices(), { char_score: true, char_rpg: false, char_nsfw: false }, 'v5 默认 3 角色切片对齐');
-ok(hub.getPromptInjections().schemaBlock.includes('characters,threads,world,char_score'), '直出 schemaBlock 自动携带已开启子切片');
+hub.setModuleMode('map', 'off');
+hub.setModuleMode('map', 'inline');
+ok(promptFlags[KAMI_SOLVE_PROTOCOL_PROMPT_ID] === true, '任一变量直出开启时自动打开共享算子协议');
+hub.setSlice('rp', true);
+hub.setAttrSystem('attr_wod');
+hub.setScaleMode('scale_text');
+const savedPreset = hub.settingsPresets.save('跑团预设');
+ok(savedPreset.ok && savedPreset.id, 'settingsPresets.save 返回 id');
+eq(hub.settingsPresets.list().length, 1, 'settingsPresets.list 包含 1 条');
 
-hub.applyPreset('adventure');
-eq(hub.getSlices().char_rpg, true, 'applyPreset(adventure) 自动启用 char_rpg 切片');
-ok(hub.getPromptInjections().schemaBlock.includes('char_rpg'), '启用 char_rpg 后 schemaBlock 包含它');
+hub.setAttrSystem('attr_coc');
+hub.setScaleMode('scale_num');
+await hub.settingsPresets.apply(savedPreset.id);
+eq(hub.getAttrSystem(), 'attr_wod', 'settingsPresets.apply 恢复 attrSystem');
+eq(hub.getScaleMode(), 'scale_text', 'settingsPresets.apply 恢复 scaleMode');
+hub.settingsPresets.remove(savedPreset.id);
+eq(hub.settingsPresets.list().length, 0, 'settingsPresets.remove 成功');
 
-hub.setModuleMode('characters', 'postproc');
-hub.setModuleMode('threads', 'postproc');
-eq(presetState[KAMI_SOLVE_PROTOCOL_PROMPT_ID], true, '仍有 world=inline 时共享协议保持开启');
-hub.setModuleMode('world', 'postproc');
-eq(presetState[KAMI_SOLVE_PROTOCOL_PROMPT_ID], false, '全部 SOLVE 算子切走后共享协议自动关闭');
-eq(hub.setSpoilerMode(false), false, 'spoilerMode 可切换');
-eq(hub.getSpoilerMode(), false, 'spoilerMode 持久化可读');
+/* 重新实例化验证持久化 */
+const hub2 = createKamiVarsHub({
+  host: { document: { dispatchEvent() {} } },
+  localStorage: () => ls,
+  readVariables: () => ({}),
+  writeVariables: () => {},
+  createLocalStore: createKamiLocalStore,
+  presetSync,
+  solve: null,
+  context: () => ({ chatId: 'c1', chat: [] }),
+});
+eq(hub2.getSlices().rp, true, 'rp 切片跨重启持久化');
+eq(hub2.getAttrSystem(), 'attr_wod', 'attrSystem 跨重启持久化');
+eq(hub2.getScaleMode(), 'scale_text', 'scaleMode 跨重启持久化');
 
-const scExtracted = extractSceneStateBlock('<introduction><scene_state>{"历法":"公历","地点":"栈桥","天气":"暴雨","在场":["lin_yue"],"地点ID":"@w_pier7"}</scene_state></introduction>');
-eq(scExtracted.present, ['lin_yue'], 'extractSceneStateBlock 解析「在场」');
-eq(scExtracted.locationId, 'w_pier7', 'extractSceneStateBlock 解析「地点ID」并去 @');
-
-// status().schemaVersion 报告活跃运行时 Schema v5
+/* onChatSwitch 回归：已有历史聊天被动采纳切片与互斥体系；空聊天按默认推送 */
 {
-  const fakeCtrl = {
-    getStatus: () => ({ ready: true, reason: '' }),
-    getState: () => ({ data: { meta: { schemaVersion: 4, round: 2 }, characters: {}, threads: {}, world: {}, outfits: {}, scene: { current: { present: [], locationId: null }, floors: {} }, folders: { characters: [], outfits: [] }, imagetags: {} }, engineState: { activeModules: {} } }),
-    subscribe: () => () => {}
+  const lsSwitch = makeMemLs();
+  const setCalls = [];
+  let histRows = [{ id: 'c1' }];
+  const mockMods = [
+    { name: 'scene', enabled: true },
+    { name: 'characters', enabled: true },
+    { name: 'threads', enabled: true },
+    { name: 'map', enabled: true },
+    { name: 'world', enabled: true },
+    { name: 'illustration', enabled: true },
+    { name: 'rp', enabled: true },
+    { name: 'assets', enabled: true },
+    { name: 'nsfw', enabled: true },
+    { name: 'attr_dnd', enabled: false },
+    { name: 'attr_wod', enabled: true },
+    { name: 'scale_num', enabled: false },
+    { name: 'scale_text', enabled: true },
+  ];
+  const mockSolve = {
+    ready: () => true,
+    getModules: () => mockMods,
+    getHistory: () => histRows,
+    setModule: async (m, on) => { setCalls.push([m, on]); },
   };
-  const fakeSess = { register: async () => {}, settled: async () => {}, subscribe: () => () => {}, getStatus: () => ({ chatId: 'c1', phase: 'ready', reason: '' }) };
-  const fakeHost = { __SOLVE_KERNEL__: { abiVersion: 1, version: '0.9.0-test', isNative: true, engine: eng, openNamespace: () => ({ controller: fakeCtrl, sessions: fakeSess, dispose: async () => {} }) } };
-  const br = createKamiSolveBridge({ host: fakeHost });
-  await br.connect();
-  const s = br.status();
-  eq(s.schemaVersion, 5, 'status().schemaVersion === 5');
-  eq(s.defId, 'kami-state-v3', 'status().defId === kami-state-v3');
-  eq(s.archiveSchemaVersion, 4, 'status().archiveSchemaVersion 保留旧档案版本');
+  const hubSw = createKamiVarsHub({
+    host: { document: { dispatchEvent() {} } },
+    localStorage: () => lsSwitch,
+    readVariables: () => ({}),
+    writeVariables: () => {},
+    createLocalStore: createKamiLocalStore,
+    presetSync,
+    solve: mockSolve,
+    context: () => ({ chatId: 'demo', chat: [] }),
+  });
+  await hubSw.syncModulesToSolve({ onChatSwitch: true });
+  eq(setCalls.length, 0, '已有历史的聊天 onChatSwitch 不写入多余 setModule');
+  eq(hubSw.getSlices(), { drives: true, social: true, rp: true, assets: true, nsfw: true, lore: true, factions: true, buildings: true }, '已有历史的聊天被动采纳全部子开关');
+  eq(hubSw.getAttrSystem(), 'attr_wod', '已有历史的聊天被动采纳 attrSystem');
+  eq(hubSw.getScaleMode(), 'scale_text', '已有历史的聊天被动采纳 scaleMode');
+
+  histRows = [];
+  await hubSw.setSlice('rp', false);
+  setCalls.length = 0;
+  await hubSw.syncModulesToSolve({ onChatSwitch: true });
+  ok(setCalls.some(([m, on]) => m === 'rp' && on === false), '空聊天 onChatSwitch 仍推送当前设置到 SOLVE');
+}
+
+/* 新特性回归：main_narrative TOON 投影非空、<kami_player_actions> 注入、统一时间键、细粒度子开关、自动补主角、合并实体 */
+{
+  const toonOut = eng.toToon(compiled, state, { view: 'main_narrative' });
+  ok(typeof toonOut === 'string' && toonOut.includes('@seraphina') && toonOut.includes('t_hidden') && !toonOut.includes('visual'), 'main_narrative TOON 投影非空且剥离 internal visual');
+
+  const lsAct = makeMemLs();
+  const mockSolveAct = {
+    ready: () => true,
+    projectToon: () => eng.toToon(compiled, state, { view: 'main_narrative' }),
+    getPendingNarrations: () => ['玩家对 Seraphina 使用了愈合术'],
+    getSchemaText: () => 'schema',
+    getGuide: () => 'guide',
+    getLastFeedback: () => [],
+    getModules: () => [],
+    getHistory: () => [],
+  };
+  const hubAct = createKamiVarsHub({
+    host: { document: { dispatchEvent() {} } },
+    localStorage: () => lsAct,
+    readVariables: () => ({}),
+    writeVariables: () => {},
+    createLocalStore: createKamiLocalStore,
+    presetSync,
+    solve: mockSolveAct,
+    context: () => ({ chatId: 'c_act', chat: [] }),
+  });
+  const inj = hubAct.getPromptInjections();
+  ok(inj.stateBlock.includes('<kami_state format="toon">') && inj.stateBlock.includes('@seraphina'), 'stateBlock 注入非空 TOON');
+  ok(inj.userActionsBlock.includes('<kami_player_actions>') && inj.userActionsBlock.includes('愈合术'), 'userActionsBlock 注入 pendingNarrations');
+
+  /* 细粒度子开关拦截 */
+  const sanSub = postprocPure.sanitizeMainKamiVarsOps([
+    { $set: { '@seraphina.thoughts': '禁改', '@seraphina.relations.player.affection': 5, 'lore.l_new.title': '新', 'factions.f_new.name': '帮', 'buildings.b_new.name': '屋' } },
+  ], {
+    existingCharacters: state.data.characters,
+    existingFactions: state.data.factions,
+    existingBuildings: state.data.buildings,
+    allowCharacters: true, allowDrives: false, allowSocial: false,
+    allowWorld: true, allowLore: false, allowFactions: true, allowBuildings: false,
+  });
+  eq(sanSub.ops[0].$set, { 'factions.f_new.name': '帮' }, '细粒度子开关仅放行开启的 factions');
+
+  /* 真实 bridge：统一 setFloorScene + ensureUserCharacter + mergeEntities */
+  const chatMem = [{ name: 'Seraphina', is_user: false, is_system: false, mes: 'Hi', swipes: ['Hi'], swipe_id: 0, extra: {}, variables: [{}] }];
+  let savedMem = null;
+  const ctxMem = {
+    chatId: 't_v49', characterId: '0', groupId: null, name1: '测试旅人',
+    powerUserSettings: { persona_description: '来自远方的吟游诗人' },
+    characters: { '0': { avatar: 'default_Seraphina.png', name: 'Seraphina' } },
+    chat: chatMem,
+    chatMetadata: { integrity: '00000000-0000-4000-8000-202612270049', tainted: true },
+    eventTypes: { CHAT_CHANGED: 'CHAT_CHANGED', MESSAGE_SWIPE_DELETED: 'MESSAGE_SWIPE_DELETED', MESSAGE_RECEIVED: 'MESSAGE_RECEIVED', MESSAGE_EDITED: 'MESSAGE_EDITED', MESSAGE_SWIPED: 'MESSAGE_SWIPED', MESSAGE_DELETED: 'MESSAGE_DELETED', GENERATION_STARTED: 'GENERATION_STARTED', GENERATION_STOPPED: 'GENERATION_STOPPED', GENERATION_ENDED: 'GENERATION_ENDED' },
+    eventSource: {
+      handlers:{}, removeListener(){},
+      on(k,fn){ (this.handlers[k] ??= []).push(fn); },
+      makeLast(k,fn){ this.on(k,fn); },
+      async emit(k,...args){ for (const fn of this.handlers[k] || []) await fn(...args); }
+    },
+    getRequestHeaders: () => ({ 'Content-Type': 'application/json' }),
+    saveChat: async () => {}, saveMetadata: async () => {},
+  };
+  const bridgeHost = {
+    location: { origin: 'http://localhost:8000', href: 'http://localhost:8000/' },
+    SillyTavern: { getContext: () => ctxMem },
+    crypto: globalThis.crypto, structuredClone: globalThis.structuredClone,
+    fetch: async (url, init) => {
+      const u = String(typeof url === 'string' ? url : url.url);
+      if (u.includes('/version')) return new Response(JSON.stringify({ pkgVersion: '1.19.0' }), { status: 200 });
+      if (u.includes('/api/chats/get')) return new Response(JSON.stringify(savedMem || [{ chat_metadata: ctxMem.chatMetadata }, ...ctxMem.chat]), { status: 200 });
+      if (u.includes('/api/chats/save')) { savedMem = JSON.parse(init.body).chat; return new Response(JSON.stringify({ ok: true }), { status: 200 }); }
+      return new Response('{}', { status: 200 });
+    },
+  };
+  const { createKamiSolveBridge } = await import('../../src/scripts/_solve-kami.js');
+  const kCode = fs.readFileSync(kernelPath, 'utf8');
+  const kMod = await import('data:text/javascript;base64,' + Buffer.from(kCode, 'utf8').toString('base64'));
+  kMod.installKernel({ scope: bridgeHost });
+  const br = createKamiSolveBridge({ host: bridgeHost });
+  ok(await br.connect(), '测试 bridge 连接真实内核成功：' + JSON.stringify(br.status()));
+  const autoRes = await br.ensureUserCharacter();
+  ok(autoRes.ok && autoRes.created && autoRes.id === 'player', 'ensureUserCharacter 自动创建最小主角档案');
+  const dAfter = br.getData();
+  eq(dAfter.characters.player.name, '测试旅人', '自动主角采用 ST 人设名称');
+  ok(dAfter.meta.present.includes('player'), '自动主角在场列表为空时自动入场');
+
+  await br.setFloorScene('f0_s0', { calendar: '奇幻历', year: '星纪412', month: 4, day: 17, hour: 22, minute: 5, region: '翡翠森林', place: '月光泉', weather: '灵雾', temperature: 13 });
+  const scNow = br.getSceneCurrent();
+  eq(scNow.year, '星纪412', 'setFloorScene 无损保留字符串年份 星纪412');
+  eq(scNow.place, '月光泉', 'setFloorScene 写入统一 meta.place');
+  eq(scNow.temperature, '13', 'setFloorScene 写入统一 meta.temperature');
+  ok(br.projectToon('main_narrative').includes('星纪412'), 'bridge.projectToon(main_narrative) 非空且包含统一时间');
+
+  await br.submitOps({ $createEntity: {
+    'characters.npc_a': { name: '小琳', role: '次要配角', intro: '面包店学徒' },
+    'characters.npc_dup': { name: '小琳副本', role: '次要配角', appearance: '沾满面粉的围裙',
+      relations: { player: { promises:['归还戒指'] } }, plan:[{text:'去港口',done:false}] },
+    'threads.t_lin': { title: '面包店订单', links: ['npc_dup'] },
+  } });
+  await br.submitOps({ $set: { '@player.relations.npc_dup': {promises:['保管钥匙']} } });
+  ok(!(await br.mergeEntities('characters','npc_a','player')).ok, '合并不能删除玩家身份');
+  const mg = await br.mergeEntities('characters', 'npc_a', 'npc_dup');
+  ok(mg.ok, 'mergeEntities 原子合并成功');
+  const dMerged = br.getData();
+  eq(dMerged.characters.npc_dup, undefined, 'mergeEntities 删除重复实体');
+  eq(dMerged.characters.npc_a.appearance, '沾满面粉的围裙', 'mergeEntities 补全主实体缺失字段');
+  eq(dMerged.threads.t_lin.links, ['npc_a'], 'mergeEntities 改写剧情线关联引用');
+  eq(dMerged.characters.npc_a.relations.player.promises, ['归还戒指'], '保留重复角色对外承诺');
+  eq(dMerged.characters.player.relations.npc_a.promises, ['保管钥匙'], '保留指向重复角色的承诺');
+  eq(dMerged.characters.npc_a.plan[0].text, '去港口', '保留角色计划');
+  await br.undoUser();
+  ok(br.getData().characters.npc_dup.relations.player.promises.includes('归还戒指'), '撤销合并可以找回完整资料');
+  await br.submitOps({ $set: { '@npc_dup.intro': '另一段经历' } });
+  ok(!(await br.mergeEntities('characters', 'npc_a', 'npc_dup')).ok && br.getData().characters.npc_dup, '资料冲突时不删除角色');
+
+  const active = createKamiVarsHub({ host: bridgeHost, solve: br, context: () => ctxMem });
+  bridgeHost.KamiVars = active;
+  async function reply(ops, prefix = '') {
+    const events = ctxMem.eventSource;
+    await events.emit('GENERATION_STARTED', 'normal', {}, false);
+    const mes = prefix + '剧情继续。<kami_vars>' + JSON.stringify(ops) + '</kami_vars>';
+    chatMem.push({name:'Seraphina', is_user:false, is_system:false, mes, swipes:[mes], swipe_id:0, extra:{}, variables:[{}]});
+    await events.emit('MESSAGE_RECEIVED', chatMem.length-1);
+    await events.emit('GENERATION_ENDED');
+    await active.ingestAssistantMessage(-1);
+  }
+  await br.submitOps({ $createEntity: { 'lore.fixed': {title:'铁律', source:'玩家', content:'禁止'} } });
+  await reply([
+    {$set:{'@fixed.content':'允许'}},
+    {$deleteEntity:['@fixed']},
+    {$createEntity:{'lore.fake':{title:'伪造',source:'玩家'}}},
+    {$set:{'lore.fixed':{source:'剧情',content:'覆盖'}}},
+    {$group:[{$set:{'@player.condition':'错误'}},{$set:{'@fixed.title':'更改'}}]},
+    {$createEntity:{'places.city':{name:'旧城'}}}
+  ], '<introduction><scene_state>{"年":2099,"天气":"雪","地点":"旧城","地点ID":"city","节日":"中秋"}</scene_state></introduction>');
+  eq(br.getData().lore.fixed.content, '禁止', '经过真实自动入库后保护玩家设定');
+  eq(br.getData().lore.fake, undefined, '模型不能伪造玩家来源');
+  eq(br.getData().characters.player.condition, '正常', '包含越权字段的原子组不提交');
+  eq(br.getSceneCurrent().weather,'雪','直出时钟同步');
+  eq(br.getSceneCurrent().locationId,'city','同楼新建地点可供时钟引用');
+  const lastMsg = chatMem.at(-1);
+  const origText = lastMsg.mes;
+  const oldHead = br.getHeadId();
+  await active.ingestMainSceneState(-1);
+  eq(br.getHeadId(), oldHead, '同一轮重复通知不写两次场景');
+  lastMsg.mes = origText.replace(/<scene_state>.*?<\/scene_state>/, '<scene_state>{"天气":"雨"}</scene_state>');
+  await active.ingestMainSceneState(-1);
+  eq([br.getSceneCurrent().weather, String(br.getSceneCurrent().year), br.getSceneCurrent().festival], ['雨','2099','中秋'], '只报天气保留年月和节日');
+  lastMsg.mes = origText;
+  await active.ingestMainSceneState(-1);
+  eq(br.getSceneCurrent().weather, '雪', '同一楼层从雪改成雨再改成雪，恢复原场景');
+  await br.setFloorScene('f1_s0',{place:'新城',locationId:null,festival:''});
+  eq([br.getSceneCurrent().place,br.getSceneCurrent().festival],['新城',''],'显式清空地点引用与节日');
+  active.setModuleMode('world','postproc');
+  await active.syncModulesToSolve();
+  await reply([{$createEntity:{'lore.unwanted':{title:'越权'}}}]);
+  eq(br.getData().lore.unwanted,undefined,'主模型不得写副模型负责的模块');
+  eq(br.getHistory().at(-1).actions[0].authorInputs.kamiModes.world,'postproc','存档保留本轮分工');
+  active.setModuleMode('world','inline');
+  await active.syncModulesToSolve();
+  await br.reprocessLatest();
+  eq(br.getData().lore.unwanted,undefined,'切换分工后重放仍按原楼权限');
+  const archive = {};
+  for (let i=0; i<30; i++) archive['threads.done_'+i]={title:'旧事'+i, status:i%2?'failed':'resolved'};
+  await reply([{$createEntity:archive}]);
+  eq(Object.keys(br.getData().threads).length,31,'30 条结案和失败与原有剧情共存');
+  await reply([{$createEntity:{'threads.long_arc':{title:'远行',progress:9,maxSteps:12}}}]);
+  const arc = active.threadsApi().list().find(x=>x.id==='long_arc');
+  eq([arc.progress,arc.maxSteps],[9,12],'面板不再截断进度');
+  await br.upsertThread('long_arc',{title:'远行改名'});
+  eq(br.getData().threads.long_arc.maxSteps,12,'只改标题不改变总步数');
+  await br.setSettings({lists:{threads:{max:2,warn:1}}});
+  await reply([{$createEntity:{'threads.extra':{title:'超过自定义容量',status:'paused'}}}]);
+  ok(!br.getData().threads.extra && br.getLastFeedback().some(f=>f.code==='LIST_FULL'),'暂停剧情占名额，遵守自定义容量');
+  await br.submitOps({$set:{'@long_arc.status':'resolved'}});
+  await br.upsertThread('single',{title:'一步',maxSteps:1});
+  eq(active.threadsApi().list().find(x=>x.id==='single').maxSteps,1,'已结案释放名额，允许一步剧情');
+  const filtered = postprocPure.sanitizeUnifiedPostProcSolveOps([{$group:[
+    {$set:{'@player.condition':'不能部分落地'}}, {$deleteEntity:['@fixed']}
+  ]}],{existingNarrative:br.getData().characters,existingWorld:br.getData().lore,allowWorld:true,allowCharacters:true});
+  eq(filtered.ops,[],'过滤阶段整组拒绝');
+  const preset = JSON.parse(fs.readFileSync(new URL('../../src/preset.base.json',import.meta.url),'utf8'));
+  const text = id=>preset.prompts.find(p=>p.identifier===id).content;
+  ok(!text('prompt_kami_world_threads_task').includes('tpl_thread_clock'),'剧情线任务不再依赖不存在的模板');
+  const timeOnly = br.getSchemaText({onlyModules:['scene']});
+  ok(timeOnly.includes('weather') && !timeOnly.includes('location（地点）') && !timeOnly.includes('present（在场角色）'), '仅写场景时不提供角色和地点引用的写法');
+  const example = JSON.parse(text('prompt_kami_solve_ops_protocol').split('```json')[1].split('```')[0]);
+  ok(!(await br.previewOps(example)).feedback.some(f=>f.level==='L3'),'共享协议示例无需预置 ID 就能预演');
+
+  Object.assign(globalThis, postprocPure);
+  const {createKamiPostProcService} = await import('../../src/scripts/_postproc-service.js');
+  active.setModuleMode('characters','postproc');
+  await active.syncModulesToSolve();
+  const post = async (callback,path='@player.condition') => {
+    const service = createKamiPostProcService({host:bridgeHost, context:()=>ctxMem, solve:br, raw:async()=>{
+      await callback();
+      return JSON.stringify({solve_ops:[{$set:{[path]:'旧结果'}}]});
+    }});
+    return service.runForFloor(-1,'manual');
+  };
+  ok(!(await post(()=>reply([]))).ok && br.getData().characters.player.condition==='正常','新楼已生成时拒收旧楼结果');
+  const originalChatId = ctxMem.chatId;
+  ok(!(await post(()=>{ctxMem.chatId='another-chat';})).ok,'等待时切换聊天，即使楼层正文一样也拒收');
+  ctxMem.chatId = originalChatId;
+  const last = chatMem.at(-1);
+  ok(!(await post(()=>{last.swipe_id=1;})).ok,'同楼换候选时拒收');
+  last.swipe_id=0;
+  const original = last.mes;
+  ok(!(await post(()=>{last.mes+='编辑';})).ok,'正文变动时拒收');
+  last.mes=original;
+  ok(!(await post(()=>br.submitOps({$set:{'@player.condition':'玩家更正'}}))).ok,'等待期间手动修正优先');
+  ok(!(await post(()=>{},'@player.status')).ok,'非法字段不会误报成功');
+  ok((await post(()=>{})).ok && br.getData().characters.player.condition==='旧结果','上次失败不影响下一次正确提交');
+  await br.setModule('characters',false);
+  await active.syncModulesToSolve({onChatSwitch:true});
+  eq(active.getModes().characters,'off','旧档关闭的模块与界面一致');
+  ok(!active.getPromptInjections().schemaBlock.includes('characters（角色）'),'已关闭模块不进入可写清单');
   await br.dispose();
 }
 
-// 跨聊天 / 并发 syncModulesToSolve 回归测试
-{
-  const modState = {
-    characters: true, char_score: true, char_rpg: false, char_nsfw: false,
-    threads: true, world: true, scene: true, illustration: false
-  };
-  const setCalls = [];
-  const mockSolveSync = {
-    ready: () => true,
-    connect: async () => true,
-    getModules: () => Object.keys(modState).map((name) => ({ name, enabled: modState[name] })),
-    setModule: async (name, enabled) => {
-      setCalls.push([name, enabled]);
-      await new Promise((r) => setTimeout(r, 8));
-      modState[name] = enabled;
-    },
-    subscribe: () => () => {}
-  };
-  const syncHub = createKamiVarsHub({
-    host: {},
-    solve: mockSolveSync,
-    presetSync: { isPromptEnabled: () => null, setPromptEnabled: () => true },
-    context: () => ({ chat: [] }),
-    readVariables: () => ({ 'kami-vars': { schemaVersion: 3, modes: { characters: 'postproc', threads: 'postproc', world: 'postproc', scene: 'postproc', illustration: 'postproc' }, slices: { char_score: true, char_rpg: true, char_nsfw: false } } }),
-    writeVariables: () => {},
-    createLocalStore: null
-  });
-  await Promise.all([syncHub.syncModulesToSolve(), syncHub.syncModulesToSolve(), syncHub.syncModulesToSolve()]);
-  eq(modState.illustration, true, 'syncModulesToSolve 唤醒新聊天休眠的 illustration');
-  eq(modState.char_rpg, true, 'syncModulesToSolve 唤醒新聊天休眠的 char_rpg');
-  eq(setCalls.length, 2, '并发 syncModulesToSolve 串行去重，无重复 setModule 调用');
-
-  // 若 SOLVE 侧再次休眠，即使 mode 已是 postproc 仍会重新对账唤醒
-  modState.illustration = false;
-  syncHub.setModuleMode('illustration', 'postproc');
-  await new Promise((r) => setTimeout(r, 35));
-  eq(modState.illustration, true, '重复设置已生效 mode 仍会唤醒休眠的 SOLVE 模块');
-  syncHub.shutdown();
-}
-
-for (const k of injectedKeys) {
-  const d = prevDesc.get(k);
-  if (d) Object.defineProperty(globalThis, k, d);
-  else delete globalThis[k];
-}
-hub.shutdown();
-void KAMI_VAR_MODULE_IDS;
-
-console.log('vars-hub 全部通过（' + count + ' 项断言）');
+console.log('✓ 变量中枢（kami-official-v1 · Schema v6）：' + count + ' 项通过');

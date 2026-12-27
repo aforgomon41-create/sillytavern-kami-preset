@@ -2478,7 +2478,7 @@
       "enabled": true,
       "marker": false,
       "role": "system",
-      "content": "{{//开启后在正文前输出场景时计；不开则不显示。}}\n<scene_clock_task note=\"在<introduction>中输出场景时计JSON\">\n## 目标与格式\n在`<introduction>`内哨兵后输出时计块，保留哨兵：\n<scene_state>{\"历法\":\"公历\",\"年\":2026,\"月\":12,\"日\":24,\"星期\":\"\",\"节日\":\"\",\"时\":22,\"分\":47,\"区域\":\"\",\"地点\":\"旧校舍\",\"天气\":\"小雨\",\"温度\":14,\"在场\":[\"lin_yue\"],\"地点ID\":\"w_old_school\"}</scene_state>\n\n## 天气范围\n天气只填一个短标准词，优先从下列选（同类词可直写）：晴/多云/阴；雨/暴雨/雷暴；雪/暴雪/冰雹/霜冻；雾/霾/沙尘暴；微风/大风/台风；严寒/酷热/潮湿；极光/彩虹/日食/血月/流星雨；魔潮/灵潮/灵雾/圣光；裂隙/阴煞/诡雾/永夜；毒雾/酸雨/血雨/辐射尘/孢子雨；室内温暖/地下潮湿/洞穴阴冷。\n范围外写「其他：现象名」（≤8字）；否则写「其他」。\n\n## 硬性规则\n- 12 个基础键：历法、年、月、日、星期、节日、时、分、区域、地点、天气、温度；值仅字符串/数字/空串`\"\"`，未知留空不编造。可选键 `在场` 为在场角色 ID 数组（无留 `[]`）；`地点ID` 为世界志地点 ID（无留 `null` 或省）。\n- 历法按世界观：现代用公历数字年月日时分；古代用农历、年号、农历月日、时辰刻数（如景和三年冬月廿三戌时三刻），禁写公元年；奇幻用自定历法。\n- 区域写大区域、地点写具体位置（可只填一）；与本轮正文一致并推进。\n- 严禁块内包代码围栏或注释；标签成对闭合；无内容不输出。\n</scene_clock_task>",
+      "content": "{{//开启后在正文前输出场景时计；不开则不显示。}}\n<scene_clock_task note=\"在<introduction>中输出场景时计JSON\">\n## 目标与格式\n在`<introduction>`内哨兵后输出时计块，保留哨兵：\n<scene_state>{\"历法\":\"公历\",\"年\":2026,\"月\":12,\"日\":24,\"星期\":\"\",\"节日\":\"\",\"时\":22,\"分\":47,\"区域\":\"\",\"地点\":\"旧校舍\",\"天气\":\"小雨\",\"温度\":14,\"在场\":[\"lin_yue\"],\"地点ID\":\"w_old_school\"}</scene_state>\n\n## 天气范围\n天气只填一个短标准词，优先从下列选（同类词可直写）：晴/多云/阴；雨/暴雨/雷暴；雪/暴雪/冰雹/霜冻；雾/霾/沙尘暴；微风/大风/台风；严寒/酷热/潮湿；极光/彩虹/日食/血月/流星雨；魔潮/灵潮/灵雾/圣光；裂隙/阴煞/诡雾/永夜；毒雾/酸雨/血雨/辐射尘/孢子雨；室内温暖/地下潮湿/洞穴阴冷。\n范围外写「其他：现象名」（≤8字）；否则写「其他」。\n\n## 硬性规则\n- 12 个基础键：历法、年、月、日、星期、节日、时、分、区域、地点、天气、温度；值仅字符串/数字/空串`\"\"`，未知留空不编造。可选：在场填角色ID数组（无人[]），地点ID填地图ID（未知省略，解除填null），与对应模块一致。日期天气只写此块。\n- 历法按世界观：现代用公历数字年月日时分；古代用年号、农历月日和时辰刻数，禁写公元年；奇幻用自定历法。\n- 区域写大区域、地点写具体位置（可只填一）；与本轮正文一致并推进。\n- 严禁块内包代码围栏或注释；标签成对闭合；无内容不输出。\n</scene_clock_task>",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -2571,7 +2571,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//开启后通过 SOLVE 算子维护角色中文档案（与「🧬 变量」双向联动）；遵循「🧬 SOLVE算子说明」，输出至附录变量块。}}\n<char_maintenance_task>\n# 角色档案维护（SOLVE 算子 · Schema v5）\n遵循 `<solve_ops_protocol>`，对照 `<kami_state>` 中的 `characters` 实体，统筹角色中文档案的全生命周期。仅在有实质变动时，将操作写入附录变量块的 JSON 数组；无变动则不写。\n\n## 五段全生命周期规则\n1. **初次收编与新建**：开局或角色卡/世界书中已登场但未入库的重要角色首次建档；新建用 `$createEntity`（龙套可带 `\"$from\": \"@tpl_npc_minor\"`），ID 取简洁小写英文或拼音下划线（如 `lin_yue`）。\n2. **持续增量演进**：角色身份、`status`、性格、关系、`profile.goal`（长期执念）或 `profile.mind`（瞬时念头）变化时，仅用 `$set` 提交变动字段；关键经历向 `@<id>.profile.log` `$push` 一句简短中文记录（引擎自动打轮次戳）。\n3. **升格补完与纠偏**：龙套戏份变重时升格 `tier`（`主角`/`核心`/`配角`/`龙套`）并补齐字段；发现旧字段与正史冲突及时纠偏。\n4. **暂离归档与暗线升格**：角色暂离、远行、失联时保留档案，仅更新 `status`（如 `暂离·去往北城`）；**若角色开始在离场/幕后推进一件跨回合有后果的事，统一升格为 `threads` 暗线并挂 `links`**，不在角色卡重复记账。\n5. **去重合并与退场清理**：同一角色存在重复 ID 时用 `$group` 原子合并并 `$deleteEntity` 删除冗余 ID；一次性或彻底退场角色用 `$deleteEntity` 清理或更新 `status`。\n\n## 路径与切片边界\n- 顶层直挂：`name`、`aliases`、`tier`（`主角`/`核心`/`配角`/`龙套`）、`role`（自由身份职业）、`status`（此刻状态一句话）。\n- 基础叙事芯 `profile`：`ageGender`、`appearance`、`personality`、`speech`、`background`、`goal`、`mind`、`log`（严禁写英文生图标签）。\n- 单向人际 `relations.<对方ID>`：`label`、`note`（开启好感数值切片时含 `score`: -100..100，单次 ±10 内）。\n- 可选强依附切片（仅在 `<kami_vars_schema>` 列出时可写）：`rpg`（通用语义容器：`rank` / `meters` / `stats` / `skills` / `effects` / `wallet` / `bag`）与 `nsfw`（4 字段轻叙事：`style` / `prefs` / `hiddenPrefs` / `state`）。\n</char_maintenance_task>",
+      "content": "<char_maintenance_task>\n维护角色档案、驱动力与社交关系（`characters.*` 与 `meta.present`）。合并写入上文共享算子协议声明的 JSON 数组，字段枚举与可选切片（`drives`/`social`/`rp`/`assets`/`nsfw`）以本轮 `<kami_vars_schema>` 为准，无实质变动不写。\n- **五段生命周期**：\n  1. 初次收编新建：已登场且会再出场的重要角色用 `$createEntity` 建档（用户角色 `role: \"用户角色\"`；路人龙套不建）。\n  2. 持续增量演进：定位 `role`、状态 `condition`、目标/想法/规划或关系变化时仅用 `$set` 提交变动字段。\n  3. 升格补完纠偏：戏份加重时升格 `role` 并补齐档案；旧记录与正文冲突及时修正。\n  4. 暂离归档与剧情线升格：暂离角色移出 `meta.present`；离场推进且跨回合有后果的事件在剧情线模块可写时升格到 `threads` 剧情线并关联 ID。\n  5. 去重与退场：发现疑似重复时沿用原 ID，保留双方资料供玩家核对。离场只更新在场名单，不删除有关系、承诺或物品的档案。\n</char_maintenance_task>",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2882,7 +2882,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{trim}}\n{{//开启后在思考中统筹角色档案全生命周期（初次收编/新建、增量演进、升格补完、暂离归档、去重合并与退场清理），与「👥 角色存档」配合维护。}}\n\n{{setvar::genesis_char::### 角色数据维护\n- **生命周期核对**：【对照对话历史后注入的 `<kami_state>`（`characters` 实体，含 `@id`）及 `<kami_vars_guide>`/`<kami_vars_feedback>`，检查本轮是否触发：① **初次收编/新建**（开局或角色卡/世界书中已登场但未入库的重要角色首次建档，或新登场 NPC 建档）；② **增量演进**（已有角色的 `tier`/`role`/`status`、`profile.goal`/`mind`、关系 `relations` 或已启用切片 `rpg`/`nsfw` 发生实质变化，必要时追加经历日志）；③ **升格补完与纠偏**（龙套戏份变重升格为配角/核心并补齐字段，或修正过时设定）；④ **暂离归档**（暂离/远行/失联时保留档案并更新 `status`；若离场开始推进跨回合计划则升格至暗线并挂 `links`）；⑤ **去重合并与退场清理**（原子合并重复 ID 并删除冗余项，或彻底退场角色清理）。若无实质变动，单行写“无”】\n- **拟维护清单**（仅列有变动者）：\n  - `@id` / 角色名：【沿用已有 ID；新建取简洁小写英文或拼音下划线 ID】\n  - 维护动作：【新建 / 收编 / 演进 / 升格 / 暂离 / 合并 / 退场】\n  - 阶层与状态：【主角 / 核心 / 配角 / 龙套；`status` 如在场·警戒 / 暂离·去往北城】\n  - 变动字段：【仅列本轮新增或变化的中文叙事字段与简要经历记录，合入附录变量块，勿写英文生图标签】}}",
+      "content": "{{trim}}\n{{//开启后在思考中统筹角色档案全生命周期（初次收编/新建、增量演进、升格补完、暂离归档、去重合并与退场清理），与「👥 角色存档」配合维护。}}\n\n{{setvar::genesis_char::### 角色数据维护\n- 对照本轮 <kami_state> 与 <kami_vars_schema>，沿用已有 ID，不重复创建用户角色。先确认同名或别名是否为同一人。\n- 新人用 name、role、intro 等建档。role 仅限用户角色、核心角色、主要配角、次要配角、一次性敌人。当前状态用 condition，登场和离场更新 meta.present。\n- 只维护本轮明确变化且可写的字段。驱动力用 longGoal、shortGoal、thoughts、plan。单向关系用 relations.<对方ID>，未了约定用 promises，关键经历用 keyEvents。只写已发生的事，不替玩家决定。\n- 无变动写“无”。有变动只列出 ID 和变化，按共享协议合并到附录。}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false,
@@ -3478,12 +3478,12 @@
     },
     {
       "identifier": "prompt_kami_world_threads_task",
-      "name": "⏳ 暗线时钟",
+      "name": "⏳ 剧情线",
       "system_prompt": false,
       "enabled": true,
       "marker": false,
       "role": "system",
-      "content": "{{//开启后通过 SOLVE 算子维护剧情暗线时钟（与「🧬 变量」双向联动）；遵循「🧬 SOLVE算子说明」，输出至附录变量块。}}\n<world_threads_task>\n# 剧情暗线时钟（SOLVE 算子 · Schema v5）\n遵循 `<solve_ops_protocol>`，对照 `<kami_state>` 中的 `threads` 实体，维持后台世界与离场角色的动态推进。仅在有实质变化时写入附录变量块的 JSON 数组。\n- **单一事实源**：只要某角色或势力开始在幕后推进跨回合、有进度、会引爆后果的计划，统一建为一条暗线，并用 `links` 数组关联对应角色 ID 或世界志 ID（如 `[\"lin_yue\", \"w_salt_guild\"]`）；无实体主导方（如天灾/谣言）可仅填自由文本 `actor`。\n- **数量与节奏**：建议 `t_` 前缀 ID，新建可带 `\"$from\": \"@tpl_thread_clock\"`；活跃暗线保持 1–4 条（上限 8 条）。`visibility: \"hidden\"` 的暗线未暴露前主角不可凭空察觉。\n- **算子白名单**：`$createEntity`、`$set`、`$inc`（仅限 `@<id>.progress`，单次 ±2 内）、`$push`（仅限 `@<id>.log`）、`$unset`、`$deleteEntity`。\n- **满格落地**：`progress >= maxSteps` 时，顺应基调让 `trigger` 自然兑现，兑现后改为 `status: \"resolved\"` 或 `$deleteEntity` 退场。\n</world_threads_task>",
+      "content": "{{//开启后通过 SOLVE 算子维护剧情线（明线/暗线/平行线，与「🧬 变量」双向联动）；遵循「🧬 SOLVE算子说明」，输出至附录变量块。}}\n<world_threads_task>\n# 剧情线（SOLVE 算子 · Schema v6）\n遵循 `<solve_ops_protocol>`，对照 `<kami_state>` 中的 `threads` 实体，统筹明线、暗线与平行线的跨回合推进。仅在有实质变化时写入附录变量块的 JSON 数组。\n- **单一事实源**：只要某角色、势力或世界进程开始跨回合推进并会产生后果，统一建为一条剧情线，并用 `links` 数组关联对应角色 ID 或世界志 ID（如 `[\"lin_yue\", \"w_salt_guild\"]`）；无实体主导方（如天灾/谣言/时局）可仅填自由文本 `actor`。\n- **三类剧情线 (`visibility`)**：`known` = **明线**（主角已知晓的目标与事件）；`hidden` = **暗线**（幕后酝酿，未暴露前主角不可凭空察觉）；`parallel` = **平行线**（叙事视角之外随时间流逝自然推进的独立剧情，未交汇前主角不可凭空察觉）。\n- **数量与节奏**：建议 `t_` 前缀 ID，新建用 `$createEntity` 写入 `threads.<id>`，至少提供 title。maxSteps 是正整数，progress 不超过 maxSteps。仅 active 与 paused 占用名额。\n- **算子白名单**：`$createEntity`、`$set`、`$inc`（仅限 `@<id>.progress`，受单次推进上限约束）、`$push`（仅限 `@<id>.log`）、`$unset`、`$deleteEntity`。\n- **满格落地**：`progress >= maxSteps` 时，顺应基调让 `trigger` 自然兑现，在 stage 中写明结果和后果，完成设 resolved，失败设 failed。结案后保留记录，不为腾出名额删除。\n</world_threads_task>",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -3492,12 +3492,12 @@
     },
     {
       "identifier": "prompt_kami_world_threads_think",
-      "name": "⏳ 暗线推演",
+      "name": "⏳ 剧情线推演",
       "system_prompt": false,
       "enabled": true,
       "marker": false,
       "role": "system",
-      "content": "{{trim}}\n{{//开启后在思考中核对 SOLVE 世界暗线时钟（<kami_state> 中的 threads），规划本轮推进、新开或满格兑现。}}\n{{setvar::world_threads_think::### 暗线推演\n- **在途核对**：【对照 `<kami_state>` 中的 `threads` 检查当前活跃明暗线（保持 1–4 条）及满格提醒，判断本轮是否有线随时间或行动自然推进 +1、临近满格兑现或需要结案；若本轮无暗线变动则单行写“无”】\n- **本轮变动**（仅列有变动者）：【列出拟新开（建议 `t_` 前缀）/拨动进度/落地结案的 `@id`、明暗属性与变动理由，合入附录变量块】}}",
+      "content": "{{trim}}\n{{//开启后在思考中核对 SOLVE 剧情线（<kami_state> 中的 threads：明线/暗线/平行线），规划本轮推进、新开或满格兑现。}}\n{{setvar::world_threads_think::### 剧情线推演\n- **在途核对**：【对照 `<kami_state>` 中的 `threads` 检查当前活跃明线/暗线/平行线及满格提醒，判断本轮是否有线随时间流逝或行动自然推进 +1（尤其视角外的平行线）、临近满格兑现或需要结案；若本轮无变动则单行写“无”】\n- **本轮变动**（仅列有变动者）：【列出拟新开（建议 `t_` 前缀）/拨动进度/落地结案的 `@id`、类型（明线/暗线/平行线）与变动理由，合入附录变量块】}}",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -3525,7 +3525,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//所有 SOLVE 算子直出任务（角色档案、剧情暗线、世界志）共享的协议规范；随对应直出条目自动启停，全部关闭或切至二次处理时自动关闭以实现零 token 占用。}}\n<solve_ops_protocol note=\"所有 SOLVE 算子直出任务共享的语法、寻址与边界规范\">\n# SOLVE 变量算子通用规范（Schema v5）\n凡标明「SOLVE 算子」的直出任务，均遵守以下统一规则：\n- **状态参照与寻址**：对照 `</CHAT_HISTORY>` 后系统注入的 TOON 状态 `<kami_state>`（实体键带 `@` 前缀，如 `@lin_yue`、`@t_audit`、`@w_pier7`）。字段约束与动态提醒以按需附带的 `<kami_vars_schema>`、`<kami_vars_guide>` 与 `<kami_vars_feedback>` 为准。\n- **唯一输出块**：将本轮所有 SOLVE 算子任务的变更合并到 `<appendix>` 内**唯一一个** `<kami_vars>...</kami_vars>` JSON 数组中；**无任何变动时完全省略该块**。严禁包 ```json 代码围栏、严禁夹带注释或额外文字。\n- **防误触铁律**：严禁在思考块或正文自然文本中写出 `<kami_vars>` 尖括号字面量（思考中统一称「附录变量块」），仅在实际输出时写唯一一对 `<kami_vars>...</kami_vars>`。\n- **算子与模板**：\n  - `$createEntity`：新建实体（集合路径不含 `@`，如 `characters.lin_yue`、`threads.t_audit`、`world.w_pier7`）；可带 `\"$from\": \"@tpl_*\"` 继承预设模板。\n  - `$set`：局部深合并写入（更新已有实体优先用 `@ID.路径`，只写变动字段，严禁整条重写）。\n  - `$inc`：数值增减（如暗线进度 `@t_audit.progress` 或好感 `@lin_yue.relations.shen_zhou.score`）。\n  - `$transfer`：货币/资源守恒转移（开启 `rpg` 切片时使用，如 `{\"@a.rpg.wallet.银币\": {\"@b.rpg.wallet.银币\": 10}}`）。\n  - `$push` / `$pull`：数组增删；向 `log` 日志数组 `$push` 纯中文短句时，引擎自动附带当前轮次 `round`。\n  - `$unset` / `$deleteEntity`：删除字段或实体（如 `[\"@old_id\"]`）；删角色会自动级联清理在场、关系与引用。\n  - `$group`：原子事务数组（保证一组操作同时成功或同时撤回）。\n  - `$valueOf`：读取现有值（可选 `$mul` 系数）。\n- **硬边界与反馈闭环**：严禁写入 `visual`、`outfits`、`folders`、`imagetags`、`meta` 或任何英文生图标签；严禁改写或删除 `source` 为「玩家」的世界志铁律；隐藏暗线与 `secret` 真相未暴露前角色不可凭空察觉。若本轮出现 `<kami_vars_feedback>`（截断或报错），须按提示修正。\n</solve_ops_protocol>",
+      "content": "<solve_ops_protocol version=\"v6\" tag=\"kami_vars\">\n凡启用直出的变量模块（角色与社交 / 剧情线 / 地图 / 世界），状态变更统一合并为一个合法 JSON 操作数组，仅在 `<out_body>` 内的 `<appendix>` 中输出一次 `<kami_vars>...</kami_vars>`，标签内只放数组，无代码围栏。无变动可输出 `[]` 或省略该块。\n\n## 寻址与权限\n- 本轮字段清单决定可写范围。状态中已有但不在清单里的信息只供参考。禁止创建、修改或删除玩家来源的设定。玩家刚执行过的转账、移动等动作不得重复执行。\n- 新建实体使用集合路径（不含 `@`）：`characters.<id>` / `threads.<id>` / `places.<id>` / `lore.<id>` / `factions.<id>` / `buildings.<id>` / `items.<id>` / `abilities.<id>`（以本轮 `<kami_vars_schema>` 为准）。\n- 修改已有实体优先用 `@<id>.<字段>`（深合并，仅写变动字段）。\n- 严禁写入只读/内部路径：`meta.round`、`scene.floors.*`、`imagetags.*`、`folders.*`、`outfits.*` 与 `characters.*.visual.*`。\n- 若本轮附带 `<kami_player_actions>`，说明玩家刚在面板执行了这些动作或意图，请在正文与状态中自然承接。\n\n## 支持算子\n- `$createEntity`：新建实体，ID 为简洁小写英文或拼音下划线且全局唯一。\n- `$set` / `$inc`：深合并写入与数值增减（受单次上限 `maxDelta` 约束）。\n- `$transfer` / `$move`：货币/可堆叠物守恒转移，以及唯一物移交（仅开启 `assets` 切片时可用）。\n- `$push` / `$pull`：数组单元素增删（`stamp` 日志追加中文短句自动附带 `round`）。\n- `$unset` / `$deleteEntity`：删除字段或实体（字符串数组格式，删角色自动级联清理引用）。\n- `$group`：原子事务数组（全部成功或整组回滚）。\n\n## 用例（仅当角色模块可写，且这个 ID 尚不存在）\n```json\n[\n  {\n    \"$createEntity\": {\n      \"characters.guard_a\": {\n        \"name\": \"守卫老李\",\n        \"role\": \"次要配角\",\n        \"condition\": \"在场·盘查\"\n      }\n    }\n  },\n  {\n    \"$set\": {\n      \"@guard_a.condition\": \"发现异常，暂停放行\"\n    }\n  }\n]\n```\n</solve_ops_protocol>",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false,
@@ -3538,11 +3538,23 @@
       "enabled": true,
       "marker": false,
       "role": "system",
-      "content": "{{//开启后通过 SOLVE 算子维护统一世界志（地点/势力/设定/秘密/器物，与「🧬 变量」双向联动）；遵循「🧬 SOLVE算子说明」，输出至附录变量块。}}\n<world_codex_task>\n# 统一世界志维护（SOLVE 算子 · Schema v5）\n遵循 `<solve_ops_protocol>`，对照 `<kami_state>` 中的 `world` 实体，用一张统一表沉淀剧情中确立的世界记忆。仅在有实质新增或变化时写入附录变量块的 JSON 数组；无变动则不写。\n- **5 类统一分类 (`kind`)**：`地点` / `势力` / `设定` / `秘密` / `器物`（上限 40 条，建议 `w_` 前缀 ID，新建可带 `\"$from\": \"@tpl_world_entry\"`）。\n- **统一字段**：`name`（必填）、`kind`、`summary`（表层/公开内容）、`secret`（幕后真相，防全知未揭晓前不可泄露）、`known`（主角是否已知）、`status`（当前状态/势力立场/伏笔进度/器物下落）、`parent`（上级世界志 ID 或 `null`）、`links`（关联角色或世界志 ID）、`source`（`剧情` 或 `玩家`）。\n- **协同边界**：势力或角色正在推进的跨回合行动收归 `threads` 暗线并挂 `links`；日常货币与随身物品放角色 `rpg` 切片，**独一无二的关键神器/信物**记入世界志（`kind: \"器物\"`）。\n- **铁律保护**：`source` 为「玩家」的条目是玩家亲自确立的规则，必须严格遵守，严禁改写或删除。\n</world_codex_task>",
+      "content": "<world_codex_task>\n维护世界设定（`lore.*`）、势力（`factions.*`）与建筑（`buildings.*`）。合并写入上文共享算子协议声明的 JSON 数组，具体字段与启停状态以本轮 `<kami_vars_schema>` 为准，无实质变动不写。\n- **设定 `lore`**：记录世界观/历史/规则/秘密/传闻（不含跨回合伏笔，后者归 `threads`）。**严禁改写或删除 `source` 为「玩家」的设定条目。**\n- **势力 `factions`**：只为有分量的组织建档；跨回合推进的事件升格到 `threads` 并挂关联 ID。\n- **建筑 `buildings`**：住宅、商铺、银行、仓库、据点等重要场所；可寄存建筑设 `vault: true`。\n</world_codex_task>",
       "injection_position": 0,
       "injection_depth": 4,
       "forbid_overrides": false,
       "injection_order": 100
+    },
+    {
+      "identifier": "prompt_kami_map_task",
+      "name": "🗺️ 地图",
+      "role": "system",
+      "content": "<map_task>\n维护地点层级、连通边与探索状态（`places.*` 与 `meta.location`）。合并写入上文共享算子协议声明的 JSON 数组，字段枚举以 `<kami_vars_schema>` 为准，无实质变动不写。\n- 主角移动到新地点时，先确保目标地点已建档，再用 `$set` 同步更新 `meta.location`（实体 ID）。地点名称由关联地点提供，不重复写入 meta.place。跨世界或副本请建立新的顶层区域。\n</map_task>",
+      "system_prompt": false,
+      "marker": false,
+      "injection_position": 0,
+      "injection_depth": 4,
+      "injection_order": 100,
+      "forbid_overrides": false
     }
   ],
   "prompt_order": [
@@ -4115,6 +4127,10 @@
         },
         {
           "identifier": "prompt_kami_world_threads_task",
+          "enabled": true
+        },
+        {
+          "identifier": "prompt_kami_map_task",
           "enabled": true
         },
         {

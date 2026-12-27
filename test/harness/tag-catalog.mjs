@@ -4,6 +4,8 @@ import * as naiPure from '../../src/scripts/_nai-pure.js';
 import { composeNaiPrompt } from '../../src/scripts/_nai-pure.js';
 import { buildSolveOpsFromPostProc } from '../../src/scripts/_postproc-pure.js';
 import { createKamiImageService } from '../../src/scripts/_image-service.js';
+import { checkCond, checkEdit, checkCreate, checkActions } from '../../src/scripts/_solve-interact.js';
+import { compileStructure, KAMI_OFFICIAL_STRUCTURE } from '../../src/scripts/_solve-structure.js';
 import { buildKamiSolveDefinition, createKamiSolveBridge } from '../../src/scripts/_solve-kami.js';
 
 let count = 0;
@@ -143,20 +145,22 @@ ok(tc.BUILTIN_GLOBAL_OUTFITS.every(o => typeof o.folder === 'string' && o.folder
 eq(tc.normalizeVisualChar({ id: 'c1', name: '测试', folder: ' 主角组 ' }).folder, '主角组', 'normalizeVisualChar 规整并保留 folder');
 eq(tc.normalizeOutfitRecord({ id: 'o1', name: '测试装', folder: ' 礼服 ' }).folder, '礼服', 'normalizeOutfitRecord 规整并保留 folder');
 
-/* 验证 SOLVE schema v3 包含统一 folders */
+/* 验证 SOLVE schema v6 包含统一 folders */
+const fakeNode = () => ({
+  nullable() { return this; }, int() { return this; }, min() { return this; }, max() { return this; },
+  optional() { return this; }, default(v) { this._def = v; return this; }, prefault(v) { this._def = v; return this; },
+  passthrough() { return this; }
+});
 const fakeZ = {
-  object: (shape) => ({ _shape: shape, optional: function () { return this; }, default: function (v) { this._def = v; return this; }, passthrough: function () { return this; } }),
-  string: () => ({ nullable: function () { return this; }, optional: function () { return this; }, default: function () { return this; } }),
-  number: () => ({ int() { return this; }, min() { return this; }, max() { return this; }, optional: function () { return this; }, default: function () { return this; } }),
-  boolean: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  array: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  record: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  enum: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  union: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  any: () => ({ optional: function () { return this; } })
+  object: (shape) => Object.assign(fakeNode(), { _shape: shape }),
+  string: fakeNode, number: fakeNode, boolean: fakeNode, array: fakeNode,
+  record: fakeNode, enum: fakeNode, union: fakeNode, any: fakeNode
 };
-const svDef = buildKamiSolveDefinition(fakeZ);
-ok(svDef.initialData.folders && Array.isArray(svDef.initialData.folders.characters) && Array.isArray(svDef.initialData.folders.outfits), 'SOLVE v3 初始结构含 folders');
+const svDef = buildKamiSolveDefinition(fakeZ, {
+  compileStructure: (desc, deps) => compileStructure(desc, Object.assign({}, deps, { interact: { checkCond, checkEdit, checkCreate, checkActions } })),
+  structureDescription: KAMI_OFFICIAL_STRUCTURE
+});
+ok(Boolean(svDef.schema && svDef.schema._shape && svDef.schema._shape.folders), 'SOLVE v6 结构含 folders');
 
 /* 验证 _image-service 全局模板文件夹 create / rename / delete + 重载持久化 */
 Object.assign(globalThis, naiPure, tc);
@@ -206,9 +210,18 @@ let solveData = {
   imagetags: {}
 };
 const fakeCtrl = {
-  getState: () => ({ data: solveData }),
+  getState: () => ({ data: solveData, engineState: {} }),
+  core: {
+    definition: { lists: { threads: { max: 30 } }, validateState() {} },
+    async execute(batch, before, ctx) {
+      await fakeCtrl.applyBatch(batch);
+      this.definition.validateState(fakeCtrl.getState(), ctx);
+      return { feedback: [], actions: [batch] };
+    }
+  },
   subscribe: () => () => {},
-  submit: async (batch) => {
+  submit: (batch) => fakeCtrl.core.execute(batch, structuredClone(fakeCtrl.getState()), { source: 'user' }),
+  applyBatch: async (batch) => {
     const ops = batch && Array.isArray(batch.$group) ? batch.$group : (Array.isArray(batch) ? batch : [batch]);
     for (const op of ops) {
       const sets = op.$set || {};
@@ -249,7 +262,11 @@ const fakeKernel = {
   abiVersion: 1,
   version: '1.0.0-test',
   isNative: true,
-  engine: { z: fakeZ },
+  engine: {
+    z: fakeZ,
+    compileStructure: (desc, deps) => compileStructure(desc, Object.assign({}, deps, { interact: { checkCond, checkEdit, checkCreate, checkActions } })),
+    structureDescription: KAMI_OFFICIAL_STRUCTURE
+  },
   openNamespace: () => ({
     controller: fakeCtrl,
     sessions: {

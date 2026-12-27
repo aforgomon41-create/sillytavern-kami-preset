@@ -28,7 +28,7 @@ import { MsgImageCard, type ImageSlotApi, type ImageSlotContext } from './msg-im
 import { MsgResume, type ResumeBarApi } from './msg-resume';
 import { MsgThreads, type WorldThreadsApi } from './msg-threads';
 import { cleanCopyText } from '../../scripts/_copy-clean.js';
-import { SceneClock } from './SceneClock';
+import { SceneClock, type SceneClockEditorApi } from './SceneClock';
 import { parseSceneClockFromRaw, validateSceneClockObject, buildSceneClockView, type SceneClockFields, type SceneClockViewModel } from './scene-clock';
 import type { SceneWeatherSignal } from '../fx/weather';
 
@@ -81,6 +81,8 @@ export interface ChatFrontendOptions {
   sceneClockEnabled?: () => boolean;
   /** 从 SOLVE 读取楼层场景状态（支持二次处理模式下无正文 <scene_state> 时展示时计与全屏天气） */
   floorScene?: (id: number, msg: TavernMessage) => Record<string, unknown> | null;
+  /** 场景时钟原地编辑回调 */
+  sceneClockEditor?: () => SceneClockEditorApi | null;
   /** 当前场景天气（给全屏天气层）：最新一条有效时计里变化的 weather；没有 / 时计条目被关 / stop 时给 null */
   onSceneWeather?: (signal: SceneWeatherSignal | null) => void;
   /** 断点续写接口（可选：HOST.KamiGuard.resumeApi()） */
@@ -138,13 +140,18 @@ const HOST_CSS = [
 
 const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
-/** 酒馆助手渲染的 iframe 前端是哪一种：看已缓存标记或它保留的源码里元素上的组件标记（不认样式表里的选择器——基础样式里三种都有） */
-function thKind(th: Element): MsgPartId | null {
-  const cached = th.getAttribute(HIDE_ATTR);
+const KAMI_COMP_RE = /<div class="kami-root" data-kami-comp="(think|search|options)"/;
+
+/** 酒馆助手渲染的 iframe 前端（.TH-render）或尚未被包裹的裸 <pre> 是哪一种：
+ *  看已缓存标记或保留源码里元素上的组件标记（不认样式表里的选择器——基础样式里三种都有） */
+function thKind(el: Element): MsgPartId | null {
+  const cached = el.getAttribute(HIDE_ATTR);
   if (cached === 'think' || cached === 'search' || cached === 'options') { return cached; }
-  const code = th.querySelector(':scope > pre code, :scope > pre');
+  const code = el.matches('pre')
+    ? (el.querySelector(':scope > code') || el)
+    : el.querySelector(':scope > pre code, :scope > pre');
   const src = code ? code.textContent || '' : '';
-  const m = /<div class="kami-root" data-kami-comp="(think|search|options)"/.exec(src);
+  const m = KAMI_COMP_RE.exec(src);
   return m ? (m[1] as MsgPartId) : null;
 }
 
@@ -409,21 +416,33 @@ export class ChatFrontend {
       const streaming = generating && id === lastId;
       /* 生成中的那一楼不会在编辑（酒馆生成时不让编辑）：只按 id 看一眼酒馆的编辑框，不在越来越长的正文里逐个找 textarea */
       const editing = streaming ? this.o.doc.getElementById('curEditTextarea')?.closest('.mes_text') === text : !!text.querySelector('textarea');
-      /* 酒馆助手的 iframe 只藏我们接手的那几种（并移出子节点暂存）；关掉的那块无损还原显示 */
-      for (const th of Array.from(text.querySelectorAll('.TH-render'))) { const kd = thKind(th); if (kd && on[kd]) { this.hideTh(th, kd); } else { this.restoreTh(th); } }
+      /* 酒馆助手的 iframe（.TH-render）与未被包裹的裸 <pre>（如第三方插件直接调 updateMessageBlock 冲掉 .TH-render）：
+         只藏我们接手的那几种（并移出子节点暂存）；关掉对应分块时无损还原显示 */
+      for (const th of Array.from(text.querySelectorAll('.TH-render'))) {
+        const kd = thKind(th);
+        if (kd && on[kd]) { this.hideTh(th, kd); } else { this.restoreTh(th); }
+      }
+      for (const pre of Array.from(text.querySelectorAll('pre'))) {
+        if (pre.closest('.TH-render')) { continue; }
+        const kd = thKind(pre);
+        if (kd && on[kd]) { this.hideTh(pre, kd); }
+        else if (pre.hasAttribute(HIDE_ATTR)) { this.restoreTh(pre); }
+      }
       const cached = streaming ? undefined : this.parsed.get(text);
       const reply = cached?.raw === msg.mes ? cached.reply : splitReply(msg.mes);
       if (!streaming && reply !== cached?.reply) { this.parsed.set(text, { raw: msg.mes, reply }); }
       if (on.think) { this.think(mes, text, id, msg, streaming); } else { mes.removeAttribute(NATIVE_THINK); mes.removeAttribute(THINK_EDIT); this.dropKind(text, 'think'); }
       if (on.search) { this.search(text, id, reply.search, streaming && reply.searchPending); } else { this.dropKind(text, 'search'); }
       const clockFields = this.sceneClockFields(text, msg.mes, clockOn, id, msg);
-      const clockNode = clockFields && !editing ? <SceneClock fields={clockFields} /> : null;
+      const clockEditor = !streaming && this.o.sceneClockEditor ? this.o.sceneClockEditor() : null;
+      const clockPortal = this.o.dialogPortal ? this.o.dialogPortal() : null;
+      const clockNode = clockFields && !editing ? <SceneClock fields={clockFields} mesId={id} editor={clockEditor} dialogPortal={clockPortal} /> : null;
       if (on.body) {
         this.dropKind(text, 'clock');
-        this.body(text, id, msg, reply.body ? reply.body.text : '', streaming, editing, clockNode);
+        this.body(text, id, msg, reply.body ? reply.body.text : '', streaming, editing, clockNode, clockFields);
       } else {
         this.unbody(text);
-        if (clockNode && clockFields) { this.sceneClockFallback(text, clockFields, clockNode); } else { this.dropKind(text, 'clock'); }
+        if (clockNode && clockFields) { this.sceneClockFallback(text, id, clockFields, clockEditor, clockPortal); } else { this.dropKind(text, 'clock'); }
       }
       this.threads(text, id === latest, streaming);
       if (on.options) { this.options(text, id, id === latest ? reply.options : null, streaming); } else { this.dropKind(text, 'options'); }
@@ -628,12 +647,13 @@ export class ChatFrontend {
     return fields;
   }
 
-  private sceneClockFallback(text: HTMLElement, fields: SceneClockFields, node: React.ReactNode): void {
+  private sceneClockFallback(text: HTMLElement, id: number, fields: SceneClockFields, editor: SceneClockEditorApi | null, portal: HTMLElement | null): void {
     const host = this.hostFor(text, 'clock');
-    void node; this.paint(host, 'clock|' + JSON.stringify(fields), <SceneClock fields={fields} fallback />);
+    this.paint(host, 'clock|' + id + '|' + hashText(JSON.stringify(fields)) + '|' + (editor ? 'e' : 'r'),
+      <SceneClock fields={fields} fallback mesId={id} editor={editor} dialogPortal={portal} />);
   }
 
-  private body(text: HTMLElement, id: number, msg: TavernMessage, raw: string, streaming: boolean, editing: boolean, clockNode?: React.ReactNode): void {
+  private body(text: HTMLElement, id: number, msg: TavernMessage, raw: string, streaming: boolean, editing: boolean, clockNode?: React.ReactNode, clockFields?: SceneClockFields | null): void {
     if (!text.hasAttribute(BODY_ATTR)) { text.setAttribute(BODY_ATTR, ''); }
     if (!editing) {
       if (text.getAttribute(TEXT_ATTR) !== 'body') { text.setAttribute(TEXT_ATTR, 'body'); this.marked.delete(text); }
@@ -647,7 +667,7 @@ export class ChatFrontend {
       }
     } else { text.removeAttribute(TEXT_ATTR); this.marked.delete(text); }
     const src = raw || msg.mes;
-    this.paint(text, 'body|' + (streaming ? 'live:' + Math.floor(src.length / 400) : src.length + ':' + src.slice(-48)) + '|' + streaming + '|' + editing + '|c:' + (clockNode ? '1' : '0'),
+    this.paint(text, 'body|' + (streaming ? 'live:' + Math.floor(src.length / 400) : src.length + ':' + src.slice(-48)) + '|' + streaming + '|' + editing + '|c:' + (clockFields ? hashText(JSON.stringify(clockFields)) : '0') + ':' + (streaming ? 's' : 'r'),
       <MsgPart kind="body" editing={editing}><MsgBodyShell raw={src} streaming={streaming} copy={() => cleanCopyText(text)} clock={clockNode} /></MsgPart>, true);
   }
 

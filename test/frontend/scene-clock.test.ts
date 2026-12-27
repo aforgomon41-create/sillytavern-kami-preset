@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { parseSceneClockFromRaw, validateSceneClockObject, buildSceneClockView, classifySceneWeather, SCENE_WEATHER_GROUPS, SCENE_CLOCK_PROMPT_ID, type SceneClockFields } from '../../src/frontend/message/scene-clock';
+import { parseSceneClockFromRaw, validateSceneClockObject, buildSceneClockView, classifySceneWeather, upsertSceneStateInRaw, SCENE_WEATHER_GROUPS, SCENE_CLOCK_PROMPT_ID, type SceneClockFields } from '../../src/frontend/message/scene-clock';
 
 const wrap = (json: string): string => '<out_body><introduction>\n<!-- 奈亚子做前锋了~ -->\n<scene_state>' + json + '</scene_state>\n</introduction><content>\u3000\u3000正文内容。</content></out_body>';
 
@@ -186,4 +186,28 @@ test('场景时计直读 SOLVE scene.floors 英文键对象（postproc 模式）
   assert.equal(validateSceneClockObject({}), null);
   const v = buildSceneClockView(f!);
   assert.equal(v?.weatherKind, 'sun');
+});
+
+test('upsertSceneStateInRaw 原地替换并无损保留 在场 / 地点ID', () => {
+  const raw = '<out_body><introduction><scene_state>{"历法":"公历","年":"2026","月":"12","日":"24","星期":"周四","节日":"","时":"22","分":"47","区域":"老城区","地点":"旧校舍","天气":"小雨","温度":"14","在场":["lin_yue"],"地点ID":"w_school"}</scene_state></introduction><content>正文</content></out_body>';
+  const nextFields: SceneClockFields = {
+    calendar: '公历', year: '2026', month: '12', day: '24', weekday: '周四', festival: '',
+    hour: '23', minute: '10', region: '老城区', place: '天台', weather: '暴雨', temperature: '11'
+  };
+  const out = upsertSceneStateInRaw(raw, nextFields);
+  assert.ok(out.includes('<content>正文</content>'));
+  const parsed = parseSceneClockFromRaw(out);
+  assert.equal(parsed?.place, '天台');
+  assert.equal(parsed?.weather, '暴雨');
+  assert.equal(parsed?.hour, '23');
+  assert.ok(out.includes('"在场":["lin_yue"]') && out.includes('"地点ID":"w_school"'), '未传 extra 时保留原 在场 / 地点ID');
+
+  const out2 = upsertSceneStateInRaw(raw, nextFields, { present: ['shen_zhou'], locationId: 'w_roof' });
+  assert.ok(out2.includes('"在场":["shen_zhou"]') && out2.includes('"地点ID":"w_roof"'), '显式传 extra 时更新 在场 / 地点ID');
+
+  const out3 = upsertSceneStateInRaw(raw, nextFields, { present: [], locationId: null });
+  assert.ok(!out3.includes('"在场"') && !out3.includes('"地点ID"'), '显式清空 extra 时移除对应键');
+
+  const noTag = '<out_body><content>纯正文</content></out_body>';
+  assert.equal(upsertSceneStateInRaw(noTag, nextFields), noTag, '无 <scene_state> 时原样返回');
 });

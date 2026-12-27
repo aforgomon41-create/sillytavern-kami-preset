@@ -126,6 +126,25 @@ export interface PostProcPromptConfig {
   globalCharFolders: string[];
   globalOutfitFolders: string[];
 }
+export type PostProcEntryScope = 'always' | 'solve_ops' | 'characters' | 'threads' | 'map' | 'world' | 'scene' | 'illustration' | 'wardrobe' | 'vars_only';
+export type PostProcEntryPos = 'head' | 'protocol' | 'tail';
+export interface PostProcPromptEntry {
+  id: string;
+  name: string;
+  role: 'system' | 'user' | 'assistant';
+  position: PostProcEntryPos;
+  scope: PostProcEntryScope;
+  enabled: boolean;
+  source: 'builtin' | 'custom';
+  content: string;
+  builtin?: boolean;
+}
+export interface PostProcPresetState {
+  entries: PostProcPromptEntry[];
+  templates: string[];
+  currentTemplate: string;
+  defaults: Record<string, string>;
+}
 export interface PostProcPromptPreview {
   messages: Array<{ role: string; content: string; section?: string }>;
   adapterId: string;
@@ -139,6 +158,8 @@ export interface PostProcPromptPreview {
     outfitCount: number;
     hasCardRef: boolean;
     hasPrevShots: boolean;
+    activeEntryCount?: number;
+    reusedPresetCount?: number;
   };
 }
 export interface PostProcRunLog {
@@ -152,6 +173,7 @@ export interface PostProcRunLog {
 }
 export interface PostProcState {
   activeModules?: string[];
+  preset?: PostProcPresetState;
   illustration: {
     enabled: boolean;
     autoRun: boolean;
@@ -178,6 +200,11 @@ export interface PostProcBridge {
   llm: LlmApi;
   illustrationLlm?: LlmApi;
   configure(patch: Record<string, unknown>): void;
+  setPresetEntries?(entries: PostProcPromptEntry[]): void;
+  switchPresetTemplate?(name: string): boolean;
+  savePresetTemplate?(name: string): boolean;
+  deletePresetTemplate?(name?: string): boolean;
+  resetPresetEntry?(id: string): boolean;
   previewPrompt?(mesIndex?: number): PostProcPromptPreview;
   resetPromptConfig?(): void;
   setIllustrationLink(on: boolean): void;

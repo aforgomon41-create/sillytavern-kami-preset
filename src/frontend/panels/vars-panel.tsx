@@ -1,22 +1,33 @@
 /**
- * 「🧬 变量」统一面板（Schema v5 · 5 页签）：
- *   ① overview（总览）：一键风格预设、5 主干三态、3 角色强依附切片、4 条软联动实时状态、引擎高级设置
- *   ② postproc（二次处理）：统一副模型后处理中心（合并所有 postproc 模块）
- *   ③ characters（角色档案）：筛选/在场切换、叙事芯、反向聚合暗线、单向人际、可选 rpg/nsfw 切片、防剧透遮罩
- *   ④ world（世界与场景）：分段切换「剧情暗线 / 世界志 / 场景时钟」（支持 5 类世界志、玩家铁律、邻域地点、暗线反查）
- *   ⑤ debug（历史与调试）：L1/L2 反馈、上下文实时预览、算子预演沙盒、提交历史/差异/撤销/重建
+ * 「🧬 变量」统一面板（Schema v6 · 定义 kami-official-v1）。
+ * 移植 SOLVE 官方状态栏布局与声明式交互，融合卡密预设剧情线与二次处理：
+ *   - 8 大主视图页签：主角 / 社交 / 剧情线 / 地图 / 设定 / 势力 / 建筑 / 图鉴
+ *   - 标题栏 ⚙ 设置切换 5 大设置页签：模块开关 / 二次处理 / 上限设置 / 显示与存档 / 历史与调试
+ *   - 无悬浮概览条/圆点，无 BGM 音乐库，无外部生图接口
  */
 import * as React from 'react';
 import {
-  Badge, Button, CollapseCard, Dialog, Empty, Field, Panel, Segmented, Select, SettingRow, SettingSection,
-  Switch, Tabs, TextArea, TextField, Toast, ICONS, usePanelLayout, usePersistedTab
+  Badge, Button, CollapseCard, Dialog, Empty, Field, ICONS, NavList, Panel, Segmented, Select,
+  SettingRow, SettingSection, Switch, Tabs, TextArea, TextField, Toast, TooltipProvider,
+  usePanelLayout, usePersistedTab,
 } from '../ds';
 import { CopyCtx, ModelConfig, mergeCopy } from './llm-config';
 import { PostProcPanel } from './postproc-panel';
+import { kamiSolveKit } from './solve-kit';
+import { KitProvider } from './solve-statusbar/kit';
+import type { CompiledDefinition, Json, LogicalState } from './solve-statusbar/helpers';
+import { RefChip } from './solve-statusbar/fields';
+import {
+  CollapseList, InteractLayer, MapItem, ModelContext, NavigateContext, Overview, PendingNarration,
+  RelationGraph, StatusModel, useInteract, type Focus, type Interact,
+} from './solve-statusbar/views';
+import { PlayerSheet, type SheetItem } from './solve-statusbar/sheet';
+import { Codex, type CodexCategory } from './solve-statusbar/codex';
+import { Spoiler, Timeline, part, solve, useWide } from './solve-statusbar/widgets';
 import type { Live } from './toolbox-types';
 import type {
-  VarCharSliceId, VarModuleId, VarModuleMode, VarPresetId, VarWorldKind,
-  VarsCharEntry, VarsCharRpg, VarsHubBridge, VarsMeterValue, VarsSceneState, VarsThreadEntry, VarsWorldEntry
+  VarAttrSystemId, VarModuleId, VarModuleMode, VarScaleModeId, VarSliceId,
+  VarThreadKind, VarsHubBridge, VarsThreadEntry,
 } from './vars-types';
 
 const Row = ({ children }: { children: React.ReactNode }): React.JSX.Element => (
@@ -28,7 +39,7 @@ const Stack = ({ children }: { children: React.ReactNode }): React.JSX.Element =
 const CardStack = ({ children }: { children: React.ReactNode }): React.JSX.Element => (
   <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr)', gap: 'var(--k-gap-group)' }}>{children}</div>
 );
-const Grid2 = ({ children }: { children: React.ReactNode }): React.JSX.Element => (
+const Grid2 = ({ children }: { children: React.JSX.Element | React.ReactNode }): React.JSX.Element => (
   <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 200px), 1fr))', gap: 8 }}>{children}</div>
 );
 const Note = ({ children, tone }: { children: React.ReactNode; tone?: 'danger' | 'warning' }): React.JSX.Element => (
@@ -40,990 +51,761 @@ function useLive(src: Live | null | undefined): number {
   return React.useSyncExternalStore(sub, () => (src ? src.version() : 0));
 }
 
-function tabLabel(icon: string, text: string): React.ReactNode {
-  const I = ICONS[icon];
-  return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{I ? <I width="1.05em" height="1.05em" strokeWidth={1.75} aria-hidden="true" /> : null}{text}</span>;
+const MAIN_TABS = ['主角', '社交', '剧情线', '地图', '设定', '势力', '建筑', '图鉴'] as const;
+const SETTINGS_TABS = ['modules', 'postproc', 'limits', 'display', 'debug'] as const;
+const MAX_DELTA_LABELS: Record<string, string> = {
+  'threads.*.progress': '剧情线单次推进上限',
+  'characters.*.relations.*.affection': '角色好感单次变化上限',
+  'factions.*.reputation.*.value': '势力声望单次变化上限',
+};
+function normalizeMainTab(t: string | undefined): string | undefined {
+  if (!t) return undefined;
+  if (t === '世界' || t === 'world') return '设定';
+  return MAIN_TABS.includes(t as (typeof MAIN_TABS)[number]) ? t : undefined;
 }
-
-const PRESET_LIST: Array<{ id: VarPresetId; title: string; desc: string; modes: Partial<Record<VarModuleId, VarModuleMode>>; slices: Record<VarCharSliceId, boolean> }> = [
-  { id: 'light', title: '📖 轻叙事', desc: '场景 + 角色 + 世界志（关暗线/数值）', modes: { scene: 'inline', characters: 'inline', threads: 'off', world: 'inline' }, slices: { char_score: true, char_rpg: false, char_nsfw: false } },
-  { id: 'living', title: '🌍 活世界·推荐', desc: '场景 + 角色 + 暗线 + 世界志', modes: { scene: 'inline', characters: 'inline', threads: 'inline', world: 'inline' }, slices: { char_score: true, char_rpg: false, char_nsfw: false } },
-  { id: 'adventure', title: '⚔️ 冒险数值', desc: '在活世界基础上开启「数值与背包」', modes: { scene: 'inline', characters: 'inline', threads: 'inline', world: 'inline' }, slices: { char_score: true, char_rpg: true, char_nsfw: false } }
-];
 
 const MODULE_META: Array<{ id: VarModuleId; title: string; note: Record<VarModuleMode, string> }> = [
   {
     id: 'scene',
     title: '🕰️ 场景时钟',
-    note: { off: 'SOLVE 原生模块休眠，关闭时计与全屏天气', inline: '随主模型 <scene_state> 直出（可选「在场」与「地点ID」）', postproc: '并入统一二次处理请求，写回楼层场景并驱动时计与天气' }
+    note: { off: '关闭时间、天气与场景时计', inline: '随主模型 <scene_state> 直出（可直接在场景时计前端点击编辑）', postproc: '并入统一二次处理请求，写回楼层场景' },
   },
   {
     id: 'characters',
-    title: '👥 角色档案',
-    note: { off: 'SOLVE 角色叙事域与强依附切片同步休眠', inline: '随主模型 <kami_vars> 直出（自动启用共享算子协议与伴生思考）', postproc: '并入统一二次处理请求，由副模型维护' }
+    title: '👥 角色与社交',
+    note: { off: '角色档案、驱动力、社交关系与子开关同步休眠', inline: '随主模型 <kami_vars> 直出（合并核心档案、目标规划与单向社交）', postproc: '并入统一二次处理请求，由副模型维护' },
   },
   {
     id: 'threads',
-    title: '⏳ 剧情暗线',
-    note: { off: 'SOLVE 原生模块休眠，停用暗线直出与二次处理', inline: '随主模型 <kami_vars> 直出（离场跨回合计划统一收归此处）', postproc: '并入统一二次处理请求，由副模型推进' }
+    title: '⏳ 剧情线',
+    note: { off: '停用明线、暗线与平行线推进', inline: '随主模型 <kami_vars> 直出（明线 / 暗线 / 平行线）', postproc: '并入统一二次处理请求，由副模型推进' },
+  },
+  {
+    id: 'map',
+    title: '🗺️ 地图',
+    note: { off: '停用地点连通边与探索状态维护', inline: '随主模型 <kami_vars> 直出（places 连通与 discovered）', postproc: '并入统一二次处理请求，由副模型维护' },
   },
   {
     id: 'world',
-    title: '🌐 世界志',
-    note: { off: 'SOLVE 世界志休眠（地点/势力/设定/秘密/器物 0 Token）', inline: '随主模型 <kami_vars> 直出（一表通吃 5 类，保护玩家铁律）', postproc: '并入统一二次处理请求，由副模型沉淀世界记忆' }
+    title: '🌐 世界',
+    note: { off: '设定 lore、势力 factions 与建筑 buildings 同步休眠', inline: '随主模型 <kami_vars> 直出（保护玩家设定）', postproc: '并入统一二次处理请求，由副模型沉淀' },
   },
   {
     id: 'illustration',
     title: '🎨 插图与衣柜',
-    note: { off: 'SOLVE 视觉模块休眠，停用直出与二次插图', inline: '开启预设「🎨 文生图」直出标签（与背包装备解耦）', postproc: '并入统一二次处理请求，由副模型维护衣柜与插图' }
-  }
+    note: { off: '视觉衣柜与分镜缓存休眠', inline: '开启预设「🎨 文生图」直出标签', postproc: '并入统一二次处理请求，维护衣柜与插图' },
+  },
 ];
 
-const SLICE_META: Array<{ id: VarCharSliceId; label: string; hint: string }> = [
-  { id: 'char_score', label: '好感数值', hint: 'relations.*.score（-100..100，±10 限幅）' },
-  { id: 'char_rpg', label: '数值与背包 rpg', hint: '通用语义容器：rank/弹性量表/开放属性/技能/状态/货币($transfer)/背包' },
-  { id: 'char_nsfw', label: '亲密域 nsfw', hint: '轻叙事 4 字段：style / prefs / hiddenPrefs / state' }
+const CHAR_SLICE_META: Array<{ id: VarSliceId; label: string; hint: string }> = [
+  { id: 'drives', label: '🎯 目标与规划', hint: '远期目标、近期目标、想法与规划清单' },
+  { id: 'social', label: '💞 社交关系', hint: '单向关系、好感度、印象、约定与关键事件' },
+  { id: 'rp', label: '🎲 角色扮演 (RPG)', hint: '位阶、属性体系、量表、状态效果与能力等级' },
+  { id: 'assets', label: '🎒 背包与资产', hint: '独立开关：根物品表、装备/消耗/货币/唯一物与建筑寄存' },
+  { id: 'nsfw', label: '🌙 亲密域 (NSFW)', hint: '情欲、性癖、潜在倾向与部位开发状态' },
+];
+const WORLD_SLICE_META: Array<{ id: VarSliceId; label: string; hint: string }> = [
+  { id: 'lore', label: '📜 设定', hint: '世界观、历史、规则、秘密与传闻' },
+  { id: 'factions', label: '🏛️ 势力', hint: '组织、声望与势力外交关系' },
+  { id: 'buildings', label: '🏠 建筑', hint: '住宅、商铺、仓库与可寄存据点' },
 ];
 
-const PROFILE_FIELDS: Array<{ key: string; label: string; multi?: boolean; spoiler?: boolean }> = [
-  { key: 'ageGender', label: '年龄/性别' },
-  { key: 'speech', label: '说话方式' },
-  { key: 'appearance', label: '外貌与着装', multi: true },
-  { key: 'personality', label: '性格特质', multi: true },
-  { key: 'background', label: '背景来历', multi: true },
-  { key: 'goal', label: '长期执念 (goal)', multi: true, spoiler: true },
-  { key: 'mind', label: '此刻心事 (mind)', multi: true, spoiler: true }
+const ATTR_OPTIONS: Array<{ id: VarAttrSystemId; label: string }> = [
+  { id: 'attr_none', label: '不使用' },
+  { id: 'attr_dnd', label: 'DND' },
+  { id: 'attr_wod', label: 'WOD' },
+  { id: 'attr_fate', label: 'FATE' },
+  { id: 'attr_fu', label: 'FU' },
+  { id: 'attr_coc', label: 'COC' },
 ];
 
-const WORLD_KINDS: VarWorldKind[] = ['地点', '势力', '设定', '秘密', '器物'];
+const SCALE_OPTIONS: Array<{ id: VarScaleModeId; label: string }> = [
+  { id: 'scale_num', label: '数值进度条' },
+  { id: 'scale_text', label: '文字描述' },
+];
+
+function threadKindLabel(v: VarThreadKind): string {
+  if (v === 'known') return '明线';
+  if (v === 'parallel') return '平行线';
+  return '暗线';
+}
+function threadKindTone(v: VarThreadKind): 'success' | 'warning' | 'info' {
+  if (v === 'known') return 'success';
+  if (v === 'parallel') return 'info';
+  return 'warning';
+}
 function worldKindIcon(kind: string): string {
-  if (kind === '地点') { return '📍'; }
-  if (kind === '势力') { return '🏛️'; }
-  if (kind === '秘密') { return '🔒'; }
-  if (kind === '器物') { return '🗡️'; }
+  if (kind === '地点') return '📍';
+  if (kind === '势力') return '🏛️';
+  if (kind === '秘密') return '🔒';
+  if (kind === '器物') return '🗡️';
   return '📜';
 }
 
-const SCENE_FIELDS: Array<{ key: keyof Omit<VarsSceneState, 'present' | 'locationId'>; label: string }> = [
-  { key: 'calendar', label: '历法' }, { key: 'year', label: '年' }, { key: 'month', label: '月' },
-  { key: 'day', label: '日' }, { key: 'weekday', label: '星期' }, { key: 'festival', label: '节日' },
-  { key: 'hour', label: '时' }, { key: 'minute', label: '分' }, { key: 'region', label: '区域' },
-  { key: 'place', label: '地点' }, { key: 'weather', label: '天气' }, { key: 'temperature', label: '温度' }
+interface SolveListLimitItem {
+  max?: number;
+  warn?: number;
+  label?: string;
+  default?: { max?: number; warn?: number };
+}
+interface SolveSettingsShape {
+  maxDelta?: Record<string, { value?: number; default?: number }>;
+  lists?: Record<string, SolveListLimitItem>;
+}
+
+const FALLBACK_PLAYER_SHEET: SheetItem = {
+  sheet: 'characters',
+  id: '$user',
+  subtitle: 'alias',
+  badges: ['rank', 'role'],
+  tags: 'tags',
+  vitals: ['gauges', 'gaugesText'],
+  status: 'condition',
+  effects: 'effects',
+  currency: 'items',
+  currencyType: '货币',
+  pages: [
+    { label: '属性', paths: ['attributes_dnd', 'attributes_wod', 'attributes_fate', 'attributes_fu', 'attributes_coc', 'special'] },
+    { label: '能力', paths: ['abilities'] },
+    { label: '背包', paths: ['items'], as: 'inventory' },
+    { label: '任务', paths: ['longGoal', 'shortGoal', 'thoughts', 'plan'], as: 'quests', groups: [{ label: '目标', paths: ['longGoal', 'shortGoal'] }] },
+    { label: '档案', paths: ['age', 'intro', 'appearance'] },
+    { label: '私密', paths: ['nsfw'] },
+  ],
+};
+
+const FALLBACK_CODEX: CodexCategory[] = [
+  {
+    prefabs: 'character', into: 'characters', label: '角色', origin: 'origin', badges: ['role'],
+    pages: [
+      { label: '概况', paths: ['condition', 'age', 'tags', 'intro', 'appearance'] },
+      { label: '能力', paths: ['rank', 'gauges', 'gaugesText', 'effects', 'attributes_dnd', 'attributes_wod', 'attributes_fate', 'attributes_fu', 'attributes_coc', 'special', 'abilities'] },
+      { label: '物品', paths: ['items'], as: 'inventory' },
+    ],
+  },
+  { collection: 'items', module: 'assets', label: '物品', group: 'type', holders: ['characters.*.items'] },
+  { collection: 'abilities', module: 'rp', label: '能力', group: 'kind', holders: ['characters.*.abilities'] },
 ];
 
-function SpoilerText({ text, hidden = false, spoilerOn, exempt, revealKey, revealed, onReveal, label }: {
-  text: string;
-  hidden?: boolean;
-  spoilerOn: boolean;
-  exempt?: boolean;
-  revealKey: string;
-  revealed: Record<string, boolean>;
-  onReveal: (key: string) => void;
-  label?: string;
-}): React.JSX.Element {
-  if (!text) { return <span style={{ color: 'var(--k-on-muted)', fontSize: 'var(--k-fs-xs)' }}>（空）</span>; }
-  if (!spoilerOn || exempt || revealed[revealKey]) {
-    return <span>{text}</span>;
+function normalizeThreadLog(log: ReadonlyArray<VarsThreadEntry['log'][number] | string> | undefined): Array<{ round: number; text: string }> {
+  const out: Array<{ round: number; text: string }> = [];
+  for (const item of log || []) {
+    if (typeof item === 'string') {
+      const txt = item.trim();
+      if (txt) out.push({ round: 0, text: txt });
+    } else if (item && typeof item === 'object') {
+      const txt = String(item.text ?? item.event ?? item.note ?? '').trim();
+      const rd = typeof item.round === 'number' ? item.round : (typeof item._round === 'number' ? item._round : 0);
+      if (txt) out.push({ round: rd, text: txt });
+    }
   }
-  return (
-    <button
-      type="button"
-      onClick={() => onReveal(revealKey)}
-      style={{
-        padding: '2px 8px', borderRadius: 6, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
-        border: '1px dashed ' + (hidden ? 'var(--k-danger)' : 'var(--k-accent)'),
-        background: 'var(--k-surface-1)',
-        color: hidden ? 'var(--k-danger)' : 'var(--k-accent)'
-      }}>
-      {'🙈 ' + (label || (hidden ? '隐藏真相 · 点击揭示' : '剧透内容 · 点击揭示'))}
-    </button>
-  );
+  return out;
 }
 
-/* ───────── Tab 1：总览 ───────── */
-function OverviewTab({ api, notify, onJumpPostProc }: { api: VarsHubBridge; notify: (m: string) => void; onJumpPostProc: () => void }): React.JSX.Element {
-  const st = api.status();
-  const modes = api.getModes();
-  const slices = api.getSlices ? api.getSlices() : { char_score: true, char_rpg: false, char_nsfw: false };
-  const inlineMods = api.getInlineSolveModules();
-  const postMods = api.getPostProcEnabledModules();
-  const settings = api.getSettings() as { maxDelta?: Record<string, { value?: number; default?: number }>; lists?: Record<string, { max?: number; warn?: number; label?: string }> } | null;
-  const maxDeltaEntry = settings?.maxDelta?.['threads.*.progress'];
-  const [deltaDraft, setDeltaDraft] = React.useState(String(maxDeltaEntry?.value ?? maxDeltaEntry?.default ?? 2));
-  const [sourceDraft, setSourceDraft] = React.useState(api.getSolveCustomSource());
-  const [rebuildOpen, setRebuildOpen] = React.useState(false);
+function ThreadEntityChip({ id, model, fallbackLabel }: { id: string; model: StatusModel | null; fallbackLabel: (x: string) => string }): React.JSX.Element {
+  if (model) {
+    return <RefChip id={id} />;
+  }
+  return <Badge>{fallbackLabel(id)}</Badge>;
+}
 
-  React.useEffect(() => { setDeltaDraft(String(maxDeltaEntry?.value ?? maxDeltaEntry?.default ?? 2)); }, [maxDeltaEntry?.value, maxDeltaEntry?.default]);
-  React.useEffect(() => { setSourceDraft(api.getSolveCustomSource()); }, [api]);
+/* ───────── 剧情线（对齐 SOLVE master-detail / CollapseCard 视觉语言） ───────── */
+const THREAD_STATUS_ORDER: Array<'active' | 'paused' | 'resolved' | 'failed'> = ['active', 'paused', 'resolved', 'failed'];
+function normalizeThreadStatus(s: VarsThreadEntry['status']): 'active' | 'paused' | 'resolved' | 'failed' {
+  if (s === 'dormant' || s === 'paused') return 'paused';
+  if (s === 'resolved' || s === 'failed') return s;
+  return 'active';
+}
+function threadStatusMeta(s: VarsThreadEntry['status']): { text: string; tone: 'accent' | 'success' | 'danger' | 'neutral' } {
+  const n = normalizeThreadStatus(s);
+  if (n === 'active') return { text: '推进中', tone: 'accent' };
+  if (n === 'resolved') return { text: '已结清', tone: 'success' };
+  if (n === 'failed') return { text: '已失败', tone: 'danger' };
+  return { text: '暂停', tone: 'neutral' };
+}
 
-  const activePreset = PRESET_LIST.find((p) =>
-    Object.entries(p.modes).every(([k, v]) => modes[k as VarModuleId] === v)
-    && (['char_score', 'char_rpg', 'char_nsfw'] as VarCharSliceId[]).every((sk) => !!slices[sk] === !!p.slices[sk])
-  )?.id;
+function ThreadDetailContent({
+  t, model, spoilerOn, fallbackLabel, ready, onStep, onResolve, onEdit, onDelete, showHeader = true,
+}: {
+  t: VarsThreadEntry; model: StatusModel | null; spoilerOn: boolean;
+  fallbackLabel: (id: string) => string; ready: boolean;
+  onStep: (delta: number) => void; onResolve: () => void; onEdit: () => void; onDelete: () => void;
+  showHeader?: boolean;
+}): React.JSX.Element {
+  const normStatus = normalizeThreadStatus(t.status);
+  const sb = threadStatusMeta(normStatus);
+  const isFull = normStatus === 'active' && t.progress >= t.maxSteps;
+  const masked = spoilerOn && t.visibility !== 'known';
+  if (masked) {
+    return <Spoiler key={t.id} label="揭示剧情线">
+      <ThreadDetailContent {...{ t, model, fallbackLabel, ready, onStep, onResolve, onEdit, onDelete }} spoilerOn={false} />
+    </Spoiler>;
+  }
+  const segments = Math.min(24, t.maxSteps);
+  const logEntries = normalizeThreadLog(t.log);
 
-  const statusTone = st.dirty ? 'danger' : st.ready ? 'success' : 'warning';
-  const statusText = st.dirty ? '历史分叉' : st.ready ? '已就绪' : (st.phase === 'loading' ? '连接中…' : '离线');
-  const External = ICONS['external-link'];
-
-  const sceneOn = modes.scene !== 'off';
-  const charOn = modes.characters !== 'off';
-  const threadOn = modes.threads !== 'off';
-  const worldOn = modes.world !== 'off';
-  const softLinks = [
-    { name: 'scene ↔ characters', on: sceneOn && charOn, text: sceneOn && charOn ? '在场折叠与 refs 级联已联动' : '单开时按 status 降级' },
-    { name: 'scene ↔ world', on: sceneOn && worldOn, text: sceneOn && worldOn ? 'locationId 邻域裁剪已联动' : '单开时用原生 12 字段' },
-    { name: 'threads ↔ 角色/世界', on: threadOn && (charOn || worldOn), text: threadOn && (charOn || worldOn) ? '暗线 links 双向反查已联动' : '单开时靠 actor 文本运行' },
-    { name: 'rpg ↔ world', on: charOn && !!slices.char_rpg && worldOn, text: charOn && slices.char_rpg && worldOn ? '钱物入 bag，神器入世界志' : '互不依赖，按需启用' }
-  ];
-
-  return (
-    <Stack>
-      <SettingSection
-        title="SOLVE 状态引擎"
-        badge={<Badge tone={statusTone}>{statusText}</Badge>}
-        aside={
-          <Row>
-            <Button size="sm" onClick={() => { void api.reconnect().then((ok) => notify(ok ? 'SOLVE 已连接' : 'SOLVE 连接失败')); }}>重连</Button>
-            <Button size="sm" variant="ghost" disabled={!st.ready} onClick={() => setRebuildOpen(true)}>重建历史</Button>
-          </Row>
-        }>
-        <Row>
-          <Badge>{(st.defId || 'kami-state-v3') + ' · Schema v' + (st.schemaVersion ?? 5)}</Badge>
-          <Badge tone="info">{'Round #' + (st.round ?? api.getRound())}</Badge>
-          <Badge>{'角色 ' + (st.characterCount ?? 0)}</Badge>
-          <Badge>{'暗线 ' + (st.threadCount ?? 0)}</Badge>
-          <Badge>{'世界志 ' + (st.worldCount ?? 0)}</Badge>
-          <Badge>{'衣柜 ' + (st.outfitCount ?? 0)}</Badge>
-        </Row>
-        {st.error ? <Note tone={st.dirty ? 'danger' : 'warning'}>{st.error}</Note> : null}
-      </SettingSection>
-
-      <SettingSection title="一键风格预设" badge={<Badge>随时可单独微调</Badge>}>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 190px), 1fr))', gap: 8 }}>
-          {PRESET_LIST.map((p) => (
-            <button key={p.id} type="button" onClick={() => {
-              if (api.applyPreset) {
-                const r = api.applyPreset(p.id);
-                notify(r.ok ? ('已应用预设「' + p.title + '」') : (r.msg || '应用失败'));
-              }
-            }} style={{
-              textAlign: 'left', padding: '9px 11px', borderRadius: 'var(--k-r-md)', cursor: 'pointer',
-              border: 'var(--k-border-w) solid ' + (activePreset === p.id ? 'var(--k-accent)' : 'var(--k-divider)'),
-              background: activePreset === p.id ? 'var(--k-selected)' : 'var(--k-surface-1)',
-              color: activePreset === p.id ? 'var(--k-on-selected)' : 'var(--k-on)'
-            }}>
-              <div style={{ fontWeight: 700, fontSize: 'var(--k-fs-sm)', marginBottom: 2 }}>{p.title}</div>
-              <div style={{ fontSize: 'var(--k-fs-xs)', opacity: 0.8 }}>{p.desc}</div>
-            </button>
-          ))}
-        </div>
-      </SettingSection>
-
-      <SettingSection
-        title="五大主干三态开关"
-        badge={<Badge tone="accent">{'直出算子 ' + inlineMods.length + ' · 二次处理 ' + postMods.length}</Badge>}>
-        <CardStack>
-          <div style={{ padding: '7px 10px', borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', borderLeft: '3px solid var(--k-accent)', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', lineHeight: 1.55 }}>
-            共享条目 <strong>🧬 SOLVE算子说明</strong>：{inlineMods.length > 0 ? <Badge tone="success">已自动开启</Badge> : <Badge>已自动关闭（零 Token）</Badge>}
-            {'　'}设为「二次处理」的模块将合并为 1 次副模型请求
-            {postMods.length > 0 ? <>{' '}<Button size="sm" variant="ghost" onClick={onJumpPostProc}>去二次处理</Button></> : null}
-          </div>
-          {MODULE_META.map((mod) => {
-            const curMode = modes[mod.id] || 'off';
-            return (
-              <div key={mod.id} style={{ display: 'grid', gap: 6, padding: '10px 12px', borderRadius: 'var(--k-r-md)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
-                <Row>
-                  <strong style={{ fontSize: 'var(--k-fs-sm)' }}>{mod.title}</strong>
-                  {mod.id === 'illustration' && api.openImagePanel ? (
-                    <Button size="sm" variant="ghost" onClick={() => api.openImagePanel?.('overview')}>
-                      生图设置 {External ? <External width={12} height={12} aria-hidden="true" /> : null}
-                    </Button>
-                  ) : null}
-                  <span style={{ marginLeft: 'auto' }}>
-                    <Segmented
-                      size="sm"
-                      label={mod.title + ' 运行模式'}
-                      value={curMode}
-                      options={[
-                        { value: 'off', label: '关闭' },
-                        { value: 'inline', label: '直出' },
-                        { value: 'postproc', label: '二次处理' }
-                      ]}
-                      onValueChange={(v) => {
-                        const res = api.setModuleMode(mod.id, v as VarModuleMode);
-                        if (!res.ok) { notify(res.msg || '切换失败'); }
-                        else { notify(mod.title + ' 已切换为「' + (v === 'off' ? '关闭' : v === 'inline' ? '随正文直出' : '二次处理') + '」'); }
-                      }}
-                    />
-                  </span>
-                </Row>
-                <Note>{mod.note[curMode]}</Note>
-                {mod.id === 'characters' ? (
-                  <div style={{ marginLeft: 8, paddingLeft: 10, borderLeft: '2px solid var(--k-accent)', display: 'grid', gap: 6, opacity: curMode === 'off' ? 0.5 : 1 }}>
-                    <Note>↳ 强依附切片（继承角色档案执行模式，无独立三态）：</Note>
-                    <Row>
-                      {SLICE_META.map((sl) => {
-                        const checked = !!slices[sl.id];
-                        return (
-                          <label key={sl.id} title={sl.hint} style={{
-                            display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 9px', borderRadius: 8,
-                            cursor: curMode === 'off' ? 'not-allowed' : 'pointer', fontSize: 'var(--k-fs-xs)',
-                            border: 'var(--k-border-w) solid ' + (checked && curMode !== 'off' ? 'var(--k-accent)' : 'var(--k-divider)'),
-                            background: checked && curMode !== 'off' ? 'var(--k-selected)' : 'var(--k-surface-0)',
-                            color: checked && curMode !== 'off' ? 'var(--k-on-selected)' : 'var(--k-on)'
-                          }}>
-                            <input type="checkbox" checked={checked} disabled={curMode === 'off'} onChange={(e) => {
-                              if (api.setSlice) { api.setSlice(sl.id, e.target.checked); notify(sl.label + (e.target.checked ? ' 已启用' : ' 已休眠')); }
-                            }} />
-                            <span>{sl.label}</span>
-                          </label>
-                        );
-                      })}
-                    </Row>
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-        </CardStack>
-      </SettingSection>
-
-      <SettingSection title="软联动状态">
-        <Grid2>
-          {softLinks.map((lk) => (
-            <div key={lk.name} style={{ padding: '7px 10px', borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)', display: 'grid', gap: 3 }}>
-              <Row>
-                <code style={{ fontSize: 'var(--k-fs-xs)' }}>{lk.name}</code>
-                <Badge tone={lk.on ? 'success' : 'neutral'}>{lk.on ? '已联动' : '降级'}</Badge>
-              </Row>
-              <Note>{lk.text}</Note>
-            </div>
-          ))}
-        </Grid2>
-      </SettingSection>
-
-      <CollapseCard title="SOLVE 引擎高级设置" persistKey="vars:overview:advanced" meta="maxDelta / 源地址" defaultOpen={false}>
-        <CardStack>
-          <SettingRow
-            label="暗线单次推进上限（maxDelta）"
-            description="限制 threads.*.progress 单回合最大变化幅度（L2 自动截断）"
-            control={
-              <Row>
-                <span style={{ width: 72 }}>
-                  <TextField size="sm" type="number" min={1} max={8} aria-label="暗线单次推进上限" value={deltaDraft} onChange={(e) => setDeltaDraft(e.target.value)} />
-                </span>
-                <Button size="sm" disabled={!st.ready} onClick={() => {
-                  const n = Math.max(1, Math.min(8, Math.round(Number(deltaDraft) || 2)));
-                  void api.setSettings({ maxDelta: { 'threads.*.progress': n } }).then(() => notify('已更新 maxDelta = ' + n), (e: unknown) => notify('保存失败：' + String(e)));
-                }}>应用</Button>
-              </Row>
-            }
-          />
-          {settings?.lists ? (
-            <div style={{ display: 'grid', gap: 4 }}>
-              <Note>原生列表上限（只读）：</Note>
-              <Row>
-                {Object.entries(settings.lists).map(([k, v]) => (
-                  <Badge key={k}>{(v.label || k) + '：' + (v.warn !== undefined ? '警' + v.warn + '/' : '') + '限' + (v.max ?? '-')}</Badge>
-                ))}
-              </Row>
+  const infoBody = (
+    <>
+      {t.actor || t.stage ? (
+        <div {...solve('fields')}>
+          {t.actor ? (
+            <div {...solve('field', { layout: 'inline' })}>
+              <span {...part('label')}>推进方</span>
+              <span {...part('value')}><span {...solve('text')}>{t.actor}</span></span>
             </div>
           ) : null}
-          <SettingRow
-            label="强制注入叙事状态"
-            help="即使所有叙事模块关闭，也继续向主模型注入已有 <kami_state format=toon>"
-            control={<Switch size="sm" checked={api.getForceInjectNarrative()} onCheckedChange={(v) => { api.setForceInjectNarrative(v); notify(v ? '已开启强制注入' : '已关闭强制注入'); }} />}
-          />
-          <Field label="SOLVE 微内核自定义源地址" hint="留空使用内置 jsDelivr / GitHub Pages 源（刷新页面生效）。">
-            <Row>
-              <span style={{ flex: 1, minWidth: 180 }}>
-                <TextField size="sm" type="url" placeholder="留空使用默认源" value={sourceDraft} onChange={(e) => setSourceDraft(e.target.value)} />
-              </span>
-              <Button size="sm" onClick={() => { api.setSolveCustomSource(sourceDraft); notify('已保存微内核源地址'); }}>保存</Button>
-            </Row>
-          </Field>
-        </CardStack>
-      </CollapseCard>
-
-      {rebuildOpen ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setRebuildOpen(false); } }} title="重建 SOLVE 归档" size="sm"
-          footer={<>
-            <Button size="sm" variant="ghost" onClick={() => setRebuildOpen(false)}>取消</Button>
-            <Button size="sm" variant="danger" onClick={() => {
-              setRebuildOpen(false);
-              void api.rebuild().then(() => notify('已触发重建历史归档'), (e: unknown) => notify('重建失败：' + String(e)));
-            }}>确认重建</Button>
-          </>}>
-          <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)', lineHeight: 1.6 }}>
-            将按当前聊天记录重新构建 SOLVE 提交历史与状态快照。仅在发生历史分叉或归档异常时使用。
-          </p>
-        </Dialog>
+          {t.stage ? (
+            <div {...solve('field', { layout: 'inline' })}>
+              <span {...part('label')}>当前阶段</span>
+              <span {...part('value')}><span {...solve('text')}>{t.stage}</span></span>
+            </div>
+          ) : null}
+        </div>
       ) : null}
-    </Stack>
+      {t.trigger ? (
+        <div className="kv-thread-trigger" data-full={isFull ? '' : undefined}>
+          <small>满格触发</small>
+          {t.trigger}
+        </div>
+      ) : null}
+      {logEntries.length ? (
+        <div className="kv-thread-subsec">
+          <h5>推进记录<small>{logEntries.length}</small></h5>
+          <Timeline entries={logEntries} />
+        </div>
+      ) : null}
+    </>
   );
-}
 
-/* ───────── Tab 3：角色档案 ───────── */
-function CharactersTab({ api, notify, spoilerOn, revealed, onReveal, onJumpThread }: {
-  api: VarsHubBridge;
-  notify: (m: string) => void;
-  spoilerOn: boolean;
-  revealed: Record<string, boolean>;
-  onReveal: (k: string) => void;
-  onJumpThread: () => void;
-}): React.JSX.Element {
-  const [query, setQuery] = React.useState('');
-  const [filter, setFilter] = React.useState<'all' | 'present' | 'narr' | 'vis'>('all');
-  const [editing, setEditing] = React.useState<{
-    isNew: boolean; id: string; name: string; tier: string; role: string; status: string;
-    profile: Record<string, unknown>; visual: Record<string, unknown> | null;
-    log: Array<{ round?: number; text: string }>;
-  } | null>(null);
-  const [delTarget, setDelTarget] = React.useState<VarsCharEntry | null>(null);
-  const [newLogText, setNewLogText] = React.useState('');
-  const [transferDlg, setTransferDlg] = React.useState<{ fromId: string; toId: string; currency: string; amount: string } | null>(null);
-
-  const chars = api.characters.list();
-  const threads = api.threads.list();
-  const modes = api.getModes();
-  const slices = api.getSlices ? api.getSlices() : { char_score: true, char_rpg: false, char_nsfw: false };
-  const curScene = api.scene.getCurrent();
-  const presentSet = new Set(curScene?.present || []);
-  const q = query.trim().toLowerCase();
-  const filtered = chars.filter((c) => {
-    if (filter === 'present' && !presentSet.has(c.id)) { return false; }
-    if (filter === 'narr' && !c.profile && !c.tier && !c.role && !c.status && !c.narrative) { return false; }
-    if (filter === 'vis' && !c.visual) { return false; }
-    if (!q) { return true; }
-    return c.id.toLowerCase().includes(q) || c.name.toLowerCase().includes(q) || String(c.role || c.narrative?.role || '').toLowerCase().includes(q);
-  });
-
-  const openEdit = (c?: VarsCharEntry): void => {
-    if (!c) {
-      setEditing({ isNew: true, id: '', name: '', tier: '配角', role: '', status: '在场', profile: {}, visual: null, log: [] });
-    } else {
-      const p = c.profile ? { ...c.profile } : {};
-      const rawLog = Array.isArray(p.log) ? p.log : (Array.isArray(c.narrative?.log) ? (c.narrative!.log as unknown[]) : []);
-      const log = rawLog.map((x) => {
-        if (x && typeof x === 'object') {
-          const obj = x as Record<string, unknown>;
-          const round = typeof obj.round === 'number' ? obj.round : (typeof obj._round === 'number' ? obj._round : undefined);
-          const text = typeof obj.text === 'string' && obj.text.trim()
-            ? obj.text.trim()
-            : [String(obj.event || '').trim(), String(obj.note || '').trim()].filter(Boolean).join(' — ');
-          return { text, ...(round !== undefined ? { round } : {}) };
-        }
-        return { text: String(x || '').trim() };
-      }).filter((it) => it.text);
-      setEditing({
-        isNew: false, id: c.id, name: c.name || c.id,
-        tier: c.tier || String(c.narrative?.tier || '配角'),
-        role: c.role || String(c.narrative?.role || ''),
-        status: c.status || String(c.narrative?.status || ''),
-        profile: p, visual: c.visual, log
-      });
-    }
-    setNewLogText('');
-  };
-
-  const saveEdit = (): void => {
-    if (!editing) { return; }
-    const id = editing.id.trim().replace(/^@/, '').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
-    if (!id) { notify('请填写有效的角色 ID'); return; }
-    const curRound = api.getRound();
-    const profile: Record<string, unknown> = {
-      ...editing.profile,
-      log: editing.log.filter((l) => l.text.trim()).map((l) => ({ round: l.round ?? curRound, text: l.text.trim() }))
-    };
-    const patch: Record<string, unknown> = {
-      tier: editing.tier || '配角',
-      role: editing.role,
-      status: editing.status,
-      profile
-    };
-    void api.characters.upsert(id, patch, editing.visual, { name: editing.name.trim() || id })
-      .then(() => { setEditing(null); notify('已保存角色「' + (editing.name.trim() || id) + '」'); }, (e: unknown) => notify('保存失败：' + String(e)));
-  };
-
-  const togglePresent = (cid: string): void => {
-    if (!curScene) { return; }
-    const next = presentSet.has(cid) ? curScene.present.filter((x) => x !== cid) : [...curScene.present, cid];
-    void api.scene.updateCurrent({ present: next })
-      .then(() => notify(presentSet.has(cid) ? '已设为离场（投影自动折叠）' : '已设为在场'), (e: unknown) => notify(String(e)));
-  };
-
-  const External = ICONS['external-link'];
   return (
-    <Stack>
-      <SettingSection
-        title={'角色档案（' + filtered.length + '/' + chars.length + '）'}
-        aside={
-          <Row>
-            {api.openImagePanel ? (
-              <Button size="sm" variant="ghost" onClick={() => api.openImagePanel?.('characters')}>
-                视觉/衣柜编辑 {External ? <External width={12} height={12} aria-hidden="true" /> : null}
-              </Button>
-            ) : null}
-            <Button size="sm" variant="primary" disabled={!api.status().ready} onClick={() => openEdit()}>新增角色</Button>
-          </Row>
-        }>
-        <Row>
-          <span style={{ flex: '1 1 180px', minWidth: 0 }}>
-            <TextField size="sm" placeholder="搜索 ID / 名称 / 定位…" aria-label="搜索角色" value={query} onChange={(e) => setQuery(e.target.value)} />
+    <div className="kv-thread-detail">
+      {showHeader ? (
+        <header className="kv-thread-detail-head">
+          <h3 className="kv-thread-detail-title">{t.title}</h3>
+          <Badge tone={sb.tone}>{sb.text}</Badge>
+          <Badge tone={threadKindTone(t.visibility)}>{threadKindLabel(t.visibility)}</Badge>
+          <span className="kv-thread-detail-actions">
+            <Button size="sm" variant="ghost" onClick={onEdit}>编辑</Button>
+            <Button size="sm" variant="danger" onClick={onDelete}>删除</Button>
           </span>
-          <Segmented size="sm" label="角色域筛选" value={filter} onValueChange={(v) => setFilter(v as typeof filter)} options={[
-            { value: 'all', label: '全部' }, { value: 'present', label: '在场' }, { value: 'narr', label: '含叙事' }, { value: 'vis', label: '含视觉' }
-          ]} />
+        </header>
+      ) : null}
+
+      <div className="kv-thread-clock" data-full={isFull ? '' : undefined}>
+        <div className="kv-thread-clock-head">
+          <span className="kv-thread-clock-label">推进进度</span>
+          <span className="kv-thread-clock-num">
+            {t.progress}<small> / {t.maxSteps}</small>
+          </span>
+          {isFull ? <Badge tone="danger">⚡ 已满格 · 待兑现</Badge> : null}
+          <span className="kv-thread-stepper">
+            <Button size="sm" aria-label="进度减一" disabled={!ready || t.progress <= 0} onClick={() => onStep(-1)}>−</Button>
+            <Button size="sm" aria-label="进度加一" disabled={!ready || t.progress >= t.maxSteps} onClick={() => onStep(1)}>+</Button>
+            {isFull ? <Button size="sm" variant="primary" disabled={!ready} onClick={onResolve}>标记结清</Button> : null}
+          </span>
+        </div>
+        <div className="kv-thread-track" role="progressbar" aria-valuenow={t.progress} aria-valuemin={0} aria-valuemax={t.maxSteps} aria-label={t.title + ' 进度'}>
+          {Array.from({ length: segments }).map((_, i) => (
+            <span
+              key={i}
+              className="kv-thread-step"
+              data-on={(i + 1) * t.maxSteps <= t.progress * segments ? '' : undefined}
+              data-kind={t.visibility}
+              data-full={isFull ? '' : undefined}
+            />
+          ))}
+        </div>
+      </div>
+
+      {!showHeader ? (
+        <Row>
+          <Button size="sm" variant="ghost" onClick={onEdit}>编辑</Button>
+          <Button size="sm" variant="danger" onClick={onDelete}>删除</Button>
         </Row>
-        {!filtered.length ? (
-          <Empty title="暂无匹配角色" description="可通过直出、二次处理或上方「新增角色」建档。" />
-        ) : (
-          <CardStack>
-            {filtered.map((c) => {
-              const exempt = c.tier === '主角';
-              const inScene = presentSet.has(c.id);
-              const outfitId = c.visual ? String(c.visual.activeOutfitId || '') : '';
-              const relEntries = c.relations ? Object.entries(c.relations) : [];
-              const linkedThreads = modes.threads !== 'off' ? threads.filter((t) => (t.links || []).includes(c.id)) : [];
-              const rpg = (modes.characters !== 'off' && slices.char_rpg && c.rpg) ? (c.rpg as VarsCharRpg) : null;
-              const nsfw = (modes.characters !== 'off' && slices.char_nsfw && c.nsfw) ? c.nsfw : null;
-              return (
-                <div key={c.id} style={{ display: 'grid', gap: 7, padding: '10px 12px', borderRadius: 'var(--k-r-md)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
-                  <Row>
-                    <strong style={{ fontSize: 'var(--k-fs-sm)' }}>{c.name || c.id}</strong>
-                    <Badge>{'@' + c.id}</Badge>
-                    {c.tier ? <Badge tone={exempt ? 'accent' : 'neutral'}>{c.tier}</Badge> : null}
-                    {inScene ? <Badge tone="success">在场</Badge> : null}
-                    {outfitId ? <Badge tone="info">{'衣柜：' + outfitId}</Badge> : null}
-                    <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 5, flexWrap: 'wrap' }}>
-                      {modes.scene !== 'off' ? (
-                        <Button size="sm" variant={inScene ? 'primary' : 'ghost'} onClick={() => togglePresent(c.id)}>{inScene ? '设为离场' : '设为在场'}</Button>
-                      ) : null}
-                      <Button size="sm" onClick={() => openEdit(c)}>编辑</Button>
-                      <Button size="sm" variant="danger" onClick={() => setDelTarget(c)}>删除</Button>
-                    </span>
-                  </Row>
-                  {(c.role || c.status) ? (
-                    <Note>{[c.role ? ('身份：' + c.role) : '', c.status ? ('状态：' + c.status) : ''].filter(Boolean).join(' · ')}</Note>
-                  ) : null}
-                  {c.profile?.goal || c.profile?.mind ? (
-                    <Grid2>
-                      {c.profile.goal ? (
-                        <Note><strong>执念：</strong><SpoilerText text={String(c.profile.goal)} spoilerOn={spoilerOn} exempt={exempt} revealKey={'goal:' + c.id} revealed={revealed} onReveal={onReveal} label="执念 · 揭示" /></Note>
-                      ) : null}
-                      {c.profile.mind ? (
-                        <Note><strong>心事：</strong><SpoilerText text={String(c.profile.mind)} spoilerOn={spoilerOn} exempt={exempt} revealKey={'mind:' + c.id} revealed={revealed} onReveal={onReveal} label="心事 · 揭示" /></Note>
-                      ) : null}
-                    </Grid2>
-                  ) : null}
-                  {linkedThreads.length ? (
-                    <Row>
-                      <Note>🔗 关联暗线：</Note>
-                      {linkedThreads.map((t) => (
-                        <button key={t.id} type="button" onClick={onJumpThread} style={{
-                          padding: '2px 8px', borderRadius: 6, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
-                          border: 'var(--k-border-w) solid var(--k-accent)', background: 'var(--k-surface-0)', color: 'var(--k-accent)'
-                        }}>{'⏳ ' + (spoilerOn && !exempt && t.visibility === 'hidden' && !revealed['thr:' + t.id] ? '隐藏暗线' : t.title) + ' (' + t.progress + '/' + t.maxSteps + ')'}</button>
-                      ))}
-                    </Row>
-                  ) : null}
-                  {relEntries.length ? (
-                    <div style={{ display: 'grid', gap: 4 }}>
-                      <Note>💬 单向人际（{relEntries.length}）：</Note>
-                      <Row>
-                        {relEntries.map(([rid, rel]) => (
-                          <div key={rid} style={{ padding: '4px 8px', borderRadius: 6, background: 'var(--k-surface-0)', border: 'var(--k-border-w) solid var(--k-divider)', fontSize: 'var(--k-fs-xs)' }}>
-                            <strong>{chars.find((x) => x.id === rid)?.name || rid}</strong>
-                            {rel.label ? (' · ' + rel.label) : ''}
-                            {slices.char_score && typeof rel.score === 'number' ? <Badge tone={rel.score >= 0 ? 'success' : 'danger'}>{(rel.score > 0 ? '+' : '') + rel.score}</Badge> : null}
-                            {rel.note ? <> — <SpoilerText text={String(rel.note)} spoilerOn={spoilerOn} exempt={exempt} revealKey={'rel:' + c.id + ':' + rid} revealed={revealed} onReveal={onReveal} label="看法" /></> : null}
-                          </div>
-                        ))}
-                      </Row>
-                    </div>
-                  ) : null}
-                  {rpg ? (
-                    <CollapseCard title={'🎲 数值与背包' + (rpg.rank ? (' · ' + rpg.rank) : '')} defaultOpen={false}>
-                      <CardStack>
-                        {rpg.meters && Object.keys(rpg.meters).length ? (
-                          <Grid2>
-                            {Object.entries(rpg.meters).map(([mk, mv]) => {
-                              const isNum = mv && typeof mv === 'object' && typeof (mv as { cur?: number }).cur === 'number';
-                              if (isNum) {
-                                const obj = mv as { cur: number; max?: number };
-                                const max = typeof obj.max === 'number' && obj.max > 0 ? obj.max : 100;
-                                return (
-                                  <div key={mk} style={{ display: 'grid', gap: 4, padding: '6px 8px', borderRadius: 6, background: 'var(--k-surface-0)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
-                                    <Row>
-                                      <strong style={{ fontSize: 'var(--k-fs-xs)' }}>{mk}</strong>
-                                      <Badge>{obj.cur + '/' + max}</Badge>
-                                      <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4 }}>
-                                        <Button size="sm" variant="ghost" onClick={() => {
-                                          void api.submitOps({ $inc: { ['@' + c.id + '.rpg.meters.' + mk + '.cur']: -5 } }).catch((e: unknown) => notify(String(e)));
-                                        }}>-5</Button>
-                                        <Button size="sm" variant="ghost" onClick={() => {
-                                          void api.submitOps({ $inc: { ['@' + c.id + '.rpg.meters.' + mk + '.cur']: 5 } }).catch((e: unknown) => notify(String(e)));
-                                        }}>+5</Button>
-                                      </span>
-                                    </Row>
-                                    <div style={{ height: 6, borderRadius: 99, background: 'var(--k-divider)', overflow: 'hidden' }}>
-                                      <div style={{ width: Math.max(0, Math.min(100, (obj.cur / max) * 100)) + '%', height: '100%', background: 'var(--k-accent)' }} />
-                                    </div>
-                                  </div>
-                                );
-                              }
-                              return <Note key={mk}><strong>{mk}：</strong>{String(mv)}</Note>;
-                            })}
-                          </Grid2>
-                        ) : null}
-                        {rpg.stats && Object.keys(rpg.stats).length ? (
-                          <Row>{Object.entries(rpg.stats).map(([sk, sv]) => <Badge key={sk}>{sk + ' ' + sv}</Badge>)}</Row>
-                        ) : null}
-                        {rpg.effects && Object.keys(rpg.effects).length ? (
-                          <Row>
-                            {Object.entries(rpg.effects).map(([ek, ev]) => (
-                              <span key={ek} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 7px', borderRadius: 6, background: 'var(--k-surface-0)', border: 'var(--k-border-w) solid var(--k-divider)', fontSize: 'var(--k-fs-xs)' }}>
-                                {ek + '：' + ev}
-                                <Button size="sm" variant="ghost" onClick={() => {
-                                  void api.submitOps({ $unset: ['@' + c.id + '.rpg.effects.' + ek] }).catch((e: unknown) => notify(String(e)));
-                                }}>×</Button>
-                              </span>
-                            ))}
-                          </Row>
-                        ) : null}
-                        {rpg.wallet && Object.keys(rpg.wallet).length ? (
-                          <Row>
-                            {Object.entries(rpg.wallet).map(([wk, wv]) => <Badge key={wk} tone="info">{wk + ' ' + wv}</Badge>)}
-                            {chars.length > 1 && api.transferWallet ? (
-                              <Button size="sm" onClick={() => {
-                                const firstCur = Object.keys(rpg.wallet || {})[0] || '';
-                                const target = chars.find((x) => x.id !== c.id);
-                                if (firstCur && target) { setTransferDlg({ fromId: c.id, toId: target.id, currency: firstCur, amount: '10' }); }
-                              }}>$transfer 转账</Button>
-                            ) : null}
-                          </Row>
-                        ) : null}
-                        {rpg.bag && Object.keys(rpg.bag).length ? (
-                          <Row>
-                            {Object.entries(rpg.bag).map(([bid, item]) => (
-                              <button key={bid} type="button" onClick={() => {
-                                void api.submitOps({ $set: { ['@' + c.id + '.rpg.bag.' + bid + '.equipped']: !item.equipped } }).catch((e: unknown) => notify(String(e)));
-                              }} style={{
-                                padding: '3px 8px', borderRadius: 6, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
-                                border: 'var(--k-border-w) solid ' + (item.equipped ? 'var(--k-accent)' : 'var(--k-divider)'),
-                                background: item.equipped ? 'var(--k-selected)' : 'var(--k-surface-0)',
-                                color: item.equipped ? 'var(--k-on-selected)' : 'var(--k-on)'
-                              }}>
-                                {(item.equipped ? '✓ ' : '') + (item.name || bid) + ' ×' + (item.count ?? 1)}
-                              </button>
-                            ))}
-                          </Row>
-                        ) : null}
-                      </CardStack>
-                    </CollapseCard>
-                  ) : null}
-                  {nsfw ? (
-                    <CollapseCard title="🌙 亲密域 (nsfw)" defaultOpen={false}>
-                      <Grid2>
-                        <Note><strong>定位：</strong><SpoilerText text={String(nsfw.style || '')} spoilerOn={spoilerOn} exempt={exempt} revealKey={'ns:' + c.id + ':style'} revealed={revealed} onReveal={onReveal} /></Note>
-                        <Note><strong>状态：</strong><SpoilerText text={String(nsfw.state || '')} spoilerOn={spoilerOn} exempt={exempt} revealKey={'ns:' + c.id + ':state'} revealed={revealed} onReveal={onReveal} /></Note>
-                        <Note><strong>偏好：</strong><SpoilerText text={(nsfw.prefs || []).join('、')} spoilerOn={spoilerOn} exempt={exempt} revealKey={'ns:' + c.id + ':prefs'} revealed={revealed} onReveal={onReveal} /></Note>
-                        <Note><strong>潜在：</strong><SpoilerText text={(nsfw.hiddenPrefs || []).join('、')} hidden spoilerOn={spoilerOn} revealKey={'ns:' + c.id + ':hp'} revealed={revealed} onReveal={onReveal} label="隐藏倾向 · 点击揭示" /></Note>
-                      </Grid2>
-                    </CollapseCard>
-                  ) : null}
-                </div>
-              );
-            })}
-          </CardStack>
-        )}
-      </SettingSection>
-
-      {transferDlg ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setTransferDlg(null); } }} title="货币守恒转账 ($transfer)" size="sm"
-          footer={<>
-            <Button size="sm" variant="ghost" onClick={() => setTransferDlg(null)}>取消</Button>
-            <Button size="sm" variant="primary" onClick={() => {
-              const d = transferDlg;
-              const amt = Number(d.amount);
-              if (!Number.isFinite(amt) || amt <= 0) { notify('请输入正数金额'); return; }
-              void api.transferWallet?.(d.fromId, d.toId, d.currency, amt)
-                .then(() => { setTransferDlg(null); notify('转账成功（总数守恒）'); }, (e: unknown) => notify('转账失败：' + String(e)));
-            }}>确认转账</Button>
-          </>}>
-          <div style={{ display: 'grid', gap: 8 }}>
-            <Field label="接收角色">
-              <Select size="sm" value={transferDlg.toId} onValueChange={(v) => setTransferDlg({ ...transferDlg, toId: v })} options={
-                chars.filter((x) => x.id !== transferDlg.fromId).map((x) => ({ value: x.id, label: x.name || x.id }))
-              } />
-            </Field>
-            <Field label={'金额（' + transferDlg.currency + '）'}>
-              <TextField size="sm" type="number" min={1} value={transferDlg.amount} onChange={(e) => setTransferDlg({ ...transferDlg, amount: e.target.value })} />
-            </Field>
-          </div>
-        </Dialog>
       ) : null}
 
-      {editing ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setEditing(null); } }} title={editing.isNew ? '新增角色' : ('编辑角色：' + editing.name)} size="lg"
-          footer={<>
-            <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>取消</Button>
-            <Button size="sm" variant="primary" onClick={saveEdit}>保存</Button>
-          </>}>
-          <div style={{ display: 'grid', gap: 10, maxHeight: '64dvh', overflowY: 'auto', paddingRight: 2 }}>
-            <Grid2>
-              <Field label="角色 ID"><TextField size="sm" disabled={!editing.isNew} placeholder="如 lin_yue" value={editing.id} onChange={(e) => setEditing({ ...editing, id: e.target.value })} /></Field>
-              <Field label="名称"><TextField size="sm" value={editing.name} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></Field>
-              <Field label="阶层 (tier)">
-                <Select size="sm" value={editing.tier} onValueChange={(v) => setEditing({ ...editing, tier: v })} options={[
-                  { value: '主角', label: '主角（免折叠/免剧透）' }, { value: '核心', label: '核心' }, { value: '配角', label: '配角' }, { value: '龙套', label: '龙套' }
-                ]} />
-              </Field>
-              <Field label="身份定位 (role)"><TextField size="sm" value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value })} /></Field>
-            </Grid2>
-            <Field label="此刻状态 (status)"><TextField size="sm" placeholder="如 在场·警戒 / 暂离·去往北城" value={editing.status} onChange={(e) => setEditing({ ...editing, status: e.target.value })} /></Field>
-            <Grid2>
-              {PROFILE_FIELDS.filter((f) => !f.multi).map((f) => (
-                <Field key={f.key} label={f.label}>
-                  <TextField size="sm" value={String(editing.profile[f.key] ?? '')} onChange={(e) => setEditing({ ...editing, profile: { ...editing.profile, [f.key]: e.target.value } })} />
-                </Field>
-              ))}
-            </Grid2>
-            {PROFILE_FIELDS.filter((f) => f.multi).map((f) => (
-              <Field key={f.key} label={f.label}>
-                <TextArea rows={2} value={String(editing.profile[f.key] ?? '')} onChange={(e) => setEditing({ ...editing, profile: { ...editing.profile, [f.key]: e.target.value } })} />
-              </Field>
+      {t.links && t.links.length ? (
+        <div className="kv-thread-subsec">
+          <h5>关联实体<small>{t.links.length}</small></h5>
+          <span {...solve('chips')}>
+            {t.links.map((lid) => (
+              <ThreadEntityChip key={lid} id={lid} model={model} fallbackLabel={fallbackLabel} />
             ))}
-            <CollapseCard title={'关键经历日志（' + editing.log.length + '）'} defaultOpen>
-              <div style={{ display: 'grid', gap: 6 }}>
-                {editing.log.map((item, idx) => (
-                  <Row key={idx}>
-                    {item.round !== undefined ? <Badge tone="info">{'R' + item.round}</Badge> : null}
-                    <span style={{ flex: 1, fontSize: 'var(--k-fs-xs)' }}>{item.text}</span>
-                    <Button size="sm" variant="ghost" onClick={() => setEditing({ ...editing, log: editing.log.filter((_, i) => i !== idx) })}>删</Button>
-                  </Row>
-                ))}
-                <Row>
-                  <span style={{ flex: '1 1 200px' }}><TextField size="sm" placeholder="关键经历短句（自动附带轮次）" value={newLogText} onChange={(e) => setNewLogText(e.target.value)} /></span>
-                  <Button size="sm" onClick={() => {
-                    if (!newLogText.trim()) { return; }
-                    setEditing({ ...editing, log: [...editing.log, { round: api.getRound(), text: newLogText.trim() }] });
-                    setNewLogText('');
-                  }}>添加</Button>
-                </Row>
-              </div>
-            </CollapseCard>
-          </div>
-        </Dialog>
+          </span>
+        </div>
       ) : null}
 
-      {delTarget ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setDelTarget(null); } }} title="确认删除角色" size="sm"
-          footer={<>
-            <Button size="sm" variant="ghost" onClick={() => setDelTarget(null)}>取消</Button>
-            <Button size="sm" variant="danger" onClick={() => {
-              const t = delTarget; setDelTarget(null);
-              void api.characters.remove(t.id).then(() => notify('已删除角色「' + (t.name || t.id) + '」'), (e: unknown) => notify('删除失败：' + String(e)));
-            }}>确认删除</Button>
-          </>}>
-          <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)' }}>确定要删除角色「{delTarget.name || delTarget.id}」（@{delTarget.id}）吗？在场、人际、暗线与世界志引用将自动级联清理。</p>
-        </Dialog>
+      {t.actor || t.stage || t.trigger || logEntries.length ? (
+        infoBody
       ) : null}
-    </Stack>
+    </div>
   );
 }
 
-/* ───────── Tab 4：世界与场景（剧情暗线 / 世界志 / 场景时钟） ───────── */
-function WorldTab({ api, notify, spoilerOn, revealed, onReveal, subTab, setSubTab }: {
-  api: VarsHubBridge;
-  notify: (m: string) => void;
-  spoilerOn: boolean;
-  revealed: Record<string, boolean>;
-  onReveal: (k: string) => void;
-  subTab: 'threads' | 'world' | 'scene';
-  setSubTab: (s: 'threads' | 'world' | 'scene') => void;
+function ThreadsTab({ api, notify, spoilerOn, focus }: {
+  api: VarsHubBridge; notify: (m: string) => void; spoilerOn: boolean; focus?: Focus;
 }): React.JSX.Element {
+  const model = React.useContext(ModelContext);
+  const liveInteract = useInteract();
   const threads = api.threads.list();
   const worldEntries = api.world ? api.world.list() : [];
   const chars = api.characters.list();
-  const modes = api.getModes();
-  const curScene = api.scene.getCurrent();
-  const [sceneDraft, setSceneDraft] = React.useState<VarsSceneState>(() => ({
-    calendar: '', year: '', month: '', day: '', weekday: '', festival: '',
-    hour: '', minute: '', region: '', place: '', weather: '', temperature: '', present: [], locationId: null,
-    ...(curScene || {})
-  }));
+  const st = api.status();
+  const settings = api.getSettings() as SolveSettingsShape | null;
+  const threadMax = settings?.lists?.['threads']?.max ?? 30;
+  const [box, roomy] = useWide<HTMLElement>(860);
+  const [statusFilter, setStatusFilter] = React.useState<'all' | 'active' | 'ended'>('all');
+  const [kindFilter, setKindFilter] = React.useState<'all' | VarThreadKind>('all');
+  const [query, setQuery] = React.useState('');
+  const [sel, setSel] = React.useState<string | undefined>();
+  const [openSet, setOpenSet] = React.useState<Set<string>>(new Set());
   const [editThread, setEditThread] = React.useState<{ isNew: boolean; data: VarsThreadEntry } | null>(null);
   const [delThread, setDelThread] = React.useState<VarsThreadEntry | null>(null);
-  const [worldFilter, setWorldFilter] = React.useState<'all' | VarWorldKind>('all');
-  const [worldQuery, setWorldQuery] = React.useState('');
-  const [editWorld, setEditWorld] = React.useState<{ isNew: boolean; data: VarsWorldEntry } | null>(null);
-  const [delWorld, setDelWorld] = React.useState<VarsWorldEntry | null>(null);
 
-  const sceneSig = JSON.stringify(curScene || null);
   React.useEffect(() => {
-    setSceneDraft({
-      calendar: '', year: '', month: '', day: '', weekday: '', festival: '',
-      hour: '', minute: '', region: '', place: '', weather: '', temperature: '', present: [], locationId: null,
-      ...(curScene || {})
-    });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sceneSig]);
+    if (!focus || focus.path[0] !== 'threads') return;
+    const tid = focus.path[1];
+    if (!tid) return;
+    setStatusFilter('all');
+    setKindFilter('all');
+    setQuery('');
+    setSel(tid);
+    setOpenSet((prev) => new Set(prev).add(tid));
+  }, [focus]);
 
-  const entityLabel = (id: string): string => {
+  const fallbackLabel = React.useCallback((id: string): string => {
+    if (model) {
+      const nm = model.entityName(id);
+      if (nm && nm !== id) return nm;
+    }
     const ch = chars.find((x) => x.id === id);
-    if (ch) { return '👤 ' + (ch.name || ch.id); }
+    if (ch) return ch.name || ch.id;
     const w = worldEntries.find((x) => x.id === id);
-    if (w) { return worldKindIcon(w.kind) + ' ' + w.name; }
+    if (w) return w.name;
     return id;
-  };
-  const allLinkOptions = [
-    ...chars.map((c) => ({ id: c.id, label: '👤 ' + (c.name || c.id) })),
-    ...worldEntries.map((w) => ({ id: w.id, label: worldKindIcon(w.kind) + ' ' + w.name }))
-  ];
-  const togglePresent = (cid: string): void => {
-    setSceneDraft((prev) => ({
-      ...prev,
-      present: prev.present.includes(cid) ? prev.present.filter((x) => x !== cid) : [...prev.present, cid]
-    }));
-  };
+  }, [model, chars, worldEntries]);
 
-  const wq = worldQuery.trim().toLowerCase();
-  const filteredWorld = worldEntries.filter((w) => {
-    if (worldFilter !== 'all' && w.kind !== worldFilter) { return false; }
-    if (!wq) { return true; }
-    return w.id.toLowerCase().includes(wq) || w.name.toLowerCase().includes(wq) || w.summary.toLowerCase().includes(wq);
+  const allLinkOptions = React.useMemo(() => {
+    const out: Array<{ id: string; label: string }> = [];
+    const seen = new Set<string>();
+    const pushCol = (col: string, icon: string, nameKey: 'name' | 'title') => {
+      if (!model) return;
+      const map = (model.value([col]) as Record<string, Record<string, unknown>> | undefined) ?? {};
+      for (const id of Object.keys(map)) {
+        if (seen.has(id)) continue;
+        seen.add(id);
+        const nm = String(map[id]?.[nameKey] || map[id]?.['name'] || id);
+        out.push({ id, label: icon + ' ' + nm });
+      }
+    };
+    if (model) {
+      pushCol('characters', '👤', 'name');
+      pushCol('places', '📍', 'name');
+      pushCol('factions', '🏛️', 'name');
+      pushCol('lore', '📜', 'title');
+      pushCol('buildings', '🏠', 'name');
+    } else {
+      for (const c of chars) {
+        if (seen.has(c.id)) continue;
+        seen.add(c.id);
+        out.push({ id: c.id, label: '👤 ' + (c.name || c.id) });
+      }
+      for (const w of worldEntries) {
+        if (seen.has(w.id)) continue;
+        seen.add(w.id);
+        out.push({ id: w.id, label: worldKindIcon(w.kind) + ' ' + w.name });
+      }
+    }
+    return out;
+  }, [model, chars, worldEntries]);
+
+  const activeCount = threads.filter((t) => normalizeThreadStatus(t.status) === 'active').length;
+  const q = query.trim().toLowerCase();
+  const filtered = threads.filter((t) => {
+    const ns = normalizeThreadStatus(t.status);
+    if (statusFilter === 'active' && ns !== 'active') return false;
+    if (statusFilter === 'ended' && ns !== 'resolved' && ns !== 'failed') return false;
+    if (kindFilter !== 'all' && t.visibility !== kindFilter) return false;
+    if (!q) return true;
+    const masked = spoilerOn && t.visibility !== 'known';
+    if (masked) return false;
+    const hay = [
+      t.title,
+      t.id,
+      masked ? '' : t.actor,
+      masked ? '' : t.stage,
+      masked ? '' : t.trigger,
+      ...(t.links || []).map((lid) => fallbackLabel(lid)),
+    ].join(' ').toLowerCase();
+    return hay.includes(q);
   });
 
-  const placeEntries = worldEntries.filter((w) => w.kind === '地点');
+  const sections = THREAD_STATUS_ORDER
+    .map((key) => ({
+      key,
+      label: threadStatusMeta(key).text,
+      items: filtered.filter((t) => normalizeThreadStatus(t.status) === key),
+    }))
+    .filter((s) => s.items.length > 0);
+
+  const openCreate = (): void => {
+    setEditThread({
+      isNew: true,
+      data: { id: '', title: '', actor: '', status: 'active', progress: 0, maxSteps: 4, stage: '', trigger: '', visibility: 'hidden', links: [], log: [] },
+    });
+  };
+  const openEdit = (t: VarsThreadEntry): void => {
+    setEditThread({ isNew: false, data: { ...t, status: normalizeThreadStatus(t.status), links: [...(t.links || [])], log: [...(t.log || [])] } });
+  };
+  const handleStep = (t: VarsThreadEntry, delta: number): void => {
+    const nextProg = Math.max(0, Math.min(t.maxSteps, t.progress + delta));
+    const diff = nextProg - t.progress;
+    if (diff === 0) return;
+    if (liveInteract) {
+      void liveInteract.perform({
+        title: (diff > 0 ? '推进' : '回退') + '剧情线「' + t.title + '」',
+        ops: [{ $inc: { ['@' + t.id + '.progress']: diff } }],
+        narrate: '玩家将剧情线「' + t.title + '」的进度调整为 ' + nextProg + '/' + t.maxSteps,
+      }).then((r) => {
+        if (!r.ok) notify('调整失败：' + r.error);
+      });
+      return;
+    }
+    void api.threads.step(t.id, diff).catch((e: unknown) => notify(String(e)));
+  };
+  const handleResolve = (t: VarsThreadEntry): void => {
+    if (liveInteract) {
+      void liveInteract.perform({
+        title: '结清剧情线「' + t.title + '」',
+        ops: [{ $set: { ['@' + t.id + '.status']: 'resolved' } }],
+        narrate: '玩家将剧情线「' + t.title + '」标记为已结清',
+      }).then((r) => {
+        if (!r.ok) notify('结清失败：' + r.error);
+      });
+      return;
+    }
+    void api.threads.upsert(t.id, { ...t, status: 'resolved' }).then(
+      () => notify('已结清剧情线「' + t.title + '」'),
+      (e: unknown) => notify('结清失败：' + String(e)),
+    );
+  };
+
+  const renderRowSummary = (t: VarsThreadEntry): { name: React.ReactNode; meta: React.ReactNode } => {
+    const ns = normalizeThreadStatus(t.status);
+    const isFull = ns === 'active' && t.progress >= t.maxSteps;
+    const pct = Math.max(0, Math.min(100, (t.progress / Math.max(1, t.maxSteps)) * 100));
+    return {
+      name: (
+        <span className="kv-thread-row-main">
+          <span className="kv-thread-dot" data-kind={t.visibility} aria-hidden="true" />
+          <span className="kv-thread-row-title">{spoilerOn && t.visibility !== 'known' ? threadKindLabel(t.visibility) + ' #' + (threads.indexOf(t) + 1) : t.title}</span>
+        </span>
+      ),
+      meta: (
+        <span {...solve('entity-meta')}>
+          <Badge tone={threadKindTone(t.visibility)}>{threadKindLabel(t.visibility)}</Badge>
+          <span className="kv-thread-row-prog" data-full={isFull ? '' : undefined}>
+            <span className="kv-thread-mini-bar" data-kind={t.visibility} data-full={isFull ? '' : undefined} aria-hidden="true">
+              <i style={{ width: pct + '%' }} />
+            </span>
+            <span>{t.progress}/{t.maxSteps}</span>
+          </span>
+        </span>
+      ),
+    };
+  };
+
+  const toolbar = (
+    <>
+      <div {...solve('list-head')}>
+        <h4 {...part('title')}>
+          剧情线
+          <small>未结案 {threads.filter((t) => ['active', 'paused'].includes(normalizeThreadStatus(t.status))).length} / {threadMax} · 共 {threads.length} 条</small>
+        </h4>
+        <div className="kv-thread-toolbar-actions">
+          <Segmented
+            size="sm"
+            label="剧情线状态筛选"
+            value={statusFilter}
+            onValueChange={(v) => setStatusFilter(v as 'all' | 'active' | 'ended')}
+            options={[
+              { value: 'all', label: '全部 ' + threads.length },
+              { value: 'active', label: '推进中 ' + activeCount },
+              { value: 'ended', label: '已完结 ' + threads.filter((x) => ['resolved', 'failed'].includes(normalizeThreadStatus(x.status))).length },
+            ]}
+          />
+          <input
+            type="search"
+            {...solve('search')}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="搜索剧情线"
+            aria-label="搜索剧情线"
+          />
+          <Button size="sm" variant="primary" disabled={!st.ready} onClick={openCreate}>+ 新增剧情线</Button>
+        </div>
+      </div>
+      <div {...solve('cats')} role="group" aria-label="剧情线类型">
+        {(
+          [
+            { id: 'all', label: '全部', count: threads.length },
+            { id: 'known', label: '明线', count: threads.filter((x) => x.visibility === 'known').length },
+            { id: 'hidden', label: '暗线', count: threads.filter((x) => x.visibility === 'hidden').length },
+            { id: 'parallel', label: '平行线', count: threads.filter((x) => x.visibility === 'parallel').length },
+          ] as const
+        ).map((it) => (
+          <button key={it.id} type="button" {...solve('cat')} aria-pressed={kindFilter === it.id} onClick={() => setKindFilter(it.id)}>
+            {it.label}
+            <small>{it.count}</small>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+
+  const current = filtered.find((t) => t.id === sel) || filtered[0] || null;
 
   return (
-    <Stack>
-      <Segmented size="sm" label="世界与场景子页" value={subTab} onValueChange={(v) => setSubTab(v as typeof subTab)} options={[
-        { value: 'threads', label: '⏳ 剧情暗线 (' + threads.length + ')' },
-        { value: 'world', label: '🌐 世界志 (' + worldEntries.length + ')' },
-        { value: 'scene', label: '🕰️ 场景时钟' }
-      ]} />
-
-      {subTab === 'threads' ? (
-        <SettingSection
-          title={'⏳ 剧情暗线（' + threads.length + '/8）'}
-          aside={<Button size="sm" variant="primary" disabled={!api.status().ready} onClick={() => setEditThread({
-            isNew: true,
-            data: { id: '', title: '', actor: '', status: 'active', progress: 0, maxSteps: 4, stage: '', trigger: '', visibility: 'hidden', links: [], log: [] }
-          })}>新增暗线</Button>}>
-          {!threads.length ? (
-            <Empty title="暂无剧情暗线" description="离场角色或势力的跨回合推进可统一收归此处并关联 links。" />
-          ) : (
-            <CardStack>
-              {threads.map((t) => {
-                const isHidden = spoilerOn && t.visibility === 'hidden' && !revealed['thr-w:' + t.id];
-                return (
-                  <div key={t.id} style={{ display: 'grid', gap: 6, padding: '10px 12px', borderRadius: 'var(--k-r-md)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
-                    <Row>
-                      <strong style={{ fontSize: 'var(--k-fs-sm)' }}>{t.title}</strong>
-                      <Badge tone={t.status === 'active' ? 'accent' : t.status === 'resolved' ? 'success' : 'neutral'}>{t.status === 'active' ? '推进中' : t.status === 'resolved' ? '已结清' : '休眠'}</Badge>
-                      <Badge tone={t.visibility === 'hidden' ? 'warning' : 'success'}>{t.visibility === 'known' ? '明线' : '暗线'}</Badge>
-                      <Badge tone={t.progress >= t.maxSteps ? 'danger' : 'info'}>{t.progress + '/' + t.maxSteps}</Badge>
-                      <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4 }}>
-                        <Button size="sm" disabled={t.progress <= 0} onClick={() => { void api.threads.step(t.id, -1).catch((e: unknown) => notify(String(e))); }}>-1</Button>
-                        <Button size="sm" disabled={t.progress >= t.maxSteps} onClick={() => { void api.threads.step(t.id, 1).catch((e: unknown) => notify(String(e))); }}>+1</Button>
-                        <Button size="sm" onClick={() => setEditThread({ isNew: false, data: { ...t, links: [...(t.links || [])], log: [...(t.log || [])] } })}>编辑</Button>
-                        <Button size="sm" variant="danger" onClick={() => setDelThread(t)}>删</Button>
-                      </span>
-                    </Row>
-                    <div style={{ display: 'flex', gap: 4 }}>
-                      {Array.from({ length: t.maxSteps }).map((_, i) => (
-                        <span key={i} style={{ width: 16, height: 6, borderRadius: 3, background: i < t.progress ? (t.progress >= t.maxSteps ? 'var(--k-danger)' : 'var(--k-accent)') : 'var(--k-divider)' }} />
-                      ))}
-                    </div>
-                    {isHidden ? (
-                      <Note><SpoilerText text={t.stage || t.trigger || '暗线详情'} hidden spoilerOn revealKey={'thr-w:' + t.id} revealed={revealed} onReveal={onReveal} label="隐藏暗线详情 · 点击揭示" /></Note>
-                    ) : (
-                      (t.actor || t.stage || t.trigger) ? (
-                        <Note>{[t.actor ? ('主体：' + t.actor) : '', t.stage ? ('阶段：' + t.stage) : '', t.trigger ? ('触发：' + t.trigger) : ''].filter(Boolean).join(' · ')}</Note>
-                      ) : null
-                    )}
-                    {t.links && t.links.length ? (
-                      <Row>{t.links.map((lid) => <Badge key={lid}>{entityLabel(lid)}</Badge>)}</Row>
-                    ) : null}
-                  </div>
-                );
-              })}
-            </CardStack>
-          )}
-        </SettingSection>
-      ) : null}
-
-      {subTab === 'world' ? (
-        <SettingSection
-          title={'🌐 世界志（' + filteredWorld.length + '/' + worldEntries.length + ' · 上限 40）'}
-          aside={<Button size="sm" variant="primary" disabled={!api.status().ready || !api.world} onClick={() => setEditWorld({
-            isNew: true,
-            data: { id: '', name: '', kind: '设定', summary: '', secret: '', known: true, status: '', parent: null, links: [], source: '玩家' }
-          })}>+ 玩家铁律</Button>}>
-          <Row>
-            <span style={{ flex: '1 1 160px' }}><TextField size="sm" placeholder="搜索世界志…" value={worldQuery} onChange={(e) => setWorldQuery(e.target.value)} /></span>
-            <Row>
-              {(['all', ...WORLD_KINDS] as const).map((k) => (
-                <button key={k} type="button" onClick={() => setWorldFilter(k)} style={{
-                  padding: '3px 9px', borderRadius: 999, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
-                  border: 'var(--k-border-w) solid ' + (worldFilter === k ? 'var(--k-accent)' : 'var(--k-divider)'),
-                  background: worldFilter === k ? 'var(--k-selected)' : 'var(--k-surface-1)',
-                  color: worldFilter === k ? 'var(--k-on-selected)' : 'var(--k-on-muted)'
-                }}>{k === 'all' ? '全部' : (worldKindIcon(k) + ' ' + k)}</button>
+    <div data-solve="tab">
+      <section ref={box} {...solve('group', roomy ? { layout: 'split' } : {})}>
+        {toolbar}
+        {!filtered.length ? (
+          <Empty title={threads.length ? '没有匹配的剧情线' : '还没有剧情线'} description="可统一追踪明线、幕后暗线，以及叙事视角外随时间自然推进的平行线。" />
+        ) : roomy ? (
+          <div {...solve('master')}>
+            <nav {...part('index')} aria-label="剧情线">
+              {sections.map((sec) => (
+                <React.Fragment key={sec.key}>
+                  <h5 {...part('section')}>
+                    {sec.label}
+                    <small>{sec.items.length}</small>
+                  </h5>
+                  {sec.items.map((t) => {
+                    const r = renderRowSummary(t);
+                    return (
+                      <button
+                        key={t.id}
+                        type="button"
+                        {...solve('index-row')}
+                        aria-current={current?.id === t.id ? 'true' : undefined}
+                        onClick={() => setSel(t.id)}
+                      >
+                        {r.name}
+                        {r.meta}
+                      </button>
+                    );
+                  })}
+                </React.Fragment>
               ))}
-            </Row>
-          </Row>
-          {!filteredWorld.length ? (
-            <Empty title="暂无匹配世界志条目" description="可记录地点、势力、设定规则、秘密伏笔与关键神器；手动新增默认标记为「玩家铁律」。" />
-          ) : (
-            <CardStack>
-              {filteredWorld.map((w) => {
-                const isCurLoc = modes.scene !== 'off' && curScene?.locationId === w.id;
-                const maskedCard = spoilerOn && !w.known && !revealed['wcard:' + w.id];
-                const factionThreads = w.kind === '势力' ? threads.filter((t) => (t.links || []).includes(w.id)) : [];
-                return (
-                  <div key={w.id} style={{ display: 'grid', gap: 6, padding: '10px 12px', borderRadius: 'var(--k-r-md)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid ' + (isCurLoc ? 'var(--k-accent)' : 'var(--k-divider)') }}>
-                    <Row>
-                      <strong style={{ fontSize: 'var(--k-fs-sm)' }}>{worldKindIcon(w.kind) + ' ' + w.name}</strong>
-                      <Badge>{w.kind}</Badge>
-                      {w.source === '玩家' ? <Badge tone="accent">玩家铁律</Badge> : null}
-                      {isCurLoc ? <Badge tone="success">当前地点</Badge> : null}
-                      <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4 }}>
-                        {w.kind === '地点' && modes.scene !== 'off' && !isCurLoc ? (
-                          <Button size="sm" variant="ghost" onClick={() => {
-                            void api.scene.updateCurrent({ locationId: w.id, place: w.name }).then(() => notify('已设为当前地点（启用邻域裁剪）'), (e: unknown) => notify(String(e)));
-                          }}>设为当前</Button>
-                        ) : null}
-                        <Button size="sm" onClick={() => setEditWorld({ isNew: false, data: { ...w, links: [...(w.links || [])] } })}>编辑</Button>
-                        <Button size="sm" variant="danger" onClick={() => setDelWorld(w)}>删</Button>
-                      </span>
-                    </Row>
-                    {maskedCard ? (
-                      <Note><SpoilerText text={w.summary} spoilerOn revealKey={'wcard:' + w.id} revealed={revealed} onReveal={onReveal} label="主角尚未知晓 · 点击揭示" /></Note>
-                    ) : (
-                      <>
-                        {w.summary ? <Note>{w.summary}</Note> : null}
-                        {w.secret ? <Note><strong>真相：</strong><SpoilerText text={w.secret} hidden spoilerOn revealKey={'wsec:' + w.id} revealed={revealed} onReveal={onReveal} /></Note> : null}
-                        <Row>
-                          {w.status ? <Badge tone="warning">{w.status}</Badge> : null}
-                          {w.parent ? <Badge>{'上级：' + entityLabel(w.parent)}</Badge> : null}
-                          {w.links.map((lid) => <Badge key={lid}>{entityLabel(lid)}</Badge>)}
-                        </Row>
-                        {factionThreads.length ? (
-                          <Row>
-                            <Note>🔗 关联暗线：</Note>
-                            {factionThreads.map((t) => (
-                              <button key={t.id} type="button" onClick={() => setSubTab('threads')} style={{
-                                padding: '2px 8px', borderRadius: 6, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
-                                border: 'var(--k-border-w) solid var(--k-accent)', background: 'var(--k-surface-0)', color: 'var(--k-accent)'
-                              }}>{'⏳ ' + t.title + ' (' + t.progress + '/' + t.maxSteps + ')'}</button>
-                            ))}
-                          </Row>
-                        ) : null}
-                      </>
-                    )}
-                  </div>
-                );
-              })}
-            </CardStack>
-          )}
-        </SettingSection>
-      ) : null}
-
-      {subTab === 'scene' ? (
-        <SettingSection
-          title="🕰️ 当前场景时钟"
-          aside={<Button size="sm" variant="primary" disabled={!api.status().ready} onClick={() => {
-            void api.scene.updateCurrent(sceneDraft).then(() => notify('已保存场景时钟'), (e: unknown) => notify('保存失败：' + String(e)));
-          }}>保存场景</Button>}>
-          <Grid2>
-            {SCENE_FIELDS.map((f) => (
-              <Field key={f.key} label={f.label}>
-                <TextField size="sm" value={String(sceneDraft[f.key] || '')} onChange={(e) => setSceneDraft({ ...sceneDraft, [f.key]: e.target.value })} />
-              </Field>
-            ))}
-          </Grid2>
-          {modes.world !== 'off' ? (
-            <Field label="关联世界志地点 (locationId · 驱动邻域裁剪)">
-              <Select size="sm" value={sceneDraft.locationId || '__none__'} onValueChange={(v) => setSceneDraft({ ...sceneDraft, locationId: v === '__none__' ? null : v })} options={[
-                { value: '__none__', label: '（未关联地点）' },
-                ...placeEntries.map((p) => ({ value: p.id, label: '📍 ' + p.name }))
-              ]} />
-            </Field>
-          ) : null}
-          <div style={{ display: 'grid', gap: 6, marginTop: 4 }}>
-            <Note>在场角色（联动 SOLVE `refs`，删角色自动移出）：</Note>
-            {chars.length ? (
-              <Row>
-                {chars.map((c) => {
-                  const on = sceneDraft.present.includes(c.id);
+            </nav>
+            <article {...part('detail')} aria-live="polite">
+              {current ? (
+                <ThreadDetailContent
+                  key={current.id}
+                  t={current}
+                  model={model}
+                  spoilerOn={spoilerOn}
+                  fallbackLabel={fallbackLabel}
+                  ready={st.ready}
+                  onStep={(d) => handleStep(current, d)}
+                  onResolve={() => handleResolve(current)}
+                  onEdit={() => openEdit(current)}
+                  onDelete={() => setDelThread(current)}
+                />
+              ) : (
+                <div {...part('placeholder')}>请选择一条剧情线</div>
+              )}
+            </article>
+          </div>
+        ) : (
+          sections.map((sec) => (
+            <React.Fragment key={sec.key}>
+              <h5 {...solve('list-section')}>
+                {sec.label}
+                <small>{sec.items.length}</small>
+              </h5>
+              <div {...solve('stack')}>
+                {sec.items.map((t) => {
+                  const r = renderRowSummary(t);
+                  const isOpen = openSet.has(t.id);
                   return (
-                    <button key={c.id} type="button" onClick={() => togglePresent(c.id)} style={{
-                      padding: '3px 10px', borderRadius: 999, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
-                      border: 'var(--k-border-w) solid ' + (on ? 'var(--k-accent)' : 'var(--k-divider)'),
-                      background: on ? 'var(--k-selected)' : 'var(--k-surface-1)',
-                      color: on ? 'var(--k-on-selected)' : 'var(--k-on-muted)'
-                    }}>{c.name || c.id}</button>
+                    <div key={t.id} {...solve('entity-row')}>
+                      <CollapseCard
+                        open={isOpen}
+                        onOpenChange={(o) => setOpenSet((prev) => {
+                          const next = new Set(prev);
+                          if (o) next.add(t.id);
+                          else next.delete(t.id);
+                          return next;
+                        })}
+                        title={r.name}
+                        meta={r.meta}
+                      >
+                        {isOpen ? (
+                          <ThreadDetailContent
+                            key={t.id}
+                            t={t}
+                            model={model}
+                            spoilerOn={spoilerOn}
+                            fallbackLabel={fallbackLabel}
+                            ready={st.ready}
+                            showHeader={false}
+                            onStep={(d) => handleStep(t, d)}
+                            onResolve={() => handleResolve(t)}
+                            onEdit={() => openEdit(t)}
+                            onDelete={() => setDelThread(t)}
+                          />
+                        ) : null}
+                      </CollapseCard>
+                    </div>
                   );
                 })}
-              </Row>
-            ) : <Note>暂无已建档角色。</Note>}
-          </div>
-        </SettingSection>
-      ) : null}
+              </div>
+            </React.Fragment>
+          ))
+        )}
+      </section>
 
       {editThread ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setEditThread(null); } }} title={editThread.isNew ? '新增暗线' : ('编辑暗线：' + editThread.data.title)} size="md"
-          footer={<>
-            <Button size="sm" variant="ghost" onClick={() => setEditThread(null)}>取消</Button>
-            <Button size="sm" variant="primary" onClick={() => {
-              const d = editThread.data;
-              const id = d.id.trim().replace(/^@/, '').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
-              if (!id) { notify('请填写暗线 ID'); return; }
-              void api.threads.upsert(id, { ...d }).then(() => { setEditThread(null); notify('已保存暗线'); }, (e: unknown) => notify('保存失败：' + String(e)));
-            }}>保存</Button>
-          </>}>
+        <Dialog
+          clean
+          open
+          onOpenChange={(o) => { if (!o) setEditThread(null); }}
+          title={editThread.isNew ? '新增剧情线' : '编辑剧情线：' + editThread.data.title}
+          size="md"
+          footer={
+            <>
+              <Button size="sm" variant="ghost" onClick={() => setEditThread(null)}>取消</Button>
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() => {
+                  const d = editThread.data;
+                  const id = d.id.trim().replace(/^@/, '').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
+                  if (!id) { notify('请填写剧情线 ID'); return; }
+                  if (!d.title.trim()) { notify('请填写剧情线标题'); return; }
+                  if (!Number.isSafeInteger(d.maxSteps) || d.maxSteps < 1 || d.progress > d.maxSteps) {
+                    notify('总步数必须是正整数，并且不能小于当前进度'); return;
+                  }
+                  const payload = {
+                    title: d.title.trim(),
+                    actor: d.actor.trim(),
+                    status: normalizeThreadStatus(d.status),
+                    progress: Math.max(0, Math.min(d.maxSteps, Math.round(d.progress))),
+                    maxSteps: Math.max(1, Math.round(d.maxSteps)),
+                    stage: d.stage.trim(),
+                    trigger: d.trigger.trim(),
+                    visibility: d.visibility,
+                    links: d.links || [],
+                    log: d.log || [],
+                  };
+                  const old = threads.find((t) => t.id === id);
+                  if (editThread.isNew && old) { notify('这个剧情线 ID 已使用，请换一个'); return; }
+                  if (!editThread.isNew && !old) { notify('剧情线已变化，请重新打开'); return; }
+                  const patch = Object.fromEntries(Object.entries(payload).filter(([key, value]) =>
+                    !old || JSON.stringify(value) !== JSON.stringify(old[key as keyof VarsThreadEntry])));
+                  if (!Object.keys(patch).length) { setEditThread(null); return; }
+                  if (liveInteract) {
+                    const op = (editThread.isNew
+                      ? { $createEntity: { ['threads.' + id]: payload } }
+                      : { $set: { ['@' + id]: patch } }) as unknown as Json;
+                    void liveInteract.perform({
+                      title: (editThread.isNew ? '新增剧情线「' : '更新剧情线「') + payload.title + '」',
+                      ops: [op],
+                      narrate: (editThread.isNew ? '玩家新增剧情线「' : '玩家更新剧情线「') + payload.title + '」',
+                    }).then((r) => {
+                      if (r.ok) { setEditThread(null); setSel(id); }
+                      else notify('保存失败：' + r.error);
+                    });
+                    return;
+                  }
+                  void api.threads.upsert(id, { ...d }).then(
+                    () => { setEditThread(null); setSel(id); notify('已保存剧情线'); },
+                    (e: unknown) => notify('保存失败：' + String(e)),
+                  );
+                }}
+              >
+                保存
+              </Button>
+            </>
+          }
+        >
           <div style={{ display: 'grid', gap: 8 }}>
             <Grid2>
-              <Field label="暗线 ID"><TextField size="sm" disabled={!editThread.isNew} placeholder="如 t_audit" value={editThread.data.id} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, id: e.target.value } })} /></Field>
-              <Field label="标题"><TextField size="sm" value={editThread.data.title} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, title: e.target.value } })} /></Field>
+              <Field label="剧情线 ID">
+                <TextField size="sm" disabled={!editThread.isNew} placeholder="如 t_audit" value={editThread.data.id} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, id: e.target.value } })} />
+              </Field>
+              <Field label="标题">
+                <TextField size="sm" value={editThread.data.title} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, title: e.target.value } })} />
+              </Field>
             </Grid2>
             <Grid2>
-              <Field label="主体"><TextField size="sm" value={editThread.data.actor} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, actor: e.target.value } })} /></Field>
-              <Field label="当前阶段"><TextField size="sm" value={editThread.data.stage} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, stage: e.target.value } })} /></Field>
+              <Field label="推进方">
+                <TextField size="sm" value={editThread.data.actor} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, actor: e.target.value } })} />
+              </Field>
+              <Field label="当前阶段">
+                <TextField size="sm" value={editThread.data.stage} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, stage: e.target.value } })} />
+              </Field>
             </Grid2>
-            <Field label="触发后果"><TextField size="sm" value={editThread.data.trigger} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, trigger: e.target.value } })} /></Field>
+            <Field label="满格触发">
+              <TextField size="sm" value={editThread.data.trigger} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, trigger: e.target.value } })} />
+            </Field>
             <Grid2>
               <Field label="状态">
-                <Select size="sm" value={editThread.data.status} onValueChange={(v) => setEditThread({ ...editThread, data: { ...editThread.data, status: v as VarsThreadEntry['status'] } })} options={[
-                  { value: 'active', label: '推进中' }, { value: 'dormant', label: '休眠' }, { value: 'resolved', label: '已结清' }
-                ]} />
+                <Select
+                  size="sm"
+                  value={normalizeThreadStatus(editThread.data.status)}
+                  onValueChange={(v) => setEditThread({ ...editThread, data: { ...editThread.data, status: v as VarsThreadEntry['status'] } })}
+                  options={[
+                    { value: 'active', label: '推进中' },
+                    { value: 'paused', label: '暂停' },
+                    { value: 'resolved', label: '已结清' },
+                    { value: 'failed', label: '已失败' },
+                  ]}
+                />
               </Field>
-              <Field label="可见性">
-                <Select size="sm" value={editThread.data.visibility} onValueChange={(v) => setEditThread({ ...editThread, data: { ...editThread.data, visibility: v as VarsThreadEntry['visibility'] } })} options={[
-                  { value: 'hidden', label: '暗线（未知）' }, { value: 'known', label: '明线（已知）' }
-                ]} />
+              <Field label="类型">
+                <Select
+                  size="sm"
+                  value={editThread.data.visibility}
+                  onValueChange={(v) => setEditThread({ ...editThread, data: { ...editThread.data, visibility: v as VarThreadKind } })}
+                  options={[
+                    { value: 'known', label: '明线（主角已知）' },
+                    { value: 'hidden', label: '暗线（幕后酝酿）' },
+                    { value: 'parallel', label: '平行线（视角外随时间推进）' },
+                  ]}
+                />
               </Field>
-              <Field label="进度"><TextField size="sm" type="number" min={0} max={8} value={String(editThread.data.progress)} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, progress: Math.max(0, Math.min(8, Math.round(Number(e.target.value) || 0))) } })} /></Field>
-              <Field label="总格数（2~8）"><TextField size="sm" type="number" min={2} max={8} value={String(editThread.data.maxSteps)} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, maxSteps: Math.max(2, Math.min(8, Math.round(Number(e.target.value) || 4))) } })} /></Field>
+              <Field label="进度">
+                <TextField size="sm" type="number" min={0} max={editThread.data.maxSteps} value={String(editThread.data.progress)} onChange={(e) => setEditThread({ ...editThread, data: { ...editThread.data, progress: Math.max(0, Math.min(editThread.data.maxSteps, Math.round(Number(e.target.value) || 0))) } })} />
+              </Field>
+              <Field label="总步数（至少 1 步）">
+                <TextField size="sm" type="number" min={1} value={String(editThread.data.maxSteps)} onChange={(e) => {
+                  const mx = Math.max(1, Math.round(Number(e.target.value) || 1));
+                  setEditThread({ ...editThread, data: { ...editThread.data, maxSteps: mx } });
+                }} />
+              </Field>
             </Grid2>
             {allLinkOptions.length ? (
-              <Field label="关联实体 (links · 用于角色卡与势力卡反向聚合)">
+              <Field label="关联实体">
                 <Row>
                   {allLinkOptions.map((opt) => {
                     const cur = editThread.data.links || [];
                     const on = cur.includes(opt.id);
                     return (
-                      <button key={opt.id} type="button" onClick={() => setEditThread({
-                        ...editThread, data: { ...editThread.data, links: on ? cur.filter((x) => x !== opt.id) : [...cur, opt.id] }
-                      })} style={{
-                        padding: '2px 8px', borderRadius: 999, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
-                        border: 'var(--k-border-w) solid ' + (on ? 'var(--k-accent)' : 'var(--k-divider)'),
-                        background: on ? 'var(--k-selected)' : 'var(--k-surface-1)',
-                        color: on ? 'var(--k-on-selected)' : 'var(--k-on-muted)'
-                      }}>{opt.label}</button>
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setEditThread({ ...editThread, data: { ...editThread.data, links: on ? cur.filter((x) => x !== opt.id) : [...cur, opt.id] } })}
+                        style={{
+                          padding: '2px 8px', borderRadius: 999, fontSize: 'var(--k-fs-xs)', cursor: 'pointer',
+                          border: 'var(--k-border-w) solid ' + (on ? 'var(--k-accent)' : 'var(--k-divider)'),
+                          background: on ? 'var(--k-selected)' : 'var(--k-surface-1)',
+                          color: on ? 'var(--k-on-selected)' : 'var(--k-on-muted)',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
                     );
                   })}
                 </Row>
@@ -1033,92 +815,151 @@ function WorldTab({ api, notify, spoilerOn, revealed, onReveal, subTab, setSubTa
         </Dialog>
       ) : null}
 
-      {editWorld ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setEditWorld(null); } }} title={editWorld.isNew ? '新增世界志条目' : ('编辑世界志：' + editWorld.data.name)} size="md"
-          footer={<>
-            <Button size="sm" variant="ghost" onClick={() => setEditWorld(null)}>取消</Button>
-            <Button size="sm" variant="primary" onClick={() => {
-              const d = editWorld.data;
-              const id = d.id.trim().replace(/^@/, '').replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
-              if (!id || !d.name.trim()) { notify('请填写 ID 与名称'); return; }
-              void api.world?.upsert(id, { ...d }).then(() => { setEditWorld(null); notify('已保存世界志条目'); }, (e: unknown) => notify('保存失败：' + String(e)));
-            }}>保存</Button>
-          </>}>
-          <div style={{ display: 'grid', gap: 8 }}>
-            <Grid2>
-              <Field label="条目 ID"><TextField size="sm" disabled={!editWorld.isNew} placeholder="如 w_rule_curfew" value={editWorld.data.id} onChange={(e) => setEditWorld({ ...editWorld, data: { ...editWorld.data, id: e.target.value } })} /></Field>
-              <Field label="名称"><TextField size="sm" value={editWorld.data.name} onChange={(e) => setEditWorld({ ...editWorld, data: { ...editWorld.data, name: e.target.value } })} /></Field>
-              <Field label="分类 (kind)">
-                <Select size="sm" value={String(editWorld.data.kind)} onValueChange={(v) => setEditWorld({ ...editWorld, data: { ...editWorld.data, kind: v } })} options={WORLD_KINDS.map((k) => ({ value: k, label: worldKindIcon(k) + ' ' + k }))} />
-              </Field>
-              <Field label="来源 (source)">
-                <Select size="sm" value={editWorld.data.source} onValueChange={(v) => setEditWorld({ ...editWorld, data: { ...editWorld.data, source: v === '玩家' ? '玩家' : '剧情' } })} options={[
-                  { value: '玩家', label: '玩家铁律（AI 禁改删）' }, { value: '剧情', label: '剧情沉淀' }
-                ]} />
-              </Field>
-            </Grid2>
-            <Field label="表层内容 (summary)"><TextArea rows={2} value={editWorld.data.summary} onChange={(e) => setEditWorld({ ...editWorld, data: { ...editWorld.data, summary: e.target.value } })} /></Field>
-            <Field label="幕后真相 (secret · 防全知)"><TextArea rows={2} value={editWorld.data.secret} onChange={(e) => setEditWorld({ ...editWorld, data: { ...editWorld.data, secret: e.target.value } })} /></Field>
-            <Grid2>
-              <Field label="状态 (status)"><TextField size="sm" value={editWorld.data.status} onChange={(e) => setEditWorld({ ...editWorld, data: { ...editWorld.data, status: e.target.value } })} /></Field>
-              <Field label="上级归属 (parent)">
-                <Select size="sm" value={editWorld.data.parent || '__none__'} onValueChange={(v) => setEditWorld({ ...editWorld, data: { ...editWorld.data, parent: v === '__none__' ? null : v } })} options={[
-                  { value: '__none__', label: '（无上级）' },
-                  ...worldEntries.filter((x) => x.id !== editWorld.data.id).map((x) => ({ value: x.id, label: worldKindIcon(x.kind) + ' ' + x.name }))
-                ]} />
-              </Field>
-            </Grid2>
-            <SettingRow label="主角已知 (known)" description="关闭时，防剧透模式下整卡折叠" control={<Switch size="sm" checked={editWorld.data.known} onCheckedChange={(v) => setEditWorld({ ...editWorld, data: { ...editWorld.data, known: v } })} />} />
-          </div>
-        </Dialog>
-      ) : null}
-
       {delThread ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setDelThread(null); } }} title="确认删除暗线" size="sm"
-          footer={<>
-            <Button size="sm" variant="ghost" onClick={() => setDelThread(null)}>取消</Button>
-            <Button size="sm" variant="danger" onClick={() => {
-              const t = delThread; setDelThread(null);
-              void api.threads.remove(t.id).then(() => notify('已删除暗线「' + t.title + '」'), (e: unknown) => notify('删除失败：' + String(e)));
-            }}>确认删除</Button>
-          </>}>
-          <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)' }}>确定要删除暗线「{delThread.title}」吗？</p>
+        <Dialog
+          clean
+          open
+          onOpenChange={(o) => { if (!o) setDelThread(null); }}
+          title="确认删除剧情线"
+          size="sm"
+          footer={
+            <>
+              <Button size="sm" variant="ghost" onClick={() => setDelThread(null)}>取消</Button>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  const t = delThread;
+                  setDelThread(null);
+                  if (liveInteract) {
+                    void liveInteract.perform({
+                      title: '删除剧情线「' + t.title + '」',
+                      ops: [{ $deleteEntity: ['@' + t.id] }],
+                      narrate: '玩家删除了剧情线「' + t.title + '」',
+                    }).then((r) => {
+                      if (!r.ok) notify('删除失败：' + r.error);
+                    });
+                    return;
+                  }
+                  void api.threads.remove(t.id).then(
+                    () => notify('已删除剧情线「' + t.title + '」'),
+                    (e: unknown) => notify('删除失败：' + String(e)),
+                  );
+                }}
+              >
+                确认删除
+              </Button>
+            </>
+          }
+        >
+          <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)' }}>确定要删除剧情线「{delThread.title}」吗？</p>
         </Dialog>
       ) : null}
-
-      {delWorld ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setDelWorld(null); } }} title="确认删除世界志条目" size="sm"
-          footer={<>
-            <Button size="sm" variant="ghost" onClick={() => setDelWorld(null)}>取消</Button>
-            <Button size="sm" variant="danger" onClick={() => {
-              const w = delWorld; setDelWorld(null);
-              void api.world?.remove(w.id).then(() => notify('已删除「' + w.name + '」'), (e: unknown) => notify('删除失败：' + String(e)));
-            }}>确认删除</Button>
-          </>}>
-          <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)' }}>确定要删除「{delWorld.name}」（@{delWorld.id}）吗？关联的地点/引用将自动清理。</p>
-        </Dialog>
-      ) : null}
-    </Stack>
+    </div>
   );
 }
 
-/* ───────── Tab 5：历史与调试 ───────── */
+function commitSourceBadge(c: Record<string, unknown>): { text: string; tone: 'accent' | 'info' | 'success' | 'neutral' } {
+  const actions = Array.isArray(c['actions']) ? (c['actions'] as Array<Record<string, unknown>>) : [];
+  for (const a of actions) {
+    const ai = a && a['authorInputs'] && typeof a['authorInputs'] === 'object' ? (a['authorInputs'] as Record<string, unknown>) : null;
+    const tag = String((ai && ai['sourceTag']) || '');
+    if (tag === 'postproc') return { text: '二次处理', tone: 'accent' };
+    if (tag === 'auto-init') return { text: '自动初始化', tone: 'success' };
+    if (tag === 'user-ui') return { text: '玩家操作', tone: 'info' };
+  }
+  if (actions.some((a) => a && a['kind'] === 'module')) return { text: '模块开关', tone: 'neutral' };
+  if (actions.some((a) => a && a['kind'] === 'settings')) return { text: '设置变更', tone: 'neutral' };
+  if (actions.some((a) => a && a['source'] === 'model')) return { text: '主模型直出', tone: 'neutral' };
+  if (actions.some((a) => a && a['source'] === 'user')) return { text: '玩家操作', tone: 'info' };
+  const direct = String(c['source'] || '');
+  if (direct === 'model' || direct === 'assistant') return { text: '主模型直出', tone: 'neutral' };
+  if (direct === 'user') return { text: '玩家操作', tone: 'info' };
+  return { text: direct || '提交', tone: 'neutral' };
+}
+
+function summarizeLatestCommit(c: Record<string, unknown> | undefined, model: StatusModel | null): string[] {
+  if (!c) return [];
+  const out: string[] = [];
+  const actions = Array.isArray(c['actions']) ? (c['actions'] as Array<Record<string, unknown>>) : [];
+  for (const a of actions) {
+    const ai = a && a['authorInputs'] && typeof a['authorInputs'] === 'object' ? (a['authorInputs'] as Record<string, unknown>) : null;
+    if (ai) {
+      if (typeof ai['summary'] === 'string' && ai['summary'].trim()) out.push(ai['summary'].trim());
+      if (typeof ai['narrate'] === 'string' && ai['narrate'].trim()) out.push(ai['narrate'].trim());
+    }
+    if (a && a['kind'] === 'module') {
+      out.push('模块 ' + String(a['module'] || '') + (a['enabled'] ? ' 开启' : ' 关闭'));
+    } else if (a && a['kind'] === 'settings') {
+      out.push('引擎上限设置更新');
+    }
+  }
+  const counts = new Map<string, number>();
+  const bump = (label: string) => counts.set(label, (counts.get(label) || 0) + 1);
+  const nameOf = (id: string) => {
+    const nm = model?.entityName(id);
+    return nm && nm !== id ? nm : id;
+  };
+  const dataPatch = Array.isArray(c['dataPatch']) ? (c['dataPatch'] as Array<Record<string, unknown>>) : [];
+  for (const p of dataPatch) {
+    const rawPath = String((p && p['path']) || '');
+    const segs = rawPath.split('/').filter(Boolean);
+    if (!segs.length) continue;
+    const root = segs[0];
+    if (root === 'characters' && segs[1]) {
+      if (segs[2] === 'relations') bump(nameOf(segs[1]) + ' 关系变动');
+      else bump(nameOf(segs[1]) + ' 档案更新');
+    } else if (root === 'threads' && segs[1]) {
+      if (segs[2] === 'progress') bump(nameOf(segs[1]) + ' 推进');
+      else bump(nameOf(segs[1]) + ' 更新');
+    } else if (root === 'places') bump('地图更新');
+    else if (root === 'lore') bump('设定更新');
+    else if (root === 'factions') bump('势力更新');
+    else if (root === 'buildings') bump('建筑更新');
+    else if (root === 'items' || root === 'abilities') bump('图鉴更新');
+    else if (root === 'meta' && segs[1] && /^(time|weather|temperature|mood|place|location|region)$/.test(segs[1])) bump('场景推进');
+  }
+  counts.forEach((n, label) => out.push(n > 1 ? (label + ' ×' + n) : label));
+  const seen = new Set<string>();
+  return out.filter((s) => (seen.has(s) ? false : (seen.add(s), true))).slice(0, 8);
+}
+
+/* ───────── 历史与调试（保留卡密原生 DebugTab + 本轮摘要/来源徽章/实体合并） ───────── */
 function DebugTab({ api, notify }: { api: VarsHubBridge; notify: (m: string) => void }): React.JSX.Element {
+  const model = React.useContext(ModelContext);
   const [viewMode, setViewMode] = React.useState<'state' | 'schema' | 'guide' | 'feedback' | 'visual'>('state');
-  const [sandboxInput, setSandboxInput] = React.useState('[\n  { "$createEntity": { "world.w_demo": { "$from": "@tpl_world_entry", "name": "沙盒测试设定", "kind": "设定", "summary": "测试 Schema v5" } } }\n]');
+  const [sandboxInput, setSandboxInput] = React.useState('[\n  { "$createEntity": { "lore.l_demo": { "title": "沙盒测试设定", "kind": "规则", "content": "测试 Schema v6" } } }\n]');
   const [sandboxOut, setSandboxOut] = React.useState('');
   const [commitOut, setCommitOut] = React.useState('');
   const [rebuildOpen, setRebuildOpen] = React.useState(false);
+  const [mergeColl, setMergeColl] = React.useState<'characters' | 'places'>('characters');
+  const [mergeKeep, setMergeKeep] = React.useState('');
+  const [mergeDrop, setMergeDrop] = React.useState('');
+  const [mergeConfirmOpen, setMergeConfirmOpen] = React.useState(false);
 
   const feedback = api.getLastFeedback();
   const inj = api.getPromptInjections();
   const history = api.getHistory();
+  const displayHistory = React.useMemo(() => history.slice().reverse(), [history]);
+  const currentCommit = React.useMemo(
+    () => (history.find((x) => (x as Record<string, unknown>)['current']) || history[history.length - 1]) as Record<string, unknown> | undefined,
+    [history],
+  );
+  const latestChips = React.useMemo(() => summarizeLatestCommit(currentCommit, model), [currentCommit, model]);
+  const mergeOptions = React.useMemo(() => {
+    if (!model) return [] as Array<{ value: string; label: string }>;
+    const map = (model.value([mergeColl]) as Record<string, Record<string, unknown>> | undefined) ?? {};
+    return Object.keys(map).map((id) => ({
+      value: id,
+      label: String(map[id]?.['name'] || id) + ' (' + id + ')',
+    }));
+  }, [model, mergeColl]);
 
   let previewText = '';
-  if (viewMode === 'state') { previewText = inj.stateBlock || '（空）'; }
-  else if (viewMode === 'schema') { previewText = inj.schemaBlock || '（空）'; }
-  else if (viewMode === 'guide') { previewText = inj.guideBlock || '（空）'; }
-  else if (viewMode === 'feedback') { previewText = inj.feedbackBlock || '（空）'; }
+  if (viewMode === 'state') previewText = inj.stateBlock || '（空）';
+  else if (viewMode === 'schema') previewText = inj.schemaBlock || '（空）';
+  else if (viewMode === 'guide') previewText = inj.guideBlock || '（空）';
+  else if (viewMode === 'feedback') previewText = inj.feedbackBlock || '（空）';
   else {
     const pv = api.getContextPreview({ view: 'postproc_visual' });
     const pvObj = pv && typeof pv === 'object' ? (pv as { toon?: string; json?: string }) : null;
@@ -1130,13 +971,63 @@ function DebugTab({ api, notify }: { api: VarsHubBridge; notify: (m: string) => 
     try { parsed = JSON.parse(sandboxInput); } catch (e) { setSandboxOut('JSON 解析失败：' + String(e)); return; }
     const task = commit ? api.submitOps(parsed) : api.previewOps(parsed);
     void task.then(
-      (res) => { setSandboxOut((commit ? '【已提交】\n' : '【预演结果（未落盘）】\n') + JSON.stringify(res ?? { ok: true }, null, 2)); if (commit) { notify('沙盒算子已提交'); } },
-      (err: unknown) => setSandboxOut('执行失败：' + String(err))
+      (res) => {
+        setSandboxOut((commit ? '【已提交】\n' : '【预演结果（未落盘）】\n') + JSON.stringify(res ?? { ok: true }, null, 2));
+        if (commit) notify('沙盒算子已提交');
+      },
+      (err: unknown) => setSandboxOut('执行失败：' + String(err)),
     );
   };
 
   return (
     <Stack>
+      <SettingSection title="本轮变动摘要" badge={<Badge tone={latestChips.length ? 'accent' : 'neutral'}>{history.length ? ('Round #' + (api.status().round ?? api.getRound())) : '暂无提交'}</Badge>}>
+        {latestChips.length ? (
+          <div className="kv-summary-chips">
+            {latestChips.map((ch, idx) => <Badge key={idx} tone="info">{ch}</Badge>)}
+          </div>
+        ) : (
+          <Note>最近一次提交暂无可展示的结构化变动摘要。</Note>
+        )}
+      </SettingSection>
+
+      <SettingSection title="合并重复实体" badge={<Badge>原子事务 · 可撤销</Badge>}>
+        <div className="kv-merge-tool">
+          <Segmented
+            size="sm"
+            label="合并集合"
+            value={mergeColl}
+            onValueChange={(v) => { setMergeColl(v as 'characters' | 'places'); setMergeKeep(''); setMergeDrop(''); }}
+            options={[
+              { value: 'characters', label: '角色' },
+              { value: 'places', label: '地点' },
+            ]}
+          />
+          {mergeOptions.length >= 2 ? (
+            <Grid2>
+              <Field label="保留（主实体）">
+                <Select size="sm" value={mergeKeep || mergeOptions[0]?.value || ''} onValueChange={setMergeKeep} options={mergeOptions} />
+              </Field>
+              <Field label="合入并删除（重复实体）">
+                <Select size="sm" value={mergeDrop || mergeOptions[1]?.value || ''} onValueChange={setMergeDrop} options={mergeOptions} />
+              </Field>
+            </Grid2>
+          ) : (
+            <Note>当前集合少于 2 个实体，无需合并。</Note>
+          )}
+          <Row>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!api.status().ready || !api.mergeEntities || mergeOptions.length < 2 || (mergeKeep || mergeOptions[0]?.value) === (mergeDrop || mergeOptions[1]?.value)}
+              onClick={() => setMergeConfirmOpen(true)}
+            >
+              核对并合并
+            </Button>
+          </Row>
+        </div>
+      </SettingSection>
+
       <SettingSection title="上轮引擎反馈（L1 / L2）" badge={<Badge tone={feedback.length ? 'warning' : 'neutral'}>{feedback.length + ' 条'}</Badge>}>
         {feedback.length ? (
           <div style={{ display: 'grid', gap: 4 }}>
@@ -1144,23 +1035,48 @@ function DebugTab({ api, notify }: { api: VarsHubBridge; notify: (m: string) => 
               <div key={i} style={{ fontSize: 'var(--k-fs-xs)', padding: '5px 8px', borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
                 <Badge tone="warning">{f.level || 'L2'}</Badge>{' '}
                 {f.code ? <code>[{f.code}]</code> : null}{' '}
-                <span>{f.message || ''}</span>{f.path ? <span style={{ color: 'var(--k-on-muted)' }}> ({f.path})</span> : null}
+                <span>{f.message || ''}</span>
+                {f.path ? <span style={{ color: 'var(--k-on-muted)' }}> ({f.path})</span> : null}
               </div>
             ))}
           </div>
-        ) : <Note>暂无警告或截断反馈。</Note>}
+        ) : (
+          <Note>暂无警告或截断反馈。</Note>
+        )}
       </SettingSection>
 
       <SettingSection
         title="注入上下文实时预览"
         badge={<Badge>{previewText.length + ' 字 · ~' + Math.ceil(previewText.length / 1.8) + ' tok'}</Badge>}
-        aside={<Button size="sm" onClick={() => {
-          try { void navigator.clipboard.writeText(previewText); notify('已复制预览内容'); } catch { notify('无法访问剪贴板'); }
-        }}>复制</Button>}>
-        <Segmented size="sm" label="上下文视图" value={viewMode} onValueChange={(v) => setViewMode(v as typeof viewMode)} options={[
-          { value: 'state', label: 'State' }, { value: 'schema', label: 'Schema' }, { value: 'guide', label: 'Guide' },
-          { value: 'feedback', label: 'Feedback' }, { value: 'visual', label: 'Visual' }
-        ]} />
+        aside={
+          <Button
+            size="sm"
+            onClick={() => {
+              try {
+                void navigator.clipboard.writeText(previewText);
+                notify('已复制预览内容');
+              } catch {
+                notify('无法访问剪贴板');
+              }
+            }}
+          >
+            复制
+          </Button>
+        }
+      >
+        <Segmented
+          size="sm"
+          label="上下文视图"
+          value={viewMode}
+          onValueChange={(v) => setViewMode(v as typeof viewMode)}
+          options={[
+            { value: 'state', label: 'State' },
+            { value: 'schema', label: 'Schema' },
+            { value: 'guide', label: 'Guide' },
+            { value: 'feedback', label: 'Feedback' },
+            { value: 'visual', label: 'Visual' },
+          ]}
+        />
         <pre style={{ margin: 0, maxHeight: 220, overflowY: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 'var(--k-fs-xs)', padding: 8, borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>{previewText}</pre>
       </SettingSection>
 
@@ -1183,18 +1099,21 @@ function DebugTab({ api, notify }: { api: VarsHubBridge; notify: (m: string) => 
             <Button size="sm" disabled={!api.status().ready} onClick={() => { void api.reprocessLatest().then(() => notify('已重处理最新楼'), (e: unknown) => notify('重处理失败：' + String(e))); }}>重处理最新楼</Button>
             <Button size="sm" variant="danger" disabled={!api.status().ready} onClick={() => setRebuildOpen(true)}>重建归档</Button>
           </Row>
-        }>
-        {history.length ? (
+        }
+      >
+        {displayHistory.length ? (
           <div style={{ display: 'grid', gap: 6, maxHeight: 220, overflowY: 'auto' }}>
-            {history.slice(0, 30).map((c, idx) => {
+            {displayHistory.slice(0, 30).map((c, idx) => {
               const cid = String(c.id || c.commitId || '');
-              const prev = history[idx + 1];
-              const pid = prev ? String(prev.id || prev.commitId || '') : '';
+              const prev = displayHistory[idx + 1];
+              const pid = typeof c.parentId === 'string' && c.parentId ? c.parentId : (prev ? String(prev.id || prev.commitId || '') : '');
+              const srcBadge = commitSourceBadge(c as Record<string, unknown>);
+              const rowSummary = summarizeLatestCommit(c as Record<string, unknown>, model).slice(0, 2).join(' · ') || c.summary || c.label || (c.round !== undefined ? 'Round ' + c.round : '');
               return (
                 <Row key={cid || idx}>
-                  <Badge>{cid ? cid.slice(0, 8) : ('#' + idx)}</Badge>
-                  <Badge tone="info">{c.source || 'commit'}</Badge>
-                  <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>{c.summary || c.label || (c.round !== undefined ? ('Round ' + c.round) : '')}</span>
+                  <Badge>{cid ? cid.slice(0, 8) : '#' + idx}</Badge>
+                  <Badge tone={srcBadge.tone}>{srcBadge.text}</Badge>
+                  <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>{rowSummary}</span>
                   <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 4 }}>
                     {cid ? <Button size="sm" variant="ghost" onClick={() => { void api.inspectCommit(cid).then((r) => setCommitOut(JSON.stringify(r, null, 2)), (e: unknown) => setCommitOut(String(e))); }}>详情</Button> : null}
                     {cid && pid ? <Button size="sm" variant="ghost" onClick={() => { void api.compareCommits(pid, cid).then((r) => setCommitOut(JSON.stringify(r, null, 2)), (e: unknown) => setCommitOut(String(e))); }}>差异</Button> : null}
@@ -1203,24 +1122,497 @@ function DebugTab({ api, notify }: { api: VarsHubBridge; notify: (m: string) => 
               );
             })}
           </div>
-        ) : <Note>暂无提交记录。</Note>}
+        ) : (
+          <Note>暂无提交记录。</Note>
+        )}
         {commitOut ? (
           <pre style={{ margin: 0, maxHeight: 200, overflowY: 'auto', whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: 'var(--k-fs-xs)', padding: 8, borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>{commitOut}</pre>
         ) : null}
       </SettingSection>
 
+      {mergeConfirmOpen ? (
+        <Dialog
+          clean
+          open
+          onOpenChange={(o) => { if (!o) setMergeConfirmOpen(false); }}
+          title="确认合并重复实体"
+          size="sm"
+          footer={
+            <>
+              <Button size="sm" variant="ghost" onClick={() => setMergeConfirmOpen(false)}>取消</Button>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  const keepId = mergeKeep || mergeOptions[0]?.value || '';
+                  const dropId = mergeDrop || mergeOptions[1]?.value || '';
+                  setMergeConfirmOpen(false);
+                  if (!api.mergeEntities || !keepId || !dropId || keepId === dropId) return;
+                  void api.mergeEntities(mergeColl, keepId, dropId).then(
+                    (r) => {
+                      if (r && r.ok) { setMergeKeep(''); setMergeDrop(''); notify('已合并「' + dropId + '」→「' + keepId + '」'); }
+                      else notify('合并失败：' + (r?.error || '未知错误'));
+                    },
+                    (e: unknown) => notify('合并失败：' + String(e)),
+                  );
+                }}
+              >
+                确认合并
+              </Button>
+            </>
+          }
+        >
+          <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)', lineHeight: 1.6 }}>
+            保留「<strong>{mergeKeep || mergeOptions[0]?.value}</strong>」的名称，迁入「<strong>{mergeDrop || mergeOptions[1]?.value}</strong>」的资料、关系、计划和物品，并更新引用。可叠加物品数量相加。遇到冲突会停止，成功后才删除重复记录。
+          </p>
+        </Dialog>
+      ) : null}
+
       {rebuildOpen ? (
-        <Dialog clean open onOpenChange={(o) => { if (!o) { setRebuildOpen(false); } }} title="确认重建归档" size="sm"
-          footer={<>
-            <Button size="sm" variant="ghost" onClick={() => setRebuildOpen(false)}>取消</Button>
-            <Button size="sm" variant="danger" onClick={() => {
-              setRebuildOpen(false);
-              void api.rebuild().then(() => notify('已重建归档'), (e: unknown) => notify('重建失败：' + String(e)));
-            }}>确认重建</Button>
-          </>}>
+        <Dialog
+          clean
+          open
+          onOpenChange={(o) => { if (!o) setRebuildOpen(false); }}
+          title="确认重建归档"
+          size="sm"
+          footer={
+            <>
+              <Button size="sm" variant="ghost" onClick={() => setRebuildOpen(false)}>取消</Button>
+              <Button
+                size="sm"
+                variant="danger"
+                onClick={() => {
+                  setRebuildOpen(false);
+                  void api.rebuild().then(() => notify('已重建归档'), (e: unknown) => notify('重建失败：' + String(e)));
+                }}
+              >
+                确认重建
+              </Button>
+            </>
+          }
+        >
           <p style={{ margin: 0, fontSize: 'var(--k-fs-sm)' }}>将根据当前聊天重新构建归档，确认继续？</p>
         </Dialog>
       ) : null}
+    </Stack>
+  );
+}
+
+/* ───────── ⚙ 设置视图（5 子页签） ───────── */
+function SettingsModulesTab({ api, notify, onJumpPostProc }: { api: VarsHubBridge; notify: (m: string) => void; onJumpPostProc: () => void }): React.JSX.Element {
+  const st = api.status();
+  const modes = api.getModes();
+  const slices = api.getSlices ? api.getSlices() : { drives: true, social: true, rp: false, assets: false, nsfw: false, lore: true, factions: true, buildings: true };
+  const attrSystem = api.getAttrSystem ? api.getAttrSystem() : 'attr_dnd';
+  const scaleMode = api.getScaleMode ? api.getScaleMode() : 'scale_num';
+  const inlineMods = api.getInlineSolveModules();
+  const postMods = api.getPostProcEnabledModules();
+  const migration = api.getMigration ? api.getMigration() : undefined;
+  const rpOn = !!(slices.rp || slices.char_rpg);
+  const statusTone = st.dirty ? 'danger' : st.ready ? 'success' : 'warning';
+  const statusText = st.dirty ? '历史分叉' : st.ready ? '已就绪' : st.phase === 'loading' ? '连接中…' : '离线';
+  const External = ICONS['external-link'];
+
+  const renderSliceCheckbox = (sl: { id: VarSliceId; label: string; hint: string }, checked: boolean, disabled: boolean) => (
+    <label
+      key={sl.id}
+      title={sl.hint}
+      style={{
+        display: 'inline-flex', alignItems: 'center', gap: 6, padding: '4px 9px', borderRadius: 8,
+        cursor: disabled ? 'not-allowed' : 'pointer', fontSize: 'var(--k-fs-xs)',
+        border: 'var(--k-border-w) solid ' + (checked && !disabled ? 'var(--k-accent)' : 'var(--k-divider)'),
+        background: checked && !disabled ? 'var(--k-selected)' : 'var(--k-surface-0)',
+        color: checked && !disabled ? 'var(--k-on-selected)' : 'var(--k-on)',
+      }}
+    >
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(e) => {
+          if (api.setSlice) {
+            api.setSlice(sl.id, e.target.checked);
+            notify(sl.label + (e.target.checked ? ' 已开启' : ' 已关闭'));
+          }
+        }}
+      />
+      <span>{sl.label}</span>
+    </label>
+  );
+
+  return (
+    <Stack>
+      <SettingSection
+        title="SOLVE 状态引擎"
+        badge={<Badge tone={statusTone}>{statusText}</Badge>}
+        aside={
+          <Button size="sm" onClick={() => { void api.reconnect().then((ok) => notify(ok ? 'SOLVE 已连接' : 'SOLVE 连接失败')); }}>
+            重连
+          </Button>
+        }
+      >
+        <Row>
+          <Badge>{(st.defId || 'kami-official-v1') + ' · Schema v' + (st.schemaVersion ?? 6)}</Badge>
+          <Badge tone="info">{'Round #' + (st.round ?? api.getRound())}</Badge>
+          <Badge>{'角色 ' + (st.characterCount ?? 0)}</Badge>
+          <Badge>{'剧情线 ' + (st.threadCount ?? 0)}</Badge>
+          <Badge>{'世界 ' + (st.worldCount ?? 0)}</Badge>
+        </Row>
+        {st.error ? <Note tone={st.dirty ? 'danger' : 'warning'}>{st.error}</Note> : null}
+        {migration ? (
+          <div style={{ padding: '7px 10px', borderRadius: 'var(--k-r-sm)', border: '1px solid var(--k-warning)', background: 'var(--k-surface-1)', fontSize: 'var(--k-fs-xs)' }}>
+            待迁移：<strong>{migration.group}</strong> 将在下一轮由「{migration.from || '无'}」切换为「{migration.to}」
+          </div>
+        ) : null}
+      </SettingSection>
+
+      <SettingSection title="模块开关" badge={<Badge tone="accent">{'直出 ' + inlineMods.length + ' · 二次 ' + postMods.length}</Badge>}>
+        <CardStack>
+          <div className="kv-scope-banner">
+            <span>三态模式：<strong>全局随预设</strong> · 子开关与体系：<strong>当前聊天</strong></span>
+            {api.saveSlicesAsGlobalDefault ? (
+              <Button size="sm" variant="ghost" onClick={() => { api.saveSlicesAsGlobalDefault?.(); notify('已将当前子开关与体系设为新聊天默认'); }}>
+                设为新聊天默认
+              </Button>
+            ) : null}
+          </div>
+          <div style={{ padding: '7px 10px', borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', borderLeft: '3px solid var(--k-accent)', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', lineHeight: 1.55 }}>
+            共享算子协议：{inlineMods.length > 0 ? <Badge tone="success">已自动开启</Badge> : <Badge>已关闭</Badge>}
+            {'　'}二次处理合并请求，默认仅手动。自动运行请在二次处理中开启
+            {postMods.length > 0 ? <> <Button size="sm" variant="ghost" onClick={onJumpPostProc}>去二次处理</Button></> : null}
+          </div>
+          {MODULE_META.map((mod) => {
+            const curMode = modes[mod.id] || 'off';
+            return (
+              <div key={mod.id} className="kv-module-group">
+                <Row>
+                  <strong style={{ fontSize: 'var(--k-fs-sm)' }}>{mod.title}</strong>
+                  {mod.id === 'illustration' && api.openImagePanel ? (
+                    <Button size="sm" variant="ghost" onClick={() => api.openImagePanel?.('overview')}>
+                      生图设置 {External ? <External width={12} height={12} aria-hidden="true" /> : null}
+                    </Button>
+                  ) : null}
+                  <span style={{ marginLeft: 'auto' }}>
+                    <Segmented
+                      size="sm"
+                      label={mod.title + ' 运行模式'}
+                      value={curMode}
+                      options={[
+                        { value: 'off', label: '关闭' },
+                        { value: 'inline', label: '直出' },
+                        { value: 'postproc', label: '二次处理' },
+                      ]}
+                      onValueChange={(v) => {
+                        const res = api.setModuleMode(mod.id, v as VarModuleMode);
+                        if (!res.ok) notify(res.msg || '切换失败');
+                        else notify(mod.title + ' 已切换为「' + (v === 'off' ? '关闭' : v === 'inline' ? '随正文直出' : '二次处理') + '」');
+                      }}
+                    />
+                  </span>
+                </Row>
+                <Note>{mod.note[curMode]}</Note>
+                {mod.id === 'characters' ? (
+                  <div className="kv-module-sub" style={{ opacity: curMode === 'off' ? 0.5 : 1 }}>
+                    <Row>
+                      {CHAR_SLICE_META.map((sl) => {
+                        const checked = sl.id === 'drives' ? slices.drives !== false
+                          : sl.id === 'social' ? slices.social !== false
+                          : sl.id === 'rp' ? rpOn
+                          : sl.id === 'assets' ? !!slices.assets
+                          : !!(slices.nsfw || slices.char_nsfw);
+                        return renderSliceCheckbox(sl, checked, curMode === 'off');
+                      })}
+                    </Row>
+                    {rpOn && curMode !== 'off' ? (
+                      <div style={{ display: 'grid', gap: 6, paddingTop: 4 }}>
+                        <div className="kv-radio-row">
+                          <Note>属性体系：</Note>
+                          <Segmented
+                            size="sm"
+                            label="属性体系"
+                            value={attrSystem}
+                            options={ATTR_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                            onValueChange={(v) => {
+                              api.setAttrSystem?.(v as VarAttrSystemId);
+                              notify('属性体系已切换为 ' + (ATTR_OPTIONS.find((x) => x.id === v)?.label ?? v));
+                            }}
+                          />
+                        </div>
+                        <div className="kv-radio-row">
+                          <Note>量表与熟练度：</Note>
+                          <Segmented
+                            size="sm"
+                            label="量表与熟练度"
+                            value={scaleMode}
+                            options={SCALE_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+                            onValueChange={(v) => {
+                              api.setScaleMode?.(v as VarScaleModeId);
+                              notify('量表模式已切换为 ' + (SCALE_OPTIONS.find((x) => x.id === v)?.label ?? v));
+                            }}
+                          />
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                ) : null}
+                {mod.id === 'world' ? (
+                  <div className="kv-module-sub" style={{ opacity: curMode === 'off' ? 0.5 : 1 }}>
+                    <Row>
+                      {WORLD_SLICE_META.map((sl) => {
+                        const checked = sl.id === 'lore' ? slices.lore !== false
+                          : sl.id === 'factions' ? slices.factions !== false
+                          : slices.buildings !== false;
+                        return renderSliceCheckbox(sl, checked, curMode === 'off');
+                      })}
+                    </Row>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </CardStack>
+      </SettingSection>
+    </Stack>
+  );
+}
+
+function SettingsLimitsTab({ api, notify }: { api: VarsHubBridge; notify: (m: string) => void }): React.JSX.Element {
+  const settings = api.getSettings() as SolveSettingsShape | null;
+  const [listDrafts, setListDrafts] = React.useState<Record<string, { warn: string; max: string }>>({});
+  const [deltaDrafts, setDeltaDrafts] = React.useState<Record<string, string>>({});
+
+  const listsSig = JSON.stringify(settings?.lists || null);
+  const deltaSig = JSON.stringify(settings?.maxDelta || null);
+  React.useEffect(() => {
+    const next: Record<string, { warn: string; max: string }> = {};
+    if (settings?.lists) {
+      for (const [k, v] of Object.entries(settings.lists)) {
+        next[k] = { warn: String(v.warn ?? v.default?.warn ?? 0), max: String(v.max ?? v.default?.max ?? 30) };
+      }
+    }
+    setListDrafts(next);
+    const nextD: Record<string, string> = {};
+    if (settings?.maxDelta) {
+      for (const [k, v] of Object.entries(settings.maxDelta)) {
+        nextD[k] = String(v.value ?? v.default ?? 0);
+      }
+    }
+    setDeltaDrafts(nextD);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listsSig, deltaSig]);
+
+  return (
+    <Stack>
+      <SettingSection title="列表上限与预警线">
+        {settings?.lists && Object.keys(settings.lists).length ? (
+          <CardStack>
+            {Object.entries(settings.lists).map(([k, v]) => {
+              const draft = listDrafts[k] || { warn: String(v.warn ?? 0), max: String(v.max ?? 30) };
+              const isCustom = v.default && (v.max !== v.default.max || v.warn !== v.default.warn);
+              return (
+                <div key={k} style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', padding: '7px 10px', borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
+                  <span style={{ fontSize: 'var(--k-fs-xs)', fontWeight: 600, minWidth: 110 }}>{v.label || k}</span>
+                  <Row>
+                    <Note>预警</Note>
+                    <span style={{ width: 68 }}>
+                      <TextField size="sm" type="number" min={0} max={9999} aria-label={(v.label || k) + '预警线'} value={draft.warn} onChange={(e) => setListDrafts((p) => ({ ...p, [k]: { ...draft, warn: e.target.value } }))} />
+                    </span>
+                    <Note>上限</Note>
+                    <span style={{ width: 68 }}>
+                      <TextField size="sm" type="number" min={1} max={9999} aria-label={(v.label || k) + '上限'} value={draft.max} onChange={(e) => setListDrafts((p) => ({ ...p, [k]: { ...draft, max: e.target.value } }))} />
+                    </span>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        const maxN = Math.max(1, Math.min(9999, Math.round(Number(draft.max) || (v.default?.max ?? 30))));
+                        const warnN = Math.max(0, Math.min(maxN, Math.round(Number(draft.warn) || 0)));
+                        void api.setSettings({ lists: { [k]: { max: maxN, warn: warnN } } }).then(
+                          () => notify('已保存「' + (v.label || k) + '」上限 ' + maxN),
+                          (e: unknown) => notify('保存失败：' + String(e)),
+                        );
+                      }}
+                    >
+                      应用
+                    </Button>
+                    {isCustom ? (
+                      <Button size="sm" variant="ghost" onClick={() => {
+                        void api.setSettings({ lists: { [k]: null } }).then(
+                          () => notify('已恢复默认'),
+                          (e: unknown) => notify('恢复失败：' + String(e)),
+                        );
+                      }}>恢复默认</Button>
+                    ) : null}
+                  </Row>
+                </div>
+              );
+            })}
+          </CardStack>
+        ) : (
+          <Note>暂无可配置的列表上限（离线或引擎未提供设置项）。</Note>
+        )}
+      </SettingSection>
+
+      <SettingSection title="单次数值变化上限 (maxDelta)">
+        {settings?.maxDelta && Object.keys(settings.maxDelta).length ? (
+          <CardStack>
+            {Object.entries(settings.maxDelta).map(([k, v]) => {
+              const val = deltaDrafts[k] ?? String(v.value ?? v.default ?? 0);
+              return (
+                <SettingRow
+                  key={k}
+                  label={MAX_DELTA_LABELS[k] || k}
+                  description="0 表示不限制；超出上限会被引擎截断并产生 L2 提示"
+                  control={
+                    <Row>
+                      <span style={{ width: 72 }}>
+                        <TextField size="sm" type="number" min={0} max={999} aria-label={k + '单次上限'} value={val} onChange={(e) => setDeltaDrafts((p) => ({ ...p, [k]: e.target.value }))} />
+                      </span>
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          const n = Math.max(0, Math.min(999, Math.round(Number(val) || 0)));
+                          void api.setSettings({ maxDelta: { [k]: n } }).then(
+                            () => notify('已保存 ' + k + ' 单次上限 = ' + n),
+                            (e: unknown) => notify('保存失败：' + String(e)),
+                          );
+                        }}
+                      >
+                        应用
+                      </Button>
+                    </Row>
+                  }
+                />
+              );
+            })}
+          </CardStack>
+        ) : (
+          <Note>暂无单次变化上限设置。</Note>
+        )}
+      </SettingSection>
+    </Stack>
+  );
+}
+
+function SettingsDisplayTab({ api, notify }: { api: VarsHubBridge; notify: (m: string) => void }): React.JSX.Element {
+  const [sourceDraft, setSourceDraft] = React.useState(api.getSolveCustomSource());
+  const [presetName, setPresetName] = React.useState('');
+  const spoilerOn = api.getSpoilerMode ? api.getSpoilerMode() : true;
+  const hideDormant = api.getHideDormantTabs ? api.getHideDormantTabs() : true;
+  const presets = api.settingsPresets ? api.settingsPresets.list() : [];
+
+  return (
+    <Stack>
+      <SettingSection title="显示与注入">
+        <SettingRow
+          label="自动隐藏已关闭模块页签"
+          description="开启后，对应模块或子开关关闭时隐藏顶栏/侧栏页签，减少无关干扰"
+          control={
+            <Switch
+              size="sm"
+              checked={hideDormant}
+              onCheckedChange={(v) => {
+                api.setHideDormantTabs?.(v);
+                notify(v ? '已开启自动隐藏关闭页签' : '已显示全部页签');
+              }}
+            />
+          }
+        />
+        <SettingRow
+          label="默认防剧透"
+          description="开启后隐藏非主角的目标、未发现秘密与暗线详情（点击可单独揭示）"
+          control={
+            <Switch
+              size="sm"
+              checked={spoilerOn}
+              onCheckedChange={(v) => {
+                api.setSpoilerMode?.(v);
+                notify(v ? '已开启防剧透' : '已切换为上帝视角');
+              }}
+            />
+          }
+        />
+        <SettingRow
+          label="强制注入叙事状态"
+          help="即使所有叙事模块关闭，也继续向主模型注入已有 <kami_state format=toon>"
+          control={
+            <Switch
+              size="sm"
+              checked={api.getForceInjectNarrative()}
+              onCheckedChange={(v) => {
+                api.setForceInjectNarrative(v);
+                notify(v ? '已开启强制注入' : '已关闭强制注入');
+              }}
+            />
+          }
+        />
+        <Field label="SOLVE 微内核自定义源地址" hint="留空使用内置 jsDelivr / GitHub Pages 源（刷新页面生效）。">
+          <Row>
+            <span style={{ flex: 1, minWidth: 180 }}>
+              <TextField size="sm" type="url" placeholder="留空使用默认源" value={sourceDraft} onChange={(e) => setSourceDraft(e.target.value)} />
+            </span>
+            <Button size="sm" onClick={() => { api.setSolveCustomSource(sourceDraft); notify('已保存微内核源地址'); }}>保存</Button>
+          </Row>
+        </Field>
+      </SettingSection>
+
+      <SettingSection title="命名设置存档">
+        <div className="kv-presets-row">
+          <span style={{ flex: '1 1 180px', minWidth: 0 }}>
+            <TextField size="sm" placeholder="输入存档名称，例如：奇幻跑团" value={presetName} onChange={(e) => setPresetName(e.target.value)} />
+          </span>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={!presetName.trim() || !api.settingsPresets}
+            onClick={() => {
+              const nm = presetName.trim();
+              if (!nm || !api.settingsPresets) return;
+              api.settingsPresets.save(nm);
+              setPresetName('');
+              notify('已保存设置存档「' + nm + '」');
+            }}
+          >
+            保存当前设置
+          </Button>
+        </div>
+        {presets.length ? (
+          <CardStack>
+            {presets.map((p) => (
+              <div key={p.id} className="kv-preset-item">
+                <div>
+                  <strong style={{ fontSize: 'var(--k-fs-sm)' }}>{p.name}</strong>
+                  {p.savedAt || p.updatedAt ? <Note>{new Date(p.savedAt || p.updatedAt || 0).toLocaleString('zh-CN')}</Note> : null}
+                </div>
+                <Row>
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      void api.settingsPresets?.apply(p.id).then(
+                        (r) => notify(r && r.ok === false ? (r.error || '应用失败') : ('已应用存档「' + p.name + '」')),
+                        (e: unknown) => notify('应用失败：' + String(e)),
+                      );
+                    }}
+                  >
+                    应用
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => {
+                      api.settingsPresets?.remove(p.id);
+                      notify('已删除存档「' + p.name + '」');
+                    }}
+                  >
+                    删除
+                  </Button>
+                </Row>
+              </div>
+            ))}
+          </CardStack>
+        ) : (
+          <Note>还没有保存的设置存档。</Note>
+        )}
+      </SettingSection>
     </Stack>
   );
 }
@@ -1235,14 +1627,32 @@ export interface VarsPanelProps {
   defaultSize?: { w: number; h: number };
 }
 
-export function VarsPanel({ api, onClose, tab: tab0, onTabChange, compactQuery = '(max-width: 1000px)', defaultSize = { w: 920, h: 780 } }: VarsPanelProps): React.JSX.Element {
+export function VarsPanel({
+  api, onClose, tab: tab0, onTabChange, compactQuery = '(max-width: 900px)', defaultSize = { w: 1180, h: 900 },
+}: VarsPanelProps): React.JSX.Element {
   useLive(api);
   const [compact, setNarrow] = usePanelLayout(compactQuery, defaultSize.w);
-  const [tab, setTab] = usePersistedTab('vars', 'overview', ['overview', 'postproc', 'characters', 'world', 'debug'], tab0);
-  const [worldSub, setWorldSub] = React.useState<'threads' | 'world' | 'scene'>('threads');
-  const [revealed, setRevealed] = React.useState<Record<string, boolean>>({});
-  React.useEffect(() => { if (tab0) { setTab(tab0); } }, [tab0, setTab]);
-  const handleTab = React.useCallback((t: string): void => { setTab(t); onTabChange?.(t); }, [setTab, onTabChange]);
+  const [navRef, wideNav] = useWide(900);
+  const initialTab = normalizeMainTab(tab0);
+  const [tab, setTab] = usePersistedTab('vars-v7', '主角', [...MAIN_TABS], initialTab);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [settingsTab, setSettingsTab] = usePersistedTab('vars-settings-v6', 'modules', [...SETTINGS_TABS]);
+  const [focus, setFocus] = React.useState<Focus>(undefined);
+
+  React.useEffect(() => {
+    const next = normalizeMainTab(tab0);
+    if (next) {
+      setTab(next);
+      setSettingsOpen(false);
+    }
+  }, [tab0, setTab]);
+
+  const handleTab = React.useCallback((t: string): void => {
+    setTab(t);
+    setSettingsOpen(false);
+    onTabChange?.(t);
+  }, [setTab, onTabChange]);
+
   const [toast, setToast] = React.useState<{ msg: string; n: number } | null>(null);
   const timer = React.useRef(0);
   React.useEffect(() => () => window.clearTimeout(timer.current), []);
@@ -1251,73 +1661,354 @@ export function VarsPanel({ api, onClose, tab: tab0, onTabChange, compactQuery =
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setToast(null), 5000);
   }, []);
+
   const copy = React.useMemo(() => mergeCopy(api.copy), [api.copy]);
   const st = api.status();
-  const activePostMods = api.getPostProcEnabledModules();
   const spoilerOn = api.getSpoilerMode ? api.getSpoilerMode() : true;
-  const onReveal = React.useCallback((k: string) => setRevealed((prev) => ({ ...prev, [k]: true })), []);
+  const modes = api.getModes();
+  const slices = api.getSlices ? api.getSlices() : {};
+  const hideDormant = api.getHideDormantTabs ? api.getHideDormantTabs() : true;
 
-  const headerBadge = (
-    <Row>
-      <Button size="sm" variant={spoilerOn ? 'ghost' : 'default'} onClick={() => {
-        if (api.setSpoilerMode) {
-          const next = api.setSpoilerMode(!spoilerOn);
-          if (next) { setRevealed({}); }
-          notify(next ? '已开启防剧透（主角豁免）' : '已切换至上帝视角');
+  const visibleTabs = React.useMemo(() => {
+    if (!hideDormant) return [...MAIN_TABS];
+    const charsOn = modes.characters !== 'off';
+    const worldOn = modes.world !== 'off';
+    const list = MAIN_TABS.filter((t) => {
+      if (t === '主角') return charsOn;
+      if (t === '社交') return charsOn;
+      if (t === '剧情线') return modes.threads !== 'off';
+      if (t === '地图') return modes.map !== 'off';
+      if (t === '设定') return worldOn && slices.lore !== false;
+      if (t === '势力') return worldOn && slices.factions !== false;
+      if (t === '建筑') return worldOn && slices.buildings !== false;
+      return true;
+    });
+    return list.length ? list : ['图鉴'];
+  }, [hideDormant, modes, slices]);
+
+  React.useEffect(() => {
+    if (!visibleTabs.includes(tab as (typeof MAIN_TABS)[number])) {
+      setTab(visibleTabs[0] || '图鉴');
+    }
+  }, [visibleTabs, tab, setTab]);
+
+  const def = api.getDefinition ? api.getDefinition() : null;
+  const logical = api.getLogicalState ? api.getLogicalState() : null;
+  const model = React.useMemo(() => {
+    if (!def || !logical) return null;
+    try {
+      return new StatusModel(def as CompiledDefinition, logical as LogicalState, { revealSpoilers: !spoilerOn });
+    } catch {
+      return null;
+    }
+  }, [def, logical, spoilerOn]);
+
+  const pending = api.getPendingNarrations ? api.getPendingNarrations() : [];
+  const locked = !st.ready ? (st.error || 'SOLVE 状态尚未就绪') : undefined;
+  const interact = React.useMemo<Interact | undefined>(() => {
+    if (!api.runUserAction) return undefined;
+    return {
+      run: (req) => api.runUserAction!({ ops: req.ops, ...(req.narrate !== undefined ? { narrate: req.narrate } : {}) }),
+      undo: async () => {
+        try {
+          await api.undoUser();
+          return true;
+        } catch {
+          return false;
         }
-      }}>{spoilerOn ? '🙈 防剧透' : '👁 上帝视角'}</Button>
-      <Badge tone={st.dirty ? 'danger' : st.ready ? 'success' : 'warning'}>
-        {st.dirty ? '分叉' : st.ready ? ('R' + (st.round ?? api.getRound())) : '离线'}
-      </Badge>
+      },
+      ...(locked ? { locked } : {}),
+      pending,
+    };
+  }, [api, locked, pending]);
+
+  const navigate = React.useCallback((path: string[]) => {
+    const root = path[0];
+    if (root === 'characters') {
+      const id = path[1];
+      if (model && id && id === model.userId) handleTab('主角');
+      else handleTab('社交');
+      setFocus({ path, at: Date.now() });
+    } else if (root === 'threads') {
+      handleTab('剧情线');
+      setFocus({ path, at: Date.now() });
+    } else if (root === 'places') {
+      handleTab('地图');
+      setFocus({ path, at: Date.now() });
+    } else if (root === 'lore') {
+      handleTab('设定');
+      setFocus({ path, at: Date.now() });
+    } else if (root === 'factions') {
+      handleTab('势力');
+      setFocus({ path, at: Date.now() });
+    } else if (root === 'buildings') {
+      handleTab('建筑');
+      setFocus({ path, at: Date.now() });
+    } else if (root === 'items' || root === 'abilities') {
+      handleTab('图鉴');
+      setFocus({ path, at: Date.now() });
+    }
+  }, [handleTab, model]);
+
+  const renderMainContent = (activeTab: string): React.JSX.Element => {
+    if (activeTab === '剧情线') {
+      return <ThreadsTab api={api} notify={notify} spoilerOn={spoilerOn} focus={focus} />;
+    }
+    if (!model) {
+      return (
+        <Empty
+          title={st.phase === 'loading' ? 'SOLVE 正在连接…' : 'SOLVE 状态尚未就绪'}
+          description={st.error || '请点击右上角 ⚙ 设置检查连接或重连 SOLVE。'}
+          actions={
+            <Button size="sm" variant="primary" onClick={() => { void api.reconnect().then((ok) => notify(ok ? 'SOLVE 已连接' : '连接失败')); }}>
+              重连
+            </Button>
+          }
+        />
+      );
+    }
+    if (activeTab === '主角') {
+      if (!model.userId) {
+        return (
+          <Empty
+            title="还没有主角档案"
+            description="点击下方按钮可根据当前酒馆人设快速创建最小主角档案，开始记录属性、关系与物品。"
+            actions={
+              api.ensureUserCharacter ? (
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!st.ready}
+                  onClick={() => {
+                    void api.ensureUserCharacter!().then((r) => {
+                      if (r && r.ok) notify(r.created ? ('已创建主角档案「' + (r.name || r.id) + '」') : '主角档案已存在');
+                      else notify('无法创建：' + (r?.error || '请先发送至少一条 AI 回复'));
+                    });
+                  }}
+                >
+                  快速创建主角档案
+                </Button>
+              ) : undefined
+            }
+          />
+        );
+      }
+      return <PlayerSheet item={FALLBACK_PLAYER_SHEET} />;
+    }
+    if (activeTab === '社交') {
+      return (
+        <div data-solve="tab">
+          <RelationGraph
+            item={{
+              graph: 'characters', title: '关系图', edges: 'relations', weight: 'affection', label: 'labels',
+              present: 'meta.present', size: 'role', badges: ['role'],
+              legend: { positive: '友好', neutral: '一般', negative: '敌意' },
+            }}
+          />
+          <CollapseList
+            item={{
+              list: 'characters', title: '人物', exclude: '$user', present: 'meta.present', order: 'role', badges: ['role'],
+              score: 'relations.$user.affection', scoreLabel: '♥', search: true,
+              backrefs: [{ collection: 'lore', field: 'related', label: '相关设定' }, { collection: 'threads', field: 'links', label: '相关剧情线' }],
+              aside: { label: '概况', paths: ['relations.$user.affection', 'condition', 'age', 'tags', 'intro', 'appearance'] },
+              pages: [
+                { label: '动机', paths: ['longGoal', 'shortGoal', 'thoughts', 'plan'], as: 'quests', groups: [{ label: '目标', paths: ['longGoal', 'shortGoal'] }] },
+                { label: '关系', paths: ['relations'] },
+                { label: '能力', paths: ['rank', 'gauges', 'gaugesText', 'effects', 'attributes_dnd', 'attributes_wod', 'attributes_fate', 'attributes_fu', 'attributes_coc', 'special', 'abilities'] },
+                { label: '物品', paths: ['items'], as: 'inventory' },
+                { label: '私密', paths: ['nsfw'] },
+              ],
+            }}
+            focus={focus}
+          />
+        </div>
+      );
+    }
+    if (activeTab === '地图') {
+      return <MapItem item={{ map: 'places', current: 'meta.location', backrefs: [{ collection: 'lore', field: 'related', label: '相关设定' }, { collection: 'threads', field: 'links', label: '相关剧情线' }] }} focus={focus} />;
+    }
+    if (activeTab === '设定') {
+      return (
+        <div data-solve="tab">
+          <CollapseList
+            item={{ list: 'lore', title: '设定', group: 'kind', badges: ['kind', 'source'], hide: ['known'], search: true, backrefs: [{ collection: 'threads', field: 'links', label: '相关剧情线' }] }}
+            focus={focus}
+          />
+        </div>
+      );
+    }
+    if (activeTab === '势力') {
+      return (
+        <div data-solve="tab">
+          <RelationGraph
+            item={{
+              graph: 'factions', title: '势力关系图', edges: 'diplomacy', tone: 'stance', label: 'stance', size: 'tier', badges: ['tier'],
+              tones: { 盟友: 'positive', 敌对: 'negative', 冷淡中立: 'neutral', 臣服依附: 'info' },
+              legend: { positive: '盟友', negative: '敌对', neutral: '中立', info: '依附' },
+            }}
+          />
+          <CollapseList
+            item={{
+              list: 'factions', title: '势力', order: 'tier', badges: ['tier'],
+              score: 'reputation.$user.value', scoreLabel: '声望', search: true,
+              backrefs: [{ collection: 'lore', field: 'related', label: '相关设定' }, { collection: 'threads', field: 'links', label: '相关剧情线' }],
+              aside: { label: '概况', paths: ['reputation.$user.value', 'reputation.$user.title', 'leader', 'base', 'territory', 'intro'] },
+              pages: [
+                { label: '目标', paths: ['longGoal', 'shortGoal', 'plan'], as: 'quests', groups: [{ label: '目标', paths: ['longGoal', 'shortGoal'] }] },
+                { label: '声望', paths: ['reputation'] },
+                { label: '外交', paths: ['diplomacy'] },
+              ],
+            }}
+            focus={focus}
+          />
+        </div>
+      );
+    }
+    if (activeTab === '建筑') {
+      return (
+        <div data-solve="tab">
+          <CollapseList
+            item={{ list: 'buildings', title: '建筑', group: 'kind', badges: ['kind'], stored: { holders: 'characters.*.items', field: 'stored' } }}
+            focus={focus}
+          />
+        </div>
+      );
+    }
+    return <Codex categories={FALLBACK_CODEX} {...(focus ? { focus } : {})} />;
+  };
+
+  const SettingsIcon = ICONS['settings'];
+  const activePostMods = api.getPostProcEnabledModules();
+
+  const headerTitle = model ? (
+    <div className="kv-overview-bar">
+      <Overview model={model} where="title" />
+    </div>
+  ) : (
+    '变量中心'
+  );
+
+  const headerActions = (
+    <Row>
+      <Button
+        size="sm"
+        variant={spoilerOn ? 'ghost' : 'default'}
+        onClick={() => {
+          if (api.setSpoilerMode) {
+            const next = api.setSpoilerMode(!spoilerOn);
+            notify(next ? '已开启防剧透（主角豁免）' : '已切换至上帝视角');
+          }
+        }}
+      >
+        {spoilerOn ? '🙈 防剧透' : '👁 上帝视角'}
+      </Button>
+      <Button
+        size="sm"
+        variant={settingsOpen ? 'primary' : 'ghost'}
+        aria-pressed={settingsOpen}
+        aria-label={settingsOpen ? '返回状态栏' : '设置'}
+        onClick={() => setSettingsOpen((v) => !v)}
+      >
+        {SettingsIcon ? <SettingsIcon width="1em" height="1em" strokeWidth={1.8} aria-hidden="true" /> : '⚙'} 设置
+      </Button>
     </Row>
+  );
+
+  const settingsContent = (
+    <Tabs
+      label="变量设置"
+      swipe={compact}
+      sticky
+      sidebar={compact ? undefined : 'tabs'}
+      value={settingsTab}
+      onValueChange={setSettingsTab}
+      items={[
+        { value: 'modules', label: '模块开关', content: <SettingsModulesTab api={api} notify={notify} onJumpPostProc={() => setSettingsTab('postproc')} /> },
+        {
+          value: 'postproc',
+          label: '二次处理',
+          content: api.postproc ? (
+            <PostProcPanel
+              api={api.postproc}
+              activeModules={activePostMods}
+              notify={notify}
+              onJump={(t, sub) => { if (t === 'image') api.openImagePanel?.(sub); else if (t === 'overview') setSettingsTab('modules'); else handleTab(t); }}
+              onJumpOverview={() => setSettingsTab('modules')}
+              onJumpImage={(sub) => api.openImagePanel?.(sub)}
+              renderModel={(mApi, title, note) => <ModelConfig api={mApi} title={title} note={note} />}
+            />
+          ) : (
+            <SettingSection title="脚本未运行">
+              <Note>「🧰 工具箱」脚本未运行，暂无法调用统一二次处理副模型引擎。</Note>
+            </SettingSection>
+          ),
+        },
+        { value: 'limits', label: '上限设置', content: <SettingsLimitsTab api={api} notify={notify} /> },
+        { value: 'display', label: '显示与存档', content: <SettingsDisplayTab api={api} notify={notify} /> },
+        { value: 'debug', label: '历史与调试', content: <DebugTab api={api} notify={notify} /> },
+      ]}
+    />
+  );
+
+  const body = settingsOpen ? (
+    settingsContent
+  ) : (
+    <div ref={navRef} data-solve="panel-body" data-layout={wideNav ? 'sidebar' : 'tabs'}>
+      {wideNav ? (
+        <>
+          <div data-solve-part="nav">
+            <NavList
+              layout="sidebar"
+              label="变量中心"
+              current={tab}
+              onSelect={handleTab}
+              items={visibleTabs.map((t) => ({ id: t, label: t }))}
+            />
+          </div>
+          <div data-solve-part="main" role="region" aria-label={tab}>
+            <React.Fragment key={tab}>{renderMainContent(tab)}</React.Fragment>
+          </div>
+        </>
+      ) : (
+        <Tabs
+          label="变量中心"
+          mode="scroll"
+          sticky
+          swipe
+          value={tab}
+          onValueChange={handleTab}
+          items={visibleTabs.map((t) => ({ value: t, label: t, content: renderMainContent(t) }))}
+        />
+      )}
+    </div>
+  );
+
+  const panelEl = (
+    <Panel
+      onNarrowChange={setNarrow}
+      title={headerTitle}
+      actions={headerActions}
+      onClose={onClose}
+      defaultSize={defaultSize}
+      minSize={{ w: 360, h: 420 }}
+      {...(pending.length && interact ? { footer: <PendingNarration host={interact} /> } : {})}
+    >
+      {body}
+      {toast ? <Toast key={toast.n} message={toast.msg} onClose={() => setToast(null)} /> : null}
+    </Panel>
   );
 
   return (
     <CopyCtx.Provider value={copy}>
-      <Panel onNarrowChange={setNarrow} title="变量中心" actions={headerBadge} onClose={onClose} defaultSize={defaultSize}>
-        <Tabs
-          label="变量中心"
-          swipe={compact}
-          sticky
-          sidebar={compact ? undefined : 'tabs'}
-          value={tab}
-          onValueChange={handleTab}
-          items={[
-            { value: 'overview', label: tabLabel('sliders', '总览'), content: <OverviewTab api={api} notify={notify} onJumpPostProc={() => handleTab('postproc')} /> },
-            {
-              value: 'postproc',
-              label: tabLabel('wand', '二次处理'),
-              content: api.postproc ? (
-                <PostProcPanel
-                  api={api.postproc}
-                  activeModules={activePostMods}
-                  notify={notify}
-                  onJump={(t, sub) => { if (t === 'image') { api.openImagePanel?.(sub); } else { handleTab(t); } }}
-                  onJumpOverview={() => handleTab('overview')}
-                  onJumpImage={(sub) => api.openImagePanel?.(sub)}
-                  renderModel={(mApi, title, note) => <ModelConfig api={mApi} title={title} note={note} />}
-                />
-              ) : (
-                <SettingSection title="脚本未运行">
-                  <Note>「🧰 工具箱」脚本未运行，暂无法调用统一二次处理副模型引擎。请先在脚本列表中启用它。</Note>
-                </SettingSection>
-              )
-            },
-            {
-              value: 'characters',
-              label: tabLabel('users', '角色档案'),
-              content: <CharactersTab api={api} notify={notify} spoilerOn={spoilerOn} revealed={revealed} onReveal={onReveal} onJumpThread={() => { setWorldSub('threads'); handleTab('world'); }} />
-            },
-            {
-              value: 'world',
-              label: tabLabel('clock', '世界与场景'),
-              content: <WorldTab api={api} notify={notify} spoilerOn={spoilerOn} revealed={revealed} onReveal={onReveal} subTab={worldSub} setSubTab={setWorldSub} />
-            },
-            { value: 'debug', label: tabLabel('terminal', '历史与调试'), content: <DebugTab api={api} notify={notify} /> }
-          ]}
-        />
-        {toast ? <Toast key={toast.n} message={toast.msg} onClose={() => setToast(null)} /> : null}
-      </Panel>
+      <KitProvider value={kamiSolveKit}>
+        <TooltipProvider>
+          <NavigateContext.Provider value={navigate}>
+            <InteractLayer {...(interact ? { host: interact } : {})}>
+              {model ? <ModelContext.Provider value={model}>{panelEl}</ModelContext.Provider> : panelEl}
+            </InteractLayer>
+          </NavigateContext.Provider>
+        </TooltipProvider>
+      </KitProvider>
     </CopyCtx.Provider>
   );
 }

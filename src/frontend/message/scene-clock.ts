@@ -312,3 +312,62 @@ export function buildSceneClockView(f: SceneClockFields): SceneClockViewModel | 
     time, dateMain, dateCompact, regionText, placeText, placeFull, flavor, kicker, title
   };
 }
+
+/**
+ * 原地替换消息原文中最后一个 <scene_state>...</scene_state> JSON 块（优先匹配 <introduction> 内）。
+ * - 保留 12 个标准中文键；若原块包含 `在场` / `地点ID` 且 extra 未显式覆盖，则无损保留。
+ * - 原文中不存在闭合 <scene_state> 块时原样返回。
+ */
+export function upsertSceneStateInRaw(
+  raw: string,
+  fields: SceneClockFields,
+  extra?: { present?: string[]; locationId?: string | null }
+): string {
+  if (!raw || typeof raw !== 'string') { return raw; }
+  const openTag = '<scene_state>';
+  const closeTag = '</scene_state>';
+  const findLastSpan = (src: string, offset: number): { start: number; end: number; inner: string } | null => {
+    let pos = 0;
+    let found: { start: number; end: number; inner: string } | null = null;
+    for (;;) {
+      const s = src.indexOf(openTag, pos);
+      if (s < 0) { break; }
+      const e = src.indexOf(closeTag, s + openTag.length);
+      if (e < 0) { break; }
+      found = { start: offset + s, end: offset + e + closeTag.length, inner: src.slice(s + openTag.length, e) };
+      pos = e + closeTag.length;
+    }
+    return found;
+  };
+  let span: { start: number; end: number; inner: string } | null = null;
+  const introOpen = raw.indexOf('<introduction>');
+  if (introOpen >= 0) {
+    const introClose = raw.indexOf('</introduction>', introOpen);
+    const introEnd = introClose >= 0 ? introClose : raw.length;
+    span = findLastSpan(raw.slice(introOpen, introEnd), introOpen);
+  }
+  if (!span) { span = findLastSpan(raw, 0); }
+  if (!span) { return raw; }
+  let prevObj: Record<string, unknown> = {};
+  try {
+    const fence = String.fromCharCode(96, 96, 96);
+    const clean = span.inner.trim().replace(new RegExp('^' + fence + '(?:json)?\\s*', 'i'), '').replace(new RegExp('\\s*' + fence + '$'), '').trim();
+    const parsed: unknown = JSON.parse(clean);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) { prevObj = parsed as Record<string, unknown>; }
+  } catch (e) { prevObj = {}; }
+  const out: Record<string, unknown> = {};
+  for (const [cn, key] of FIELD_MAP) {
+    out[cn] = String((fields as unknown as Record<string, string>)[key] ?? '').trim();
+  }
+  if (extra && extra.present !== undefined) {
+    if (extra.present.length) { out['在场'] = extra.present.slice(); }
+  } else if (Array.isArray(prevObj['在场'])) {
+    out['在场'] = prevObj['在场'];
+  }
+  if (extra && extra.locationId !== undefined) {
+    if (extra.locationId) { out['地点ID'] = extra.locationId; }
+  } else if (prevObj['地点ID'] !== undefined && prevObj['地点ID'] !== null && String(prevObj['地点ID']).trim()) {
+    out['地点ID'] = prevObj['地点ID'];
+  }
+  return raw.slice(0, span.start) + openTag + JSON.stringify(out) + closeTag + raw.slice(span.end);
+}

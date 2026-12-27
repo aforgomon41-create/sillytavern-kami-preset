@@ -1,7 +1,8 @@
 /**
- * 最新 AI 楼层「暗线时钟（narrative.threads）」轻量折叠条与管理弹窗：
- * - 平时折叠为单行细条（与思维链 / 搜索资料同一视觉体系），默认开启「暗线防剧透」遮罩；
- * - 展开后可直观拨动时钟格（-1 / +1）、逐条偷看或再次遮罩、编辑 / 结案 / 删除 / 新建暗线；
+ * 最新 AI 楼层「剧情线（threads）」轻量折叠条与管理弹窗：
+ * - 支持明线（known）/ 暗线（hidden）/ 平行线（parallel：视角外随时间自然推进）；
+ * - 平时折叠为单行细条（与思维链 / 搜索资料同一视觉体系），默认开启防剧透遮罩（暗线与平行线）；
+ * - 展开后可直观拨动时钟格（-1 / +1）、逐条偷看或再次遮罩、编辑 / 结案 / 删除 / 新建剧情线；
  * - 弹窗渲染至顶层浮层 <kami-layer>（dialogPortal），避免被装饰层或输入框遮挡。
  */
 import * as React from 'react';
@@ -13,12 +14,12 @@ export interface WorldThreadItem {
   id: string;
   title: string;
   actor: string;
-  status: 'active' | 'dormant' | 'resolved';
+  status: 'active' | 'paused' | 'dormant' | 'resolved' | 'failed';
   progress: number;
   maxSteps: number;
   stage: string;
   trigger: string;
-  visibility: 'known' | 'hidden';
+  visibility: 'known' | 'hidden' | 'parallel';
 }
 
 export interface WorldThreadsStatus {
@@ -31,6 +32,8 @@ export interface WorldThreadsStatus {
 export interface WorldThreadsApi {
   enabled(): boolean;
   solveStatus(): WorldThreadsStatus;
+  getSpoilerMode?(): boolean;
+  setSpoilerMode?(on: boolean): boolean;
   list(): WorldThreadItem[];
   upsert(id: string, data: Partial<Omit<WorldThreadItem, 'id'>>): Promise<unknown>;
   step(id: string, delta: number): Promise<unknown>;
@@ -54,23 +57,24 @@ interface DraftThread {
   id: string;
   title: string;
   actor: string;
-  status: 'active' | 'dormant' | 'resolved';
+  status: 'active' | 'paused' | 'dormant' | 'resolved' | 'failed';
   progress: string;
   maxSteps: string;
   stage: string;
   trigger: string;
-  visibility: 'known' | 'hidden';
+  visibility: 'known' | 'hidden' | 'parallel';
 }
 
 function ClockPips({ progress, maxSteps }: { progress: number; maxSteps: number }): React.JSX.Element {
-  const cap = Math.max(2, Math.min(8, Math.round(maxSteps || 4)));
+  const cap = Math.max(1, Math.round(maxSteps || 4));
+  const segments = Math.min(8, cap);
   const cur = Math.max(0, Math.min(cap, Math.round(progress || 0)));
   const full = cur >= cap;
   return (
     <span {...part('clock')} data-full={full ? '' : undefined} aria-label={'进度 ' + cur + ' / ' + cap}>
       <span {...part('pips')} aria-hidden="true">
-        {Array.from({ length: cap }, (_, i) => (
-          <span key={i} {...part('pip')} data-filled={i < cur ? '' : undefined} />
+        {Array.from({ length: segments }, (_, i) => (
+          <span key={i} {...part('pip')} data-filled={(i + 1) * cap <= cur * segments ? '' : undefined} />
         ))}
       </span>
       <span {...part('ratio')}>{cur}/{cap}</span>
@@ -86,7 +90,8 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
   const [tick, setTick] = React.useState(0);
   const [open, setOpen] = React.useState(false);
   const [showInactive, setShowInactive] = React.useState(false);
-  const [hideHidden, setHideHidden] = React.useState<boolean>(() => readHidePref());
+  const [localHide, setHideHidden] = React.useState<boolean>(() => readHidePref());
+  const hideHidden = api.getSpoilerMode?.() ?? localHide;
   const [peeked, setPeeked] = React.useState<Record<string, boolean>>({});
   const [errMsg, setErrMsg] = React.useState('');
   const [saving, setSaving] = React.useState(false);
@@ -99,7 +104,7 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
   const sv = React.useMemo(() => api.solveStatus(), [api, tick]);
   const active = items.filter((x) => x.status === 'active');
   const inactive = items.filter((x) => x.status !== 'active');
-  const hiddenCount = active.filter((x) => x.visibility === 'hidden').length;
+  const hiddenCount = active.filter((x) => x.visibility !== 'known').length;
   const fullCount = active.filter((x) => x.progress >= x.maxSteps).length;
 
   const Hourglass = ICONS['hourglass'];
@@ -123,7 +128,8 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
     ev.stopPropagation();
     const next = !hideHidden;
     setHideHidden(next);
-    saveHidePref(next);
+    if (api.setSpoilerMode) api.setSpoilerMode(next);
+    else saveHidePref(next);
     if (next) { setPeeked({}); }
   };
 
@@ -148,9 +154,12 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
   const handleSave = (): void => {
     if (!editing || saving) { return; }
     const title = editing.title.trim();
-    if (!title) { setErrMsg('请填写暗线标题'); return; }
+    if (!title) { setErrMsg('请填写剧情线标题'); return; }
     const maxN = Number(editing.maxSteps);
-    const maxSteps = Number.isFinite(maxN) ? Math.max(2, Math.min(8, Math.round(maxN))) : 4;
+    if (!Number.isSafeInteger(maxN) || maxN < 1 || Number(editing.progress) > maxN) {
+      setErrMsg('总步数必须是正整数，并且不能小于当前进度'); return;
+    }
+    const maxSteps = maxN;
     const progN = Number(editing.progress);
     const progress = Number.isFinite(progN) ? Math.max(0, Math.min(maxSteps, Math.round(progN))) : 0;
     const id = editing.id || makeThreadId();
@@ -173,12 +182,12 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
     }).finally(() => setSaving(false));
   };
 
-  const summaryText = active.length ? (active.length + ' 条进行中') : '暂无暗线';
+  const summaryText = active.length ? (active.length + ' 条进行中') : '暂无剧情线';
 
   const dialogNode = editing ? (
     <PortalProvider container={dialogPortal}>
       <Dialog clean open onOpenChange={(o) => { if (!o) { setEditing(null); } }}
-        title={editing.id ? '编辑暗线' : '新建暗线'} size="md"
+        title={editing.id ? '编辑剧情线' : '新建剧情线'} size="md"
         footer={<>
           <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>取消</Button>
           <Button size="sm" variant="primary" busy={saving} disabled={saving || !sv.ready} onClick={handleSave}>保存</Button>
@@ -194,15 +203,15 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
               onChange={(e) => setEditing({ ...editing, actor: e.target.value })} />
           </Field>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 8 }}>
-            <Field label="明暗">
-              <Segmented size="sm" label="明暗属性" value={editing.visibility}
-                options={[{ value: 'hidden', label: '暗线' }, { value: 'known', label: '明线' }]}
-                onValueChange={(v) => setEditing({ ...editing, visibility: v === 'known' ? 'known' : 'hidden' })} />
+            <Field label="类型">
+              <Segmented size="sm" label="剧情线类型" value={editing.visibility}
+                options={[{ value: 'known', label: '明线' }, { value: 'hidden', label: '暗线' }, { value: 'parallel', label: '平行线' }]}
+                onValueChange={(v) => setEditing({ ...editing, visibility: (v === 'known' || v === 'parallel') ? v : 'hidden' })} />
             </Field>
             <Field label="状态">
-              <Segmented size="sm" label="暗线状态" value={editing.status}
-                options={[{ value: 'active', label: '进行中' }, { value: 'dormant', label: '休眠' }, { value: 'resolved', label: '结案' }]}
-                onValueChange={(v) => setEditing({ ...editing, status: (v === 'dormant' || v === 'resolved') ? v : 'active' })} />
+              <Segmented size="sm" label="剧情线状态" value={editing.status}
+                options={[{ value: 'active', label: '进行中' }, { value: 'paused', label: '暂停' }, { value: 'resolved', label: '结案' }, { value: 'failed', label: '失败' }]}
+                onValueChange={(v) => setEditing({ ...editing, status: (v === 'paused' || v === 'resolved' || v === 'failed') ? v : 'active' })} />
             </Field>
           </div>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
@@ -210,7 +219,7 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
               <TextField size="sm" type="number" inputMode="numeric" value={editing.progress}
                 onChange={(e) => setEditing({ ...editing, progress: e.target.value })} />
             </Field>
-            <Field label="满格格数（2-8）">
+            <Field label="总步数（至少 1 步）">
               <TextField size="sm" type="number" inputMode="numeric" value={editing.maxSteps}
                 onChange={(e) => setEditing({ ...editing, maxSteps: e.target.value })} />
             </Field>
@@ -235,20 +244,20 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
           <span {...part('icon')} aria-hidden="true">
             {Hourglass ? <Hourglass width="100%" height="100%" strokeWidth={1.75} /> : null}
           </span>
-          <span {...part('title')}>暗线时钟</span>
+          <span {...part('title')}>剧情线</span>
           <span {...part('count')}>{summaryText}</span>
           {fullCount > 0 ? <Badge tone="warning">待爆发 {fullCount}</Badge> : null}
           <span {...part('chevron')} aria-hidden="true"><IconChevronDown width={16} height={16} /></span>
         </button>
         <span {...part('tools')}>
           {hiddenCount > 0 || open ? (
-            <IconButton size="sm" variant="ghost" label={hideHidden ? '显示暗线详情' : '隐藏暗线防剧透'} onClick={toggleHideAll}>
+            <IconButton size="sm" variant="ghost" label={hideHidden ? '显示隐藏剧情线详情' : '遮罩暗线与平行线'} onClick={toggleHideAll}>
               {hideHidden
                 ? (EyeOff ? <EyeOff width={14} height={14} /> : null)
                 : (Eye ? <Eye width={14} height={14} /> : null)}
             </IconButton>
           ) : null}
-          <IconButton size="sm" variant="ghost" label="新建暗线" disabled={!sv.ready || busy} onClick={openNew}>
+          <IconButton size="sm" variant="ghost" label="新建剧情线" disabled={!sv.ready || busy} onClick={openNew}>
             {Plus ? <Plus width={14} height={14} /> : '+'}
           </IconButton>
         </span>
@@ -257,21 +266,22 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
       <div {...part('fold')} data-state={open ? 'open' : 'closed'} {...(open ? {} : { inert: '' as unknown as boolean, 'aria-hidden': true })}>
         <div {...part('body')} id={foldId}>
           {!sv.ready ? (
-            <p {...part('note')}>{sv.error || '当前聊天 SOLVE 变量尚未就绪，暂无法编辑暗线。'}</p>
+            <p {...part('note')}>{sv.error || '当前聊天 SOLVE 变量尚未就绪，暂无法编辑剧情线。'}</p>
           ) : null}
           {errMsg && !editing ? <p {...part('error')}>{errMsg}</p> : null}
 
           {active.length ? (
             <ul {...part('list')}>
               {active.map((t, idx) => {
-                const isHidden = t.visibility === 'hidden';
+                const isHidden = t.visibility !== 'known';
+                const isParallel = t.visibility === 'parallel';
                 const masked = isHidden && hideHidden && !peeked[t.id];
                 const isFull = t.progress >= t.maxSteps;
                 return (
                   <li key={t.id} {...part('item')} data-masked={masked ? '' : undefined} data-full={isFull ? '' : undefined}>
                     <div {...part('item-top')}>
-                      <span {...part('item-title')}>{masked ? ('暗流 #' + (idx + 1)) : t.title}</span>
-                      <Badge tone={isHidden ? 'neutral' : 'info'}>{isHidden ? '暗线' : '明线'}</Badge>
+                      <span {...part('item-title')}>{masked ? ((isParallel ? '平行线 #' : '暗流 #') + (idx + 1)) : t.title}</span>
+                      <Badge tone={isParallel ? 'accent' : (isHidden ? 'neutral' : 'info')}>{isParallel ? '平行线' : (isHidden ? '暗线' : '明线')}</Badge>
                       {!masked && isFull ? <Badge tone="warning">已满格</Badge> : null}
                       {!masked && t.actor ? <span {...part('actor')}>主导：{t.actor}</span> : null}
                     </div>
@@ -319,29 +329,29 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
               })}
             </ul>
           ) : (
-            <p {...part('note')}>暂无在途暗线——剧情推演时会自动登记，或点右上角「+」手动埋线。</p>
+            <p {...part('note')}>暂无在途剧情线——剧情推演时会自动登记，或点右上角「+」手动创建。</p>
           )}
 
           {inactive.length > 0 ? (
             <div {...part('inactive')}>
               <button type="button" {...part('inactive-toggle')} aria-expanded={showInactive} onClick={() => setShowInactive(!showInactive)}>
-                <span>休眠 / 已结案（{inactive.length}）</span>
+                <span>暂停 / 已结束（{inactive.length}）</span>
                 <IconChevronDown width={14} height={14} />
               </button>
               {showInactive ? (
                 <ul {...part('list')}>
-                  {inactive.map((t) => (
+                  {inactive.map((t, i) => (
                     <li key={t.id} {...part('item')} data-inactive="">
                       <div {...part('item-top')}>
-                        <span {...part('item-title')}>{t.title}</span>
-                        <Badge tone="neutral">{t.status === 'dormant' ? '休眠' : '已结案'}</Badge>
+                        <span {...part('item-title')}>{hideHidden && t.visibility !== 'known' ? (t.visibility === 'parallel' ? '平行线 #' : '暗线 #') + (i + 1) : t.title}</span>
+                        <Badge tone="neutral">{t.status === 'failed' ? '已失败' : t.status === 'resolved' ? '已结案' : '暂停'}</Badge>
                         <ClockPips progress={t.progress} maxSteps={t.maxSteps} />
                         <span {...part('item-actions')}>
                           <IconButton size="sm" variant="ghost" label="重开" disabled={!sv.ready || busy}
                             onClick={() => runAction(() => api.upsert(t.id, { status: 'active' }))}>
                             {Refresh ? <Refresh width={13} height={13} /> : null}
                           </IconButton>
-                          <IconButton size="sm" variant="ghost" label="编辑" disabled={!sv.ready || busy} onClick={() => openEdit(t)}>
+                          <IconButton size="sm" variant="ghost" label="编辑" disabled={!sv.ready || busy || (hideHidden && t.visibility !== 'known')} onClick={() => openEdit(t)}>
                             {Pen ? <Pen width={13} height={13} /> : null}
                           </IconButton>
                           <IconButton size="sm" variant="ghost" label="删除" disabled={!sv.ready || busy}

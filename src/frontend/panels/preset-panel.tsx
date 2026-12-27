@@ -207,7 +207,7 @@ export function PresetPanel({ api, onClose, onOpenGuide, styleCopy, compactQuery
       {onOpenGuide ? (
         <Button size="sm" variant="ghost" aria-label="新手引导" title="打开新手引导向导" onClick={onOpenGuide}>
           {Compass ? <Compass width={14} height={14} aria-hidden="true" /> : null}
-          {!compact ? ' 引导' : null}
+          <span>引导</span>
         </Button>
       ) : null}
     </span>

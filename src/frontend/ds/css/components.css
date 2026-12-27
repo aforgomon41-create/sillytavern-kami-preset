@@ -723,6 +723,7 @@
 /* ───────── 场景时计（书眉编目 · 双行居中，方案 5）：无卡片底、无圆角、无背景色雾，只上下两道极细线 ─────────
    第一行只放时间类（历法 / 时刻 / 日期星期 / 节日）；第二行放天气、温度与区域地点；两行整体居中 */
 [data-k="msg-clock"] {
+  position: relative;
   display: flex; flex-direction: column; align-items: center; row-gap: 2px;
   width: 100%; min-width: 0; margin: 4px 0 10px; padding: 6px 0;
   background: transparent; border: 0; border-radius: 0; box-shadow: none;
@@ -784,6 +785,20 @@
   --k-on-muted: color-mix(in srgb, var(--SmartThemeBodyColor, var(--k-on)) 78%, transparent);
 }
 [data-k="msg-clock"][data-fallback="1"] [data-k-part="icon"] { color: var(--k-on); }
+[data-k="msg-clock"] > [data-k-part="edit"] {
+  position: absolute; top: 4px; right: 2px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; padding: 0; border-radius: var(--k-r-sm, 6px);
+  border: 0; background: transparent; color: var(--k-on-muted);
+  cursor: pointer; opacity: 0.55;
+  transition: opacity var(--k-dur-fast, .13s), background-color var(--k-dur-fast, .13s), color var(--k-dur-fast, .13s);
+}
+[data-k="msg-clock"] > [data-k-part="edit"]:hover,
+[data-k="msg-clock"] > [data-k-part="edit"]:focus-visible {
+  opacity: 1; color: var(--k-on);
+  background: color-mix(in srgb, var(--k-on) 10%, transparent);
+  outline: none;
+}
 
 /* ───────── 断点续写（msg-resume，最新 AI 楼层截断恢复条；完全走 --k-* 令牌与皮肤同步） ───────── */
 [data-k="msg-resume"] {

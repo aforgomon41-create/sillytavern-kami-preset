@@ -7,7 +7,9 @@ import {
   extractCharSettingBlock, sanitizeMainNarrativeSolveOps,
   extractWorldThreadsBlocks, sanitizeMainWorldThreadOps,
   freezeImagetagOutfits,
-  DEFAULT_POSTPROC_VARS_TASK, buildUnifiedPostProcPromptMessages, sanitizeUnifiedPostProcSolveOps
+  DEFAULT_POSTPROC_VARS_TASK, DEFAULT_POSTPROC_MASTER_PROMPT, DEFAULT_POSTPROC_SOLVE_OPS_PROMPT, buildUnifiedPostProcPromptMessages, sanitizeUnifiedPostProcSolveOps,
+  DEFAULT_POSTPROC_PROMPT_CONFIG, getPostProcModelAdapter, getPostProcBuiltinPromptText,
+  buildDefaultPostProcPromptEntries, normPostProcPromptEntries, stripPresetCommentMacros
 } from '../../src/scripts/_postproc-pure.js';
 
 let count = 0;
@@ -148,10 +150,14 @@ ok(onTask.includes('solve_ops'), '开启维护角色衣柜时注入 SOLVE 算子
 ok(onBuilt.messages.some(m => m.section === 'adapter_prefill' && m.content === '{'), 'Claude 开启预填时末尾加 assistant {');
 
 /* 角色/衣柜管理提示词独立导出 + 自定义覆写 + 裸露部位规则 + 关闭时严格排除 */
-ok(POSTPROC_DEFAULT_PROMPT_REV === 4, 'POSTPROC_DEFAULT_PROMPT_REV = 4：旧版默认任务提示词升级时会被新版替换');
+ok(POSTPROC_DEFAULT_PROMPT_REV === 9, 'POSTPROC_DEFAULT_PROMPT_REV = 9：Schema v6 + 地图模块 + $move 算子');
+eq(DEFAULT_POSTPROC_PROMPT_CONFIG.historyPerFloorChars, 3000, '默认单楼参考上限为 3000');
+eq(DEFAULT_POSTPROC_PROMPT_CONFIG.historyTotalChars, 18000, '默认总计参考上限为 18000');
+ok(!Object.prototype.hasOwnProperty.call(DEFAULT_POSTPROC_PROMPT_CONFIG, 'mergeSameRole'), '已移除 mergeSameRole 配置');
 ok(DEFAULT_POSTPROC_TASK.includes('characters[].outfit') && DEFAULT_POSTPROC_TASK.includes('anchor.p'), '新版任务提示词保留单楼多次换装逐帧绑定提醒');
-ok(DEFAULT_POSTPROC_TASK.startsWith('你是「NovelAI V5 电影感视觉分镜导演」。请仅针对 <target_message> 中带 [P1][P2]... 编号的最新正文，规划一组具有电影剪辑质感与画面张力的决定性瞬间插图分镜。'), '新版任务提示词首句正确');
-for (const h of ['【一、自适应导演美学与叙事节奏】', '【二、电影感构图、视线与光影语法】', '【三、纯 NovelAI V5 语法与视口自洽规范】', '【四、精准段落锚点】']) { ok(DEFAULT_POSTPROC_TASK.includes(h), '新版任务提示词含章节：' + h); }
+ok(DEFAULT_POSTPROC_TASK.startsWith('### 插图分镜规范（NovelAI V5 · 顶层 `shouldDraw` / `imagetags`）'), '新版任务提示词采用统一 Markdown 标题，不再指定 LLM 角色');
+ok(!/^你是/.test(DEFAULT_POSTPROC_TASK) && !DEFAULT_POSTPROC_TASK.includes('你是「NovelAI V5'), '导演与分镜说明中不再指定 LLM 角色');
+for (const h of ['#### 自适应导演美学与叙事节奏', '#### 电影感构图、视线与光影语法', '#### 纯 NovelAI V5 语法与视口自洽规范', '#### 精准段落锚点']) { ok(DEFAULT_POSTPROC_TASK.includes(h), '新版任务提示词含统一 #### 小节：' + h); }
 for (const k of ['彻底打破中景惯性', '至少包含 1 帧特写或局部特写', '严禁默认使用 `looking at viewer`', '1.4::close-up::', 'cropped head', 'negative space', 'dramatic shadow', 'source#', 'tempRemove', 'Text: ...', '-1.5::full body::', '4~12 字']) { ok(DEFAULT_POSTPROC_TASK.includes(k), '新版任务提示词含规则：' + k); }
 ok(!DEFAULT_POSTPROC_TASK.includes('取消一切镜头禁忌') && !DEFAULT_POSTPROC_TASK.includes('【一、自适应导演美学与构图】'), '旧版默认任务提示词已完全替换');
 ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('topless') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('bare breasts') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('nipples') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('uc'), '默认衣柜管理提示词包含裸露部位标签与 uc 排除规则');
@@ -302,7 +308,7 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   });
   const sysText = builtVarsOnly.messages.find(m => m.section === 'task_protocol').content;
   const userText = builtVarsOnly.messages.find(m => m.section === 'payload').content;
-  ok(sysText.includes('统一变量与状态维护执行器') && !sysText.includes('NovelAI V5 电影感'), '非插图模式使用紧凑变量执行器任务说明');
+  ok(sysText.includes('统一二次处理执行器') && !sysText.includes('NovelAI V5 电影感'), '非插图模式使用重写后的统一二次处理总控');
   ok(sysText.includes('<kami_vars_schema>') && sysText.includes('<kami_vars_guide>') && sysText.includes('<kami_vars_feedback>'), '注入实时 Schema/Guide/Feedback');
   ok(userText.includes('<kami_state format="toon">') && userText.includes('<current_scene_reference>'), '注入 TOON 与当前场景参考');
   ok(!sysText.includes('"imagetags"'), '未启用插图时不输出 imagetags 示例');
@@ -342,7 +348,7 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   });
   eq(sanU.ops[0], { $set: { 'characters.lin.narrative.status': '受伤', 'threads.t1.stage': '推进', 'scene.current.place': '天台' } }, '精确按启用模块过滤多域写入并拦截内部路径');
   eq(sanU.ops[1], { $createEntity: { 'characters.npc1': { name: '店员', narrative: { role: '路人' } } } }, '未授权 visual 时新建角色自动剥离 visual');
-  eq(sanU.ops[2], { $unset: ['characters.lin.narrative', 'characters.vis_only.narrative'] }, '无 visual 权限删除带视觉角色时降级为仅删 narrative');
+  eq(sanU.ops[2], { $unset: ['characters.lin.intro', 'characters.vis_only.intro'] }, '无 visual 权限删除带视觉角色时降级为仅删 intro');
   ok(sanU.warnings.length >= 5, '所有越界写入与降级保护均有警告记录');
 
   const sanVisDel = sanitizeUnifiedPostProcSolveOps([{ $deleteEntity: ['@lin'] }], {
@@ -362,7 +368,7 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
     targetFloor: 5
   });
   const sysV5 = builtV5.messages.find(m => m.section === 'task_protocol').content;
-  ok(sysV5.includes('世界志维护') && sysV5.includes('$transfer') && sysV5.includes('地点ID') && !sysV5.includes('hiddenPrefs'), 'v5 协议按启用模块与切片精准拼装');
+  ok(sysV5.includes('世界维护') && sysV5.includes('$transfer') && sysV5.includes('地点ID') && !sysV5.includes('latentKinks'), 'v6 协议按启用模块与切片精准拼装');
   eq(builtV5.stats.hasWorldModule, true, 'stats.hasWorldModule=true');
 
   const parsedLoc = parsePostProcJson(JSON.stringify({
@@ -388,7 +394,137 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   });
   eq(sanV5.ops[0], { $set: { 'world.w_new': { name: '黑市', kind: '地点' }, '@lin.rpg.rank': '筑基' } }, '保护玩家铁律并按切片过滤 nsfw');
   eq(sanV5.ops[1], { $transfer: { '@shen.rpg.wallet.银币': { '@lin.rpg.wallet.银币': 10 } } }, '放行 $transfer 货币守恒转移');
-  ok(sanV5.counts.world === 1 && sanV5.warnings.some(w => w.includes('玩家确立的世界志铁律')), '记录 world 计数与玩家铁律拦截警告');
+  ok(sanV5.counts.world === 1 && sanV5.warnings.some(w => w.includes('玩家确立的世界设定')), '记录 world 计数与玩家设定拦截警告');
+
+  /* 平行线 visibility: 'parallel' 放行测试 */
+  const parallelThread = sanitizeMainWorldThreadOps([
+    { $set: { 'threads.p1': { title: '王都变局', actor: '王室', progress: 1, maxSteps: 4, stage: '酝酿', trigger: '政变', visibility: 'parallel' } } }
+  ]);
+  eq(parallelThread.expected.p1.visibility, 'parallel', 'visibility=parallel 通过 sanitizeMainWorldThreadOps');
+
+  /* 聊天参考默认 3000/18000：2800 字旧楼层不被截断 */
+  const longFloor = '长'.repeat(2800);
+  const longHistBuilt = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters'],
+    historyMessages: [
+      { floor: 0, isUser: false, text: longFloor },
+      { floor: 1, isUser: true, text: '继续' },
+      { floor: 2, isUser: false, text: '中间楼' }
+    ],
+    targetText: '最新楼',
+    targetFloor: 3
+  });
+  const longPayload = longHistBuilt.messages.find(m => m.section === 'payload').content;
+  ok(longPayload.includes(longFloor), '2800 字较早历史楼层在默认 3000 上限下不被截断');
+
+  /* v7：模式感知模型适配（纯变量零生图串词）、动态条目数量、重写 Schema v5 文案与 rev-5/rev-6 迁移 */
+  eq(stripPresetCommentMacros('{{//注释}}\n正文内容\n{{trim}}'), '正文内容', 'stripPresetCommentMacros 剥离 {{//...}} 与 {{trim}}');
+  const baseEntries = buildDefaultPostProcPromptEntries();
+  eq(baseEntries.length, 9, '默认内置任务条目为 9 条（含 pp_map，不含 12 个动态插槽）');
+  ok(baseEntries.every(e => e.position === 'protocol' && e.source === 'builtin'), '默认 9 条全部为 builtin 协议任务条目');
+
+  /* 纯变量模式：adapter_head / adapter_tail / task_protocol 零出现生图术语与主预设 XML 冲突标签 */
+  const pureVarsAdapters = ['gemini', 'ds_glm', 'claude', 'none'];
+  for (const aid of pureVarsAdapters) {
+    const ad = getPostProcModelAdapter(aid, { hasIllust: false, needSolveOps: true, hasScene: true, maintainWardrobe: false });
+    const adText = [...ad.head, ...ad.tail].map(m => m.content).join('\n');
+    for (const banned of ['视觉分镜', 'NovelAI V5', '绘画标签', 'anchor.quote', 'traits.*', 'parts.*']) {
+      ok(!adText.includes(banned), `纯变量模式 ${aid} 适配器不含：${banned}`);
+    }
+  }
+  const pureVarsBuilt = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters', 'threads', 'world', 'scene'],
+    promptEntries: baseEntries,
+    promptConfig: { modelAdapter: 'gemini' },
+    targetText: '林月转身走进雨巷。',
+    targetFloor: 2
+  });
+  const pureVarsAllSys = pureVarsBuilt.messages.filter(m => m.role === 'system').map(m => m.content).join('\n');
+  for (const banned of ['视觉分镜', 'NovelAI V5', '绘画标签', 'anchor.quote', '<kami_vars>', '<scene_state>', '<appendix>', '<introduction>', 'folders.characters']) {
+    ok(!pureVarsAllSys.includes(banned), `纯变量模式 system 零出现：${banned}`);
+  }
+  ok(pureVarsBuilt.stats.activeEntryCount === 6, '角色+剧情线+世界志+场景 4 模块生效条目数为 6（总控+共用SOLVE+4模块）');
+
+  /* 各模块组合生效条目数量精准匹配 */
+  const sceneOnlyBuilt = buildUnifiedPostProcPromptMessages({
+    activeModules: ['scene'],
+    promptEntries: baseEntries,
+    promptConfig: { modelAdapter: 'none' },
+    targetText: '夜幕降临。',
+    targetFloor: 1
+  });
+  eq(sceneOnlyBuilt.stats.activeEntryCount, 2, '仅场景时钟 → 2 条（总控 + 场景时钟，不含 SOLVE 算子说明）');
+  ok(!sceneOnlyBuilt.messages.find(m => m.section === 'task_protocol').content.includes('共享 SOLVE 算子说明'), '仅场景时钟时不注入共用 SOLVE 算子说明');
+
+  const charThreadBuilt = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters', 'threads'],
+    promptEntries: baseEntries,
+    promptConfig: { modelAdapter: 'none' },
+    targetText: '两人立下约定。',
+    targetFloor: 2
+  });
+  eq(charThreadBuilt.stats.activeEntryCount, 4, '角色+剧情线 → 4 条（总控 + 1份共用SOLVE + 角色 + 剧情线）');
+  eq(charThreadBuilt.messages.find(m => m.section === 'task_protocol').content.split('共享 SOLVE 算子说明').length - 1, 1, '共用 SOLVE 算子说明仅注入 1 次');
+
+  const fullBuilt = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters', 'threads', 'map', 'world', 'scene', 'illustration'],
+    maintainWardrobe: true,
+    promptEntries: baseEntries,
+    promptConfig: { modelAdapter: 'none' },
+    targetText: '第一段。\n\n第二段。',
+    targetFloor: 3
+  });
+  eq(fullBuilt.stats.activeEntryCount, 9, '全模块+衣柜 → 9 条全部生效');
+
+  /* pp_solve_ops 紧跟 pp_master 之后，且包含完整算子与 JSON 用例（不含纯变量串词） */
+  eq([baseEntries[0].id, baseEntries[1].id], ['pp_master', 'pp_solve_ops'], '算子说明紧跟统一二次处理总控之后');
+  for (const opName of ['$createEntity', '$set', '$inc', '$transfer', '$move', '$push', '$pull', '$unset', '$deleteEntity', '$group', '$valueOf', '```json']) {
+    ok(DEFAULT_POSTPROC_SOLVE_OPS_PROMPT.includes(opName), 'SOLVE 算子说明包含：' + opName);
+  }
+  const opsNoWardrobe = getPostProcBuiltinPromptText('pp_solve_ops', { maintainWardrobe: false });
+  const opsWithWardrobe = getPostProcBuiltinPromptText('pp_solve_ops', { maintainWardrobe: true });
+  ok(opsNoWardrobe.includes('严禁写入 `visual`') && !opsNoWardrobe.includes('outfits.o_coat'), '未开衣柜时 pp_solve_ops 禁写 visual 且不含视觉简例');
+  ok(opsWithWardrobe.includes('允许在 `solve_ops` 中写入 `characters.<id>.visual.*`') && opsWithWardrobe.includes('outfits.o_coat'), '开启衣柜时 pp_solve_ops 放行 visual/outfits 并附视觉简例');
+
+  /* 禁用条目 + 自定义覆盖 + 自定义前置/后置条目 */
+  const customEntries = baseEntries.map((e) => {
+    if (e.id === 'pp_world') { return { ...e, enabled: false }; }
+    if (e.id === 'pp_threads') { return { ...e, source: 'custom', content: 'CUSTOM_THREAD_RULE' }; }
+    return e;
+  });
+  customEntries.unshift({ id: 'c_head', name: '自定义前置', role: 'system', position: 'head', scope: 'always', enabled: true, source: 'custom', content: 'CUSTOM_HEAD_ENTRY', builtin: false });
+  customEntries.push({ id: 'c_tail', name: '自定义后置', role: 'user', position: 'tail', scope: 'always', enabled: true, source: 'custom', content: 'CUSTOM_TAIL_ENTRY', builtin: false });
+  const customBuilt = buildUnifiedPostProcPromptMessages({
+    activeModules: ['characters', 'threads', 'world'],
+    promptEntries: customEntries,
+    promptConfig: { modelAdapter: 'none' },
+    targetText: '测试覆盖',
+    targetFloor: 4
+  });
+  const customSys = customBuilt.messages.find(m => m.section === 'task_protocol').content;
+  ok(!customSys.includes('世界维护'), '禁用条目不注入');
+  ok(customSys.includes('CUSTOM_THREAD_RULE') && !customSys.includes('剧情线维护（`threads`'), 'custom 覆盖内置默认正文');
+  ok(customBuilt.messages.some(m => m.section === 'extra_head' && m.content === 'CUSTOM_HEAD_ENTRY'), '自定义 head 条目按位注入');
+  ok(customBuilt.messages.some(m => m.section === 'extra_tail' && m.content === 'CUSTOM_TAIL_ENTRY' && m.role === 'user'), '自定义 tail 条目按位与角色注入');
+
+  /* rev-6（含 12 个插槽 + preset 引用 + pp_vars_task）平滑迁移到 rev-7 */
+  const legacyRev6 = [
+    { id: 'pp_adapter_head', name: '模型适配·顶', kind: 'slot', role: 'system', position: 'head', scope: 'always', enabled: true, separate: true, source: 'slot', presetId: '', content: '', builtin: true },
+    { id: 'c_custom_head', name: '用户前置', role: 'system', position: 'head', scope: 'always', enabled: true, source: 'custom', content: 'KEEP_MY_HEAD', builtin: false },
+    { id: 'pp_vars_task', name: '变量执行器总控', role: 'system', position: 'protocol', scope: 'vars_only', enabled: true, source: 'custom', content: 'MY_CUSTOM_MASTER', builtin: true },
+    { id: 'pp_characters', name: '角色档案维护', role: 'system', position: 'protocol', scope: 'characters', enabled: true, source: 'preset', presetId: '3ef16a01-56ce-4c5a-ba6c-4310361bbdda', content: '', builtin: true },
+    { id: 'pp_threads', name: '剧情线维护', role: 'system', position: 'protocol', scope: 'threads', enabled: false, source: 'custom', content: 'MY_CUSTOM_THREADS', builtin: true },
+    { id: 'pp_chat_history', name: '聊天历史参考', kind: 'slot', role: 'user', position: 'protocol', scope: 'always', enabled: true, source: 'slot', presetId: '', content: '', builtin: true },
+    { id: 'pp_adapter_tail', name: '模型适配·底', kind: 'slot', role: 'system', position: 'tail', scope: 'always', enabled: true, separate: true, source: 'slot', presetId: '', content: '', builtin: true }
+  ];
+  const mig7 = normPostProcPromptEntries(legacyRev6);
+  eq(mig7.length, 10, 'rev-6 迁移剔除全部插槽 ID 并保留自定义前置，共 10 条（1 自定义 + 9 内置）');
+  ok(!mig7.some(e => e.id === 'pp_adapter_head' || e.id === 'pp_chat_history' || e.id === 'pp_adapter_tail'), '插槽条目已被彻底清除');
+  ok(mig7.some(e => e.id === 'c_custom_head' && e.content === 'KEEP_MY_HEAD'), '保留自定义附加前置条目');
+  eq(mig7.find(e => e.id === 'pp_master')?.content, 'MY_CUSTOM_MASTER', '旧 pp_vars_task 自定义内容迁移至 pp_master');
+  eq(mig7.find(e => e.id === 'pp_characters')?.source, 'builtin', '旧 source:preset 内置条目迁回 builtin 启用 v7 重写正文');
+  eq([mig7.find(e => e.id === 'pp_threads')?.enabled, mig7.find(e => e.id === 'pp_threads')?.content], [false, 'MY_CUSTOM_THREADS'], '自定义内置条目与禁用状态无损保留');
+  ok(typeof DEFAULT_POSTPROC_MASTER_PROMPT === 'string' && DEFAULT_POSTPROC_MASTER_PROMPT === DEFAULT_POSTPROC_VARS_TASK, 'DEFAULT_POSTPROC_VARS_TASK 为 DEFAULT_POSTPROC_MASTER_PROMPT 别名');
 }
 
 console.log('✓ 二次处理纯逻辑：' + count + ' 项通过');

@@ -1,15 +1,21 @@
 /**
- * 统一变量中心接口桥类型（Schema v5 · 定义 kami-state-v3）。
- * 5 主干三态（characters / threads / world / scene / illustration）
- * + 3 角色强依附切片（char_score / char_rpg / char_nsfw）
- * + 全局防剧透模式（spoilerMode）与一键风格预设。
+ * 统一变量中心接口桥类型（Schema v6 · 定义 kami-official-v1）。
+ * 6 大顶层三态模块（scene / characters / threads / map / world / illustration）
+ * + 3 角色子开关（rp / assets / nsfw）
+ * + 2 互斥组（attributes: attr_none/attr_dnd/attr_wod/attr_fate/attr_fu/attr_coc；scales: scale_num/scale_text）
+ * + 全局防剧透模式（spoilerMode）+ 命名设置存档（settingsPresets）。
  */
 import type { Live, PostProcBridge } from './toolbox-types';
+import type { CompiledDefinition, Json, LogicalState } from './solve-statusbar/helpers';
 
-export type VarModuleId = 'characters' | 'threads' | 'world' | 'scene' | 'illustration';
+export type VarModuleId = 'scene' | 'characters' | 'threads' | 'map' | 'world' | 'illustration';
 export type VarModuleMode = 'off' | 'inline' | 'postproc';
-export type VarCharSliceId = 'char_score' | 'char_rpg' | 'char_nsfw';
-export type VarPresetId = 'light' | 'living' | 'adventure';
+export type VarCharSliceId = 'drives' | 'social' | 'rp' | 'assets' | 'nsfw';
+export type VarWorldSliceId = 'lore' | 'factions' | 'buildings';
+export type VarSliceId = VarCharSliceId | VarWorldSliceId;
+export type VarAttrSystemId = 'attr_none' | 'attr_dnd' | 'attr_wod' | 'attr_fate' | 'attr_fu' | 'attr_coc';
+export type VarScaleModeId = 'scale_num' | 'scale_text';
+export type VarThreadKind = 'known' | 'hidden' | 'parallel';
 export type VarCharTier = '主角' | '核心' | '配角' | '龙套';
 export type VarWorldKind = '地点' | '势力' | '设定' | '秘密' | '器物';
 
@@ -40,54 +46,6 @@ export interface VarsLogEntry {
   [k: string]: unknown;
 }
 
-export interface VarsCharProfile {
-  ageGender?: string;
-  appearance?: string;
-  personality?: string;
-  speech?: string;
-  background?: string;
-  goal?: string;
-  mind?: string;
-  log?: VarsLogEntry[];
-  [k: string]: unknown;
-}
-
-export interface VarsCharRelation {
-  score?: number;
-  label?: string;
-  note?: string;
-  [k: string]: unknown;
-}
-
-export interface VarsCharNsfw {
-  style?: string;
-  prefs?: string[];
-  hiddenPrefs?: string[];
-  state?: string;
-  [k: string]: unknown;
-}
-
-export type VarsMeterValue = string | { cur: number; max?: number; [k: string]: unknown };
-
-export interface VarsBagItem {
-  name?: string;
-  count?: number;
-  equipped?: boolean;
-  note?: string;
-  [k: string]: unknown;
-}
-
-export interface VarsCharRpg {
-  rank?: string;
-  meters?: Record<string, VarsMeterValue>;
-  stats?: Record<string, number | string>;
-  skills?: Record<string, string>;
-  effects?: Record<string, string>;
-  wallet?: Record<string, number>;
-  bag?: Record<string, VarsBagItem>;
-  [k: string]: unknown;
-}
-
 export interface VarsCharEntry {
   id: string;
   name: string;
@@ -96,10 +54,10 @@ export interface VarsCharEntry {
   role?: string;
   status?: string;
   folder: string;
-  profile?: VarsCharProfile | null;
-  relations?: Record<string, VarsCharRelation> | null;
-  nsfw?: VarsCharNsfw | null;
-  rpg?: VarsCharRpg | null;
+  profile?: Record<string, unknown> | null;
+  relations?: Record<string, Record<string, unknown>> | null;
+  nsfw?: Record<string, unknown> | null;
+  rpg?: Record<string, unknown> | null;
   narrative?: Record<string, unknown> | null;
   visual: Record<string, unknown> | null;
 }
@@ -108,12 +66,12 @@ export interface VarsThreadEntry {
   id: string;
   title: string;
   actor: string;
-  status: 'active' | 'dormant' | 'resolved';
+  status: 'active' | 'paused' | 'dormant' | 'resolved' | 'failed';
   progress: number;
   maxSteps: number;
   stage: string;
   trigger: string;
-  visibility: 'known' | 'hidden';
+  visibility: VarThreadKind;
   links?: string[];
   log: VarsLogEntry[];
 }
@@ -169,13 +127,56 @@ export interface VarsCommitItem {
   [k: string]: unknown;
 }
 
+export interface VarsSettingsPresetItem {
+  id: string;
+  name: string;
+  savedAt?: number;
+  updatedAt?: number;
+  modes?: Partial<Record<VarModuleId, VarModuleMode>>;
+  slices?: Partial<Record<VarCharSliceId, boolean>>;
+  attrSystem?: VarAttrSystemId;
+  scaleMode?: VarScaleModeId;
+  spoilerMode?: boolean;
+  [k: string]: unknown;
+}
+
+export interface VarsSettingsPresetsApi {
+  list(): VarsSettingsPresetItem[];
+  save(name: string): { ok: boolean; id?: string; error?: string };
+  overwrite?(id: string): { ok: boolean; error?: string };
+  apply(id: string): Promise<{ ok: boolean; error?: string }>;
+  remove(id: string): unknown;
+}
+
 export interface VarsHubBridge extends Live {
   status(): VarsSolveStatus;
   getModes(): Record<VarModuleId, VarModuleMode>;
   setModuleMode(id: VarModuleId, mode: VarModuleMode): { ok: boolean; msg?: string };
-  getSlices?(): Record<VarCharSliceId, boolean>;
-  setSlice?(id: VarCharSliceId, enabled: boolean): { ok: boolean; msg?: string };
-  applyPreset?(id: VarPresetId): { ok: boolean; msg?: string };
+  getSlices?(): Partial<Record<VarSliceId | 'char_rpg' | 'char_nsfw', boolean>>;
+  setSlice?(id: VarSliceId, enabled: boolean): { ok: boolean; msg?: string };
+  saveSlicesAsGlobalDefault?(): { ok: boolean };
+  getHideDormantTabs?(): boolean;
+  setHideDormantTabs?(val: boolean): boolean;
+  ensureUserCharacter?(opts?: { name?: string; intro?: string }): Promise<{ ok: boolean; created?: boolean; existed?: boolean; id?: string; name?: string; error?: string }>;
+  mergeEntities?(collection: 'characters' | 'places', keepId: string, dropId: string): Promise<{ ok: boolean; error?: string }>;
+  getAttrSystem?(): VarAttrSystemId;
+  setAttrSystem?(id: VarAttrSystemId): { ok: boolean; msg?: string };
+  getScaleMode?(): VarScaleModeId;
+  setScaleMode?(id: VarScaleModeId): { ok: boolean; msg?: string };
+  settingsPresets?: VarsSettingsPresetsApi | null;
+  getDefinition?(): CompiledDefinition | null;
+  getLogicalState?(): LogicalState | null;
+  getComputed?(): Record<string, Array<{ label: string; value: number }>>;
+  getDisplay?(): Record<string, unknown> | null;
+  getMigration?(): { group: string; from: string | null; to: string; data: Record<string, unknown> } | undefined;
+  getPendingNarrations?(): string[];
+  runUserAction?(req: { ops: Json[]; narrate?: string }): Promise<{ ok: true } | { ok: false; error: string }>;
+  getFilteredContext?(opts?: { activeModules?: string[]; includeListWarnings?: boolean }): {
+    schema: string;
+    guide: string;
+    migration: string;
+    warnings: string[];
+  };
   getSpoilerMode?(): boolean;
   setSpoilerMode?(val: boolean): boolean;
   getPostProcEnabledModules(): VarModuleId[];

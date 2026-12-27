@@ -181,9 +181,9 @@ test('端到端宏展开与 Markdown 渲染：主阶段为 h5，已开启插件�
     expectedPlugins: string[];
   }> = [
     {
-      label: '默认开关（含塔罗牌/角色数据维护/暗线推演/逻辑校验）',
+      label: '默认开关（含塔罗牌/角色数据维护/剧情线推演/逻辑校验）',
       overrides: new Map(),
-      expectedPlugins: ['命运解读', '角色数据维护', '暗线推演', '逻辑校验', '终检与收敛'],
+      expectedPlugins: ['命运解读', '角色数据维护', '剧情线推演', '逻辑校验', '终检与收敛'],
     },
     {
       label: '全部推理工具开启（含易经八卦）',
@@ -196,7 +196,7 @@ test('端到端宏展开与 Markdown 渲染：主阶段为 h5，已开启插件�
         '设定集检索',
         '命运解读',
         '角色数据维护',
-        '暗线推演',
+        '剧情线推演',
         '全新发展',
         'NPC战斗决策',
         '战斗推演',
@@ -389,7 +389,7 @@ test('活世界推进、暗线时钟、陈述式收尾与占卜升级结构完�
 
   const charArchive = byId.get('3ef16a01-56ce-4c5a-ba6c-4310361bbdda')?.content || '';
   assert.ok(!charArchive.includes('{{getvar::genesis_char_task}}'), '角色存档不应保留失效的前向宏引用');
-  assert.ok(charArchive.includes('<char_maintenance_task>') && charArchive.includes('status'), '角色存档应自包含 <char_maintenance_task> 与 status 字段');
+  assert.ok(charArchive.includes('<char_maintenance_task>') && charArchive.includes('condition') && !/\b(?:status|tier)\b/.test(charArchive), '角色存档应自包含 <char_maintenance_task>，仅使用当前角色状态字段 condition');
   assert.ok(!clear.includes('genesis_char_task'), '清空变量不应残留废弃的 genesis_char_task');
 
   /* 🧬 [变量直出] 统一分组与共享 <solve_ops_protocol> */

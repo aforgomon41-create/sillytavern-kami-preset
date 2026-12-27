@@ -67,7 +67,7 @@ export const COMPONENTS = {
   'msg-clock': {
     parts: [
       'row', 'sep', 'weather', 'icon', 'condition', 'temp', 'datetime', 'date-group', 'calendar', 'time', 'colon',
-      'minor', 'date', 'weekday', 'festival', 'place-row', 'region', 'place-sep', 'place'
+      'minor', 'date', 'weekday', 'festival', 'place-row', 'region', 'place-sep', 'place', 'edit'
     ],
     variants: {
       weather: ['sun', 'moon', 'partly', 'cloud', 'drizzle', 'rain', 'downpour', 'thunder', 'sleet', 'snow', 'blizzard', 'frost', 'fog', 'haze', 'breeze', 'gale', 'cold', 'heat', 'celestial', 'magic', 'weird', 'toxic', 'indoor', 'other'],

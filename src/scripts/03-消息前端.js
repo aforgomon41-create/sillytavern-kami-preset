@@ -10,7 +10,7 @@
  */
 (function () {
   /* @@KAMI_SKINS_NEXT_DEFAULT@@ */
-  var VERSION = '0.6';
+  var VERSION = '0.7';
   var ENABLE_KEY = 'kami.msgfe';   /* localStorage：'0' = 关（显示面板「消息前端」开关） */
   var PARTS_KEY = 'kami.msgfe.parts';   /* localStorage：分块开关 {"body":false,…}，只记关掉的；显示面板「消息前端」下面那一组 */
   var PART_IDS = ['body', 'think', 'search', 'options'];
@@ -41,7 +41,207 @@
   })();
   var HDOC = HOST.document;
   var disposed = false, cf = null, unsubs = [], timer = null, rtRef = null, hideHandler = null, readyHandler = null;
+  var thRecObserver = null, thRecChatEl = null, thRecRetryTimer = null, thRecUnsubs = [];
+  var thRecRecovered = new WeakSet(), thRecPending = new Map(), thRecLastAt = new Map();
+  var TH_REC_DEBOUNCE_MS = 180, TH_REC_COOLDOWN_MS = 500;
   function log(msg) { try { console.log('[消息前端] ' + msg); } catch (e) { } }
+
+  /* ── .TH-render 静默被冲掉后的轻量恢复守卫（即使关闭消息前端外壳也工作） ──
+     典型场景：RUBY 的 formatMarks / sex-combat 直接调 ST 的 updateMessageBlock(idx, m)
+     而不派发 MESSAGE_UPDATED / CHARACTER_MESSAGE_RENDERED，导致酒馆助手（JS-Slash-Runner）
+     的 .TH-render 与 iframe 全部退化成裸 <pre><code><!doctype html>...</code></pre>。 */
+  function jsrRenderConfig() {
+    var c = ctx();
+    var r = c && c.extensionSettings && c.extensionSettings.tavern_helper && c.extensionSettings.tavern_helper.render;
+    if (!r || r.enabled === false) { return null; }
+    var d = (typeof r.depth === 'number' && isFinite(r.depth)) ? Math.max(0, Math.floor(r.depth)) : 0;
+    return {
+      allowStreaming: r.allow_streaming === true,
+      depth: d,
+      depthIgnoreHidden: r.depth_ignore_hidden === true
+    };
+  }
+  function isInJsrDepth(mesId, cfg, chatArr) {
+    if (cfg.depth <= 0) { return true; }
+    if (!cfg.depthIgnoreHidden) { return mesId >= chatArr.length - cfg.depth; }
+    var counted = 0, i;
+    for (i = chatArr.length - 1; i >= 0; i--) {
+      var msg = chatArr[i];
+      if (!msg || msg.is_system) { continue; }
+      counted++;
+      if (i === mesId) { return true; }
+      if (counted >= cfg.depth) { break; }
+    }
+    return false;
+  }
+  function looksLikeFrontendHtml(src) {
+    return src.indexOf('html>') >= 0 || src.indexOf('<head>') >= 0 || src.indexOf('<body') >= 0;
+  }
+  function markExistingPresKnown(mesId) {
+    var cfg = jsrRenderConfig();
+    if (!cfg || !cfg.allowStreaming) { return; }
+    var scope = null;
+    if (typeof mesId === 'number' && isFinite(mesId) && mesId >= 0) {
+      scope = HDOC.querySelector('#chat > .mes[mesid="' + mesId + '"] .mes_text');
+      if (!scope) { return; }
+      var pres1 = scope.querySelectorAll('pre');
+      for (var i = 0; i < pres1.length; i++) { thRecRecovered.add(pres1[i]); }
+      return;
+    }
+    var chat = HDOC.getElementById('chat');
+    if (!chat) { return; }
+    var pres = chat.querySelectorAll('.mes .mes_text pre');
+    for (var j = 0; j < pres.length; j++) { thRecRecovered.add(pres[j]); }
+  }
+  function scheduleFloorThCheck(mesId, delayMs) {
+    if (disposed || !(typeof mesId === 'number' && isFinite(mesId) && mesId >= 0)) { return; }
+    var prev = thRecPending.get(mesId);
+    if (prev) { clearTimeout(prev); }
+    var waitMs = (typeof delayMs === 'number' && delayMs >= 0) ? delayMs : TH_REC_DEBOUNCE_MS;
+    thRecPending.set(mesId, setTimeout(function () {
+      thRecPending.delete(mesId);
+      checkFloorTh(mesId);
+    }, waitMs));
+  }
+  function checkFloorTh(mesId) {
+    if (disposed) { return; }
+    var cfg = jsrRenderConfig();
+    if (!cfg) { return; }
+    var c = ctx();
+    var chatArr = c && c.chat;
+    if (!Array.isArray(chatArr) || mesId < 0 || mesId >= chatArr.length) { return; }
+    var m = chatArr[mesId];
+    if (!m || m.is_user || m.is_system) { return; }
+    if (!isInJsrDepth(mesId, cfg, chatArr)) { return; }
+    if (stopVisible() && mesId === chatArr.length - 1) { return; }
+    var mes = HDOC.querySelector('#chat > .mes[mesid="' + mesId + '"]');
+    if (!mes || mes.getAttribute('is_user') === 'true' || mes.getAttribute('is_system') === 'true') { return; }
+    if (mes.querySelector('.mes_streaming')) { return; }
+    var text = mes.querySelector('.mes_text');
+    if (!text) { return; }
+    var curEdit = HDOC.getElementById('curEditTextarea');
+    if (text.querySelector('textarea') || (curEdit && curEdit.closest('.mes_text') === text)) { return; }
+    var pres = text.querySelectorAll('pre');
+    if (!pres.length) { return; }
+    var orphans = [];
+    for (var i = 0; i < pres.length; i++) {
+      var pre = pres[i];
+      if (pre.closest('.TH-render')) { continue; }
+      if (pre.hasAttribute('data-kami-msg-hidden') || pre.closest('[data-kami-msg-hidden]')) { continue; }
+      if (thRecRecovered.has(pre)) { continue; }
+      if (looksLikeFrontendHtml(pre.textContent || '')) { orphans.push(pre); }
+    }
+    if (!orphans.length) { return; }
+    var now = Date.now();
+    var elapsed = now - (thRecLastAt.get(mesId) || 0);
+    if (elapsed < TH_REC_COOLDOWN_MS) {
+      scheduleFloorThCheck(mesId, TH_REC_COOLDOWN_MS - elapsed + 20);
+      return;
+    }
+    for (var j = 0; j < orphans.length; j++) { thRecRecovered.add(orphans[j]); }
+    thRecLastAt.set(mesId, now);
+    var evTypes = c.eventTypes || {};
+    var evName = cfg.allowStreaming ? evTypes.CHARACTER_MESSAGE_RENDERED : evTypes.MESSAGE_UPDATED;
+    if (evName && c.eventSource && typeof c.eventSource.emit === 'function') {
+      try {
+        Promise.resolve(c.eventSource.emit(evName, mesId)).catch(function () { });
+      } catch (e) { }
+    }
+  }
+  function onThMutations(records) {
+    if (disposed || !records || !records.length) { return; }
+    var touched = new Set();
+    for (var i = 0; i < records.length; i++) {
+      var r = records[i];
+      var el = r.target && (r.target.nodeType === 1 ? r.target : r.target.parentElement);
+      if (!el) { continue; }
+      if (el.closest('.TH-render, [data-kami-msg-host], [data-kami-img-host], [data-kami-resume-bar]')) { continue; }
+      var mesText = el.closest('.mes_text');
+      if (mesText) {
+        if (mesText.querySelector('pre')) {
+          var mes = mesText.closest('.mes[mesid]');
+          if (mes) {
+            var id = Number(mes.getAttribute('mesid'));
+            if (isFinite(id) && id >= 0) { touched.add(id); }
+          }
+        }
+        continue;
+      }
+      if (r.type === 'childList' && r.addedNodes && r.addedNodes.length) {
+        for (var j = 0; j < r.addedNodes.length; j++) {
+          var n = r.addedNodes[j];
+          if (!n || n.nodeType !== 1) { continue; }
+          if (n.matches && n.matches('.mes[mesid]') && n.querySelector('.mes_text pre')) {
+            var nid = Number(n.getAttribute('mesid'));
+            if (isFinite(nid) && nid >= 0) { touched.add(nid); }
+          } else if (n.querySelectorAll) {
+            var nested = n.querySelectorAll('.mes[mesid]');
+            for (var k = 0; k < nested.length; k++) {
+              if (nested[k].querySelector('.mes_text pre')) {
+                var kid = Number(nested[k].getAttribute('mesid'));
+                if (isFinite(kid) && kid >= 0) { touched.add(kid); }
+              }
+            }
+          }
+        }
+      }
+    }
+    touched.forEach(function (mid) { scheduleFloorThCheck(mid, TH_REC_DEBOUNCE_MS); });
+  }
+  function attachThObserver() {
+    if (disposed) { return false; }
+    var chat = HDOC.getElementById('chat');
+    if (!chat) { return false; }
+    if (thRecObserver && thRecChatEl === chat) { return true; }
+    if (thRecObserver) { try { thRecObserver.disconnect(); } catch (e) { } thRecObserver = null; }
+    var MO = HOST.MutationObserver || MutationObserver;
+    if (!MO) { return false; }
+    thRecChatEl = chat;
+    thRecObserver = new MO(onThMutations);
+    thRecObserver.observe(chat, { childList: true, subtree: true });
+    return true;
+  }
+  function startThRecovery() {
+    stopThRecovery();
+    if (disposed) { return; }
+    if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined') {
+      var sub = function (name, fn) {
+        var ev = tavern_events[name];
+        if (!ev) { return; }
+        try { var s = eventOn(ev, fn); if (s) { thRecUnsubs.push(s); } } catch (e) { }
+      };
+      sub('CHAT_CHANGED', function () {
+        thRecLastAt.clear();
+        attachThObserver();
+        setTimeout(function () { if (!disposed) { markExistingPresKnown(); } }, 0);
+      });
+      sub('CHARACTER_MESSAGE_RENDERED', function (id) {
+        var n = Number(id);
+        setTimeout(function () {
+          if (!disposed) { markExistingPresKnown(isFinite(n) && String(id) !== '' && typeof id !== 'object' ? n : undefined); }
+        }, 0);
+      });
+    }
+    if (!attachThObserver()) {
+      var tries = 0;
+      (function retryAttach() {
+        if (disposed || attachThObserver()) { thRecRetryTimer = null; return; }
+        if (++tries < 50) { thRecRetryTimer = setTimeout(retryAttach, 200); }
+      })();
+    } else {
+      markExistingPresKnown();
+    }
+  }
+  function stopThRecovery() {
+    if (thRecRetryTimer) { clearTimeout(thRecRetryTimer); thRecRetryTimer = null; }
+    if (thRecObserver) { try { thRecObserver.disconnect(); } catch (e) { } thRecObserver = null; }
+    thRecChatEl = null;
+    thRecPending.forEach(function (tid) { try { clearTimeout(tid); } catch (e) { } });
+    thRecPending.clear();
+    thRecLastAt.clear();
+    thRecUnsubs.forEach(function (u) { try { if (typeof u === 'function') { u(); } else if (u && typeof u.stop === 'function') { u.stop(); } } catch (e) { } });
+    thRecUnsubs = [];
+  }
 
   /* 酒馆的 getContext() 每次都新拼一个大对象：流式时每个片段都要扫描，一轮里取消息、数楼层、渲染各叫一次，手机上很显眼。
      同一轮（同一个任务）里复用一次（chat 是活数组，取到的始终是最新内容；下一个微任务就作废） */
@@ -173,6 +373,7 @@
     unsubs.forEach(function (u) { try { if (typeof u === 'function') { u(); } else if (u && typeof u.stop === 'function') { u.stop(); } } catch (e) { } });
     unsubs = [];
     if (cf) { try { cf.stop(); } catch (e) { } cf = null; }
+    startThRecovery();
     /* 皮肤归「🎨 显示」管（它记住用户选的皮肤）；它没在运行、运行库还是兜底皮肤时，才先套内置的默认皮肤（series.json 的 default） */
     var skin = (SKINS_NEXT || [])[0];   /* 构建只内联默认皮肤（series.json 的 default） */
     var managed = false;
@@ -267,6 +468,132 @@
           return HOST.KamiVars.sceneApi().getFloor('f' + mesId + '_s' + sw);
         } catch (e) { return null; }
       },
+      sceneClockEditor: function () {
+        var latestAiIdx = function () {
+          var c = ctx();
+          var arr = c && c.chat;
+          if (!Array.isArray(arr)) { return -1; }
+          for (var i = arr.length - 1; i >= 0; i--) {
+            if (arr[i] && !arr[i].is_user && !arr[i].is_system) { return i; }
+          }
+          return -1;
+        };
+        var readRawExtras = function (mesText) {
+          var out = { present: [], locationId: null };
+          if (!mesText || mesText.indexOf('<scene_state>') < 0) { return out; }
+          var openTag = '<scene_state>', closeTag = '</scene_state>', pos = 0, lastInner = '';
+          for (;;) {
+            var s = mesText.indexOf(openTag, pos);
+            if (s < 0) { break; }
+            var e = mesText.indexOf(closeTag, s + openTag.length);
+            if (e < 0) { break; }
+            lastInner = mesText.slice(s + openTag.length, e);
+            pos = e + closeTag.length;
+          }
+          if (!lastInner) { return out; }
+          try {
+            var obj = JSON.parse(lastInner.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '').trim());
+            if (obj && typeof obj === 'object') {
+              if (Array.isArray(obj['在场'])) { out.present = obj['在场'].map(String); }
+              if (obj['地点ID'] !== undefined && obj['地点ID'] !== null && String(obj['地点ID']).trim()) { out.locationId = String(obj['地点ID']).trim(); }
+            }
+          } catch (e) { }
+          return out;
+        };
+        return {
+          getMeta: function (mesId) {
+            var c = ctx();
+            var m = c && c.chat && c.chat[mesId];
+            var isLatest = mesId === latestAiIdx();
+            var meta = { isLatest: isLatest, present: [], locationId: null, characters: [], places: [] };
+            if (!isLatest) { return meta; }
+            try {
+              var kv = HOST.KamiVars;
+              if (kv) {
+                var cur = typeof kv.sceneApi === 'function' ? kv.sceneApi().getCurrent() : null;
+                if (cur && typeof cur === 'object') {
+                  if (Array.isArray(cur.present)) { meta.present = cur.present.map(String); }
+                  else if (Array.isArray(cur['在场'])) { meta.present = cur['在场'].map(String); }
+                  if (cur.locationId) { meta.locationId = String(cur.locationId); }
+                  else if (cur['地点ID']) { meta.locationId = String(cur['地点ID']); }
+                }
+                if (typeof kv.charactersApi === 'function') {
+                  var chars = kv.charactersApi().list() || [];
+                  meta.characters = chars.filter(function (ch) { return ch && ch.id; }).map(function (ch) {
+                    var n = ch.narrative || {};
+                    return { id: String(ch.id), name: String(n.name || ch.name || ch.id) };
+                  });
+                }
+                if (HOST.KamiSolve && typeof HOST.KamiSolve.getPlaces === 'function') {
+                  var placesMap = HOST.KamiSolve.getPlaces() || {};
+                  meta.places = Object.keys(placesMap).filter(function (pid) { return placesMap[pid]; }).map(function (pid) {
+                    var pl = placesMap[pid];
+                    return { id: String(pid), name: String((pl && pl.name) || pid) };
+                  });
+                } else if (typeof kv.worldApi === 'function') {
+                  var worlds = kv.worldApi().list() || [];
+                  meta.places = worlds.filter(function (w) { return w && w.id && w.kind === '地点'; }).map(function (w) {
+                    return { id: String(w.id), name: String(w.name || w.id) };
+                  });
+                }
+              }
+            } catch (e) { }
+            if (m && !meta.present.length && !meta.locationId) {
+              var rawExt = readRawExtras(String(m.mes || ''));
+              meta.present = rawExt.present;
+              meta.locationId = rawExt.locationId;
+            }
+            return meta;
+          },
+          save: async function (mesId, fields, extra) {
+            var c = ctx();
+            var m = c && c.chat && c.chat[mesId];
+            if (!m) { throw new Error('未找到对应楼层消息'); }
+            var isLatest = mesId === latestAiIdx();
+            var sw = typeof m.swipe_id === 'number' ? Math.floor(m.swipe_id) : 0;
+            var fk = 'f' + mesId + '_s' + sw;
+            var rawMes = String(m.mes || '');
+            var hasRawTag = rawMes.indexOf('<scene_state>') >= 0;
+            if (hasRawTag && typeof rt.upsertSceneStateInRaw === 'function') {
+              var nextMes = rt.upsertSceneStateInRaw(rawMes, fields, extra);
+              m.mes = nextMes;
+              if (Array.isArray(m.swipes) && typeof m.swipe_id === 'number' && m.swipe_id >= 0 && m.swipe_id < m.swipes.length) {
+                m.swipes[m.swipe_id] = nextMes;
+              }
+              try {
+                if (typeof c.saveChat === 'function') { await c.saveChat(); }
+                else if (typeof c.saveChatConditional === 'function') { await c.saveChatConditional(); }
+              } catch (eSave) { }
+            }
+            var patch = {
+              '历法': fields.calendar, '年': fields.year, '月': fields.month, '日': fields.day,
+              '星期': fields.weekday, '节日': fields.festival, '时': fields.hour, '分': fields.minute,
+              '区域': fields.region, '地点': fields.place, '天气': fields.weather, '温度': fields.temperature
+            };
+            if (extra && extra.present !== undefined) { patch['在场'] = extra.present.slice(); }
+            if (extra && extra.locationId !== undefined) { patch['地点ID'] = extra.locationId || null; }
+            if (HOST.KamiSolve && typeof HOST.KamiSolve.ready === 'function' && HOST.KamiSolve.ready() && typeof HOST.KamiSolve.setFloorScene === 'function') {
+              if (hasRawTag) {
+                try { await HOST.KamiSolve.setFloorScene(fk, patch, { updateCurrent: isLatest }); } catch (eSolve) { }
+              } else {
+                await HOST.KamiSolve.setFloorScene(fk, patch, { updateCurrent: isLatest });
+              }
+            } else if (HOST.KamiVars && typeof HOST.KamiVars.sceneApi === 'function') {
+              var sa = HOST.KamiVars.sceneApi();
+              if (hasRawTag) {
+                try { await sa.setFloor(fk, patch, { updateCurrent: isLatest }); } catch (eScene) { }
+              } else {
+                await sa.setFloor(fk, patch, { updateCurrent: isLatest });
+              }
+            } else if (!hasRawTag) {
+              throw new Error('SOLVE 尚未就绪，无法保存场景时钟');
+            }
+            if (cf) { cf.touch(mesId); }
+            try { HDOC.dispatchEvent(new HOST.CustomEvent('kami:vars-changed', { detail: { mesId: mesId, source: 'scene-clock-edit' } })); } catch (eEv) { }
+            return { ok: true, floorKey: fk };
+          }
+        };
+      },
       skinColors: function () { try { return HOST.localStorage.getItem('kami.msg.skincolors') !== '0'; } catch (e) { return true; } },
       liveThink: function () { try { return HOST.KamiCot && typeof HOST.KamiCot.live === 'function' ? HOST.KamiCot.live() : null; } catch (e) { return null; } },
       count: function () { var c = ctx(); return c ? c.chat.length : 0; },
@@ -327,6 +654,7 @@
     if (timer) { clearTimeout(timer); timer = null; }
     unsubs.forEach(function (u) { try { if (typeof u === 'function') { u(); } else if (u && typeof u.stop === 'function') { u.stop(); } } catch (e) { } });
     unsubs = [];
+    stopThRecovery();
     if (cf) { try { cf.stop(); } catch (e) { } cf = null; oldScripts('scan'); }
     try { if (HOST.KamiChatFrontend && HOST.KamiChatFrontend.shutdown === shutdown) { delete HOST.KamiChatFrontend; } } catch (e) { }
     try { if (hideHandler) { window.removeEventListener('pagehide', hideHandler); hideHandler = null; } } catch (e) { }
@@ -341,5 +669,6 @@
   };
   try { window.addEventListener('pagehide', hideHandler); } catch (e) { }
   try { if (HDOC) { HDOC.addEventListener('kami-runtime-ready', readyHandler); } } catch (e) { }
+  startThRecovery();
   wait();
 })();
