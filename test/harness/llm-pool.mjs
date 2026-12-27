@@ -54,10 +54,12 @@ eq(stateB.prompts.task, 'B');
 
 /* 切换 scope 同步并隔离密钥 */
 pool.setScope('bob');
-eq(pool.get('二次专用').key, 'sk-secret-b', '本地回退读出密钥并迁移');
+eq(pool.get('二次专用'), null, '切换到 bob 后不携带 alice 的连接和密钥');
+pool.setScope('alice');
+eq(pool.get('二次专用').key, 'sk-secret-b', '回到 alice 后恢复自己的密钥');
 
 /* 模拟导入新预设：脚本变量为空时仍能从本机 localStorage 恢复配置与密钥 */
-const rawLocalMeta = ls.getItem('kami-llm-pool-v1:bob');
+const rawLocalMeta = ls.getItem('kami-llm-pool-v1:alice');
 assert.ok(rawLocalMeta && !rawLocalMeta.includes('sk-secret-b'), 'localStorage 元数据镜像不含明文密钥'); count++;
 pool.load([]);
 assert.ok(pool.list().some(c => c.name === '二次专用'), '新预设空变量下从本机恢复配置列表'); count++;
@@ -146,7 +148,7 @@ eq(pool.get('二次专用').model, 'claude-sonnet', '新预设空变量下恢复
   eq(migStolen.mapped['默认'], '默认', '含窃取密钥的旧 默认 映射到已有 默认');
   eq(p3.names(), ['默认', '临时配置'], 'migrateLegacy 不再衍生 默认(manual)');
 
-  /* 用户 scope 下清理含窃取密钥幽灵、去重同端点 默认(manual)-2、保留唯一已填 默认(manual)-3，并同步从 local 剥离 */
+  /* 清理当前账号的重复配置，保留其他存储。 */
   ls3.setItem(sharedKey('alice', '默认'), 'sk-alice-def');
   ls3.setItem(sharedKey('alice', '默认(manual)'), 'sk-alice-def');
   ls3.setItem(sharedKey('alice', '默认(manual)-2'), 'sk-alice-def');
@@ -175,8 +177,9 @@ eq(pool.get('二次专用').model, 'claude-sonnet', '新预设空变量下恢复
   const localAfterPrune = JSON.parse(ls3.getItem('kami-llm-pool-v1:local')).configs.map(c => c.name);
   eq(localAfterPrune, ['默认', '默认(manual)-3', '临时配置'], 'alice scope 清理的幽灵同步从 local 键剥离');
 
-  /* alice scope 下删除配置 → 同步从 local 键剥离，下次刷新（先 local 后 alice）绝不复活 */
+  /* 删除 alice 配置不影响单机配置。 */
   eq(p3.remove('临时配置'), true, 'alice scope 删除临时配置成功');
+  eq(JSON.parse(ls3.getItem('kami-llm-pool-v1:local')).configs.map(c => c.name), localAfterPrune, '账号不得修改公共配置');
   const varsAfterDel = p3.serializeForVars();
   const pReload = createKamiLlmPool({ localStorage: () => ls3, onSave: () => {}, scope: 'local' });
   pReload.load(varsAfterDel);

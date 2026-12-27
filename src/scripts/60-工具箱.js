@@ -534,21 +534,22 @@
     xai: 'https://api.x.ai/v1', openrouter: 'https://openrouter.ai/api/v1'
   };
   function defaultApiUrl(source) { return DEFAULT_API_URLS[source] || ''; }
-  var llmKeyScope = 'local', llmKeyScopePromise = null;
+  var llmKeyScope = null, llmKeyScopePromise = null;
   function llmKeyPrefix(scope) { return 'kami-llm-keys-v1:' + encodeURIComponent(scope || 'local') + ':compress:'; }
   function hostLocalStorage() {
     try { var ls = HOST && HOST.localStorage; return (ls && typeof ls.getItem === 'function') ? ls : null; } catch (e) { return null; }
   }
   function readLocalCompressKey(name) {
+    if (!llmKeyScope) { return ''; }
     var ls = hostLocalStorage();
     if (!ls || !name) { return ''; }
     try {
       var v = ls.getItem(llmKeyPrefix(llmKeyScope) + encodeURIComponent(name));
-      if (!v && llmKeyScope !== 'local') { v = ls.getItem(llmKeyPrefix('local') + encodeURIComponent(name)); }
       return typeof v === 'string' ? v.trim() : '';
     } catch (e) { return ''; }
   }
   function writeLocalCompressKey(name, val) {
+    if (!llmKeyScope) { return ''; }
     var ls = hostLocalStorage();
     if (!ls || !name) { return; }
     try {
@@ -559,11 +560,11 @@
     } catch (e) { }
   }
   function deleteLocalCompressKey(name) {
+    if (!llmKeyScope) { return ''; }
     var ls = hostLocalStorage();
     if (!ls || !name) { return; }
     try {
       ls.removeItem(llmKeyPrefix(llmKeyScope) + encodeURIComponent(name));
-      if (llmKeyScope !== 'local') { ls.removeItem(llmKeyPrefix('local') + encodeURIComponent(name)); }
     } catch (e) { }
   }
   function syncCompressKeys(migrateLocal) {
@@ -588,11 +589,12 @@
     llmKeyScopePromise = (async function () {
       try {
         var h = await kamiResolveSharedScope(HOST, kamiUserHandle, function (fetcher) { return modelListHeaders(fetcher); });
-        if (h && typeof h === 'string') {
+        if (!h) { llmKeyScopePromise = null; return null; }
+        if (!disposed && typeof h === 'string') {
           llmKeyScope = h;
           if (compressStore) {
-            var prevCs = compressStore.setScope(h);
-            if (prevCs !== compressStore.getScope() && !compressStore.isDirty()) {
+            compressStore.setScope(h);
+            if (!compressStore.isDirty()) {
               var localCs = compressStore.readLocal();
               if (localCs && localCs.data && localCs.ts > compressStore.getLoadedTs()) {
                 applyCompressSaved(localCs.data);
@@ -619,7 +621,7 @@
     })();
     return llmKeyScopePromise;
   }
-  var LLM_POOL = createKamiLlmPool({ localStorage: hostLocalStorage, onSave: saveVars });
+  var LLM_POOL = createKamiLlmPool({ deferScope: true, localStorage: hostLocalStorage, onSave: saveVars });
   var compressLlmEditor = createKamiLlmSettingsController({state:cfg,pool:LLM_POOL,copy:COPY,defaultTask:DEFAULT_TASK,save:saveVars,render:renderContent,toast:toast,invalidate:invalidateModelList,onDeleteKey:deleteLocalCompressKey,onTaskChange:function(isCustom){cfg.taskCustom=!!isCustom;}});
   function snapPrompts(){ return compressLlmEditor.snapshot(); }
   function currentTpl(){ return compressLlmEditor.currentTemplate(); }
@@ -689,8 +691,8 @@
     catch (e) { log('读脚本变量失败：' + msgOf(e)); return {}; }
   }
   function writeCompressScriptVars(all) {
-    if (typeof replaceVariables !== 'function') { return; }
-    replaceVariables(all, { type: 'script' });
+    if (typeof replaceVariables !== 'function') { return false; }
+    return replaceVariables(all, { type: 'script' });
   }
   function pickCompressPrefs(raw) {
     if (!raw || typeof raw !== 'object') { return null; }
@@ -2610,6 +2612,7 @@
     ensureCompressKeyScope();
     pingTimer = setInterval(function () {
       if (!disposed) {
+        if (!llmKeyScope && !llmKeyScopePromise) { ensureCompressKeyScope(); }
         if (SEARCH) { SEARCH.syncTask(); }
         if (MANUAL_SEARCH_UI) { MANUAL_SEARCH_UI.ping(); }
         if (POSTPROC && typeof POSTPROC.pingHub === 'function') { POSTPROC.pingHub(); }

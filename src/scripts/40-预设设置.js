@@ -2139,8 +2139,8 @@
     catch (e) { log('读脚本变量失败：' + ((e && e.message) || e)); return {}; }
   }
   function writePresetScriptVars(all) {
-    if (typeof replaceVariables !== 'function') { return; }
-    replaceVariables(all, { type: 'script' });
+    if (typeof replaceVariables !== 'function') { return false; }
+    return replaceVariables(all, { type: 'script' });
   }
   function pickPresetPrefs(src) {
     if (!src || typeof src !== 'object') { return null; }

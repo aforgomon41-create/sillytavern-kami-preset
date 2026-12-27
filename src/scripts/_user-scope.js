@@ -12,7 +12,7 @@ var warnedMissingHandle = false;
 var endpointMissing = false;
 
 export async function kamiUserHandle(fetcher, headers, signal) {
-  if (endpointMissing) { throw new Error('读不到当前酒馆账号，已改用公共前缀继续'); }
+  if (endpointMissing) { throw Object.assign(new Error('当前酒馆不支持账号接口'), { unsupported: true }); }
   var response = await fetcher('/api/users/me', { method: 'GET', headers: headers || {},
     credentials: 'same-origin', redirect: 'error', cache: 'no-store', signal: signal });
   if (!response.ok) {
@@ -25,6 +25,7 @@ export async function kamiUserHandle(fetcher, headers, signal) {
   var raw = typeof response.text === 'function' ? await response.text() : JSON.stringify(await response.json()), user = null;
   try { user = JSON.parse(raw); }
   catch (error) {
+    if (!/^\s*<(?:!doctype|html)\b/i.test(raw)) { throw new Error('账号接口数据异常'); }
     endpointMissing = true;
     if (!warnedMissingHandle) {
       warnedMissingHandle = true;
@@ -41,10 +42,10 @@ export async function kamiUserHandle(fetcher, headers, signal) {
         }
       } catch (e2) { }
     }
-    throw new Error('读不到当前酒馆账号，已改用公共前缀继续');
+    throw Object.assign(new Error('当前酒馆不支持账号接口'), { unsupported: true });
   }
   if (!user || typeof user.handle !== 'string' || !user.handle || user.handle.length > 255) {
-    throw new Error('读不到当前酒馆账号，已改用公共前缀继续');
+    throw new Error('账号标识无效');
   }
   return user.handle;
 }

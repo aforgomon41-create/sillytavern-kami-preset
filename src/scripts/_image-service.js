@@ -21,7 +21,7 @@ export function createKamiImageService(env) {
   var STORAGE_KEY = 'kami-image-gen';
   var IMAGE_STORE_SCHEMA_VERSION = 2;
   var disposed = false;
-  var keyScope = 'local';
+  var keyScope = env.deferScope ? null : 'local';
   var loadedTs = 0;
   var lastWriteTs = 0;
   var dirty = false;
@@ -49,14 +49,15 @@ export function createKamiImageService(env) {
     } catch (e) { return null; }
   }
   function readLocalStore(sc) {
+    if (!keyScope) { return null; }
     var ls = getLs(); if (!ls) { return null; }
     try {
       var raw = ls.getItem(imStoreKey(sc || keyScope));
-      if (!raw && (sc || keyScope) !== 'local') { raw = ls.getItem(imStoreKey('local')); }
       return parseLocalEnvelope(raw);
     } catch (e) { return null; }
   }
   function writeLocalStore(payload, ts) {
+    if (!keyScope) { return null; }
     var ls = getLs(); if (!ls) { return; }
     try {
       var wrapped = Object.assign({}, payload, { _ts: ts || nextStoreTs() });
@@ -64,14 +65,15 @@ export function createKamiImageService(env) {
     } catch (e) { }
   }
   function readKey(id) {
+    if (!keyScope) { return null; }
     var ls = getLs(); if (!ls || !id) { return ''; }
     try {
       var v = ls.getItem(imKeyName(keyScope, id));
-      if (!v && keyScope !== 'local') { v = ls.getItem(imKeyName('local', id)); }
       return typeof v === 'string' ? v.trim() : '';
     } catch (e) { return ''; }
   }
   function writeKey(id, val) {
+    if (!keyScope) { return null; }
     var ls = getLs(); if (!ls || !id) { return; }
     try {
       var cleaned = String(val || '').trim();
@@ -80,10 +82,10 @@ export function createKamiImageService(env) {
     } catch (e) { }
   }
   function removeKey(id) {
+    if (!keyScope) { return null; }
     var ls = getLs(); if (!ls || !id) { return; }
     try {
       ls.removeItem(imKeyName(keyScope, id));
-      if (keyScope !== 'local') { ls.removeItem(imKeyName('local', id)); }
     } catch (e) { }
   }
 
@@ -349,7 +351,7 @@ export function createKamiImageService(env) {
       var prevLocalSnap = fromLocal && typeof fromLocal === 'object' ? fromLocal : null;
       if (prevLocalSnap) { applySavedObject(d, prevLocalSnap); }
       mergePreservedCollections(d, fromVars, prevLocalSnap);
-      loadedTs = varTs > 0 ? Math.floor(varTs) : Date.now();
+      loadedTs = varTs > 0 ? Math.floor(varTs) : (keyScope ? Date.now() : 1);
     } else if (fromLocal && typeof fromLocal === 'object') {
       hasSaved = true;
       var prevVarsSnap = fromVars && typeof fromVars === 'object' ? fromVars : null;
@@ -451,12 +453,19 @@ export function createKamiImageService(env) {
     };
     writeLocalStore(payload, ts);
     if (!opts.localOnly) {
-      var all = readVars() || {};
-      all[STORAGE_KEY] = payload;
-      var tsMap = (all._kami_ts && typeof all._kami_ts === 'object') ? Object.assign({}, all._kami_ts) : {};
-      tsMap[STORAGE_KEY] = ts;
-      all._kami_ts = tsMap;
-      writeVars(all);
+      var snapshot = JSON.parse(JSON.stringify(payload));
+      function merge(all) {
+        all[STORAGE_KEY] = snapshot;
+        all._kami_ts = Object.assign({}, all._kami_ts || {});
+        all._kami_ts[STORAGE_KEY] = ts;
+      }
+      if (typeof kamiQueueVariableWrite === 'function') {
+        kamiQueueVariableWrite(readVars, writeVars, merge, {});
+      } else {
+        var all = readVars() || {};
+        merge(all);
+        writeVars(all);
+      }
     }
   }
   if (needsMigrationPersist) {
@@ -488,6 +497,12 @@ export function createKamiImageService(env) {
   function setKeyScope(next) {
     var nextSc = String(next || 'local').trim() || 'local';
     if (nextSc === keyScope) { return; }
+    if (keyScope !== null) {
+      dirty = false;
+      loadedTs = 0;
+      state = defaultState();
+      seedBuiltins(state);
+    }
     keyScope = nextSc;
     var localEnv = readLocalStore(keyScope);
     var prevRenderSig = state.enabled + '|' + state.wrapperEnabled + '|' + state.openDelim + '|' + state.closeDelim;

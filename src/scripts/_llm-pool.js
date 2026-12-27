@@ -35,9 +35,9 @@ function poolSameEndpoint(a, b) {
 
 export function createKamiLlmPool(env) {
   env = env || {};
-  var getLs = env.localStorage || function () { return null; };
+  function getLs() { return scope && env.localStorage ? env.localStorage() : null; }
   var onSave = env.onSave || function () { };
-  var scope = poolTrim(env.scope) || 'local';
+  var scope = env.deferScope ? null : (poolTrim(env.scope) || 'local');
   var configs = [];
   var subs = [];
 
@@ -49,7 +49,6 @@ export function createKamiLlmPool(env) {
     if (!ls || !name) { return ''; }
     try {
       var v = ls.getItem(keyPrefix(scope, area) + encodeURIComponent(name));
-      if (!v && scope !== 'local') { v = ls.getItem(keyPrefix('local', area) + encodeURIComponent(name)); }
       return typeof v === 'string' ? v.trim() : '';
     } catch (e) { return ''; }
   }
@@ -68,7 +67,6 @@ export function createKamiLlmPool(env) {
     if (!ls || !name) { return; }
     try {
       ls.removeItem(keyPrefix(scope, 'shared') + encodeURIComponent(name));
-      if (scope !== 'local') { ls.removeItem(keyPrefix('local', 'shared') + encodeURIComponent(name)); }
     } catch (e) { }
   }
   function notify() {
@@ -103,7 +101,6 @@ export function createKamiLlmPool(env) {
     if (!ls) { return []; }
     try {
       var raw = ls.getItem(poolStoreKey(sc));
-      if (!raw && sc !== 'local') { raw = ls.getItem(poolStoreKey('local')); }
       if (!raw) { return []; }
       var parsed = JSON.parse(raw);
       return Array.isArray(parsed && parsed.configs) ? parsed.configs : (Array.isArray(parsed) ? parsed : []);
@@ -120,31 +117,6 @@ export function createKamiLlmPool(env) {
         meta.push({ name: c.name, source: poolNormSource(c.source), apiurl: poolTrim(c.apiurl), key: '', model: poolTrim(c.model) });
       }
       ls.setItem(poolStoreKey(scope), JSON.stringify({ configs: meta }));
-    } catch (e) { }
-  }
-  function stripNamesFromLocalPool(namesToRemove) {
-    if (scope === 'local' || !Array.isArray(namesToRemove) || !namesToRemove.length) { return; }
-    var ls = getLs();
-    if (!ls) { return; }
-    try {
-      var raw = ls.getItem(poolStoreKey('local'));
-      if (!raw) { return; }
-      var parsed = JSON.parse(raw);
-      var arr = Array.isArray(parsed && parsed.configs) ? parsed.configs : (Array.isArray(parsed) ? parsed : null);
-      if (!arr) { return; }
-      var drop = Object.create(null);
-      for (var i = 0; i < namesToRemove.length; i++) {
-        if (namesToRemove[i]) { drop[namesToRemove[i]] = 1; }
-      }
-      var kept = [], changed = false;
-      for (var j = 0; j < arr.length; j++) {
-        var item = arr[j];
-        if (item && item.name && drop[item.name]) { changed = true; continue; }
-        kept.push(item);
-      }
-      if (!changed) { return; }
-      if (kept.length) { ls.setItem(poolStoreKey('local'), JSON.stringify({ configs: kept })); }
-      else { ls.removeItem(poolStoreKey('local')); }
     } catch (e) { }
   }
   function mergeIntoConfigs(rawList, preferIncoming) {
@@ -179,7 +151,6 @@ export function createKamiLlmPool(env) {
   function pruneGhostEmptyDuplicates() {
     if (configs.length <= 1) { return false; }
     var removed = false;
-    var removedNames = [];
     for (var i = configs.length - 1; i >= 0 && configs.length > 1; i--) {
       var row = configs[i];
       if (!row || !LLM_POOL_GHOST_RE.test(row.name)) { continue; }
@@ -197,11 +168,9 @@ export function createKamiLlmPool(env) {
       if (shouldDrop) {
         configs.splice(i, 1);
         removeKey(row.name);
-        removedNames.push(row.name);
         removed = true;
       }
     }
-    if (removedNames.length) { stripNamesFromLocalPool(removedNames); }
     return removed;
   }
   function load(rawList) {
@@ -286,6 +255,7 @@ export function createKamiLlmPool(env) {
   function setScope(nextScope) {
     var cleaned = poolTrim(nextScope) || 'local';
     if (cleaned === scope) { return scope; }
+    if (scope !== null) { configs.length = 0; }
     scope = cleaned;
     var localList = readLocalList(cleaned);
     if (localList.length) { mergeIntoConfigs(localList, false); }
@@ -353,7 +323,6 @@ export function createKamiLlmPool(env) {
     if (idx < 0) { return false; }
     configs.splice(idx, 1);
     removeKey(name);
-    stripNamesFromLocalPool([name]);
     saveLocalList();
     onSave();
     notify();

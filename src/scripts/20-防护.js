@@ -140,8 +140,8 @@
     catch (err) { return {}; }
   }
   function writeGuardVars(next) {
-    if (typeof replaceVariables !== 'function') return;
-    replaceVariables(next, { type: 'script' });
+    if (typeof replaceVariables !== 'function') { return false; }
+    return replaceVariables(next, { type: 'script' });
   }
   const guardStore = typeof createKamiLocalStore === 'function' ? createKamiLocalStore({
     host: HOST,

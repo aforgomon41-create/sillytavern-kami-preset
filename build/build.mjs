@@ -49,10 +49,17 @@ const sha = buf => crypto.createHash('sha256').update(buf).digest('hex').slice(0
 const readJson = p => JSON.parse(fs.readFileSync(p, 'utf8'));
 import { expandRegexList, expandDecor, expandBaseCssJs, expandPresetParse, expandPanelGestures, expandGuideCopy, expandGuideDefaults } from './kami-doc.mjs';
 import { execFileSync } from 'node:child_process';
-import { currentBranchTag, parseArtifactName, artifactName, crlfWorkingFiles } from './branch-tag.mjs';
+import { resolveBranch, parseArtifactName, artifactName, crlfWorkingFiles } from './branch-tag.mjs';
 
-/* 支线标记（2026-10-27）：不在 main 上构建时，产物名带支线后缀，见 build/branch-tag.mjs */
-const BRANCH_TAG = currentBranchTag(ROOT);
+/* 支线标记（2026-10-27）：只有明确确认 main / master 才允许不带后缀的正式包名。
+   无法确认分支时直接中止；KAMI_BRANCH 必须显式写 main / master 或支线名，空值不再当成 main。 */
+const BRANCH = resolveBranch(ROOT);
+if (BRANCH.state === 'unknown') {
+  console.error('  [中止] 无法确认当前分支：' + BRANCH.reason + '。');
+  console.error('  构建已停止，未生成任何正式包名。请在明确的分支上构建；正式包需要本地 Git 确认主分支，测试包可设置 KAMI_BRANCH=<支线名>。');
+  process.exit(1);
+}
+const BRANCH_TAG = BRANCH.tag;
 if (BRANCH_TAG) {
   console.log('  [支线] 当前在支线「' + BRANCH_TAG + '」上构建：产物名带 -' + BRANCH_TAG + ' 后缀、构建号单独计数；支线产物不得发版或分发给用户');
 }
@@ -140,6 +147,9 @@ try {
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/resume-pure.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/cot-stream.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/cot-response.mjs')], { stdio: 'inherit' });
+  execFileSync(process.execPath, [path.join(ROOT, 'test/harness/branch-tag.mjs')], { stdio: 'inherit' });
+  execFileSync(process.execPath, [path.join(ROOT, 'test/harness/update-flow.mjs')], { stdio: 'inherit' });
+  execFileSync(process.execPath, [path.join(ROOT, 'test/harness/update-progress.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/name-wrap.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/script-tree.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/script-upgrade.mjs')], { stdio: 'inherit' });
@@ -157,6 +167,7 @@ try {
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/tag-catalog.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/nai-pure.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/image-db.mjs')], { stdio: 'inherit' });
+  execFileSync(process.execPath, [path.join(ROOT, 'test/harness/postproc-chat.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/postproc-pure.mjs')], { stdio: 'inherit' });
   /* 正则前端自带建元素小工具、不依赖任何运行库（2026-11-04 旧运行库删掉后；原 2026-10-27「沿父窗口链取运行库」） */
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/frontend-runtime-reach.mjs')], { stdio: 'inherit' });

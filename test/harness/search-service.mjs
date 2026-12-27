@@ -535,7 +535,7 @@ for(const stop of ['GENERATION_STOPPED','CHAT_CHANGED']){
   const searchOk = async () => Response.json({ results: [{ title: '资料', url: 'https://example.org/a', content: '石材建筑' }] });
   const base = () => ({ config: { provider: 'deepseek' }, storage: { 'kami-web-search-keys-v1:local:deepseek': 'TEST_KEY' }, fetch: searchOk });
 
-  /* ① 临时性故障：HTTP 403 / 500 不该被当成「端点不存在」，搜索照样能用 */
+  /* ① 临时性故障：HTTP 403 / 500 不该被当成「端点不存在」，不能借用公共密钥 */
   for (const [label, userFetch] of [
     ['403（多用户未登录）', async () => ({ ok: false, status: 403 })],
     ['500', async () => ({ ok: false, status: 500 })],
@@ -544,8 +544,8 @@ for(const stop of ['GENERATION_STOPPED','CHAT_CHANGED']){
     const e = make({ ...base(), userFetch });
     try { record = await e.api.search('城镇'); } catch (err) { error = err; }
     equal(e.requests[0] && e.requests[0].path, '/api/users/me', '账号接口' + label + '时仍会先尝试读取账号');
-    equal(!!error, false, '账号接口' + label + '时搜索仍然成功：' + (error && error.message));
-    equal(!!record && record.facts.length === 1, true, '账号接口' + label + '时能拿到资料');
+    equal(!!error, true, '账号接口' + label + '时暂停读取密钥');
+    equal(e.requests.length, 1, '未向搜索服务发请求');
     e.api.shutdown();
   }
 

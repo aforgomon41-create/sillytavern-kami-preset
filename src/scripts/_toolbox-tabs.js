@@ -55,8 +55,9 @@ export function openToolbox(key) {
         legacyConfigs: function () { return cfg.sumConfigs; },
         modelRequest: modelListRequest, responseText: responseTextOf,
         readVariables: function () { return typeof getVariables === 'function' ? getVariables({ type: 'script' }) || {} : {}; },
-        writeVariables: function (data) { if (typeof replaceVariables === 'function') { replaceVariables(data, { type: 'script' }); } },
+        writeVariables: function (data) { return typeof replaceVariables === 'function' && replaceVariables(data, { type: 'script' }); },
         headers: modelListHeaders, fetchUserHandle: kamiUserHandle,
+        resolveAccount: function () { return kamiResolveSharedScope(HOST, kamiUserHandle, modelListHeaders); },
         stamp: chatStamp, validStamp: sameChat,
         connections: function () {
           var choices = [{ value: '', label: '当前剧情连接' }];
@@ -138,7 +139,7 @@ export function openToolbox(key) {
       HOST.KamiSolve = SOLVE_BRIDGE;
     } catch (e) { log('SOLVE 桥初始化失败：' + msgOf(e)); SOLVE_BRIDGE = null; }
     var readToolVars = function () { return typeof getVariables === 'function' ? getVariables({ type: 'script' }) || {} : {}; };
-    var writeToolVars = function (data) { if (typeof replaceVariables === 'function') { replaceVariables(data, { type: 'script' }); } };
+    var writeToolVars = function (data) { return typeof replaceVariables === 'function' && replaceVariables(data, { type: 'script' }); };
     var PRESET_TEXT2IMG_ID = 'prompt_1789310982400_v7fihu3';
     var PRESET_CHAR_ARCHIVE_ID = '3ef16a01-56ce-4c5a-ba6c-4310361bbdda';
     var PRESET_WORLD_THREADS_ID = 'prompt_kami_world_threads_task';
@@ -232,7 +233,7 @@ export function openToolbox(key) {
         host: HOST, db: IMAGE_DB, solve: SOLVE_BRIDGE, tagCatalog: TAG_CATALOG, presetSync: presetSync,
         getPostProc: function () { return POSTPROC; },
         readVariables: readToolVars, writeVariables: writeToolVars,
-        context: stCtx, localStorage: hostLocalStorage,
+        context: stCtx, localStorage: hostLocalStorage, deferScope: true,
         fetcher: function (u, o) { return (HOST && HOST.fetch ? HOST.fetch(u, o) : fetch(u, o)); },
         toast: function (kind, msg) { toast(kind, msg, '生图'); },
         onChanged: function () { bridgeNotify(); }
@@ -330,6 +331,9 @@ export function openToolbox(key) {
         if (!tavern_events[evName]) { return; }
         try {
           unsubs.push(eventOn(tavern_events[evName], function () {
+            if (evName === 'CHAT_CHANGED' && !disposed && POSTPROC && typeof POSTPROC.cancel === 'function') {
+              try { POSTPROC.cancel(); } catch (eCancel) { }
+            }
             if (!disposed && POSTPROC && typeof POSTPROC.refreshFloorButtons === 'function') {
               POSTPROC.refreshFloorButtons();
             }

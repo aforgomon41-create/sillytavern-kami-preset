@@ -47,7 +47,8 @@
     try { return (typeof getVariables === 'function') ? (getVariables({ type: 'script' }) || {}) : {}; } catch (e) { return {}; }
   }
   function writeDisplayVars(all) {
-    try { if (typeof replaceVariables === 'function') { replaceVariables(all, { type: 'script' }); } } catch (e) { log('⚠ 保存设置失败：' + e.message); }
+    if (typeof replaceVariables !== 'function') { return false; }
+    return replaceVariables(all, { type: 'script' });
   }
   var displayStore = typeof createKamiLocalStore === 'function' ? createKamiLocalStore({
     host: HOST,

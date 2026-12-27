@@ -249,25 +249,27 @@ if (CODE_NO_JSD_NO_RETRY === CODE_NO_JSD) { throw new Error('叠加清零重试�
 
 const REPO_VARS = { 'kami-update': { repo: { owner: 'kamisama', repo: 'kami-preset' } } };
 
-/* 当前版本从根目录 version.json 读（**别写死**）：升版本之后，「跨小版本升级要能识别」那条用例
+/* 当前版本从根目录 version.json 读（**别写死**）：升版本之后，「跨版本升级要能识别」那条用例
    会自动跟着新版本号跑，不用回来改测试。夹具里的版本号一律由这两个常量派生。 */
 const VERSION_NOW = JSON.parse(fs.readFileSync(path.join(ROOT, 'version.json'), 'utf8')).version;
 const VERSION_PREV = (function () {
   const m = /^(\d+)\.(\d{2})$/.exec(VERSION_NOW);
   if (!m) { throw new Error('version.json 里的 version 必须是「大版本.两位小版本」：' + VERSION_NOW); }
-  const minor = Number(m[2]) - 1;
-  if (minor < 0) { throw new Error('小版本号退无可退：' + VERSION_NOW); }
-  return m[1] + '.' + String(minor).padStart(2, '0');
+  let major = Number(m[1]);
+  let minor = Number(m[2]) - 1;
+  if (minor < 0) { major -= 1; minor = 99; }
+  if (major < 0) { throw new Error('已是首个版本，没有上一版本可用：' + VERSION_NOW); }
+  return major + '.' + String(minor).padStart(2, '0');
 })();
 
 /* 断言里一律用这两个派生常量，别写死版本号：升版本后测试自动跟上。
-   （夹具里的「仓库最新版」用 VERSION_PREV＝上一个两位小版本，所以跨小版本升级这条路每次都被测到。） */
+   （夹具里的「仓库最新版」用 VERSION_PREV＝上一个两位小版本；1.00 的上一版是 0.99，跨大版本也能测到。） */
 const PV = 'v' + VERSION_PREV;      /* 例：v0.90 */
 const PN = 'kami-' + PV;            /* 例：kami-v0.90 */
 /* VERSION_NOW 自己那一版的前缀：凡是断言「本地已是最新 / 本地就是仓库那一版」的用例，
    夹具必须用**当前版本**这一档来造（用 VERSION_PREV 造出来的假仓库版比本地还旧，
    脚本会正确地判成「已是最新」，用例反而红 —— 2026-09-26 升到 0.92 时踩到，5 条用例）。
-   VERSION_PREV 那一档留给「跨小版本升级要能识别」用（见文件下方那条）。 */
+   VERSION_PREV 那一档留给「跨版本升级要能识别」用（见文件下方那条）。 */
 const VN = 'v' + VERSION_NOW;
 const PN_VN = 'kami-' + VN;
 /* 造「VERSION_NOW 自己那一版」的假 Release：仓库里的版本号 = 本地当前版本，构建号可比本地更大 */
@@ -568,6 +570,79 @@ console.log('--- Releases 列表挑选规则 ---');
   ok(/配额用尽/.test(r3.error || ''), 'API 限流时给出可理解的错误', r3.error);
 }
 
+console.log('--- 正式版只采用正式发布与正式附件（跳过预发布、实验版） ---');
+{
+  const currentName = PN_VN + '-97-20260922';
+  const stableCurrent = () => releaseOfNow(97, '20260922');
+
+  /* ① 更新的预发布（即使附件名完全合规）必须跳过，取后面的正式版 */
+  const envPre = makeEnv({
+    vars: REPO_VARS, localPreset: currentName, installed: [currentName],
+    release: [
+      releaseOfNow(98, '20260923', { prerelease: true }),
+      stableCurrent(),
+    ],
+  });
+  await settle();
+  const rPre = await envPre.api().check(false);
+  ok(rPre.remote && rPre.remote.build === 97 && rPre.remote.name === currentName,
+    '跳过预发布，取后面的正式版', rPre.remote && rPre.remote.name);
+  ok(rPre.action === 'none' && envPre.slashCalls.length === 0 && envPre.importCalls.length === 0,
+    '正式版已是最新时不弹预发布、不下载', JSON.stringify({ action: rPre.action, slash: envPre.slashCalls.length }));
+
+  /* ② 仓库只有预发布时不能退而采用它 */
+  const envPreOnly = makeEnv({
+    vars: REPO_VARS, popupResult: '1', manifest: null,
+    release: [releaseOfNow(98, '20260923', { prerelease: true })],
+  });
+  await settle();
+  const rPreOnly = await envPreOnly.api().check(false);
+  ok(rPreOnly.ok === false && /没有一个带预设 JSON 附件/.test(rPreOnly.error || ''),
+    '只有预发布时不算可更新正式版', rPreOnly.error);
+  ok(envPreOnly.slashCalls.length === 0 && envPreOnly.importCalls.length === 0,
+    '只有预发布时不弹窗、不下载、不写入');
+
+  /* ③ 非草稿/非预发布标记的发布，若只有实验附件也必须整条跳过 */
+  const expAsset = { id: 580098, name: PN_VN + '-98-20260923-experiment-1-0.json', browser_download_url: 'https://example.com/dl/experiment.json' };
+  const envExpOnly = makeEnv({
+    vars: REPO_VARS, localPreset: currentName, installed: [currentName],
+    release: [
+      releaseOfNow(98, '20260923', { assets: [expAsset] }),
+      stableCurrent(),
+    ],
+  });
+  await settle();
+  const rExpOnly = await envExpOnly.api().check(false);
+  ok(rExpOnly.remote && rExpOnly.remote.build === 97 && rExpOnly.remote.name === currentName,
+    '跳过只有实验附件的发布，取后面的正式版', rExpOnly.remote && rExpOnly.remote.name);
+  ok(rExpOnly.action === 'none' && envExpOnly.importCalls.length === 0, '不会把实验附件当成正式更新');
+
+  /* ④ 同一发布混放实验附件与正式附件：只选正式附件，不受排列顺序影响 */
+  const officialAsset = stableCurrent().assets[0];
+  const envMixed = makeEnv({
+    vars: REPO_VARS, localPreset: currentName, installed: [currentName],
+    release: [releaseOfNow(98, '20260923', { assets: [expAsset, officialAsset] })],
+  });
+  await settle();
+  const rMixed = await envMixed.api().check(false);
+  ok(rMixed.remote && rMixed.remote.build === 97 && rMixed.remote.name === currentName &&
+    rMixed.remote.url === officialAsset.browser_download_url,
+    '混放时跳过排在前的实验附件，只选正式附件', rMixed.remote && rMixed.remote.url);
+  ok(rMixed.action === 'none' && envMixed.importCalls.length === 0, '混放实验附件不会被当作更新下载');
+
+  /* ⑤ jsDelivr 清单兜底同样只认正式产物名 */
+  const envManExp = makeEnv({
+    vars: REPO_VARS, popupResult: '1', failReleases: true,
+    manifest: manifestOf(97, '20260922', { file: PN + '-97-20260922-experiment-1-0.json' }),
+  });
+  await settle();
+  const rManExp = await envManExp.api().check(false);
+  ok(rManExp.ok === false && /不是正式版产物名/.test(rManExp.error || ''),
+    '清单指向实验附件时明确拒绝', rManExp.error);
+  ok(envManExp.slashCalls.length === 0 && envManExp.importCalls.length === 0,
+    '实验清单不弹窗、不下载、不写入');
+}
+
 console.log('--- 新旧命名互认 ---');
 {
   const env = makeEnv({
@@ -587,18 +662,18 @@ console.log('--- 新旧命名互认 ---');
   ok(env2.slashCalls.length === 1, '本机 ' + PV + '-96 对仓库 ' + PV + '-97 → 弹窗');
   ok(r2.localVersion === PV + '-96', 'status 里带本机版本号', r2.localVersion);
 
-  /* 跨小版本升级（2026-09-24 升 0.90 → 0.91 时补的用例）：老用户在上一个两位小版本上，
-     仓库发的是**当前版本**，必须判为「有更新」。版本号全部从 version.json 派生，
-     所以以后每次升版本它都自动测新的一跳，不用回来改测试。 */
+  /* 跨版本升级（2026-09-24 升 0.90 → 0.91 时补的用例）：老用户在上一个两位小版本上，
+     仓库发的是**当前版本**，必须判为「有更新」。版本号全部从 version.json 派生；
+     1.00 的上一版按 0.99 计算，所以跨大版本这一跳也会被自动测到。 */
   const env3 = makeEnv({
     vars: REPO_VARS, localPreset: PN + '-131-20260924', installed: [PN + '-131-20260924'],
     release: [releaseOf(132, '20260924', { __version: VERSION_NOW })],
   });
   await settle();
   const r3 = await env3.api().check(false);
-  ok(env3.slashCalls.length === 1, '跨小版本：本机 ' + VERSION_PREV + '-131 对仓库 ' + VERSION_NOW + '-132 → 弹窗');
+  ok(env3.slashCalls.length === 1, '跨版本：本机 ' + VERSION_PREV + '-131 对仓库 ' + VERSION_NOW + '-132 → 弹窗');
   ok(r3.remote && r3.remote.version === 'v' + VERSION_NOW + '-132',
-    '跨小版本：远端版本号读成 v' + VERSION_NOW + '-132', r3.remote && r3.remote.version);
+    '跨版本：远端版本号读成 v' + VERSION_NOW + '-132', r3.remote && r3.remote.version);
 }
 
 console.log('--- 下载链：直链 TypeError 失败 → 回退 API 附件通道成功（本用例关掉 jsDelivr，专测第④条） ---');
@@ -1209,6 +1284,21 @@ console.log('--- 支线测试包不自动更新到正式版（2026-10-27） ---'
   ok(env.api().presetVersion().build === 1, '支线测试包：版本号照常解析（构建号 1）');
   const forced = await env.api().check(true);
   ok(forced.action !== 'branch' && env.slashCalls.length === 1, '支线测试包：手动强制检查照常可用', forced.action);
+}
+
+console.log('--- 1.0 实验支线包不自动拉取正式版 ---');
+{
+  const expName = PN_VN + '-1-20261227-experiment-1-0';
+  const env = makeEnv({
+    code: CODE.replaceAll('@@KAMI_PRESET_NAME@@', expName), vars: REPO_VARS,
+    localPreset: expName, installed: [expName], popupResult: '1',
+    release: [releaseOfNow(98, '20261227')],
+  });
+  await settle();
+  const r = await env.api().check(false);
+  ok(r.action === 'branch', 'experiment-1-0 支线包：自动检查返回 branch', r.action);
+  ok(env.slashCalls.length === 0 && env.importCalls.length === 0, 'experiment-1-0 支线包：不弹窗、不拉取正式版');
+  ok(r.localVersion === VN + '-1', 'experiment-1-0 支线包：仍能正确读出版本 ' + VN + '-1', r.localVersion);
 }
 
 console.log('\n结果：' + (total - bad) + ' / ' + total + ' 通过');process.exit(bad ? 1 : 0);

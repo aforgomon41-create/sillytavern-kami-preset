@@ -58,7 +58,6 @@ export function createKamiSearchService(env) {
       var ls = env.host && env.host.localStorage;
       if (!ls || !name) { return ''; }
       var v = ls.getItem(llmStoragePrefix(scopeHandle) + encodeURIComponent(name));
-      if (!v && scopeHandle !== 'local') { v = ls.getItem(llmStoragePrefix('local') + encodeURIComponent(name)); }
       return typeof v === 'string' ? v.trim() : '';
     } catch (e) { return ''; }
   }
@@ -256,18 +255,17 @@ export function createKamiSearchService(env) {
   async function localKeyScope() {
     if (!userScopeTask) {
       userScopeTask = (async function () {
-        var fetcher = env.host.fetch.bind(env.host), headers = await env.headers(fetcher);
-        var handle = 'local', isTransient = false;
-        try { handle = await env.fetchUserHandle(fetcher, headers); }
-        catch (error) {
-          /* 2026-10-21 用户实测：有的酒馆构建没有 /api/users/me —— 请求被单页应用兜底成首页，
-             返回 200 + 769KB 的 <!DOCTYPE html>。账号名只用来给**本机密钥**分个前缀，
-             拿不到就退回一个固定前缀，不能让整个来源不可用（与引导脚本同一套口径）。 */
-          warnOnce('本机密钥改用公共前缀继续。原因：' + errorText(error));
-          handle = 'local';
-          isTransient = !!(error && (error.transient || !/<!doctype|<html|HTTP 40[45]|HTTP 501/i.test(errorText(error))));
+        var handle;
+        if (env.resolveAccount) {
+          handle = await env.resolveAccount();
+        } else {
+          var fetcher = env.host.fetch.bind(env.host), headers = await env.headers(fetcher);
+          try { handle = await env.fetchUserHandle(fetcher, headers); }
+          catch (error) {
+            if (error && error.unsupported || /HTTP (404|405|501)\b/.test(errorText(error))) { handle = 'local'; }
+          }
         }
-        if (isTransient && handle === 'local') { userScopeTask = null; }
+        if (!handle) { throw new Error('无法确认酒馆账号，已暂停读取本机密钥，请稍后重试'); }
         setScope(handle);
         return 'kami-web-search-keys-v1:' + encodeURIComponent(handle) + ':';
       })().catch(function (error) { userScopeTask = null; throw error; });

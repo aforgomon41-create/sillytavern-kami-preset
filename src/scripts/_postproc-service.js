@@ -254,6 +254,7 @@ export function createKamiPostProcService(env) {
   var runtime = { running: false, status: '就绪', lastAt: 0, lastMs: 0, lastError: '', lastSummary: '', genId: '', floor: -1 };
   var fetchState = 'idle', fetchSeq = 0, fetchAbort = null, fetchTimer = null, modelCache = Object.create(null);
   var runSeq = 0, llmEditor = null, llmBridgeCache = null, illPromptEditor = null, illLlmBridgeCache = null;
+  var pendingConfirm = null, autoTimer = null, cancelEpoch = 0, activeSignal = null, activeRequestId = '';
 
   function effectiveCountRange() {
     var linked = presetSync ? presetSync.getImageCountRange() : null;
@@ -645,10 +646,15 @@ export function createKamiPostProcService(env) {
   }
 
   function confirmFloorRegen(info) {
+    if (pendingConfirm && typeof pendingConfirm.finish === 'function') {
+      var previousConfirm = pendingConfirm;
+      pendingConfirm = null;
+      try { previousConfirm.finish(false); } catch (ePrev) { }
+    }
     var rt = null;
     try { rt = host && host.KamiRuntimeNext; } catch (e) { rt = null; }
     var targetLabel = info.writeMode === 'rewrite' ? '本楼旧包裹标签与未收藏旧槽位' : '本楼旧插图变量与未收藏旧槽位';
-    var msgText = '第 ' + info.floorNum + ' 楼已有 ' + info.count + ' 组二次插图。继续将先删除' + targetLabel + '（已收入画廊相册的图片会保留），再重新生成。';
+    var msgText = '第 ' + info.floorNum + ' 楼已有 ' + info.count + ' 组二次插图。生成成功后会替换' + targetLabel + '，已收入画廊相册的图片会保留。';
     var pastNote = info.isPastFloor ? '历史楼层仅重画本楼插图，不会改动角色库与衣柜。' : '';
     if (!rt || !rt.React || !rt.ds || !rt.ds.Dialog || !rt.ds.Button || typeof rt.layer !== 'function') {
       try {
@@ -661,12 +667,16 @@ export function createKamiPostProcService(env) {
     var Button = rt.ds.Button;
     return new Promise(function (resolve) {
       var settled = false;
+      var ticket = { finish: null };
       var finish = function (yes) {
         if (settled) { return; }
         settled = true;
+        if (pendingConfirm === ticket) { pendingConfirm = null; }
         closeConfirmDialog();
         resolve(!!yes);
       };
+      ticket.finish = finish;
+      pendingConfirm = ticket;
       try {
         var bodyKids = [h('p', { key: 'm', style: { margin: 0, lineHeight: 1.55 } }, msgText)];
         if (pastNote) {
@@ -684,6 +694,7 @@ export function createKamiPostProcService(env) {
         }, bodyKids));
       } catch (err) {
         settled = true;
+        if (pendingConfirm === ticket) { pendingConfirm = null; }
         closeConfirmDialog();
         try { resolve(typeof host.confirm === 'function' ? !!host.confirm(msgText) : true); }
         catch (e3) { resolve(true); }
@@ -693,6 +704,7 @@ export function createKamiPostProcService(env) {
 
   async function triggerFloorManual(mesIndex) {
     if (disposed) { return { ok: false, error: '已注销' }; }
+    var epoch = cancelEpoch;
     var ctx = contextFn();
     if (!ctx || !Array.isArray(ctx.chat) || !ctx.chat.length) { return { ok: false, error: '当前没有聊天消息' }; }
     var idx;
@@ -705,6 +717,19 @@ export function createKamiPostProcService(env) {
       idx = findLatestAiIndex(ctx.chat);
       if (idx < 0) { return { ok: false, error: '未找到可处理的 AI 回复' }; }
     }
+    var msg = ctx.chat[idx];
+    var chatId = ctx.chatId || '';
+    var fk = floorKeyOf(msg, idx);
+    var rawText = String(msg.mes || '');
+    var latestAiIdx = findLatestAiIndex(ctx.chat);
+    var chatSize = ctx.chat.length;
+    function stillTarget() {
+      if (disposed || epoch !== cancelEpoch) { return false; }
+      var current = contextFn(), chat = current && current.chat, row = chat && chat[idx];
+      return !!(row && (current.chatId || '') === chatId && chat.length === chatSize &&
+        floorKeyOf(row, idx) === fk && String(row.mes || '') === rawText &&
+        findLatestAiIndex(chat) === latestAiIdx);
+    }
     if (runtime.running) {
       if (runtime.floor === idx) {
         cancel();
@@ -714,19 +739,18 @@ export function createKamiPostProcService(env) {
       toast('warning', '第 ' + (runtime.floor + 1) + ' 楼正在处理中，请稍候');
       return { ok: false, error: '运行中' };
     }
+    clearAutoTimer();
     if (state.illustration.writeMode === 'solve' && solve && !solve.ready()) {
       try { await solve.connect(); } catch (e) { }
     }
+    if (!stillTarget()) { return { ok: false, skipped: true }; }
     var dirtyErr = getSolveDirtyError();
     if (dirtyErr) { return { ok: false, error: dirtyErr }; }
-    var msg = ctx.chat[idx];
-    var fk = floorKeyOf(msg, idx);
-    var latestAiIdx = findLatestAiIndex(ctx.chat);
     var isPastFloor = latestAiIdx >= 0 && idx < latestAiIdx;
     var existing = getExistingFloorInfo(idx, msg, fk);
     if (existing.count > 0) {
       var ok = await confirmFloorRegen({ floorNum: idx + 1, count: existing.count, isPastFloor: isPastFloor, writeMode: state.illustration.writeMode });
-      if (!ok || disposed) { return { ok: false, cancelled: true }; }
+      if (!ok || disposed || !stillTarget()) { return { ok: false, cancelled: true }; }
     }
     return runForFloor(idx, 'manual', { confirmedReplace: true });
   }
@@ -882,10 +906,44 @@ export function createKamiPostProcService(env) {
     onFloorEv = null;
   }
 
+  function clearAutoTimer() {
+    if (autoTimer === null) { return; }
+    try {
+      if (host && typeof host.clearTimeout === 'function') { host.clearTimeout(autoTimer); }
+      else { clearTimeout(autoTimer); }
+    } catch (e) { }
+    autoTimer = null;
+  }
+  function settlePendingConfirm(yes) {
+    var ticket = pendingConfirm;
+    pendingConfirm = null;
+    if (ticket && typeof ticket.finish === 'function') {
+      try { ticket.finish(!!yes); } catch (e) { }
+    }
+  }
+  function makeRunSignal() {
+    var signal = { cancelled: false, reject: null };
+    signal.promise = new Promise(function (_, reject) { signal.reject = reject; });
+    signal.promise.catch(function () { });
+    signal.cancel = function () {
+      if (signal.cancelled) { return; }
+      signal.cancelled = true;
+      try { signal.reject(new Error('任务已取消')); } catch (e) { }
+    };
+    return signal;
+  }
   function cancel() {
+    cancelEpoch++;
+    clearAutoTimer();
+    settlePendingConfirm(false);
     if (!runtime.running) { return; }
     runSeq++;
-    if (runtime.genId) { try { stopRaw(runtime.genId); } catch (e) { } }
+    var signal = activeSignal;
+    activeSignal = null;
+    if (signal) { signal.cancel(); }
+    var stopId = activeRequestId || runtime.genId;
+    activeRequestId = '';
+    if (stopId) { try { stopRaw(stopId); } catch (e) { } }
     runtime.running = false;
     runtime.genId = '';
     runtime.status = '已中断';
@@ -898,6 +956,7 @@ export function createKamiPostProcService(env) {
     if (!state.illustration.enabled && trigger === 'auto') {
       return { ok: false, skipped: true };
     }
+    var epoch = cancelEpoch;
     var ctx = contextFn();
     if (!ctx || !Array.isArray(ctx.chat) || !ctx.chat.length) { return { ok: false, error: '当前没有聊天消息' }; }
     var idx = (typeof mesIndex === 'number' && mesIndex >= 0 && mesIndex < ctx.chat.length) ? mesIndex : (ctx.chat.length - 1);
@@ -916,9 +975,20 @@ export function createKamiPostProcService(env) {
       if (trigger === 'manual') { toast('warning', '正在处理中'); }
       return { ok: false, error: '运行中' };
     }
+    var chatId = ctx.chatId || '';
+    var fk = floorKeyOf(msg, idx);
+    var chatSize = ctx.chat.length;
+    function matchesTarget() {
+      if (disposed || epoch !== cancelEpoch) { return false; }
+      var current = contextFn(), chat = current && current.chat, row = chat && chat[idx];
+      return !!(row && (current.chatId || '') === chatId && chat.length === chatSize &&
+        floorKeyOf(row, idx) === fk && String(row.mes || '') === rawText &&
+        findLatestAiIndex(chat) === latestAiIdx);
+    }
 
     if (state.illustration.writeMode === 'solve' && solve) {
       if (!solve.ready()) { try { await solve.connect(); } catch (e) { } }
+      if (!matchesTarget()) { return { ok: false, skipped: true }; }
       var preDirtyErr = getSolveDirtyError();
       if (preDirtyErr) {
         runtime.lastError = preDirtyErr;
@@ -929,48 +999,50 @@ export function createKamiPostProcService(env) {
       }
     }
 
+    if (!matchesTarget() || runtime.running) { return { ok: false, skipped: true }; }
+    if (pendingConfirm) { settlePendingConfirm(false); }
+    clearAutoTimer();
     var startAt = Date.now(), seq = ++runSeq;
     var genId = 'kami-pp-' + startAt.toString(36) + '-' + seq;
-    var chatId = ctx.chatId || '';
-    var fk = floorKeyOf(msg, idx);
+    var signal = makeRunSignal();
+    activeSignal = signal;
     runtime.running = true; runtime.genId = genId; runtime.floor = idx;
     runtime.status = '处理第 ' + (idx + 1) + ' 楼…'; runtime.lastError = '';
     notify();
+    function checkTarget() {
+      if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled) {
+        var cancelledErr = new Error('任务已取消'); cancelledErr.cancelled = true; throw cancelledErr;
+      }
+      if (!matchesTarget()) {
+        var staleErr = new Error('楼层、候选回复或内容已改变，已丢弃过期结果'); staleErr.stale = true; throw staleErr;
+      }
+    }
 
     try {
-      /* 若手动重新生成，先删除旧变量/旧包裹块并无条件清理本楼未收藏旧槽位，再请求副模型重新生成 */
-      if (trigger === 'manual' || opts.confirmedReplace) {
-        if (state.illustration.writeMode === 'rewrite') {
-          var oldWrapBlocks = [];
-          if (typeof parseImageWrapperBlocks === 'function' && typeof stripImageWrapperBlocks === 'function') {
-            var dlClr = getImageDelims();
-            var prClr = parseImageWrapperBlocks(rawText, dlClr.openDelim, dlClr.closeDelim);
-            oldWrapBlocks = (prClr && Array.isArray(prClr.blocks)) ? prClr.blocks : [];
-            if (oldWrapBlocks.length && writeMessages) {
-              var strippedText = stripImageWrapperBlocks(rawText, dlClr.openDelim, dlClr.closeDelim);
-              await writeMessages([{ message_id: idx, message: strippedText }]);
-              rawText = strippedText;
-            }
-          }
-          if (clearFloorSlots) { await clearFloorSlots(idx, fk, 'wrapper', oldWrapBlocks); }
-        } else {
-          if (solve && !solve.ready()) { try { await solve.connect(); } catch (e) { } }
-          var dirtyClrErr = getSolveDirtyError();
-          if (dirtyClrErr) { throw new Error(dirtyClrErr); }
-          var oldItems = (solve && solve.ready()) ? (solve.getFloorImagetags(fk) || []) : [];
-          if (oldItems.length && solve && solve.ready()) {
-            await solve.submitOps({ $unset: ['imagetags.' + fk] });
-          }
-          if (clearFloorSlots) { await clearFloorSlots(idx, fk, 'postproc', oldItems); }
-        }
-        if (disposed || seq !== runSeq) { return { ok: false, cancelled: true }; }
+      // 请求可能失败或被取消。先保留原楼，得到有效替换结果后再清理旧槽位。
+      var replacing = trigger === 'manual' || opts.confirmedReplace;
+      var oldItems = replacing && solve && solve.ready() && solve.getFloorImagetags ? solve.getFloorImagetags(fk) || [] : [];
+      var promptText = rawText, oldWrapBlocks = [];
+      if (replacing && state.illustration.writeMode === 'rewrite' &&
+          typeof parseImageWrapperBlocks === 'function' && typeof stripImageWrapperBlocks === 'function') {
+        var delimiters = getImageDelims();
+        oldWrapBlocks = parseImageWrapperBlocks(rawText, delimiters.openDelim, delimiters.closeDelim).blocks || [];
+        promptText = stripImageWrapperBlocks(rawText, delimiters.openDelim, delimiters.closeDelim);
       }
-
+      checkTarget();
       var selection = resolveSelection();
-      var built = buildPromptMessages(rawText, idx, { isPastFloor: isPastFloor });
+      var built = buildPromptMessages(promptText, idx, { isPastFloor: isPastFloor });
       var ordered = built.messages.map(function (m) { return { role: m.role, content: m.content }; });
       var usePrefill = built.adapterId === 'claude' && !!state.illustration.promptConfig.claudePrefill;
-      var guardRun = function () { if (disposed || seq !== runSeq) { throw new Error('任务已取消'); } };
+      var guardRun = function () { if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled) { throw new Error('任务已取消'); } };
+      var callRaw = function (req) {
+        activeRequestId = req.generation_id;
+        var p;
+        try { p = Promise.resolve(runRaw(req, selection, guardRun, { task: 'postproc' })); }
+        catch (e) { p = Promise.reject(e); }
+        p.catch(function () { });
+        return Promise.race([p, signal.promise]);
+      };
       /* 与大总结 / 搜索保持一致：带 should_silence:true 防护脚本放行，带占位工具 + tool_choice:'none' 防外部反截断接管；
          不强锁 should_stream:false，兼容仅支持流式端点的 Gemini 中转/反代。 */
       var extractRawText = function (val) {
@@ -998,20 +1070,19 @@ export function createKamiPostProcService(env) {
       var resp;
       var firstErr = null;
       try {
-        resp = await runRaw(makeReq(true, ''), selection, guardRun, { task: 'postproc' });
+        resp = await callRaw(makeReq(true, ''));
       } catch (eFirst) {
-        if (disposed || seq !== runSeq) { throw eFirst; }
+        if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled) { throw eFirst; }
         firstErr = eFirst;
         if (!isRetryableRawErr(eFirst && eFirst.message ? eFirst.message : eFirst)) { throw eFirst; }
       }
       if (firstErr || isRetryableRawErr(resp)) {
-        if (disposed || seq !== runSeq) { return { ok: false, cancelled: true }; }
+        if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled) { return { ok: false, cancelled: true }; }
         /* 首次因 tools / tool_choice 或端点兼容问题返回错误时，自动剥离占位工具做一次干净重试 */
-        resp = await runRaw(makeReq(false, '-plain'), selection, guardRun, { task: 'postproc' });
+        resp = await callRaw(makeReq(false, '-plain'));
       }
-      if (disposed || seq !== runSeq) { return { ok: false, cancelled: true }; }
-      var curCtx = contextFn();
-      if (!curCtx || (curCtx.chatId || '') !== chatId) { throw new Error('聊天已切换，结果已丢弃'); }
+      if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled) { return { ok: false, cancelled: true }; }
+      checkTarget();
 
       var parsed = parsePostProcJson(extractRawText(resp), { prefillBrace: usePrefill });
       var summaryParts = [];
@@ -1026,9 +1097,13 @@ export function createKamiPostProcService(env) {
       }
 
       if (state.illustration.writeMode === 'rewrite' && parsed.imagetags.length && writeMessages) {
+        checkTarget();
         var delims = getImageDelims();
-        var nextText = insertImagetagsIntoText(rawText, parsed.imagetags, delims.openDelim, delims.closeDelim);
+        var nextText = insertImagetagsIntoText(promptText, parsed.imagetags, delims.openDelim, delims.closeDelim);
         await writeMessages([{ message_id: idx, message: nextText }]);
+        rawText = nextText;
+        checkTarget();
+        if (replacing && clearFloorSlots) { await clearFloorSlots(idx, fk, 'wrapper', oldWrapBlocks); checkTarget(); }
         summaryParts.push('写入原文 ' + parsed.imagetags.length + ' 处');
       }
 
@@ -1038,6 +1113,7 @@ export function createKamiPostProcService(env) {
       var useSolveForChar = !isPastFloor && state.illustration.maintainWardrobe && (hasSolveOps || hasLegacyCharOps);
       if (useSolveForImg || useSolveForChar) {
         if (solve && !solve.ready()) { await solve.connect(); }
+        checkTarget();
         if (solve && solve.ready()) {
           var preVisualChars = {};
           try {
@@ -1054,7 +1130,9 @@ export function createKamiPostProcService(env) {
               });
               if (cleaned.ops.length) {
                 /* 非 $group 顶层提交，单条算子校验失败不影响其余算子与 imagetags */
+                checkTarget();
                 await solve.submitOps(cleaned.ops);
+                checkTarget();
                 summaryParts.push('视觉算子 ' + cleaned.ops.length + ' 条');
               }
               if (cleaned.warnings.length) { summaryParts.push('拦 ' + cleaned.warnings.length); }
@@ -1068,12 +1146,14 @@ export function createKamiPostProcService(env) {
                 existingVisual: solve.getVisualCharacters()
               });
               if (legacyOps.length) {
+                checkTarget();
                 await solve.submitOps(legacyOps);
+                checkTarget();
                 summaryParts.push('更新角色 ' + parsed.characterOps.length + ' 位');
               }
             }
           }
-          if (useSolveForImg && Array.isArray(parsed.imagetags)) {
+          if (useSolveForImg && Array.isArray(parsed.imagetags) && parsed.imagetags.length) {
             if (typeof freezeImagetagOutfits === 'function') {
               var postVisualChars = solve.getVisualCharacters() || {};
               var mergedOutfits = {};
@@ -1107,10 +1187,13 @@ export function createKamiPostProcService(env) {
               includeCharacters: false
             });
             if (imgOps.length) {
+              checkTarget();
               await solve.submitOps(imgOps);
+              checkTarget();
               if (parsed.imagetags.length > 0 && solve.getFloorImagetags(fk).length === 0) {
                 throw new Error('SOLVE 写入后未读回第 ' + (idx + 1) + ' 楼插图数据，请检查当前聊天 SOLVE 状态');
               }
+              if (replacing && clearFloorSlots) { await clearFloorSlots(idx, fk, 'postproc', oldItems); checkTarget(); }
               summaryParts.push('挂接 ' + parsed.imagetags.length + ' 组');
               onFloorImagetags(idx, fk, parsed.imagetags, trigger === 'auto');
             }
@@ -1119,8 +1202,12 @@ export function createKamiPostProcService(env) {
           var postDirtyErr = getSolveDirtyError();
           if (postDirtyErr) { throw new Error(postDirtyErr); }
           if (writeMessages) {
+            checkTarget();
             var d2 = getImageDelims();
-            await writeMessages([{ message_id: idx, message: insertImagetagsIntoText(rawText, parsed.imagetags, d2.openDelim, d2.closeDelim) }]);
+            var fallbackText = insertImagetagsIntoText(rawText, parsed.imagetags, d2.openDelim, d2.closeDelim);
+            await writeMessages([{ message_id: idx, message: fallbackText }]);
+            rawText = fallbackText;
+            checkTarget();
             summaryParts.push('回退原文 ' + parsed.imagetags.length + ' 处');
           }
         }
@@ -1133,13 +1220,24 @@ export function createKamiPostProcService(env) {
       if (trigger === 'manual') { toast('success', '已完成：' + runtime.lastSummary); }
       return { ok: true, parsed: parsed };
     } catch (err) {
+      if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled || (err && (err.cancelled || err.stale))) {
+        return { ok: false, cancelled: true };
+      }
+      if (!matchesTarget()) {
+        runtime.status = '已丢弃：楼层或内容已变化';
+        return { ok: false, cancelled: true };
+      }
       var msgText = err && err.message ? err.message : String(err);
       runtime.lastError = msgText;
       runtime.status = '失败：' + msgText;
       if (trigger === 'manual') { toast('error', '处理失败：' + msgText); }
       return { ok: false, error: msgText, toasted: trigger === 'manual' };
     } finally {
-      if (seq === runSeq) { runtime.running = false; runtime.genId = ''; notify(); }
+      if (seq === runSeq) {
+        if (activeSignal === signal) { activeSignal = null; }
+        activeRequestId = '';
+        runtime.running = false; runtime.genId = ''; notify();
+      }
     }
   }
 
@@ -1226,22 +1324,38 @@ export function createKamiPostProcService(env) {
     if (disposed || typeof extractCharSettingBlock !== 'function' || typeof sanitizeMainNarrativeSolveOps !== 'function') {
       return { ok: false, skipped: true };
     }
+    var epoch = cancelEpoch;
     var ctx = contextFn();
     if (!ctx || !Array.isArray(ctx.chat) || !ctx.chat.length) { return { ok: false, skipped: true }; }
     var idx = (typeof mesIndex === 'number' && mesIndex >= 0 && mesIndex < ctx.chat.length) ? mesIndex : (ctx.chat.length - 1);
     while (idx >= 0 && ctx.chat[idx] && (ctx.chat[idx].is_user || ctx.chat[idx].is_system)) { idx--; }
     if (idx < 0 || !ctx.chat[idx]) { return { ok: false, skipped: true }; }
     var msg = ctx.chat[idx];
-    var block = extractCharSettingBlock(msg.mes || '');
+    var rawText = String(msg.mes || '');
+    var block = extractCharSettingBlock(rawText);
     if (!block) { return { ok: true, skipped: true }; }
     var chatId = ctx.chatId || '';
     var fk = floorKeyOf(msg, idx);
-    var sig = chatId + ':' + fk + ':' + block;
+    var latestAiIdx = findLatestAiIndex(ctx.chat);
+    var chatSize = ctx.chat.length;
+    var sig = JSON.stringify([chatId, fk, block]);
+    function stillCurrent() {
+      if (disposed || epoch !== cancelEpoch) { return false; }
+      var current = contextFn();
+      if (!current || (current.chatId || '') !== chatId || !Array.isArray(current.chat)) { return false; }
+      if (current.chat.length !== chatSize || findLatestAiIndex(current.chat) !== latestAiIdx) { return false; }
+      var now = current.chat[idx];
+      if (!now || floorKeyOf(now, idx) !== fk) { return false; }
+      var text = String(now.mes || '');
+      return text === rawText && extractCharSettingBlock(text) === block;
+    }
     if (ingestedCharSigs.has(sig)) { return { ok: true, dedup: true }; }
     if (solve && !solve.ready()) {
       try { await solve.connect(); } catch (e) { }
     }
     if (!solve || !solve.ready()) { return { ok: false, offline: true }; }
+    if (!stillCurrent()) { return { ok: false, skipped: true }; }
+    if (ingestedCharSigs.has(sig)) { return { ok: true, dedup: true }; }
     var existingNarr = solve.getNarrativeCharacters ? solve.getNarrativeCharacters() : {};
     var existingVis = solve.getVisualCharacters ? solve.getVisualCharacters() : {};
     var cleaned = sanitizeMainNarrativeSolveOps(block, { existingNarrative: existingNarr, existingVisual: existingVis });
@@ -1249,11 +1363,15 @@ export function createKamiPostProcService(env) {
       if (cleaned.ok || cleaned.legacy) { ingestedCharSigs.add(sig); }
       return { ok: cleaned.ok, legacy: !!cleaned.legacy, opsCount: 0, warnings: cleaned.warnings };
     }
+    if (!stillCurrent()) { return { ok: false, skipped: true }; }
+    if (ingestedCharSigs.has(sig)) { return { ok: true, dedup: true }; }
     ingestedCharSigs.add(sig);
     try {
       await solve.submitOps(cleaned.ops);
+      if (!stillCurrent()) { return { ok: false, skipped: true }; }
     } catch (err) {
       ingestedCharSigs.delete(sig);
+      if (!stillCurrent()) { return { ok: false, skipped: true }; }
       return { ok: false, error: (err && err.message) || String(err) };
     }
     try { onNarrativeUpdated(cleaned.touchedIds); } catch (e) { }
@@ -1280,25 +1398,29 @@ export function createKamiPostProcService(env) {
     if (disposed || typeof extractWorldThreadsBlocks !== 'function' || typeof sanitizeMainWorldThreadBlocks !== 'function') {
       return { ok: false, skipped: true };
     }
+    var epoch = cancelEpoch;
     var ctx = contextFn();
     if (!ctx || !Array.isArray(ctx.chat) || !ctx.chat.length) { return { ok: false, skipped: true }; }
     var idx = (typeof mesIndex === 'number' && mesIndex >= 0 && mesIndex < ctx.chat.length) ? mesIndex : (ctx.chat.length - 1);
     while (idx >= 0 && ctx.chat[idx] && (ctx.chat[idx].is_user || ctx.chat[idx].is_system)) { idx--; }
     if (idx < 0 || !ctx.chat[idx]) { return { ok: false, skipped: true }; }
     var msg = ctx.chat[idx];
-    var blocks = extractWorldThreadsBlocks(msg.mes || '');
+    var rawText = String(msg.mes || '');
+    var blocks = extractWorldThreadsBlocks(rawText);
     if (!blocks.length) { return { ok: true, skipped: true }; }
     var chatId = ctx.chatId || '';
     var fk = floorKeyOf(msg, idx);
     var sig = JSON.stringify([chatId, fk, blocks]);
     if (ingestedThreadSigs.has(sig)) { return { ok: true, dedup: true }; }
     function stillCurrent() {
+      if (disposed || epoch !== cancelEpoch) { return false; }
       var current = contextFn();
-      if (disposed || !current || (current.chatId || '') !== chatId || !Array.isArray(current.chat)) { return false; }
+      if (!current || (current.chatId || '') !== chatId || !Array.isArray(current.chat)) { return false; }
       var last = current.chat.length - 1;
       while (last >= 0 && current.chat[last] && (current.chat[last].is_user || current.chat[last].is_system)) { last--; }
       var now = current.chat[idx];
       return last === idx && now && floorKeyOf(now, idx) === fk
+        && String(now.mes || '') === rawText
         && JSON.stringify([chatId, fk, extractWorldThreadsBlocks(now.mes || '')]) === sig;
     }
     if (solve && !solve.ready()) {
@@ -1334,6 +1456,7 @@ export function createKamiPostProcService(env) {
       }
     } catch (err) {
       ingestedThreadSigs.delete(sig);
+      if (!stillCurrent()) { return { ok: false, skipped: true }; }
       return { ok: false, error: (err && err.message) || String(err) };
     }
     notify();
@@ -1434,11 +1557,23 @@ export function createKamiPostProcService(env) {
   function onGenerationEnded() {
     if (disposed || !state.illustration.enabled || !state.illustration.autoRun) { return; }
     if (shouldDeferByGuard()) { return; }
-    host.setTimeout(function () {
-      if (disposed || !state.illustration.enabled || !state.illustration.autoRun || runtime.running) { return; }
+    var epoch = cancelEpoch;
+    var ctx = contextFn(), index = ctx && ctx.chat ? findLatestAiIndex(ctx.chat) : -1;
+    if (index < 0) { return; }
+    var chatId = ctx.chatId || '', target = ctx.chat[index], key = floorKeyOf(target, index);
+    var text = String(target.mes || ''), chatSize = ctx.chat.length;
+    function runIfCurrent() {
+      autoTimer = null;
+      if (disposed || epoch !== cancelEpoch || !state.illustration.enabled || !state.illustration.autoRun || runtime.running || pendingConfirm) { return; }
       if (shouldDeferByGuard()) { return; }
-      runForFloor(-1, 'auto');
-    }, 350);
+      var current = contextFn(), row = current && current.chat && current.chat[index];
+      if (!row || (current.chatId || '') !== chatId || current.chat.length !== chatSize ||
+          findLatestAiIndex(current.chat) !== index || floorKeyOf(row, index) !== key || String(row.mes || '') !== text) { return; }
+      runForFloor(index, 'auto');
+    }
+    clearAutoTimer();
+    var schedule = host && typeof host.setTimeout === 'function' ? host.setTimeout.bind(host) : setTimeout;
+    autoTimer = schedule(runIfCurrent, 350);
   }
 
   var bridgeCache = null;

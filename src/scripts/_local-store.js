@@ -35,13 +35,13 @@ function kamiEmitScopeReady(host, scope) {
   } catch (e) { }
 }
 
-function kamiDefaultFetchUserHandle(fetcher, headers) {
+function kamiDefaultFetchUserHandle(fetcher, headers, signal) {
   return fetcher('/api/users/me', {
     method: 'GET',
     headers: headers || {},
     credentials: 'same-origin',
     redirect: 'error',
-    cache: 'no-store'
+    cache: 'no-store', signal: signal
   }).then(function (response) {
     if (!response || !response.ok) {
       var status = response ? response.status : 0;
@@ -56,7 +56,7 @@ function kamiDefaultFetchUserHandle(fetcher, headers) {
       var user = null;
       try { user = JSON.parse(raw); } catch (parseErr) {
         var htmlErr = new Error('账号接口返回非 JSON');
-        htmlErr.transient = false;
+        htmlErr.unsupported = /^\s*<(?:!doctype|html)\b/i.test(raw);
         throw htmlErr;
       }
       if (!user || typeof user.handle !== 'string' || !user.handle || user.handle.length > 255) {
@@ -79,38 +79,72 @@ export function kamiResolveSharedScope(host, fetchUserHandleFn, getHeadersFn) {
   var fn = typeof fetchUserHandleFn === 'function'
     ? fetchUserHandleFn
     : (typeof kamiUserHandle === 'function' ? kamiUserHandle : kamiDefaultFetchUserHandle);
-  st.promise = (async function () {
-    try {
-      var fetcher = host.fetch.bind(host);
-      var headers = {};
-      if (typeof getHeadersFn === 'function') {
-        try { headers = (await getHeadersFn(fetcher)) || {}; } catch (e) { headers = {}; }
-      }
-      var handle = await fn(fetcher, headers);
-      var cleaned = (typeof handle === 'string' ? handle.trim() : '');
-      if (cleaned && cleaned.length <= 255) {
-        st.resolved = true;
+  // 只在明确不支持账号接口的单机环境使用 local，网络错误不能降级到公共存储。
+  st.promise = Promise.resolve().then(async function () {
+    var fetcher = host.fetch.bind(host);
+    for (var attempt = 0; attempt < 3; attempt++) {
+      var timer, controller = typeof AbortController === 'function' ? new AbortController() : null;
+      try {
+        var request = async function () {
+          var headers = getHeadersFn ? await getHeadersFn(fetcher) : {};
+          return fn(fetcher, headers || {}, controller && controller.signal);
+        };
+        var handle = await Promise.race([request(), new Promise(function (_, reject) {
+          timer = setTimeout(function () { if (controller) { controller.abort(); } reject(new Error('账号读取超时')); }, 4000);
+        })]);
+        var cleaned = typeof handle === 'string' ? handle.trim() : '';
+        if (!cleaned || cleaned.length > 255) { throw new Error('账号标识无效'); }
         st.handle = cleaned;
-        st.promise = null;
-        kamiEmitScopeReady(host, cleaned);
-        return cleaned;
-      }
+      } catch (err) {
+        if (err && err.unsupported || /HTTP (404|405|501)\b/.test(String(err && err.message))) {
+          st.handle = 'local';
+        } else {
+          if (attempt === 2) { return null; }
+          await new Promise(function (done) { setTimeout(done, 150 * (attempt + 1)); });
+          continue;
+        }
+      } finally { clearTimeout(timer); }
       st.resolved = true;
-      st.handle = 'local';
-      st.promise = null;
-      return 'local';
-    } catch (err) {
-      var msg = err && err.message ? String(err.message) : '';
-      var isPermanent = !!(err && err.transient === false) || /<!doctype|<html|非 JSON|HTTP 40[45]|HTTP 501/i.test(msg);
-      if (isPermanent) {
-        st.resolved = true;
-        st.handle = 'local';
-      }
-      st.promise = null;
-      return 'local';
+      kamiEmitScopeReady(host, st.handle);
+      return st.handle;
     }
-  })();
+  }).finally(function () { st.promise = null; });
   return st.promise;
+}
+
+// 同一份内联脚本的多个服务共用一份脚本变量。前一次完成后再读取、合并并保存。
+var kamiWriteTail = null;
+export function kamiQueueVariableWrite(read, write, apply, result) {
+  var finish = function (ok) {
+    result.varsOk = ok;
+    result.pending = false;
+    if (!ok) {
+      var msg = '酒馆未能保存设置，请检查连接后重试。';
+      if (typeof toastr !== 'undefined' && toastr && toastr.warning) { toastr.warning(msg); }
+      else if (typeof console !== 'undefined') { console.warn(msg); }
+    }
+    return ok;
+  };
+  function run() {
+    try {
+      var all = Object.assign({}, read() || {});
+      apply(all);
+      var saved = write(all);
+      if (saved && typeof saved.then === 'function') {
+        return Promise.resolve(saved).then(function (value) { return finish(value !== false); }, function () { return finish(false); });
+      }
+      return finish(saved !== false);
+    } catch (e) { return finish(false); }
+  }
+  result.pending = true;
+  var job = kamiWriteTail ? kamiWriteTail.then(run, run) : run();
+  result.done = Promise.resolve(job);
+  if (job && typeof job.then === 'function') {
+    kamiWriteTail = job;
+    var release = function () { if (kamiWriteTail === job) { kamiWriteTail = null; } };
+    job.then(release, release);
+  }
+  return result;
 }
 
 export function createKamiLocalStore(env) {
@@ -133,6 +167,8 @@ export function createKamiLocalStore(env) {
 
   var shared = kamiSharedScopeState(host);
   var scope = (shared && shared.resolved && shared.handle) ? String(shared.handle) : 'local';
+  var pendingScope = !shared.resolved && !!(host && typeof host.fetch === 'function');
+  var deferredMirror = null;
   var loadedTs = 0;
   var lastWriteTs = 0;
   var dirty = false;
@@ -166,18 +202,19 @@ export function createKamiLocalStore(env) {
     try { return parseEnvelope(ls.getItem(k)); } catch (e) { return null; }
   }
   function readLocal(sc) {
+    if (pendingScope) { return null; }
     var ls = getLs();
     if (!ls) { return null; }
     var target = (typeof sc === 'string' && sc.trim()) ? sc.trim() : scope;
     var found = readOneKey(ls, keyFor(target));
     if (!found && legacyKeyPrefix) { found = readOneKey(ls, legacyKeyFor(target)); }
-    if (!found && target !== 'local') {
-      found = readOneKey(ls, keyFor('local'));
-      if (!found && legacyKeyPrefix) { found = readOneKey(ls, legacyKeyFor('local')); }
-    }
     return found;
   }
   function writeLocal(data, ts, sc) {
+    if (pendingScope) {
+      deferredMirror = { data: data, ts: ts || nextTs() };
+      return false;
+    }
     var ls = getLs();
     if (!ls) { return false; }
     var target = (typeof sc === 'string' && sc.trim()) ? sc.trim() : scope;
@@ -207,7 +244,7 @@ export function createKamiLocalStore(env) {
       return { data: null, source: 'none', ts: 0, varTs: 0, localTs: 0 };
     }
     if (hasVars && !hasLocal) {
-      var seedTs = varTs > 0 ? Math.floor(varTs) : Date.now();
+      var seedTs = varTs > 0 ? Math.floor(varTs) : (pendingScope ? 1 : Date.now());
       loadedTs = seedTs;
       writeLocal(fromVars, seedTs, scope);
       return { data: fromVars, source: 'vars', ts: seedTs, varTs: varTs, localTs: 0 };
@@ -232,29 +269,30 @@ export function createKamiLocalStore(env) {
     loadedTs = ts;
     if (!opts.silentDirty) { dirty = true; }
     var localOk = writeLocal(data, ts, scope);
-    var varsOk = false;
-    if (!opts.localOnly && typeof writeVars === 'function' && varKey) {
-      try {
-        var all = readVars() || {};
-        if (typeof opts.applyToVars === 'function') {
-          opts.applyToVars(all, data);
-        } else {
-          all[varKey] = data;
-        }
-        var tsMap = (all._kami_ts && typeof all._kami_ts === 'object') ? Object.assign({}, all._kami_ts) : {};
-        tsMap[varKey] = ts;
-        all._kami_ts = tsMap;
-        writeVars(all);
-        varsOk = true;
-      } catch (e) { }
-    }
-    return { ts: ts, localOk: localOk, varsOk: varsOk };
+    var result = { ts: ts, localOk: localOk, varsOk: false, pending: false };
+    if (opts.localOnly || !writeVars || !varKey) { return result; }
+    var snapshot = JSON.parse(JSON.stringify(data));
+    var originalScope = scope, wasPending = pendingScope;
+    return kamiQueueVariableWrite(readVars, writeVars, function (all) {
+      if (!wasPending && originalScope !== scope) { throw new Error('账号已切换'); }
+      if (typeof opts.applyToVars === 'function') { opts.applyToVars(all, snapshot); }
+      else { all[varKey] = snapshot; }
+      all._kami_ts = Object.assign({}, all._kami_ts || {});
+      all._kami_ts[varKey] = ts;
+    }, result);
   }
   function setScope(nextScope) {
     var cleaned = (typeof nextScope === 'string' && nextScope.trim()) ? nextScope.trim() : 'local';
-    if (cleaned === scope) { return scope; }
-    var prev = scope;
+    if (!pendingScope && cleaned === scope) { return scope; }
+    var prev = pendingScope ? null : scope;
     scope = cleaned;
+    pendingScope = false;
+    if (prev !== null) { loadedTs = 0; dirty = false; }
+    if (deferredMirror) {
+      var saved = readLocal();
+      if (!saved || deferredMirror.ts > saved.ts) { writeLocal(deferredMirror.data, deferredMirror.ts); }
+      deferredMirror = null;
+    }
     return prev;
   }
   function resolveScope(fetchUserHandleFn, getHeadersFn) {
@@ -262,18 +300,18 @@ export function createKamiLocalStore(env) {
       return Promise.resolve(scope);
     }
     return kamiResolveSharedScope(host, fetchUserHandleFn, getHeadersFn).then(function (resolved) {
-      if (!disposed && resolved && resolved !== scope) {
+      if (!disposed && resolved && (pendingScope || resolved !== scope)) {
         var prev = setScope(resolved);
         if (onScopeChange) { try { onScopeChange(scope, prev); } catch (e) { } }
       }
-      return scope;
+      return pendingScope ? null : scope;
     });
   }
 
   var scopeHandler = function (ev) {
     if (disposed) { return; }
     var next = ev && ev.detail && typeof ev.detail.scope === 'string' ? ev.detail.scope.trim() : '';
-    if (!next || next === scope) { return; }
+    if (!next || (!pendingScope && next === scope)) { return; }
     var prev = setScope(next);
     if (onScopeChange) { try { onScopeChange(scope, prev); } catch (e) { } }
   };
@@ -284,7 +322,7 @@ export function createKamiLocalStore(env) {
   } catch (e) { }
 
   return {
-    getScope: function () { return scope; },
+    getScope: function () { return pendingScope ? null : scope; },
     setScope: setScope,
     resolveScope: resolveScope,
     readLocal: readLocal,

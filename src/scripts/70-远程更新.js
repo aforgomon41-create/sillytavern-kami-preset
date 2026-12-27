@@ -220,8 +220,8 @@
     catch (e) { log('读脚本变量失败：' + ((e && e.message) || e)); return {}; }
   }
   function writeUpdateScriptVars(all) {
-    if (typeof replaceVariables !== 'function') { return; }
-    replaceVariables(all, { type: 'script' });
+    if (typeof replaceVariables !== 'function') { return false; }
+    return replaceVariables(all, { type: 'script' });
   }
   function normalizeUpdateVars(v) {
     var out = (v && typeof v === 'object') ? Object.assign({}, v) : {};
@@ -935,8 +935,17 @@
 
   /* ───────── 主流程 ───────── */
 
+  /* 正式版预设附件名（兼容旧命名；必须锚定到 .json，带支线后缀或其它标记的都不算）：
+     kami-v<大>.<小>-<构建号>-<日期>.json / 被 GitHub 削掉前缀的 v…json /
+     旧版 kami-0.9-97.json、卡密预设0.9-260917-51.json 等。 */
+  var OFFICIAL_ARTIFACT_RE = /^(?:(?:kami-|卡密预设)?v\d+\.\d+-\d{1,4}-\d{8}|(?:kami-|卡密预设)0\.9-(?:\d{6}-)?\d{1,4})\.json$/i;
+  function isOfficialArtifactName(name) {
+    return OFFICIAL_ARTIFACT_RE.test(cleanStr(name));
+  }
+
   /* 读仓库最新一个「发出来的」Release，从里面挑预设 JSON 附件。
-     只跳过草稿；预发布（prerelease）也算数，开发期发版不受阻。 */
+     只认正式发布：草稿、预发布（含实验版）、带支线标记的发布一律跳过；
+     附件名也必须是正式预设产物名，混放的实验附件不会被选中。 */
   function fetchLatestRelease(cfg) {
     return fetchApi(releasesApiUrl(cfg)).then(function (r) {
       if (r.status === 403 && r.remaining === '0') {
@@ -949,22 +958,13 @@
       if (!Array.isArray(list)) { throw new Error('Releases 接口返回内容不对'); }
       for (var i = 0; i < list.length; i++) {
         var rel = list[i];
-        if (!rel || rel.draft) { continue; }
+        if (!rel || rel.draft || rel.prerelease) { continue; }
+        if (branchTagOf(rel.tag_name) || branchTagOf(rel.name)) { continue; }
         var assets = (rel.assets || []).filter(function (a) {
-          return a && /\.json$/i.test(cleanStr(a.name));
+          return a && isOfficialArtifactName(a.name);
         });
         if (!assets.length) { continue; }
-        var pick = null;
-        for (var j = 0; j < assets.length; j++) {
-          if (/^(?:kami-|卡密预设)/i.test(assets[j].name)) { pick = assets[j]; break; }
-        }
-        /* 没有带前缀的（例如曾用中文名，被 GitHub 削成 v0.90-…）：挑第一个「名字里能解析出版本号」的 */
-        if (!pick) {
-          for (var j2 = 0; j2 < assets.length; j2++) {
-            if (parseVersion(assets[j2].name)) { pick = assets[j2]; break; }
-          }
-        }
-        if (!pick) { pick = assets[0]; }
+        var pick = assets[0];
         /* 版本号优先从附件文件名解析（正式分发名），解析不了再退回 tag / 标题 */
         var v = parseVersion(pick.name) || parseVersion(rel.tag_name) || parseVersion(rel.name);
         if (!v) { continue; }
@@ -999,6 +999,12 @@
       if (!file || !ver) { throw new Error('jsDelivr 清单里缺 file 或 version 字段'); }
       var v = parseVersion(file) || parseVersion(ver);
       if (!v) { throw new Error('jsDelivr 清单里的文件名解析不出版本号（' + file + '）'); }
+      if (!isOfficialArtifactName(file)) {
+        throw new Error('jsDelivr 清单里的文件不是正式版产物名（' + file + '）');
+      }
+      if (m.draft || m.prerelease || m.experimental) {
+        throw new Error('jsDelivr 清单标记为草稿、预发布或实验版，正式版不采用');
+      }
       return {
         name: file.replace(/\.json$/i, ''),
         version: versionLabel(v),
@@ -1881,7 +1887,7 @@
    *      例如 卡密预设v0.90-<构建号>-<日期>.json（日期 8 位，年在前）
    *   ② Release 说明正文 = 弹窗里的更新说明（纯文本，一行一条）；
    *      不要放 | { } \ 四个字符（弹窗管道符与宏语法要用，放了会被自动换成全角）
-   *   ③ 别发草稿；预发布（prerelease）算正式版，开发期可以直接发
+   *   ③ 只发正式 Release；草稿、预发布和带支线后缀的实验附件不会被更新器采用
    * 用户下次启动酒馆（默认 6 小时检查一次）就会看到更新弹窗。
    * ============================================================ */
 })();

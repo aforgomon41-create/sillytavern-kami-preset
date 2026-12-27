@@ -93,19 +93,74 @@ function makeHost(ls, fetchImpl) {
   st.dispose();
 }
 
-/* ④ 多账号隔离（alice vs bob）+ 回退读取 local */
+/* ④ 多账号隔离（alice vs bob），不读取公共数据 */
 {
   const ls = makeMemLs();
   const host = makeHost(ls);
   const st = createKamiLocalStore({ host, localStorage: () => ls, namespace: 'preset', varKey: 'kami-preset' });
   st.writeLocal({ tagFix: 'complete' }, 100, 'local');
   st.setScope('alice');
-  eq(st.readLocal().data, { tagFix: 'complete' }, 'alice 无专属记录时回退读 local');
+  eq(st.readLocal(), null, 'alice 不继承公共记录');
   st.writeLocal({ tagFix: 'delete' }, 200, 'alice');
   eq(st.readLocal().data, { tagFix: 'delete' }, 'alice 读自己的专属记录');
   st.setScope('bob');
-  eq(st.readLocal().data, { tagFix: 'complete' }, 'bob 与 alice 隔离，只回退读 local');
+  eq(st.readLocal(), null, 'bob 与 alice 和公共存储隔离');
   st.dispose();
+}
+
+/* 账号未确认时只读取本次酒馆脚本变量，旧公共数据不参与竞争。 */
+{
+  const ls = makeMemLs();
+  ls.setItem('kami-store-v1:local:vars', JSON.stringify({v:1, ts:999, data:{owner:'legacy'}}));
+  for (const [owner, ts] of [['alice',200],['bob',100]]) {
+    const host = makeHost(ls, async () => Response.json({handle:owner}));
+    let vars = { prefs:{owner}, _kami_ts:{prefs:ts} };
+    const store = createKamiLocalStore({host, namespace:'vars', varKey:'prefs',
+      readVariables:()=>structuredClone(vars), writeVariables:v=>{vars=v;}});
+    eq(store.load().data.owner,owner,'未解析时不能采用公共数据');
+    await store.resolveScope();
+    eq(store.readLocal().data.owner,owner,'解析后仅镜像到自己的账号');
+    store.save({owner, changed:true});
+    eq(vars.prefs.owner,owner);
+    store.dispose();
+  }
+  eq(JSON.parse(ls.getItem('kami-store-v1:local:vars')).data.owner,'legacy','不覆盖旧公共存储');
+  const late = createKamiLocalStore({host:makeHost(ls,async()=>Response.json({handle:'alice'})),
+    namespace:'vars',varKey:'prefs',readVariables:()=>({prefs:{owner:'old'}})});
+  late.load();
+  await late.resolveScope();
+  eq(late.readLocal().data.owner,'alice','旧预设缺少时间戳时，不覆盖账号已有设置');
+  late.dispose();
+  let calls = 0;
+  const host = makeHost(ls, async () => ++calls === 1 ? new Response('',{status:500}) : Response.json({handle:'bob'}));
+  const s = createKamiLocalStore({host, namespace:'vars'});
+  eq(await s.resolveScope(),'bob','暂时失败后重试');
+  eq(s.readLocal().data.owner,'bob');
+  s.dispose();
+}
+
+/* 共享同一份脚本变量的多个模块连续异步保存。 */
+{
+  let vars = { other:1 }, release, attempts = 0;
+  const writes = async next => {
+    attempts++;
+    if (attempts === 1) await new Promise(resolve=>{release=resolve;});
+    if (attempts === 3) throw new Error('模拟写入失败');
+    vars=next;
+  };
+  const make = varKey => createKamiLocalStore({varKey, readVariables:()=>structuredClone(vars), writeVariables:writes});
+  const a=make('a'), b=make('b');
+  const first=a.save({n:1}), data={n:2}, second=b.save(data);
+  data.n=9;
+  eq([first.varsOk,first.pending,second.pending,attempts],[false,true,true,1],'等待宿主确认，后续写入排队');
+  release();
+  await Promise.all([first.done,second.done]);
+  eq([vars.other,vars.a.n,vars.b.n,first.varsOk,second.varsOk],[1,1,2,true,true],'串行合并，各自保留保存时的数据');
+  const failed=a.save({n:3}), recovery=b.save({n:4});
+  eq(await failed.done,false,'拒绝写入不误报成功');
+  eq(await recovery.done,true,'失败后仍能继续保存');
+  eq([vars.a.n,vars.b.n],[1,4]);
+  a.dispose(); b.dispose();
 }
 
 /* ⑤ 跨 iframe 单次共享 /api/users/me + 广播 kami-scope-ready */
@@ -1014,6 +1069,7 @@ function makeHost(ls, fetchImpl) {
     }
 
     /* 模拟异步 /api/users/me 切到 alice 后，刷新再切回 alice，仍保持「自定义」 */
+    ls.setItem('kami-llm-pool-v1:alice', ls.getItem('kami-llm-pool-v1:local'));
     const cScope = mountCycle('local');
     cScope.pool.setScope('alice');
     cScope.search.setScope('alice');
@@ -1295,6 +1351,31 @@ function makeHost(ls, fetchImpl) {
     globalThis[k] = v;
   }
   try {
+    // 未识别账号前禁止读取公共连接，换账号时清空上个账号的密钥。
+    {
+      const ls = makeMemLs();
+      for (const scope of ['local', 'alice']) {
+        ls.setItem('kami-nai-keys-v1:' + scope + ':official-nai', 'test-image-' + scope);
+        ls.setItem('kami-llm-keys-v1:' + scope + ':shared:test', 'test-model-' + scope);
+        ls.setItem('kami-llm-pool-v1:' + scope, JSON.stringify({ configs: [{ name: 'test', apiurl: 'https://test.invalid', key: '', model: 'test' }] }));
+      }
+      const image = createKamiImageService({ host: makeHost(ls), localStorage: () => ls, deferScope: true, readVariables: () => ({}), writeVariables() {} });
+      const pool = createKamiLlmPool({ localStorage: () => ls, deferScope: true });
+      pool.load([]);
+      eq(pool.list().length, 0, '等待账号时不读取公共连接');
+      ok(!image.getState().connections.some(c => c.apiKey), '等待账号时不读取公共生图密钥');
+      pool.setScope('alice');
+      image.setKeyScope('alice');
+      eq(pool.get('test').key, 'test-model-alice', '读取当前账号副模型密钥');
+      eq(image.getState().connections.find(c => c.id === 'official-nai')?.apiKey, 'test-image-alice', '读取当前账号生图密钥');
+      pool.setScope('bob');
+      image.setKeyScope('bob');
+      eq(pool.list().length, 0, '新账号不会继承前一账号的连接');
+      ok(!image.getState().connections.some(c => c.apiKey), '新账号不继承生图密钥');
+      ok(![...ls.map.keys()].some(k => k.includes('keys-v1:bob')), '不会复制任何旧密钥给新账号');
+      image.shutdown();
+    }
+
     // A) 未配置过 Key / 自定义连接的旧版（无 schemaVersion）默认开启态 → 自动关闭并落盘 schemaVersion: 2
     {
       const ls = makeMemLs();
