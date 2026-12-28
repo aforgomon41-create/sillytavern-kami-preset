@@ -380,6 +380,57 @@ export function formatKamiThreadsContext(narrativeThreads) {
   return lines.length > 2 ? lines.join('\n') : '';
 }
 
+/* 仅识别本楼本候选的整组插图写入。历史中更早的动作已经归档，只看草稿的最后一个动作。 */
+export async function recoverKamiPending(ctrl, floorKey, guard) {
+  var status = ctrl.getStatus();
+  if (!status.pendingCount) { return null; }
+  if (status.pendingImportError || status.pendingCount !== 1 || !ctrl.getPending || !ctrl.retryPending) {
+    throw new Error('变量草稿无法安全恢复，已保留原记录：' + (status.pendingImportError || '请检查变量内核版本和草稿数量'));
+  }
+  var draft = ctrl.getPending()[0];
+  if (!draft || !draft.commit || !draft.binding || draft.binding.chatId !== status.chatId ||
+      (status.boundChatId && status.boundChatId !== status.chatId)) {
+    throw new Error('待保存草稿与当前聊天不一致，已停止处理');
+  }
+  var actions = draft.commit.actions || [];
+  var last = actions[actions.length - 1];
+  var op = last && last.operations;
+  if (Array.isArray(op) && op.length === 1) { op = op[0]; }
+  var key = 'imagetags.' + floorKey;
+  var images = !draft.prepared && /^f[0-9]+_s[0-9]+$/.test(floorKey) && last && last.kind === 'operations' &&
+    last.source === 'user' && op && Object.keys(op).length === 1 && op.$set &&
+    Object.keys(op.$set).length === 1 && op.$set[key];
+  var items = images && Array.isArray(images.items) && images.items.length ? images.items : null;
+  guard(draft);
+  var commit;
+  try {
+    commit = await ctrl.retryPending();
+  } catch (err) {
+    guard(draft);
+    var current = ctrl.getStatus();
+    var pending = ctrl.getPending();
+    if (!items || !ctrl.discardPending || !draft.commit.id || !current.ready || current.pendingImportError ||
+        pending.length !== 1 || pending[0].commit.id !== draft.commit.id || current.headId !== draft.expectedHead ||
+        current.chatId !== draft.binding.chatId) {
+      throw new Error('重试保存失败，已保留原记录：' + (err.message || err));
+    }
+    // 内核撤回前会先查磁盘。若上次其实已写入，仅恢复结果，不重复覆盖。
+    await ctrl.discardPending();
+    current = ctrl.getStatus();
+    if (current.headId === draft.commit.id) {
+      return { commit: draft.commit, items: items, overwritten: false };
+    }
+    guard(draft);
+    if (current.pendingCount || !current.ready || current.headId !== draft.expectedHead || current.chatId !== draft.binding.chatId) {
+      throw new Error('变量或聊天已改变，已停止覆盖插图');
+    }
+    // 单次 $set 整组替换，避免先删除后写入失败而留下空楼层。
+    commit = await ctrl.submit(op, { expectedHead: draft.expectedHead, authorInputs: last.authorInputs });
+    return { commit: commit, items: items, overwritten: true };
+  }
+  return { commit: commit, items: items, overwritten: false };
+}
+
 export function createKamiSolveBridge(env) {
   env = env || {};
   var host = env.host || (typeof window !== 'undefined' ? window : globalThis);
@@ -549,6 +600,7 @@ export function createKamiSolveBridge(env) {
       var cs = lease.controller.getStatus();
       return {
         ready: !!(cs && cs.ready !== false),
+        pendingCount: (cs && cs.pendingCount) || 0,
         reason: (cs && cs.reason) ? String(cs.reason) : ''
       };
     } catch (e) {
@@ -713,6 +765,43 @@ export function createKamiSolveBridge(env) {
       };
     });
   }
+  // 酒馆会在取到写锁前就复制聊天。若旧快照正在排队，等它保存后再同步已确认的插图版本。
+  async function settleImageSave(guard) {
+    var ctrl = lease && lease.controller;
+    if (!ctrl || !ctrl.adapter || !ctrl.adapter.syncVariables || !ctrl.runtime) { return; }
+    var head = ctrl.runtime.headId;
+    var chatId = ctrl.getStatus().chatId;
+    var locks = host.navigator && host.navigator.locks;
+    if (locks && locks.query) {
+      var name = 'solve-kernel:' + chatId;
+      var snapshot = await locks.query();
+      if (!snapshot.held.concat(snapshot.pending).some(function (lock) { return lock.name === name; })) { return; }
+      await locks.request(name, function () { });
+    }
+    guard();
+    if (disposed || !lease || lease.controller !== ctrl || ctrl.runtime.headId !== head ||
+        ctrl.getStatus().pendingCount || ctrl.getStatus().chatId !== chatId) {
+      throw new Error('插图保存期间聊天或变量已改变，已停止清理旧图');
+    }
+    await ctrl.adapter.syncVariables(ctrl.runtime.archive, head);
+    guard();
+  }
+  async function recoverPending(floorKey, guard) {
+    var ctrl = lease && lease.controller;
+    if (!ctrl || !ctrl.getStatus || !ctrl.getStatus().pendingCount) { return null; }
+    try {
+      return await recoverKamiPending(ctrl, floorKey, function (draft) {
+        guard();
+        if (disposed || !lease || lease.controller !== ctrl) { throw new Error('聊天已切换，已停止恢复草稿'); }
+        var ctx = host.SillyTavern.getContext();
+        var row = ctx.chat.find(function (m) { return m.extra && m.extra.kami && m.extra.kami.messageId === draft.binding.messageId; });
+        if (ctx.chatId !== draft.binding.chatId || !row || row.extra.kami.swipeId !== draft.binding.swipeId ||
+            (typeof draft.text === 'string' && row.mes !== draft.text)) {
+          throw new Error('草稿所属回复已改变，请切回原聊天和候选再试');
+        }
+      });
+    } finally { notify(); }
+  }
   async function submitOps(ops, opts) {
     if (!ready()) { throw new Error('SOLVE 内核未就绪：' + (status().error || state.phase)); }
     var ctx = host.SillyTavern && host.SillyTavern.getContext ? host.SillyTavern.getContext() : null;
@@ -817,6 +906,7 @@ export function createKamiSolveBridge(env) {
       version: state.version,
       error: state.error || (dirty ? (cs.reason || 'SOLVE 历史状态未对齐') : '') || sessionErr,
       dirty: dirty,
+      pendingCount: (cs && cs.pendingCount) || 0,
       chatId: chatId,
       ready: ready(),
       characterCount: getAllCharacters().length
@@ -860,6 +950,8 @@ export function createKamiSolveBridge(env) {
     upsertOutfit: upsertOutfit,
     removeOutfit: removeOutfit,
     submitOps: submitOps,
+    recoverPending: recoverPending,
+    settleImageSave: settleImageSave,
     getNarrativeThreads: getNarrativeThreads,
     upsertThread: upsertThread,
     stepThread: stepThread,

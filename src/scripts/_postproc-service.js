@@ -986,7 +986,8 @@ export function createKamiPostProcService(env) {
         findLatestAiIndex(chat) === latestAiIdx);
     }
 
-    if (state.illustration.writeMode === 'solve' && solve) {
+    var writeMode = state.illustration.writeMode;
+    if (writeMode === 'solve' && solve) {
       if (!solve.ready()) { try { await solve.connect(); } catch (e) { } }
       if (!matchesTarget()) { return { ok: false, skipped: true }; }
       var preDirtyErr = getSolveDirtyError();
@@ -1013,7 +1014,7 @@ export function createKamiPostProcService(env) {
       if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled) {
         var cancelledErr = new Error('任务已取消'); cancelledErr.cancelled = true; throw cancelledErr;
       }
-      if (!matchesTarget()) {
+      if (!matchesTarget() || state.illustration.writeMode !== writeMode) {
         var staleErr = new Error('楼层、候选回复或内容已改变，已丢弃过期结果'); staleErr.stale = true; throw staleErr;
       }
     }
@@ -1022,6 +1023,42 @@ export function createKamiPostProcService(env) {
       // 请求可能失败或被取消。先保留原楼，得到有效替换结果后再清理旧槽位。
       var replacing = trigger === 'manual' || opts.confirmedReplace;
       var oldItems = replacing && solve && solve.ready() && solve.getFloorImagetags ? solve.getFloorImagetags(fk) || [] : [];
+      // 先保存上次结果。相同楼层的插图恢复成功后不再请求副模型。
+      var imageKey = writeMode === 'solve' ? fk : '';
+      async function recoverImage() {
+        if (!solve || !solve.recoverPending || !solve.status().pendingCount) { return null; }
+        checkTarget();
+        var saved = await solve.recoverPending(imageKey, checkTarget);
+        if (!saved) { return null; }
+        checkTarget();
+        return saved;
+      }
+      async function finishImages(items, replaceOld) {
+        checkTarget();
+        if (solve.settleImageSave) { await solve.settleImageSave(checkTarget); checkTarget(); }
+        var stored = solve.getFloorImagetags(fk);
+        if (stored.length !== items.length || stored.some(function (item, i) { return item.id !== items[i].id; })) {
+          throw new Error('未读回第 ' + (idx + 1) + ' 楼的新插图，已保留旧图');
+        }
+        if (replaceOld && clearFloorSlots) {
+          await clearFloorSlots(idx, fk, 'postproc', oldItems);
+          checkTarget();
+        }
+        onFloorImagetags(idx, fk, stored, trigger === 'auto');
+      }
+      if ((imageKey || (!isPastFloor && state.illustration.maintainWardrobe)) && solve && solve.recoverPending && solve.status().pendingCount) {
+        var restored = await recoverImage();
+        if (restored && restored.items) {
+          await finishImages(restored.items, true);
+          runtime.lastAt = Date.now();
+          runtime.lastMs = runtime.lastAt - startAt;
+          runtime.lastSummary = restored.overwritten ? '已覆盖本楼旧插图' : '已恢复上次插图';
+          runtime.status = runtime.lastSummary;
+          if (trigger === 'manual') { toast('success', runtime.lastSummary); }
+          return { ok: true, recovered: true, parsed: { shouldDraw: true, imagetags: restored.items } };
+        }
+        checkTarget();
+      }
       var promptText = rawText, oldWrapBlocks = [];
       if (replacing && state.illustration.writeMode === 'rewrite' &&
           typeof parseImageWrapperBlocks === 'function' && typeof stripImageWrapperBlocks === 'function') {
@@ -1188,14 +1225,15 @@ export function createKamiPostProcService(env) {
             });
             if (imgOps.length) {
               checkTarget();
-              await solve.submitOps(imgOps);
-              checkTarget();
-              if (parsed.imagetags.length > 0 && solve.getFloorImagetags(fk).length === 0) {
-                throw new Error('SOLVE 写入后未读回第 ' + (idx + 1) + ' 楼插图数据，请检查当前聊天 SOLVE 状态');
+              var recovered = null;
+              try {
+                await solve.submitOps(imgOps);
+              } catch (saveError) {
+                recovered = await recoverImage();
+                if (!recovered || !recovered.items) { throw saveError; }
               }
-              if (replacing && clearFloorSlots) { await clearFloorSlots(idx, fk, 'postproc', oldItems); checkTarget(); }
-              summaryParts.push('挂接 ' + parsed.imagetags.length + ' 组');
-              onFloorImagetags(idx, fk, parsed.imagetags, trigger === 'auto');
+              await finishImages(parsed.imagetags, replacing || !!recovered);
+              summaryParts.push(recovered && recovered.overwritten ? '已覆盖本楼旧插图' : '挂接 ' + parsed.imagetags.length + ' 组');
             }
           }
         } else if (useSolveForImg && parsed.imagetags.length) {

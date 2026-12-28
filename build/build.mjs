@@ -168,6 +168,7 @@ try {
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/nai-pure.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/image-db.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/postproc-chat.mjs')], { stdio: 'inherit' });
+  execFileSync(process.execPath, [path.join(ROOT, 'test/harness/pending-image.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/postproc-pure.mjs')], { stdio: 'inherit' });
   /* 正则前端自带建元素小工具、不依赖任何运行库（2026-11-04 旧运行库删掉后；原 2026-10-27「沿父窗口链取运行库」） */
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/frontend-runtime-reach.mjs')], { stdio: 'inherit' });
