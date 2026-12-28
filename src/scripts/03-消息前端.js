@@ -10,7 +10,10 @@
  */
 (function () {
   /* @@KAMI_SKINS_NEXT_DEFAULT@@ */
-  var VERSION = '0.7';
+  /* @@KAMI_RESPONSE_PIPELINE@@ */
+  /* @@KAMI_CACHE_USAGE@@ */
+  /* @@KAMI_CACHE_METER@@ */
+  var VERSION = '0.8';
   var ENABLE_KEY = 'kami.msgfe';   /* localStorage：'0' = 关（显示面板「消息前端」开关） */
   var PARTS_KEY = 'kami.msgfe.parts';   /* localStorage：分块开关 {"body":false,…}，只记关掉的；显示面板「消息前端」下面那一组 */
   var PART_IDS = ['body', 'think', 'search', 'options'];
@@ -384,6 +387,9 @@
     if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined') {
       var on = function (name, fn) { var ev = tavern_events[name]; if (!ev) { return; } try { var s = eventOn(ev, fn); if (s) { unsubs.push(s); } } catch (e) { } };
       /* 事件只叫一次全部重查（rescan：内容没变的不重画）；旧版运行库没有 rescan 时退回 refresh */
+      try {
+        unsubs.push(mountKamiCacheMeter(HOST, rt, ctx, on, kamiResponsePipeline(HOST)));
+      } catch (e) { log('缓存用量显示未启动：' + e.message); }
       var again = function () { if (cf) { if (typeof cf.rescan === 'function') { cf.rescan(); } else { cf.refresh(); } } };
       on('GENERATION_STARTED', again);
       ['OAI_PRESET_CHANGED_AFTER', 'SETTINGS_UPDATED'].forEach(function (n) { on(n, function () { if (cf) { cf.refresh(); } }); });

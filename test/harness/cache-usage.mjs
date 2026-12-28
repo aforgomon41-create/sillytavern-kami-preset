@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import { kamiCacheUsage as read, kamiCacheReader, kamiCacheSummary, watchKamiCache } from '../../src/scripts/_cache-usage.js';
+import { kamiResponsePipeline } from '../../src/scripts/_response-pipeline.js';
+
+const openai = { usage: { prompt_tokens: 100, prompt_tokens_details: { cached_tokens: 80 } } };
+const deepseek = { usage: { prompt_cache_hit_tokens: 20, prompt_cache_miss_tokens: 180 } };
+const anthropic = { message: { usage: { input_tokens: 10, cache_creation_input_tokens: 30, cache_read_input_tokens: 60 } } };
+const gemini = { usageMetadata: { promptTokenCount: 60, cachedContentTokenCount: 0 } };
+const sample = { input: 100, hit: 80 };
+assert.deepEqual(read(openai), sample);
+assert.deepEqual(read(deepseek), { input: 200, hit: 20 });
+assert.deepEqual(read(anthropic), { input: 100, hit: 60 });
+assert.deepEqual(read(gemini), { input: 60, hit: 0 });
+assert.deepEqual(read({response:{usage:{input_tokens:120,input_tokens_details:{cached_tokens:12}}}}), {input:120,hit:12});
+assert.deepEqual(read({prompt_tokens:5}), {input:5,hit:null});
+assert.equal(read({output_tokens:3}), null);
+for (const hit of [-1, Infinity, '2', 201, null]) assert.equal(read({prompt_tokens:200,cached_tokens:hit}).hit,null);
+assert.deepEqual(kamiCacheSummary([read(openai),read(deepseek),null,read({prompt_tokens:800})]),{input:300,hit:100,samples:2});
+const wire = 'data: '+JSON.stringify({ choices:[{delta:{content:'{} "中\\"'}}] })+'\r\n\r\ndata: '+JSON.stringify(openai)+'\n\ndata: [DONE]\n\n';
+const bytes = new TextEncoder().encode(wire);
+for (let cut=0;cut<=bytes.length;cut++) {
+  const rows=[], consume=kamiCacheReader(x=>rows.push(x));
+  consume(bytes.slice(0,cut)); consume(bytes.slice(cut));
+  assert.deepEqual(rows,[sample]);
+}
+const host = {location:new URL('http://localhost:8000/'),fetch:async()=>new Response(wire,{headers:{'content-type':'text/event-stream'}})};
+const original=host.fetch;
+const ctx={chatId:'A',characterId:1,chat:[{is_user:true},{swipe_id:1,swipe_info:[{extra:{}},{extra:{}}]}]};
+const events={},listen=(k,f)=>{events[k]=f};
+const release=watchKamiCache(host,kamiResponsePipeline(host),()=>ctx,listen,()=>{});
+const run=async(type='normal')=>{const r=await host.fetch('/api/backends/chat-completions/generate',{body:JSON.stringify({type,messages:[]})});assert.equal(await r.text(),wire)};
+await run('quiet'); events.MESSAGE_RECEIVED(1);assert.equal(ctx.chat[1].extra,undefined);
+host.__kamiBgRawActive=true;await run();host.__kamiBgRawActive=false;events.MESSAGE_RECEIVED(1);assert.equal(ctx.chat[1].extra,undefined);
+await run();ctx.chatId='B';events.MESSAGE_RECEIVED(1);assert.equal(ctx.chat[1].extra,undefined);
+await run(); events.GENERATION_STOPPED();events.MESSAGE_RECEIVED(1);assert.equal(ctx.chat[1].extra,undefined);
+await run('swipe');events.GENERATION_ENDED();await new Promise(resolve=>setTimeout(resolve,5));events.MESSAGE_RECEIVED(1);
+assert.deepEqual(ctx.chat[1].extra.kamiCacheUsage,sample);
+assert.deepEqual(ctx.chat[1].swipe_info[1].extra.kamiCacheUsage,sample);
+assert.equal(ctx.chat[1].swipe_info[0].extra.kamiCacheUsage,undefined);
+release();assert.equal(host.fetch,original);
+console.log('缓存命中率：用量格式、有效样本、流分片、后台排除、候选与切聊天检查通过');

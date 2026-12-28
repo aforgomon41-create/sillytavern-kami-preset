@@ -1,0 +1,104 @@
+/* 主模型用量显示独立于正文排版，关闭消息美化也能看见。 */
+export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
+  var doc = host.document, layerId = 'kami-cache-details', selector = '[data-kami-cache-rate]';
+  var disposed = false, frame = 0, opened = false;
+  function assistant(m) { return m && !m.is_user && !m.is_system; }
+  function record(m) {
+    if (!assistant(m)) return null;
+    return m.swipe_info?.[m.swipe_id ?? 0]?.extra?.kamiCacheUsage ?? m.extra?.kamiCacheUsage ??
+      kamiCacheUsage(m.extra?.usage) ?? kamiCacheUsage(m.extra?.usageMetadata);
+  }
+  function format(n) { return Number.isSafeInteger(n) ? n.toLocaleString('zh-CN') : '—'; }
+  function rate(u) {
+    if (!u) return '暂无记录';
+    if (!u.input || !Number.isSafeInteger(u.hit)) return '未提供';
+    var pct = u.hit / u.input * 100;
+    return pct > 0 && pct < 0.1 ? '<0.1%' : pct < 100 && pct > 99.9 ? '>99.9%' : Number(pct.toFixed(1)) + '%';
+  }
+  function close() {
+    if (opened) { opened = false; rt.layer().close(layerId); }
+  }
+  function details(id) {
+    var chat = context()?.chat || [], row = chat[id];
+    if (!assistant(row)) return;
+    var u = record(row), entries = chat.filter(assistant), sum = kamiCacheSummary(entries.map(record));
+    var h = rt.React.createElement;
+    function section(title, data, caption) {
+      var known = data && Number.isSafeInteger(data.hit) && data.input > 0;
+      var values = [['命中', known ? data.hit : null], ['未命中', known ? data.input - data.hit : null], ['总输入', data?.input || null]];
+      return h('section', { style: { display: 'grid', gap: '10px', minWidth: 0 } },
+        h('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', flexWrap: 'wrap' } },
+          h('strong', null, title), h('strong', { style: { fontSize: '1.25em', fontVariantNumeric: 'tabular-nums' } }, rate(data))),
+        known && h('div', { style: { height: '6px', overflow: 'hidden', borderRadius: '6px', background: 'var(--k-soft)' } },
+          h('div', { style: { width: (data.hit / data.input * 100) + '%', height: '100%', borderRadius: 'inherit', background: 'var(--k-accent)' } })),
+        h('div', { style: { display: 'flex', gap: '10px', flexWrap: 'wrap' } },
+          values.map(function (pair) { return h('div', { key: pair[0], style: { flex: '1 0 5em' } },
+            h('div', { style: { color: 'var(--k-on-muted)', fontSize: '0.9em' } }, pair[0]),
+            h('strong', { style: { fontVariantNumeric: 'tabular-nums' } }, format(pair[1]))); })),
+        caption && h('div', { style: { fontSize: '0.9em', color: 'var(--k-on-muted)' } }, caption));
+    }
+    close();
+    opened = true;
+    rt.layer().open(layerId, h(rt.ds.Dialog, {
+      clean: true, open: true, size: 'sm', title: '缓存命中率',
+      onOpenChange: function (v) { if (!v) close(); },
+      footer: h(rt.ds.Button, { variant: 'primary', size: 'sm', onClick: close }, '关闭')
+    }, h('div', { 'data-kami-cache-details': '', style: { display: 'grid', gap: '16px', lineHeight: 1.55 } },
+      section('本次回复', u, !u ? '这条回复没有用量记录，历史数据无法补算。' :
+        u.hit == null ? '未收到完整缓存用量。是否返回统计取决于接口和酒馆的转发方式，部分接口可尝试切换流式输出。' : ''),
+      h('div', { style: { borderTop: '1px solid var(--k-border)' } }),
+      section('当前聊天累计', sum.samples ? sum : null, '可统计 ' + sum.samples + ' / ' + entries.length + ' 条 AI 回复，只计当前选中的候选。'),
+      h('div', { style: { fontSize: '0.9em', color: 'var(--k-on-muted)' } }, '单位为 Token。命中率按命中总量除以输入总量计算。缺少数据的回复不参与累计，续写按最近一次请求统计。')
+    )));
+  }
+  function click(event) {
+    var el = event.target?.closest?.(selector);
+    if (!el) return;
+    event.preventDefault();
+    event.stopPropagation();
+    details(Number(el.closest('.mes')?.getAttribute('mesid')));
+  }
+  function render() {
+    frame = 0;
+    var chat = context()?.chat;
+    if (disposed || !chat) return;
+    doc.querySelectorAll('#chat .mes[mesid]').forEach(function (el) {
+      var m = chat[Number(el.getAttribute('mesid'))], badge = el.querySelector(selector);
+      if (!assistant(m)) { if (badge) badge.remove(); return; }
+      var title = el.querySelector('.ch_name .name_text')?.parentElement || el.querySelector('.ch_name');
+      var block = el.querySelector('.mes_block');
+      if (!title && !block) return;
+      if (!badge) {
+        badge = doc.createElement('button');
+        badge.type = 'button';
+        badge.setAttribute('data-kami-cache-rate', '');
+        badge.title = '查看本次和当前聊天的缓存命中率';
+        badge.style.cssText = 'display:inline-flex;align-items:center;gap:.3em;flex:0 0 auto;align-self:center;width:auto;min-height:24px;padding:2px 8px;margin:2px 4px;border:1px solid color-mix(in srgb,currentColor 24%,transparent);border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent);color:inherit;font:inherit;font-size:max(12px,.8em);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;line-height:1.4';
+        if (title) title.appendChild(badge); else block.prepend(badge);
+      }
+      var label = '缓存 ' + rate(record(m));
+      if (badge.textContent !== label) badge.textContent = label;
+    });
+  }
+  function schedule() {
+    if (!disposed && !frame) frame = host.requestAnimationFrame(render);
+  }
+  var stop = watchKamiCache(host, pipeline, context, listen, schedule);
+  var observer = new host.MutationObserver(schedule);
+  var root = doc.getElementById('chat');
+  if (root) observer.observe(root, { childList: true });
+  ['CHAT_CHANGED','MESSAGE_SWIPED','MESSAGE_DELETED','MESSAGE_UPDATED','CHARACTER_MESSAGE_RENDERED','GENERATION_ENDED','MORE_MESSAGES_LOADED'].forEach(function (event) {
+    listen(event, function () { if (event !== 'CHARACTER_MESSAGE_RENDERED') close(); schedule(); });
+  });
+  doc.addEventListener('click', click, true);
+  schedule();
+  return function () {
+    disposed = true;
+    stop();
+    close();
+    observer.disconnect();
+    host.cancelAnimationFrame(frame);
+    doc.removeEventListener('click', click, true);
+    doc.querySelectorAll('#chat ' + selector).forEach(function (el) { el.remove(); });
+  };
+}

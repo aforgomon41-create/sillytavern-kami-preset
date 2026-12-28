@@ -361,6 +361,8 @@ export function expandPanelGestures(root, code) {
   code = expandTagsPure(root, code);
   for (const [mark, file] of [
     ['RESPONSE_PIPELINE','_response-pipeline.js'],
+    ['CACHE_USAGE','_cache-usage.js'],
+    ['CACHE_METER','_cache-meter.js'],
     ['RESPONSE_TRANSPORT','_response-transport.js'],
     ['REASONING_REFERENCES','_reasoning-references.js'],
     ['TAG_RESPONSE','_tag-response.js'],
