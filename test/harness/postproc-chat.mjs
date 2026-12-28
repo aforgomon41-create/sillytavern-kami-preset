@@ -445,4 +445,43 @@ for (const action of ['cancel','fail']) {
   ok(tabsSrc.includes("evName === 'CHAT_CHANGED'") && /POSTPROC\.cancel\(\)/.test(tabsSrc), '工具箱 CHAT_CHANGED 处理器调用 POSTPROC.cancel');
 }
 
+/* 二次处理长响应：仅明确的参数拒绝才可以再发一次，网关超时不能重复计费。 */
+for (const [label, first, expected, stream = true] of [
+  ['完整流式响应', '{"shouldDraw":false,"imagetags":[],"note":"400 405 524 tool_choice"}', 'ok'],
+  ['非流式网关异常', new Error('HTTP 524'), '524', false],
+  ['非流式不会重复回退', new Error('HTTP 400: streaming not supported'), 'fail', false],
+  ['网关异常', new Error('Generate method error: HTTP 524: A timeout occurred'), '524'],
+  ['接口错误文字', '[API Error] HTTP 524: timeout', '524'],
+  ['接口错误对象', {error:{code:524,message:'timeout'}}, '524'],
+  ['接口错误 JSON', '{"error":{"status":524,"message":"timeout"}}', '524'],
+  ['限流', '[API 错误] HTTP 429', 'fail'],
+  ['流式参数被拒绝', new Error('HTTP 400: streaming not supported'), 'nonstream'],
+  ['工具参数被拒绝', '[API Error] 400 tools not supported', 'plain'],
+]) {
+  const requests = [];
+  const raw = async req => {
+    requests.push(req);
+    if (requests.length > 1) return '{"shouldDraw":false,"imagetags":[]}';
+    if (first instanceof Error) throw first;
+    return first;
+  };
+  const env = makeEnv({raw:[raw]});
+  const service = env.pp;
+  if (!stream) service.bridge().configure({illustration:{stream:false}});
+  const result = await service.runForFloor(1,'manual');
+  eq(env.writes.length,0,label+' 未改写原楼');
+  const retry = expected === 'nonstream' || expected === 'plain';
+  eq(requests.length,retry ? 2 : 1,label+' 请求次数');
+  eq(requests[0].should_stream,stream,label+' 首次请求遵循设置');
+  eq(service.bridge().get().illustration.stream,stream,label+' 兼容回退不修改用户的接收设置');
+  eq(result.ok,retry || expected === 'ok',label+' 完成状态');
+  if (expected === '524') ok(result.error.includes('524') && result.error.includes('未自动重发'),label+' 超时提醒');
+  if (retry) {
+    eq(requests[1].should_stream,expected !== 'nonstream',label+' 回退流式设置');
+    eq(!!requests[1].tools,expected !== 'plain',label+' 回退工具设置');
+    ok(requests[1].generation_id !== requests[0].generation_id,label+' 独立请求编号');
+  }
+  service.shutdown();
+}
+
 console.log('postproc-chat: ' + count + ' 项通过');

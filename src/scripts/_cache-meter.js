@@ -58,35 +58,69 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
     event.stopPropagation();
     details(Number(el.closest('.mes')?.getAttribute('mesid')));
   }
+  // 进卡时聊天可能一次挂入数百楼。只给靠近视口的楼层加按钮，避免逐楼改动触发正文重扫。
+  var root = doc.getElementById('chat'), visible = new Set(), viewport = null;
   function render() {
     frame = 0;
+    if (disposed || !visible.size) return;
     var chat = context()?.chat;
-    if (disposed || !chat) return;
-    doc.querySelectorAll('#chat .mes[mesid]').forEach(function (el) {
+    if (!chat) return;
+    visible.forEach(function (el) {
+      if (!root.contains(el)) { visible.delete(el); return; }
       var m = chat[Number(el.getAttribute('mesid'))], badge = el.querySelector(selector);
       if (!assistant(m)) { if (badge) badge.remove(); return; }
-      var title = el.querySelector('.ch_name .name_text')?.parentElement || el.querySelector('.ch_name');
-      var block = el.querySelector('.mes_block');
-      if (!title && !block) return;
-      if (!badge) {
-        badge = doc.createElement('button');
-        badge.type = 'button';
-        badge.setAttribute('data-kami-cache-rate', '');
-        badge.title = '查看本次和当前聊天的缓存命中率';
-        badge.style.cssText = 'display:inline-flex;align-items:center;gap:.3em;flex:0 0 auto;align-self:center;width:auto;min-height:24px;padding:2px 8px;margin:2px 4px;border:1px solid color-mix(in srgb,currentColor 24%,transparent);border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent);color:inherit;font:inherit;font-size:max(12px,.8em);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;line-height:1.4';
-        if (title) title.appendChild(badge); else block.prepend(badge);
-      }
       var label = '缓存 ' + rate(record(m));
-      if (badge.textContent !== label) badge.textContent = label;
+      if (badge) {
+        if (badge.textContent !== label) badge.textContent = label;
+        return;
+      }
+      var title = el.querySelector('.ch_name .name_text')?.parentElement || el.querySelector('.ch_name');
+      var block = !title && el.querySelector('.mes_block');
+      if (!title && !block) return;
+      badge = doc.createElement('button');
+      badge.textContent = label;
+      badge.type = 'button';
+      badge.setAttribute('data-kami-cache-rate', '');
+      badge.title = '查看本次和当前聊天的缓存命中率';
+      badge.style.cssText = 'display:inline-flex;align-items:center;gap:.3em;flex:0 0 auto;align-self:center;width:auto;min-height:24px;padding:2px 8px;margin:2px 4px;border:1px solid color-mix(in srgb,currentColor 24%,transparent);border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent);color:inherit;font:inherit;font-size:max(12px,.8em);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;line-height:1.4';
+      if (title) title.appendChild(badge); else block.prepend(badge);
     });
   }
   function schedule() {
-    if (!disposed && !frame) frame = host.requestAnimationFrame(render);
+    if (!disposed && visible.size && !frame) frame = host.requestAnimationFrame(render);
   }
   var stop = watchKamiCache(host, pipeline, context, listen, schedule);
-  var observer = new host.MutationObserver(schedule);
-  var root = doc.getElementById('chat');
-  if (root) observer.observe(root, { childList: true });
+  if (root && typeof host.IntersectionObserver === 'function') {
+    viewport = new host.IntersectionObserver(function (entries) {
+      if (disposed) return;
+      for (var entry of entries) {
+        if (entry.isIntersecting && root.contains(entry.target)) visible.add(entry.target);
+        else visible.delete(entry.target);
+      }
+      schedule();
+    }, { root: root, rootMargin: '480px 0px' });
+  }
+  function track(el) {
+    if (el.nodeType !== 1 || !el.matches('.mes[mesid]')) return;
+    if (viewport) viewport.observe(el);
+    else visible.add(el);
+  }
+  var observer = new host.MutationObserver(function (changes) {
+    if (disposed) return;
+    for (var change of changes) {
+      for (var el of change.removedNodes) {
+        if (el.nodeType !== 1) continue;
+        if (viewport) viewport.unobserve(el);
+        visible.delete(el);
+      }
+      change.addedNodes.forEach(track);
+    }
+    schedule();
+  });
+  if (root) {
+    observer.observe(root, { childList: true });
+    Array.from(root.children).forEach(track);
+  }
   ['CHAT_CHANGED','MESSAGE_SWIPED','MESSAGE_DELETED','MESSAGE_UPDATED','CHARACTER_MESSAGE_RENDERED','GENERATION_ENDED','MORE_MESSAGES_LOADED'].forEach(function (event) {
     listen(event, function () { if (event !== 'CHARACTER_MESSAGE_RENDERED') close(); schedule(); });
   });
@@ -97,6 +131,8 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
     stop();
     close();
     observer.disconnect();
+    if (viewport) viewport.disconnect();
+    visible.clear();
     host.cancelAnimationFrame(frame);
     doc.removeEventListener('click', click, true);
     doc.querySelectorAll('#chat ' + selector).forEach(function (el) { el.remove(); });

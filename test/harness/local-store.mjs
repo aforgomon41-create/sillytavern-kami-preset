@@ -235,7 +235,7 @@ function makeHost(ls, fetchImpl) {
   });
   pp1.bridge().configure({
     illustration: {
-      autoRun: false, minChars: 160, writeMode: 'rewrite', maintainWardrobe: false,
+      autoRun: false, stream: false, minChars: 160, writeMode: 'rewrite', maintainWardrobe: false,
       allowModelSize: false,
       promptConfig: { modelAdapter: 'claude', claudePrefill: true, historyCount: 8, historyTrimMode: 'full' }
     }
@@ -254,6 +254,7 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const st2 = pp2.getState().illustration;
+  eq(pp2.bridge().get().illustration.stream, false, '新预设恢复手动选择的非流式接收');
   eq([st2.autoRun, st2.minChars, st2.writeMode, st2.maintainWardrobe], [false, 160, 'rewrite', false], '新预设恢复二次处理开关与参数');
   eq([st2.promptConfig.modelAdapter, st2.promptConfig.claudePrefill, st2.promptConfig.historyCount, st2.promptConfig.historyTrimMode], ['claude', true, 8, 'full'], '新预设恢复模块化插图提示词配置');
   eq([st2.sumModel.mode, st2.sumModel.current], ['custom', '副模型A'], '新预设恢复插图独立副模型选择');
@@ -275,7 +276,7 @@ function makeHost(ls, fetchImpl) {
   eq(ppSync.bridge().get().illustration.allowModelSize, true, '生图开启 allowModelSize 同步回二次处理');
   ppSync.shutdown();
 
-  /* 二次处理请求协议：should_silence:true + 占位工具 tool_choice:none + 不锁 should_stream:false + 无空 required:[] + 传 task:'postproc' + 兼容对象响应 + 遇 405 自动剥离工具重试 */
+  /* 二次处理请求协议：should_silence:true + 占位工具 tool_choice:none + should_stream:true + 无空 required:[] + 传 task:'postproc' + 兼容对象响应 + 遇 405 自动剥离工具重试 */
   const rawCalls = [];
   const rawMetas = [];
   const ppRetry = createKamiPostProcService({
@@ -293,10 +294,17 @@ function makeHost(ls, fetchImpl) {
   const retryRes = await ppRetry.runForFloor(0, 'manual');
   eq(retryRes.ok, true, '首次返回 405 后自动剥离占位工具重试成功且兼容对象响应');
   eq(rawCalls.length, 2, '共发起 2 次调用（带占位工具 + 干净重试）');
-  eq([rawCalls[0].should_silence, rawCalls[0].should_stream, rawCalls[0].tool_choice], [true, undefined, 'none'], '首次请求静默且不锁非流式并防反截断');
+  eq([rawCalls[0].should_silence, rawCalls[0].should_stream, rawCalls[0].tool_choice], [true, true, 'none'], '首次请求静默流式并防反截断');
   eq(rawCalls[0].tools[0].function.parameters.required, undefined, 'kami_postproc_noop 不带空 required:[] 以兼容 DeepSeek');
   eq([rawMetas[0]?.task, rawMetas[1]?.task], ['postproc', 'postproc'], '两次调用均传递 task: postproc 供后台隔离');
   eq([rawCalls[1].should_silence, rawCalls[1].tools, rawCalls[1].tool_choice], [true, undefined, undefined], '重试请求保留静默并剥离占位工具');
+  ppRetry.bridge().configure({ illustration: { stream: false } });
+  rawCalls.length = 0;
+  eq((await ppRetry.runForFloor(0, 'manual')).ok, true, '非流式可独立使用');
+  eq(rawCalls.map(r=>r.should_stream), [false, false], '关闭流式后首次和工具兼容重试都不流式');
+  ppRetry.bridge().configure({ illustration: { stream: true } });
+  await ppRetry.runForFloor(0, 'manual');
+  eq(rawCalls.at(-1).should_stream, true, '切回流式从下一次请求生效');
   ppRetry.shutdown();
 
   /* 默认关闭自动运行二次处理 */
@@ -306,6 +314,7 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   eq(ppDefault.getState().illustration.autoRun, false, '默认关闭自动运行二次处理');
+  eq(ppDefault.bridge().get().illustration.stream, true, '无设置时默认流式');
   ppDefault.shutdown();
 
   /* 预设按钮区「🖼 插图」自动注册与撤下（排在最右侧 order 90） */

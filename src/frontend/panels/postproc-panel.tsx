@@ -226,6 +226,12 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
             control={<Switch size="sm" checked={il.autoRun} onCheckedChange={(v) => api.configure({ illustration: { autoRun: v } })} />}
           />
           <SettingRow
+            label="流式接收"
+            description={il.stream ? '分段接收，完整返回后再写入' : '非流式，等待副模型一次返回完整结果'}
+            help="默认开启。仅影响下一次二次处理，手动和自动运行共用。接口明确拒绝流式时，本次改用非流式重试一次。"
+            control={<Switch size="sm" aria-label="流式接收" checked={il.stream} onCheckedChange={(v) => api.configure({ illustration: { stream: v } })} />}
+          />
+          <SettingRow
             label="触发最短字数"
             help="回复正文字数低于此值时自动跳过，避免浪费副模型调用"
             control={<MiniNum value={il.minChars} label="触发最短字数" min={0} max={2000} onCommit={(n) => api.configure({ illustration: { minChars: n } })} />}

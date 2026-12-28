@@ -276,9 +276,10 @@ export class ChatFrontend {
     this.schedule();
   }
 
-  /** 仅涉及第三方生图插件容器或断点续写栏（及空白文本）的 DOM 变化：不触发重扫与 markBody，避免互撕死循环 */
+  /** 仅涉及缓存按钮、第三方生图插件容器或断点续写栏（及空白文本）的 DOM 变化：不触发重扫与 markBody，避免互撕死循环 */
   private isExternalOnlyMutation(r: MutationRecord): boolean {
-    const isIgnored = (n: Node | null): boolean => isExternalImgNode(n) || isResumeBarNode(n);
+    const isIgnored = (n: Node | null): boolean =>
+      (n?.nodeType === 1 && (n as Element).hasAttribute('data-kami-cache-rate')) || isExternalImgNode(n) || isResumeBarNode(n);
     if (isIgnored(r.target)) { return true; }
     if (r.type === 'childList' && (r.addedNodes.length > 0 || r.removedNodes.length > 0)) {
       for (const n of Array.from(r.addedNodes)) {

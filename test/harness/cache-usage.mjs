@@ -39,3 +39,59 @@ assert.deepEqual(ctx.chat[1].swipe_info[1].extra.kamiCacheUsage,sample);
 assert.equal(ctx.chat[1].swipe_info[0].extra.kamiCacheUsage,undefined);
 release();assert.equal(host.fetch,original);
 console.log('缓存命中率：用量格式、有效样本、流分片、后台排除、候选与切聊天检查通过');
+
+// 模拟平板进卡。缓存标记仅在楼层靠近屏幕时挂载，切卡后迟到的回调不能补写旧楼层。
+{
+  const { JSDOM } = await import('jsdom');
+  const { readFileSync } = await import('node:fs');
+  const { runInNewContext } = await import('node:vm');
+  const source = readFileSync(new URL('../../src/scripts/_cache-meter.js', import.meta.url), 'utf8');
+  const mount = runInNewContext(source.replace('export function', 'function')+'\nmountKamiCacheMeter',
+    { watchKamiCache, kamiCacheUsage: read, kamiCacheSummary });
+  const win = new JSDOM('<div id="chat"></div>', { url: host.location.href }).window;
+  const root = win.document.getElementById('chat'), watched = new Set(), frames = new Set();
+  let notify;
+  win.fetch = original;
+  win.IntersectionObserver = class {
+    constructor(fn) { notify = fn; }
+    observe(el) { watched.add(el); }
+    unobserve(el) { watched.delete(el); }
+    disconnect() { watched.clear(); }
+  };
+  win.requestAnimationFrame = f => { frames.add(f); return f; };
+  win.cancelAnimationFrame = f => frames.delete(f);
+  const flush = () => { for (const f of frames) f(); frames.clear(); };
+  const rows = Array.from({length:240}, (_,i)=>({is_user:i%2===0}));
+  root.innerHTML = rows.map((_,i)=>'<div class="mes" mesid="'+i+'"><div class="ch_name"></div></div>').join('');
+  const stop = mount(win, {}, ()=>({chat:rows}), listen, kamiResponsePipeline(win));
+  const show = (...els) => {
+    notify(els.map(target=>({target,isIntersecting:true})));
+    flush();
+  };
+  const badges = () => root.querySelectorAll('[data-kami-cache-rate]');
+  const last = root.lastElementChild;
+  assert.equal(watched.size,240);
+  assert.equal(badges().length,0);
+  show(last, last.previousElementSibling);
+  assert.equal(badges().length,1);
+  rows[239].extra = {kamiCacheUsage:sample};
+  events.MESSAGE_SWIPED(239); flush();
+  assert.equal(badges()[0].textContent,'缓存 80%');
+  show(root.children[1],last);
+  assert.equal(badges().length,2);
+  root.replaceChildren();
+  await Promise.resolve();
+  assert.equal(watched.size,0);
+  last.querySelector('button').remove();
+  show(last);
+  assert.equal(last.querySelector('button'),null);
+  root.append(last);
+  await Promise.resolve();
+  show(last);
+  assert.equal(badges().length,1);
+  stop();
+  assert.equal(watched.size,0);
+  assert.equal(badges().length,0);
+  win.close();
+  console.log('平板长聊天：按需挂载、切候选、切聊天和卸载检查通过');
+}

@@ -145,6 +145,7 @@ export interface PostProcState {
   illustration: {
     enabled: boolean;
     autoRun: boolean;
+    stream: boolean;
     minChars: number;
     minCount: number;
     maxCount: number;

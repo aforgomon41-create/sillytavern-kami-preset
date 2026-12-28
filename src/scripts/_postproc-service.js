@@ -107,6 +107,7 @@ export function createKamiPostProcService(env) {
       illustration: {
         enabled: false,
         autoRun: false,
+        stream: true,
         minChars: 80,
         minCount: 4,
         maxCount: 8,
@@ -167,6 +168,7 @@ export function createKamiPostProcService(env) {
     if (saved.illustration && typeof saved.illustration === 'object') {
       var il = saved.illustration;
       if (typeof il.enabled === 'boolean') { d.illustration.enabled = il.enabled; }
+      if (typeof il.stream === 'boolean') { d.illustration.stream = il.stream; }
       if (typeof il.autoRun === 'boolean') { d.illustration.autoRun = il.autoRun; }
       else if (typeof saved.autoRun === 'boolean') { d.illustration.autoRun = saved.autoRun; }
       if (typeof il.minChars === 'number' && il.minChars >= 0) { d.illustration.minChars = Math.floor(il.minChars); }
@@ -268,6 +270,7 @@ export function createKamiPostProcService(env) {
       illustration: {
         enabled: state.illustration.enabled,
         autoRun: state.illustration.autoRun,
+        stream: state.illustration.stream,
         minChars: state.illustration.minChars,
         minCount: state.illustration.minCount,
         maxCount: state.illustration.maxCount,
@@ -987,6 +990,7 @@ export function createKamiPostProcService(env) {
     }
 
     var writeMode = state.illustration.writeMode;
+    var useStream = state.illustration.stream;
     if (writeMode === 'solve' && solve) {
       if (!solve.ready()) { try { await solve.connect(); } catch (e) { } }
       if (!matchesTarget()) { return { ok: false, skipped: true }; }
@@ -1080,43 +1084,53 @@ export function createKamiPostProcService(env) {
         p.catch(function () { });
         return Promise.race([p, signal.promise]);
       };
-      /* 与大总结 / 搜索保持一致：带 should_silence:true 防护脚本放行，带占位工具 + tool_choice:'none' 防外部反截断接管；
-         不强锁 should_stream:false，兼容仅支持流式端点的 Gemini 中转/反代。 */
+      /* 酒馆助手省略 should_stream 时默认整段等待。流式仅用于接收，完整返回后才解析、写入。 */
       var extractRawText = function (val) {
         if (typeof val === 'string') { return val; }
         if (val && typeof val === 'object' && typeof val.content === 'string') { return val.content; }
         return String(val === undefined || val === null ? '' : val);
       };
-      var makeReq = function (withNoopTool, suffix) {
+      var makeReq = function (fallback) {
         var r = {
           ordered_prompts: ordered,
           should_silence: true,
-          generation_id: genId + (suffix || '')
+          should_stream: useStream && fallback !== 'nonstream',
+          generation_id: genId + (fallback ? '-' + fallback : '')
         };
-        if (withNoopTool) {
+        if (fallback !== 'plain') {
           r.tools = [{ type: 'function', function: { name: 'kami_postproc_noop', description: '占位工具，不要调用。', parameters: { type: 'object', properties: {} } } }];
           r.tool_choice = 'none';
         }
         return r;
       };
-      var isRetryableRawErr = function (val) {
-        var s = extractRawText(val);
-        return /^\[API\s*(?:错误|Error)\]/i.test(s.trim())
-          || /\b(?:405|400|Method Not Allowed|tool_choice|tools? (?:is |are )?not supported|function calling)\b/i.test(s);
-      };
-      var resp;
-      var firstErr = null;
-      try {
-        resp = await callRaw(makeReq(true, ''));
-      } catch (eFirst) {
-        if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled) { throw eFirst; }
-        firstErr = eFirst;
-        if (!isRetryableRawErr(eFirst && eFirst.message ? eFirst.message : eFirst)) { throw eFirst; }
-      }
-      if (firstErr || isRetryableRawErr(resp)) {
-        if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled) { return { ok: false, cancelled: true }; }
-        /* 首次因 tools / tool_choice 或端点兼容问题返回错误时，自动剥离占位工具做一次干净重试 */
-        resp = await callRaw(makeReq(false, '-plain'));
+      // 仅参数拒绝和旧端点 405 可重发。普通返回正文里的数字、工具名称都不是错误。
+      var resp, fallback = '';
+      for (var attempt = 0; attempt < 2; attempt++) {
+        checkTarget();
+        var failure = null;
+        resp = null;
+        try { resp = await callRaw(makeReq(fallback)); }
+        catch (err) { failure = err || new Error('副模型请求失败'); }
+        checkTarget();
+        var raw = failure ? '' : extractRawText(resp).trim();
+        if (!failure && resp && (resp.error || Number(resp.status) >= 400)) { failure = resp.error || resp; }
+        if (!failure && /^\{\s*"error"\s*:/.test(raw)) {
+          try { failure = JSON.parse(raw).error; } catch (e) { /* 交给正文解析 */ }
+        }
+        if (!failure && !/^(?:\[API\s*(?:错误|Error)\]|HTTP\b|(?:Error[: ]+)?524\b|<!doctype html|<html|Failed to generate|Internal error:)/i.test(raw)) break;
+        var reason = String(failure ? failure.message || failure : raw);
+        var status = Number(failure?.status || failure?.response?.status || resp?.status || failure?.code);
+        if (status === 524 || /\b524\b/.test(reason)) {
+          throw new Error('副模型网关超时（524），没有收到完整结果。本次未写入，未自动重发，请稍后再试。');
+        }
+        var rejected = /(?:not supported|does not support|unsupported|not allowed|not permitted|unknown (?:field|parameter)|invalid (?:field|parameter)|unrecognized|must be false|only supports? non.stream|不支持|不允许|无法使用)/i.test(reason);
+        var streamRejected = useStream && /(?:\bstream(?:ing)?\b|流式)/i.test(reason) && rejected;
+        var toolRejected = status === 405 || /\b405\b|Method Not Allowed/i.test(reason) || /(?:\btools?\b|tool_choice|function calling|工具调用)/i.test(reason)
+          && (rejected || /\b(?:400|405|422)\b/.test(reason) || /tool_choice/i.test(reason));
+        if (attempt || (!streamRejected && !toolRejected) || status === 429 || status >= 500 || /\b(?:429|5\d\d)\b/.test(reason)) {
+          throw new Error(reason.slice(0, 300));
+        }
+        fallback = streamRejected ? 'nonstream' : 'plain';
       }
       if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled) { return { ok: false, cancelled: true }; }
       checkTarget();
@@ -1284,6 +1298,7 @@ export function createKamiPostProcService(env) {
     if (patch.illustration && typeof patch.illustration === 'object') {
       var il = patch.illustration;
       if (typeof il.enabled === 'boolean') { state.illustration.enabled = il.enabled; }
+      if (typeof il.stream === 'boolean') { state.illustration.stream = il.stream; }
       if (typeof il.autoRun === 'boolean') { state.illustration.autoRun = il.autoRun; }
       if (typeof il.minChars === 'number' && Number.isFinite(il.minChars) && il.minChars >= 0) { state.illustration.minChars = Math.floor(il.minChars); }
       var nextMin = state.illustration.minCount, nextMax = state.illustration.maxCount, rangeChanged = false;
@@ -1628,6 +1643,7 @@ export function createKamiPostProcService(env) {
           illustration: {
             enabled: state.illustration.enabled,
             autoRun: state.illustration.autoRun,
+            stream: state.illustration.stream,
             minChars: state.illustration.minChars,
             minCount: range.min,
             maxCount: range.max,
