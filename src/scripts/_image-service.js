@@ -247,15 +247,20 @@ export function createKamiImageService(env) {
       }
     }
     if (typeof BUILTIN_ARTIST_PRESETS !== 'undefined' && Array.isArray(BUILTIN_ARTIST_PRESETS)) {
+      var insertCursor = 0;
       for (var ai = 0; ai < BUILTIN_ARTIST_PRESETS.length; ai++) {
         var ba = BUILTIN_ARTIST_PRESETS[ai];
         if (!ba || dismissed.has(ba.id)) { continue; }
         var aIdx = d.artistPresets.findIndex(function (x) { return x && x.id === ba.id; });
         var freshA = normalizeArtistPreset(ba, ai);
         if (aIdx < 0) {
-          d.artistPresets.unshift(freshA);
-        } else if (!d.artistPresets[aIdx].userEdited) {
-          d.artistPresets[aIdx] = Object.assign({}, freshA, { userEdited: false });
+          d.artistPresets.splice(insertCursor, 0, freshA);
+          insertCursor++;
+        } else {
+          if (!d.artistPresets[aIdx].userEdited) {
+            d.artistPresets[aIdx] = Object.assign({}, freshA, { userEdited: false });
+          }
+          insertCursor = Math.max(insertCursor, aIdx + 1);
         }
       }
     }

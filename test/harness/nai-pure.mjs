@@ -305,8 +305,16 @@ ok(weightedComp.charCaptions[0].prompt.includes('1.6::black pantyhose::') && !we
 ok(!weightedComp.charCaptions[0].prompt.includes('glasses'), 'tempRemove 权重无关剔除带权标签');
 
 /* 内置默认画师串 + 前置 <font> 标题提取 + 三类预览图生成与本地上传 */
-ok(Array.isArray(naiPure.BUILTIN_ARTIST_PRESETS) && naiPure.BUILTIN_ARTIST_PRESETS.length >= 1, '存在内置默认画师串');
-ok(naiPure.BUILTIN_ARTIST_PRESETS[0].positive.includes('artist:shion(mirudakemann)'), '内置默认画师串包含用户指定画师');
+const EXPECTED_BUILTIN_ARTIST_IDS = [
+  'builtin-artist-default',
+  'builtin-artist-galgame',
+  'builtin-artist-theatrical-cel',
+  'builtin-artist-modern-romcom',
+  'builtin-artist-3d-cel'
+];
+ok(Array.isArray(naiPure.BUILTIN_ARTIST_PRESETS) && naiPure.BUILTIN_ARTIST_PRESETS.length === 5, '内置 5 套画师串');
+eq(naiPure.BUILTIN_ARTIST_PRESETS.map(p => p.id), EXPECTED_BUILTIN_ARTIST_IDS, '内置画师串声明顺序正确');
+ok(naiPure.BUILTIN_ARTIST_PRESETS[0].positive.includes('artist:shion (mirudakemann)'), '内置默认画师串包含用户指定画师');
 const titledSample = '<image>\n<font color="steelblue">图1：雨巷执伞对峙</font>\nimage###size:landscape; Scene Composition: rain, alley;###\n</image>';
 const twb = parseImageWrapperBlocks(titledSample, 'image###', '###');
 eq(twb.blocks.length, 1);
@@ -345,19 +353,49 @@ const pvSvc = createKamiImageService({
 });
 const pvBr = pvSvc.bridge();
 ok(pvBr.get().artistPresets.some(p => p.id === 'builtin-artist-default'), '新服务自动预置默认画师串');
+eq(pvBr.get().artistPresets.map(p => p.id), EXPECTED_BUILTIN_ARTIST_IDS, '新服务按声明顺序注入全部 5 套内置画师串');
 eq(pvBr.get().activeArtistPresetId, 'builtin-artist-default', '默认自动激活内置画师串');
 pvBr.upsertConnection({ id: 'official-nai', name: 'NAI', baseUrl: 'https://image.novelai.net', apiKey: 'sk-test', model: 'nai-diffusion-5-full', useStProxy: false });
 await pvBr.generateArtistPreview('builtin-artist-default');
 eq(sentPayloads.length, 1, '生成画师串预览图发起 1 次请求');
-ok(sentPayloads[0].input.includes('artist:shion(mirudakemann)'), '画师串预览携带该预设画师串');
+ok(sentPayloads[0].input.includes('artist:shion (mirudakemann)'), '画师串预览携带该预设画师串');
 eq(pvMap.get('pv-1').source, 'preview', '画师串预览图标记 source=preview');
+await pvBr.generateArtistPreview('builtin-artist-3d-cel');
+eq(sentPayloads[1].parameters.scale, 6, '三渲二预设 params.scale 正确覆盖全局默认 5.5');
 await pvBr.generateCharPreview({ scope: 'global', id: 'c1', char: { name: '测试女', traits: { gender: ['girl'], hairColor: ['silver hair'] } }, withOutfit: false });
-ok(sentPayloads[1].parameters.characterPrompts[0].prompt.includes('silver hair'), '角色预览携带角色特征');
+ok(sentPayloads[2].parameters.characterPrompts[0].prompt.includes('silver hair'), '角色预览携带角色特征');
 await pvBr.generateOutfitPreview({ scope: 'global', id: 'o1', outfit: { id: 'o1', name: '无上衣测试', parts: { extra: ['topless', 'nipples'] }, uc: ['bra'] }, modelChar: null });
-ok(sentPayloads[2].parameters.characterPrompts[0].prompt.includes('topless'), '衣服预览携带裸露部位标签');
+ok(sentPayloads[3].parameters.characterPrompts[0].prompt.includes('topless'), '衣服预览携带裸露部位标签');
 await pvBr.uploadPreviewImage(pvBr.previewKey('artist', 'builtin-artist-default'), new Blob([pngMagic], { type: 'image/png' }));
 eq(pvSlots.get('preview:artist:builtin-artist-default').history.length, 2, '本地上传封面追加到同一预览槽位');
+pvBr.deleteArtistPreset('builtin-artist-theatrical-cel');
+ok(pvBr.get().dismissedBuiltins.includes('builtin-artist-theatrical-cel'), '删除中间内置画师串记入 dismissedBuiltins');
+ok(!pvBr.get().artistPresets.some(p => p.id === 'builtin-artist-theatrical-cel'), '删除后列表中不再包含该内置画师串');
+pvBr.restoreBuiltinTemplates();
+eq(pvBr.get().artistPresets.map(p => p.id), EXPECTED_BUILTIN_ARTIST_IDS, 'restoreBuiltinTemplates 按原声明顺序恢复全部内置画师串');
 pvSvc.shutdown();
+
+/* 老用户升级：仅存未编辑旧版默认串 + 1 套自定义串 → 刷新默认串并在自定义串前按序补齐 4 套新增内置串 */
+{
+  const upLs = new Map();
+  upLs.set('kami-nai-store-v1:local', JSON.stringify({
+    _ts: 1000,
+    schemaVersion: 2,
+    artistPresets: [
+      { id: 'builtin-artist-default', name: '默认画师串', builtin: true, userEdited: false, positive: 'old-default' },
+      { id: 'custom-user-1', name: '我的自用串', builtin: false, positive: 'artist:custom' }
+    ]
+  }));
+  const upSvc = createKamiImageService({
+    host: { localStorage: { getItem: k => upLs.get(k) || null, setItem: (k, v) => upLs.set(k, v), removeItem: k => upLs.delete(k) }, setTimeout, clearTimeout },
+    localStorage: () => ({ getItem: k => upLs.get(k) || null, setItem: (k, v) => upLs.set(k, v), removeItem: k => upLs.delete(k) }),
+    readVariables: () => ({}), writeVariables: () => {}
+  });
+  const upPresets = upSvc.bridge().get().artistPresets;
+  eq(upPresets.map(p => p.id), [...EXPECTED_BUILTIN_ARTIST_IDS, 'custom-user-1'], '老用户升级后内置串按序置前且保留自定义串');
+  ok(upPresets[0].positive.includes('artist:shion (mirudakemann)'), '未编辑旧版默认串自动刷新为新版');
+  upSvc.shutdown();
+}
 
 /* 单楼多次换装 / 冻结快照 / UC 冲突剔除 / 同人默认常服隔离 */
 {

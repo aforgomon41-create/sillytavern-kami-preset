@@ -537,7 +537,7 @@ function ArtistTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) =
   const Trash = ICONS['trash']; const Plus = ICONS['plus']; const Download = ICONS['download']; const Upload = ICONS['upload'];
   const previewCfg = s.previewConfig || { artistPrompt: '', artistNegative: '', artistSeed: 20261220, artistSize: 'portrait' };
   const previewTpls = s.previewTemplates || [];
-  const hasDismissedDefaultArtist = (s.dismissedBuiltins || []).includes('builtin-artist-default');
+  const hasDismissedBuiltinArtist = (s.dismissedBuiltins || []).some((id) => id.startsWith('builtin-artist-'));
 
   const patchCur = (patch: Partial<ArtistPreset>): void => { if (cur) { api.upsertArtistPreset({ ...cur, ...patch }); } };
   const patchOv = (key: keyof NaiSampling, val: unknown): void => {
@@ -590,8 +590,8 @@ function ArtistTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) =
                 const created = api.upsertArtistPreset({ name: '画师串 ' + (s.artistPresets.length + 1), positive: '', positiveSuffix: '', negative: '', vibes: [], params: {} });
                 if (created) { api.configure({ activeArtistPresetId: created.id }); }
               }}>{Plus ? <Plus width={13} height={13} aria-hidden="true" /> : null} 新建</Button>
-              {hasDismissedDefaultArtist && api.restoreBuiltinTemplates ? (
-                <Button size="sm" variant="ghost" onClick={() => { api.restoreBuiltinTemplates?.(); notify('已恢复默认画师串'); }}>恢复默认</Button>
+              {hasDismissedBuiltinArtist && api.restoreBuiltinTemplates ? (
+                <Button size="sm" variant="ghost" onClick={() => { api.restoreBuiltinTemplates?.(); notify('已恢复内置画师串'); }}>恢复内置</Button>
               ) : null}
             </div>
           </div>

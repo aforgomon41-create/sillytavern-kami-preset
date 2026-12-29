@@ -64,11 +64,51 @@ export var BUILTIN_ARTIST_PRESETS = [
     id: 'builtin-artist-default',
     name: '默认画师串',
     builtin: true,
-    positive: '<artist> 1.2::artist:shion(mirudakemann)::, 1.1::artist:matsuura kento::, 1.1::artist:huang gua::, 1.1::artist:ask (askzy)::, 1.0::artist:rella::, 1.0::artist:yoneyama_mai::, 0.9::artist:sincos::, 0.8::artist:arisu_syndrome::, 0.8::artist:konya_karasue::, 0.7::artist:kushima yu::, artist:na tarapisu153, 0.8::artist:yajuu::, 0.5::artist:ciloranko::, 0.5::min_(120716)::, artist:ningen mame, artist:mikozin </artist>, <style> year 2026, top aesthetic, best quality, aesthetic, absurdres, movie tonal, cinematic shot, natural lighting, volumetric lighting, dramatic natural light and shadow, sunbeams, light filtering through leaves, 1.2::oil painting (medium), watercolor (medium)::, rich painterly texture, expressive brushwork, intricate details, stunning composition, rim lighting, warm sunlight glow, cinematic atmosphere, lens flare, dust motes, -2::artist collaboration::, -3:: zoom layer:: </style>,',
+    positive: '1.15::artist:shion (mirudakemann)::, 1.05::artist:ask (askzy)::, 1.0::artist:rella::, 1.0::artist:matsuura kento::, 0.95::artist:yoneyama mai::, 0.9::artist:huang gua::, 0.85::artist:sincos::, 0.8::artist:konya karasue::, 0.75::artist:arisu syndrome::, 0.7::artist:ciloranko::, 0.7::artist:kushima yu::, 0.65::artist:na tarapisu153 ::, 0.65::artist:ningen mame::, 0.6::artist:mikozin::, 0.55::artist:yajuu::, 0.5::artist:loundraw::, year 2026, masterpiece, very aesthetic, high complexity, cinematic lighting, rich painterly texture, delicate brushwork, finely detailed eyes, luminous skin, atmospheric depth, refined color harmony, depth of field, -2::artist collaboration::',
     positiveSuffix: '',
-    negative: 'lowres, bad hands, bad anatomy, artistic error, sepia, white haze, worst quality, very displeasing, jpeg artifacts, 0::ai-generated::, bar censor, nude, censored, error, fewer, extra, missing, worst quality, jpeg artifacts, bad quality, watermark, unfinished, displeasing, chromatic aberration, signature, extra digits, artistic error, username, scan, panties, [abstract], bad anatomy, bad hands, @_@, mismatched pupils, {cubism}, {worst quality}, {normal quality}, {bad quality}, {{{{unskillful}}}}, {unfinished}, {incomplete}, {{failure}}, {inferior}, {terrifying}, {haunting}, {bad joint}, {monster}, {ugly}, {retro artstyle}, {key}, low quality, disfigured, poorly drawn, deformed, mutation, fused fingers, fused limb, extra limb, missing fingers, missing limb, missing digit, missing legs, disappearing arms, extra limbs, aged up, old, long neck, long body, rib, out of focus, blurry, text, title, signature, watermark, jpeg artifacts, lineart, dithering, dark areolae, simple illustration, 3::anatomical nonsense::, upscaled, fewer details, unfinished, incomplete, scan artifacts, jpeg artifacts, film grain, chromatic aberration, dithering, halftone, screentone, logo, artist:dairi, artist:kanon (kurogane_knights), artist:kou_hiyoyo, artist:tsuda_nanafushi, artist:tukiwani, artist:mizuki_hitoshi, shiny_skin, shiny_clothes, flat_color, ai-generated,',
+    negative: 'very displeasing, displeasing, artistic error, anatomical nonsense, bad feet, fused fingers, extra limbs, missing limb, long neck, mismatched pupils, unfinished, scan artifacts, film grain, chromatic aberration, dithering, halftone, screentone, multiple views, comic, flat color, simple illustration, sepia, white haze, shiny skin, logo, username, censored, bar censor, mosaic censoring, artist:dairi, artist:kanon (kurogane knights), artist:kou hiyoyo, artist:tsuda nanafushi, artist:tukiwani, artist:mizuki hitoshi',
     vibes: [],
     params: {}
+  },
+  {
+    id: 'builtin-artist-galgame',
+    name: '星彩华美（轻小说 / Galgame）',
+    builtin: true,
+    positive: '1.15::artist:hiten (hitenkei)::, 1.1::artist:torino aqua::, 1.0::artist:kantoku::, 0.95::artist:mignon::, 0.9::artist:fuzichoco::, 0.85::artist:anmi::, 0.8::artist:tiv::, 0.75::artist:ask (askzy)::, 0.75::artist:rella::, 0.7::artist:mishima kurone::, 0.65::artist:rurudo::, 0.65::artist:ogipote::, 0.6::artist:namie::, 0.55::artist:kuroboshi kouhaku::, 0.5::artist:ke-ta::, 0.45::artist:shiratama (shiratamaco)::, year 2026, masterpiece, very aesthetic, light novel illustration, bishoujo, rich refined colors, crystalline lighting, delicate fine lineart, soft translucent shading, luminous detailed eyes, intricate flowing hair strands, shimmering specular highlights, crisp focus, -2::artist collaboration::',
+    positiveSuffix: '',
+    negative: 'very displeasing, displeasing, artistic error, anatomical nonsense, bad feet, fused fingers, extra limbs, unfinished, sketch, monochrome, greyscale, dull colors, muddy colors, harsh shadows, heavy brushwork, impasto, oil painting, thick outlines, comic, screentone, film grain, scan artifacts, chromatic aberration, multiple views, sepia, white haze, logo, username, censored, bar censor, mosaic censoring',
+    vibes: [],
+    params: {}
+  },
+  {
+    id: 'builtin-artist-theatrical-cel',
+    name: '剧场赛璐璐（现代动画电影）',
+    builtin: true,
+    positive: '1.15::artist:takase akiko::, 1.0::artist:tanaka masayoshi::, 1.0::artist:nishiya futoshi::, 0.95::artist:hirayama kanna::, 0.9::artist:horiguchi yukiko::, 0.85::artist:loundraw::, 0.75::artist:kawakami tetsuya::, 0.75::artist:nishigori atsushi::, 0.7::artist:saitou atsushi::, 0.7::artist:shinkai makoto::, 0.6::artist:koyama hirokazu::, 0.55::artist:fukagawa kaori::, 0.55::artist:abec::, year 2026, masterpiece, very aesthetic, anime screencap, anime coloring, cel shading, clean crisp lineart, theatrical anime film, cinematic composition, dramatic anime lighting, crisp shadow edges, rich detailed anime background, finely detailed expressive eyes, -1.5::painterly, oil painting, impasto::, -2::artist collaboration::',
+    positiveSuffix: '',
+    negative: 'very displeasing, displeasing, artistic error, anatomical nonsense, bad feet, fused fingers, extra limbs, painterly, oil painting, watercolor, heavy brushwork, sketchy, messy lineart, 3d, photorealistic, realistic, western cartoon, retro artstyle, 1990s (style), film grain, chromatic aberration, scan artifacts, dithering, screentone, multiple views, logo, username, censored, bar censor, mosaic censoring',
+    vibes: [],
+    params: {}
+  },
+  {
+    id: 'builtin-artist-modern-romcom',
+    name: '空气感新番（青春日常番）',
+    builtin: true,
+    positive: '1.25::artist:imigimuru::, 1.2::artist:imamura ryou::, 1.1::artist:kawakami tetsuya::, 1.0::artist:muchimaro::, 0.95::artist:kerorira::, 0.85::artist:hirayama kanna::, 0.75::artist:mery (yangmalgage)::, 0.7::artist:horiguchi yukiko::, 0.6::artist:fly::, 0.55::artist:namgoreng::, 0.55::artist:tanaka masayoshi::, 0.5::artist:saitou atsushi::, year 2026, masterpiece, very aesthetic, modern anime screencap, cel shading, thin colored lineart, clear crisp colors, balanced natural contrast, luminous transparent shadows, fresh contemporary slice-of-life anime aesthetic, lively expressive eyes, subtle blush, light clean anime shading, -1.5::washed out, overexposed, white haze, pastel fog, heavy painterly, oil painting, thick black outlines::, -2::artist collaboration::',
+    positiveSuffix: '',
+    negative: 'very displeasing, displeasing, artistic error, anatomical nonsense, bad feet, fused fingers, extra limbs, overexposed, washed out, bleached, pink haze, heavy brushwork, impasto, oil painting, dark moody, muddy colors, harsh black shadows, thick black outlines, gritty, realistic, photorealistic, 3d, retro artstyle, 1990s (style), film grain, scan artifacts, dithering, screentone, multiple views, logo, username, censored, bar censor, mosaic censoring',
+    vibes: [],
+    params: {}
+  },
+  {
+    id: 'builtin-artist-3d-cel',
+    name: '三渲二动画（MyGO / GBC）',
+    builtin: true,
+    positive: '1.45::3d, 3dcg, blender (medium), cel shading::, 1.3::anime screencap, 3d cel-shaded anime, sanzigen style, girls band cry style::, 0.85::artist:teshima nari::, 0.65::artist:saito masatsugu::, 0.5::artist:redjuice::, 0.45::artist:lam::, 0.4::artist:kuroboshi kouhaku::, 0.4::artist:palow.::, 0.35::artist:loundraw::, a frame from a high-budget Japanese 3DCG cel-shaded anime series, sculpted 3D anime character model with crisp hard-edged toon shadows, clean contour outlines, volumetric sculpted hair locks with sharp banded specular highlights, subtle rim lighting, depth of field, medium complexity, year 2026, masterpiece, very aesthetic, -2::2d illustration, painterly, watercolor, oil painting, sketchy lineart, hand-drawn brushwork::, -1.5::photorealistic, live-action, skin pores::, -2::artist collaboration::',
+    positiveSuffix: '',
+    negative: 'very displeasing, displeasing, artistic error, anatomical nonsense, bad feet, fused fingers, extra limbs, photorealistic, realistic, live-action, skin pores, uncanny valley, 2d flat, watercolor, oil painting, painterly, brushwork, sketch, hatching, screentone, film grain, scan artifacts, multiple views, logo, username, censored, bar censor, mosaic censoring',
+    vibes: [],
+    params: { scale: 6 }
   }
 ];
 
@@ -90,6 +130,12 @@ export var PREVIEW_ARTIST_TEMPLATES = [
     label: '暗调夜景氛围',
     size: 'landscape',
     prompt: '1girl, solo, cowboy shot, wet narrow alley at night, neon reflections, holding transparent umbrella, beige trench coat, rain drops, cinematic rim lighting, moody atmosphere'
+  },
+  {
+    id: 'harbor_full_dusk',
+    label: '海港暮色全身',
+    size: 'portrait',
+    prompt: '1girl, solo, 1.35::full body::, entire body visible from head to boots, standing naturally in a relaxed three-quarter contrapposto pose on wet cobblestone steps, looking slightly back over her shoulder with a gentle confident smile, long wavy dark navy blue hair with twin low side braids woven with thin crimson ribbons, wispy bangs, stray strands catching the evening breeze, sharp luminous golden-amber eyes, delicate collarbone, wearing an open tailored dark charcoal cropped blazer with small brass buttons over an ivory ruffled blouse and burgundy ribbon bow tie, high-waisted dark tartan pleated mini skirt, thin gold chain belt, dark sheer thigh-high socks with garter straps, polished black leather lace-up ankle boots, holding a vintage brown leather satchel bag by its strap in her left hand while her right hand rests lightly on an ornate black wrought-iron railing, narrow weathered hillside stone stairway descending beside red-brick cafe storefronts with warm glowing glass display windows and striped canvas awnings, an ornate black iron streetlamp glowing warm amber, potted rosemary and trailing ivy along mossy stone walls, distant tiled rooftops and calm twilight harbor sea under a deep cobalt-blue and apricot dusk sky with wispy clouds, cool blue twilight shadows contrasting with warm golden cafe light reflected on damp cobblestones, crisp architectural perspective, deep atmospheric depth'
   }
 ];
 
