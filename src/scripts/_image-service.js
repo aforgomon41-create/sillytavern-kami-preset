@@ -700,6 +700,7 @@ export function createKamiImageService(env) {
     } else {
       var maps = getMergedVisualMaps();
       composed = composeNaiPrompt({
+        model: conn ? conn.model : '',
         parsed: parsed || { scene: '', negative: '', characters: [] },
         globalPrompts: state.globalPrompts,
         artistPreset: preset || {},
@@ -808,6 +809,9 @@ export function createKamiImageService(env) {
       raw += ' ' + charObj.traits.gender.join(' ');
     }
     if (charObj && typeof charObj.base === 'string') { raw += ' ' + charObj.base; }
+    if (charObj && Array.isArray(charObj.prose)) {
+      raw += ' ' + charObj.prose.map(function (p) { return (p && p.enabled !== false && p.text) ? p.text : ''; }).join(' ');
+    }
     if (charObj && typeof charObj.name === 'string') { raw += ' ' + charObj.name; }
     if (charObj && typeof charObj.ageGender === 'string') { raw += ' ' + charObj.ageGender; }
     var lo = raw.toLowerCase();
@@ -819,6 +823,9 @@ export function createKamiImageService(env) {
     var parts = outfitObj && outfitObj.parts ? outfitObj.parts : {};
     var all = [];
     Object.keys(parts).forEach(function (k) { if (Array.isArray(parts[k])) { all = all.concat(parts[k]); } });
+    if (outfitObj && Array.isArray(outfitObj.prose)) {
+      outfitObj.prose.forEach(function (p) { if (p && p.enabled !== false && p.text) { all.push(p.text); } });
+    }
     var hay = (String((outfitObj && outfitObj.name) || '') + ' ' + all.join(' ')).toLowerCase();
     if (/\b(?:menswear|male clothes|suit)\b/.test(hay) || /男士|男装/.test(hay)) { return '1boy'; }
     return '1girl';
@@ -1130,7 +1137,7 @@ export function createKamiImageService(env) {
     var tag = /男|\b(?:1boy|boy|male|man)\b/i.test(gender) ? '1boy' :
       /女|\b(?:1girl|girl|female|woman)\b/i.test(gender) ? '1girl' : '';
     var traits = v.traits || {};
-    var hasLook = !!(v.nameTag || v.base || Object.keys(traits).some(function (k) {
+    var hasLook = !!(hasVisualProse(v) || v.nameTag || v.base || Object.keys(traits).some(function (k) {
       return k !== 'gender' && Array.isArray(traits[k]) && traits[k].length;
     }));
     var prompt = [!(/\b1(?:girl|boy)\b/i.test(built && built.prompt || '')) && tag, !hasLook && ch.appearanceText, built && built.prompt].filter(Boolean).join(', ');
@@ -1216,7 +1223,9 @@ export function createKamiImageService(env) {
       var charMap = Object.assign({}, maps.chars);
       charMap[cid] = charRec;
       var genderTag = inferPreviewGenderTag(charRec);
+      var model = conn ? conn.model : 'nai-diffusion-4-5-full';
       var composed = composeNaiPrompt({
+        model: model,
         parsed: {
           scene: genderTag + ', solo, 1.3::full body::, standing, simple background, white background, soft studio lighting, looking at viewer, neutral pose, character reference sheet',
           negative: 'multiple girls, multiple boys, crowd, complex background, cropped, cut off, dark background',
@@ -1234,7 +1243,6 @@ export function createKamiImageService(env) {
         useWardrobe: true
       });
       var dims = resolveNaiDimensions({ presetWidth: 832, presetHeight: 1216, modelSize: 'portrait', allowModelSize: false, lockOpus1Mp: state.lockOpus1Mp });
-      var model = conn ? conn.model : 'nai-diffusion-4-5-full';
       var vibes = (state.vibesEnabled && state.followPresetVibes && preset && Array.isArray(preset.vibes)) ? preset.vibes : [];
       var payload = buildNaiGeneratePayload({
         model: model, composed: composed, globalSampling: state.globalSampling,
@@ -1291,7 +1299,9 @@ export function createKamiImageService(env) {
           prompt: 'standing straight, facing viewer, showing outfit clearly, neutral expression'
         }];
       }
+      var model = conn ? conn.model : 'nai-diffusion-4-5-full';
       var composed = composeNaiPrompt({
+        model: model,
         parsed: {
           scene: genderTag + ', solo, 1.3::full body::, standing, simple background, white background, soft studio lighting, looking at viewer, outfit showcase',
           negative: 'multiple girls, multiple boys, crowd, complex background, cropped, cut off, dark background',
@@ -1304,7 +1314,6 @@ export function createKamiImageService(env) {
         useWardrobe: true
       });
       var dims = resolveNaiDimensions({ presetWidth: 832, presetHeight: 1216, modelSize: 'portrait', allowModelSize: false, lockOpus1Mp: state.lockOpus1Mp });
-      var model = conn ? conn.model : 'nai-diffusion-4-5-full';
       var vibes = (state.vibesEnabled && state.followPresetVibes && preset && Array.isArray(preset.vibes)) ? preset.vibes : [];
       var payload = buildNaiGeneratePayload({
         model: model, composed: composed, globalSampling: state.globalSampling,
@@ -1849,9 +1858,16 @@ export function createKamiImageService(env) {
     return count;
   }
 
+  function hasVisualProse(v) {
+    var list = Array.isArray(v.prose) ? v.prose : [v.prose];
+    return list.some(function (p) {
+      return p && p.enabled !== false && !!String(typeof p === 'string' ? p : p.text || '').trim();
+    });
+  }
+
   function hasVisualPayload(v) {
     if (!v || typeof v !== 'object') { return false; }
-    if (String(v.nameTag || '').trim() || String(v.base || '').trim()) { return true; }
+    if (hasVisualProse(v) || String(v.nameTag || '').trim() || String(v.base || '').trim()) { return true; }
     if (v.traits && typeof v.traits === 'object') {
       var tk = Object.keys(v.traits);
       for (var i = 0; i < tk.length; i++) {

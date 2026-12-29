@@ -137,6 +137,7 @@ export function presetFlat(t) { return String(t || '').replace(/\s+/g, ' ').trim
         }
         if (leavingDialog && dialogSaved && dialogExtra.length) { dialogSaved = null; saveVars(); }
         presetAfterCommit(pairs);
+        try { if (typeof persistCurrentSwitches === 'function') { persistCurrentSwitches(); } } catch (eSw) { }
         return { ok: true, on: target, pairs: pairs.length };
       },
       setVar: function (key, value) {

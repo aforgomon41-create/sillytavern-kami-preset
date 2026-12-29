@@ -340,4 +340,21 @@ const rawPrev = sa.previewPrompt({
 eq([rawPrev.baseCaption, rawPrev.negativeCaption, rawPrev.charCaptions[0].prompt, rawPrev.charCaptions[0].center], ['raw scene only', 'raw neg', '1.3::raw char::', { x: 0.3, y: 0.5 }], 'editMode:raw 直改原样发送不二次拼接');
 upgSvc.shutdown();
 
+/* ⑨ 自然语言描述段（prose）规范化 + 内置全裸增强 */
+eq(tc.normalizeProseSegment('1.35::an ornate cloak, fastened with gold chains::', 0), {
+  id: 'prose-1', label: '', text: 'an ornate cloak, fastened with gold chains', weight: 1.35, zone: 'all', enabled: true
+}, '字符串简写自动抽离整段权重并保留段内逗号');
+eq(tc.normalizeProseSegment({ id: 'p2', label: '引号清洗', text: '1.2::wearing "royal" badge 2::', zone: 'UPPER', enabled: true }, 1), {
+  id: 'p2', label: '引号清洗', text: 'wearing royal badge 2', weight: 1.2, zone: 'upper', enabled: true
+}, '对象规范化自动剥离英文双引号、嵌套权重与小写化 zone');
+eq(tc.formatProseSegment({ text: 'silver rune number 3', weight: 1.25, enabled: true }), '1.25::silver rune number 3 ::', 'formatProseSegment 数字结尾补空格防 :: 碰撞');
+eq(tc.formatProseSegment({ text: 'disabled prose', weight: 1.4, enabled: false }), '', '停用 prose 段不输出');
+const normCharProse = tc.normalizeVisualChar({
+  id: 'c_p', name: '测试', prose: [{ label: '机械翼', text: 'articulated brass wings, layered glowing feathers', weight: 1.3, zone: 'back' }]
+}, 'c_p');
+eq(normCharProse.prose.length, 1, 'normalizeVisualChar 保留 prose');
+eq(normCharProse.prose[0].zone, 'back', '保留 prose zone');
+ok(nude.uc.includes('collar') && nude.uc.includes('sailor collar') && nude.uc.includes('straps') && nude.uc.includes('clothed'), '内置全裸 uc 已补全领口肩带与穿衣词');
+ok(Array.isArray(nude.prose) && nude.prose.length === 1 && nude.prose[0].weight === 1.25, '内置全裸自带一条自然语言锁定段');
+
 console.log('✓ 标签超市与结构化角色/衣柜：' + count + ' 项通过');

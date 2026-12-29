@@ -13,9 +13,10 @@ import {
   Slider, Spinner, Switch, Tabs, TextArea, TextField, ICONS, useHostWindow
 } from '../ds';
 import { FandomCharPickerDialog, TagCapsuleInput, TagChipList } from './tag-picker';
+import { ProsePreviewList, ProseSegmentEditor, normProseList } from './prose-editor';
 import type {
   ArtistPreset, CharTemplate, GalleryItem, ImageDbStats, ImageGenBridge, ImageMetaItem, NaiConnection, NaiSampling, NaiVibeItem,
-  OutfitParts, OutfitRecord, PreviewSlotState, VisualCharData, VisualTraits
+  OutfitParts, OutfitRecord, PreviewSlotState, VisualCharData, VisualProseSegment, VisualTraits
 } from './toolbox-types';
 
 const Row = ({ children, nowrap }: { children: React.ReactNode; nowrap?: boolean }): React.JSX.Element => (
@@ -1098,7 +1099,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
   const [editing, setEditing] = React.useState<{
     mode: 'chat' | 'tpl'; id: string; builtin: boolean;
     kind: 'oc' | 'fandom'; name: string; folder: string; aliases: string; nameTag: string; copyright: string; useDefaultOutfit: boolean;
-    traits: VisualTraits; activeOutfitId: string; addTags: string[]; removeTags: string[];
+    traits: VisualTraits; prose: VisualProseSegment[]; activeOutfitId: string; addTags: string[]; removeTags: string[];
     defaultUc: string[]; role: string; tier: string; status: string; ageGender: string; appearanceText: string; personality: string;
     background: string; relationships: string; speech: string; motivation: string; nsfwModel: string; nsfwTraits: string;
   } | null>(null);
@@ -1153,7 +1154,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
     const presetFolder = activeFolder !== FOLDER_ALL && activeFolder !== FOLDER_NONE ? activeFolder : '';
     setEditing({
       mode: view, id: '', builtin: false, kind: 'oc', name: '', folder: presetFolder, aliases: '', nameTag: '', copyright: '', useDefaultOutfit: false,
-      traits: normTraits(null), activeOutfitId: '', addTags: [], removeTags: [], defaultUc: [],
+      traits: normTraits(null), prose: [], activeOutfitId: '', addTags: [], removeTags: [], defaultUc: [],
       role: '', tier: '配角', status: '', ageGender: '', appearanceText: '', personality: '',
       background: '', relationships: '', speech: '', motivation: '', nsfwModel: '', nsfwTraits: ''
     });
@@ -1163,7 +1164,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
       mode, id, builtin: !!v.builtin, kind: v.kind === 'fandom' ? 'fandom' : 'oc',
       name: String((n && n.name) || v.name || id), folder: String(v.folder || ''), aliases: (v.aliases || []).join(', '),
       nameTag: v.nameTag || '', copyright: v.copyright || '', useDefaultOutfit: !!v.useDefaultOutfit,
-      traits: normTraits(v), activeOutfitId: v.activeOutfitId || '',
+      traits: normTraits(v), prose: normProseList(v.prose), activeOutfitId: v.activeOutfitId || '',
       addTags: toTagArr(v.outfitOverride?.add), removeTags: toTagArr(v.outfitOverride?.remove),
       defaultUc: toTagArr(v.defaultUc),
       role: String((n && n.role) || v.role || ''),
@@ -1237,9 +1238,10 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
           const n = c.narrative || {};
           const traits = normTraits(v);
           const flat = flattenTraitsArr(traits);
+          const proseList = normProseList(v.prose);
           const fName = String(v.folder || '').trim();
           return (
-            <CollapseCard key={c.id} persist={false} title={nm} meta={(fName ? (fName + ' · ') : '') + (v.kind === 'fandom' ? '同人' : '原创') + (v.useDefaultOutfit ? ' · 原作常服' : (' · ' + outfitNameOf(v.activeOutfitId)))}>
+            <CollapseCard key={c.id} persist={false} title={nm} meta={(fName ? (fName + ' · ') : '') + (v.kind === 'fandom' ? '同人' : '原创') + (v.useDefaultOutfit ? ' · 原作常服' : (' · ' + outfitNameOf(v.activeOutfitId))) + (proseList.length ? (' · ' + proseList.length + ' 段自然语言') : '')}>
               <div style={{ display: 'grid', gap: 8 }}>
                 <Row>
                   <Badge tone={v.kind === 'fandom' ? 'info' : 'neutral'}>{v.kind === 'fandom' ? '同人角色' : '原创角色'}</Badge>
@@ -1256,7 +1258,8 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                     }
                     onGenerate={() => api.generateCharPreview ? api.generateCharPreview({ scope: 'chat', id: c.id, char: v, withOutfit: charWithOutfit['chat:' + c.id] !== false }) : undefined} />
                 ) : null}
-                {flat.length ? <TagChipList tags={flat} catalog={catalog} max={12} /> : <Note>暂无视觉特征标签</Note>}
+                {flat.length ? <TagChipList tags={flat} catalog={catalog} max={12} /> : (!proseList.length ? <Note>暂无视觉特征标签</Note> : null)}
+                <ProsePreviewList segments={proseList} />
                 <Row nowrap>
                   <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', flexShrink: 0 }}>当前穿搭：</span>
                   <span style={{ flex: 1, minWidth: 0 }}>
@@ -1309,9 +1312,10 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
         visibleTplChars.length ? visibleTplChars.map((t: CharTemplate) => {
           const traits = normTraits(t);
           const flat = flattenTraitsArr(traits);
+          const proseList = normProseList(t.prose);
           const fName = String(t.folder || '').trim();
           return (
-            <CollapseCard key={t.id} persist={false} title={t.name} meta={(fName ? (fName + ' · ') : '') + (t.builtin ? '内置 · ' : '') + (t.kind === 'fandom' ? '同人' : '原创') + ' · ' + outfitNameOf(t.activeOutfitId)}>
+            <CollapseCard key={t.id} persist={false} title={t.name} meta={(fName ? (fName + ' · ') : '') + (t.builtin ? '内置 · ' : '') + (t.kind === 'fandom' ? '同人' : '原创') + ' · ' + outfitNameOf(t.activeOutfitId) + (proseList.length ? (' · ' + proseList.length + ' 段自然语言') : '')}>
               <div style={{ display: 'grid', gap: 8 }}>
                 <Row>
                   {t.builtin ? <Badge tone="accent">预设内置</Badge> : null}
@@ -1328,7 +1332,8 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                     }
                     onGenerate={() => api.generateCharPreview ? api.generateCharPreview({ scope: 'global', id: t.id, char: t, withOutfit: charWithOutfit['tpl:' + t.id] !== false }) : undefined} />
                 ) : null}
-                {flat.length ? <TagChipList tags={flat} catalog={catalog} max={14} /> : <Note>暂无视觉特征标签</Note>}
+                {flat.length ? <TagChipList tags={flat} catalog={catalog} max={14} /> : (!proseList.length ? <Note>暂无视觉特征标签</Note> : null)}
+                <ProsePreviewList segments={proseList} />
                 <Row nowrap>
                   <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', flexShrink: 0 }}>默认穿搭：</span>
                   <span style={{ flex: 1, minWidth: 0 }}>
@@ -1381,7 +1386,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                 builtin: editing.builtin, kind: editing.kind, name: nm, folder: editing.folder.trim(), aliases,
                 nameTag: editing.nameTag.trim(), copyright: editing.copyright.trim(),
                 useDefaultOutfit: editing.useDefaultOutfit,
-                traits: editing.traits, activeOutfitId: editing.activeOutfitId,
+                traits: editing.traits, prose: normProseList(editing.prose), activeOutfitId: editing.activeOutfitId,
                 outfitOverride: { add: editing.addTags, remove: editing.removeTags },
                 defaultUc: editing.defaultUc, base: '', wardrobe: '', outfits: {}
               };
@@ -1471,6 +1476,8 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                     catalog={catalog} category={f.category} notify={notify} />
                 </Field>
               ))}
+              <ProseSegmentEditor value={editing.prose} onChange={(next) => setEditing({ ...editing, prose: next })}
+                title="角色自然语言描述段" hint="适合复杂体态、义肢/机械翼、异形角纹或特定部位饰品连接关系。段内英文逗号不会拆词，每段可整体调权（勿写英文双引号）。" />
               <Field label="默认负面 Tags">
                 <TagCapsuleInput value={editing.defaultUc} onChange={(next) => setEditing({ ...editing, defaultUc: next })} catalog={catalog} category="uc" notify={notify} />
               </Field>
@@ -1552,7 +1559,7 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
   const [quickFolderName, setQuickFolderName] = React.useState('');
   const [tryOnModel, setTryOnModel] = React.useState<string>('__std__');
   const [editing, setEditing] = React.useState<{
-    mode: 'tpl' | 'chat'; id: string; builtin: boolean; name: string; folder: string; parts: OutfitParts; uc: string[];
+    mode: 'tpl' | 'chat'; id: string; builtin: boolean; name: string; folder: string; parts: OutfitParts; prose: VisualProseSegment[]; uc: string[];
   } | null>(null);
   const allTryOnChars: Array<{ key: string; label: string; data: VisualCharData }> = [
     ...s.solveCharacters.map((c) => ({
@@ -1637,7 +1644,7 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
           onValueChange={(v) => setView(v as 'tpl' | 'chat')} />
         <Button size="sm" variant="primary" style={{ flexShrink: 0 }} onClick={() => {
           const presetFolder = activeFolder !== FOLDER_ALL && activeFolder !== FOLDER_NONE ? activeFolder : '';
-          setEditing({ mode: view, id: '', builtin: false, name: '', folder: presetFolder, parts: normParts(null), uc: [] });
+          setEditing({ mode: view, id: '', builtin: false, name: '', folder: presetFolder, parts: normParts(null), prose: [], uc: [] });
         }}>新建衣服</Button>
       </div>
 
@@ -1664,10 +1671,11 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
       {view === 'tpl' ? (
         visibleGlobalOutfits.length ? visibleGlobalOutfits.map((o: OutfitRecord) => {
           const flat = flattenPartsArr(normParts(o));
+          const proseList = normProseList(o.prose);
           const wearers = wearersOf(o.id);
           const fName = String(o.folder || '').trim();
           return (
-            <CollapseCard key={o.id} persist={false} title={o.name} meta={(fName ? (fName + ' · ') : '') + (o.builtin ? '内置 · ' : '') + flat.length + ' 词' + (wearers.length ? (' · ' + wearers.length + ' 人穿着') : '')}>
+            <CollapseCard key={o.id} persist={false} title={o.name} meta={(fName ? (fName + ' · ') : '') + (o.builtin ? '内置 · ' : '') + flat.length + ' 词' + (proseList.length ? (' · ' + proseList.length + ' 段自然语言') : '') + (wearers.length ? (' · ' + wearers.length + ' 人穿着') : '')}>
               <div style={{ display: 'grid', gap: 8 }}>
                 {wearers.length ? (
                   <Row><span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>当前穿着：</span>{wearers.map((w) => <Badge key={w} tone="accent">{w}</Badge>)}</Row>
@@ -1685,6 +1693,7 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
                     onGenerate={() => api.generateOutfitPreview ? api.generateOutfitPreview({ scope: 'global', id: o.id, outfit: o, modelChar: pickedModelChar }) : undefined} />
                 ) : null}
                 <TagChipList tags={flat} catalog={catalog} max={18} />
+                <ProsePreviewList segments={proseList} />
                 {o.uc.length ? <Note>排除负面：{o.uc.join(', ')}</Note> : null}
                 <Row nowrap>
                   <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', flexShrink: 0 }}>文件夹：</span>
@@ -1703,7 +1712,7 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
                       ?.then(() => notify('已复制到当前聊天衣柜'))
                       .catch((err) => notify('保存失败：' + (err instanceof Error ? err.message : String(err))));
                   }}>复制到当前聊天</Button>
-                  <Button size="sm" onClick={() => setEditing({ mode: 'tpl', id: o.id, builtin: !!o.builtin, name: o.name, folder: fName, parts: normParts(o), uc: toTagArr(o.uc) })}>编辑</Button>
+                  <Button size="sm" onClick={() => setEditing({ mode: 'tpl', id: o.id, builtin: !!o.builtin, name: o.name, folder: fName, parts: normParts(o), prose: normProseList(o.prose), uc: toTagArr(o.uc) })}>编辑</Button>
                   <Button size="sm" variant="danger" onClick={() => { api.deleteOutfitTemplate?.(o.id); notify('已删除衣服串'); }}>删除</Button>
                 </Row>
               </div>
@@ -1713,10 +1722,11 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
       ) : (
         visibleChatOutfits.length ? visibleChatOutfits.map((o: OutfitRecord) => {
           const flat = flattenPartsArr(normParts(o));
+          const proseList = normProseList(o.prose);
           const wearers = wearersOf(o.id);
           const fName = String(o.folder || '').trim();
           return (
-            <CollapseCard key={o.id} persist={false} title={o.name} meta={(fName ? (fName + ' · ') : '') + flat.length + ' 词' + (wearers.length ? (' · ' + wearers.length + ' 人穿着') : '')}>
+            <CollapseCard key={o.id} persist={false} title={o.name} meta={(fName ? (fName + ' · ') : '') + flat.length + ' 词' + (proseList.length ? (' · ' + proseList.length + ' 段自然语言') : '') + (wearers.length ? (' · ' + wearers.length + ' 人穿着') : '')}>
               <div style={{ display: 'grid', gap: 8 }}>
                 {wearers.length ? (
                   <Row><span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>当前穿着：</span>{wearers.map((w) => <Badge key={w} tone="accent">{w}</Badge>)}</Row>
@@ -1734,6 +1744,7 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
                     onGenerate={() => api.generateOutfitPreview ? api.generateOutfitPreview({ scope: 'chat', id: o.id, outfit: o, modelChar: pickedModelChar }) : undefined} />
                 ) : null}
                 <TagChipList tags={flat} catalog={catalog} max={18} />
+                <ProsePreviewList segments={proseList} />
                 {o.uc.length ? <Note>排除负面：{o.uc.join(', ')}</Note> : null}
                 <Row nowrap>
                   <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', flexShrink: 0 }}>文件夹：</span>
@@ -1748,7 +1759,7 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
                   </span>
                 </Row>
                 <Row>
-                  <Button size="sm" onClick={() => setEditing({ mode: 'chat', id: o.id, builtin: false, name: o.name, folder: fName, parts: normParts(o), uc: toTagArr(o.uc) })}>编辑</Button>
+                  <Button size="sm" onClick={() => setEditing({ mode: 'chat', id: o.id, builtin: false, name: o.name, folder: fName, parts: normParts(o), prose: normProseList(o.prose), uc: toTagArr(o.uc) })}>编辑</Button>
                   <Button size="sm" variant="ghost" onClick={() => { api.upsertOutfitTemplate?.({ ...o, builtin: false }); notify('已存为全局衣服串'); }}>存为全局</Button>
                   <Button size="sm" variant="danger" onClick={() => {
                     const rm = api.solveRemoveOutfit?.(o.id);
@@ -1771,7 +1782,7 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
             <Button size="sm" variant="primary" onClick={() => {
               const nm = editing.name.trim();
               if (!nm) { notify('请填写衣服名称'); return; }
-              const rec = { ...(editing.id ? { id: editing.id } : {}), builtin: editing.builtin, name: nm, folder: editing.folder.trim(), parts: editing.parts, uc: editing.uc };
+              const rec = { ...(editing.id ? { id: editing.id } : {}), builtin: editing.builtin, name: nm, folder: editing.folder.trim(), parts: editing.parts, prose: normProseList(editing.prose), uc: editing.uc };
               if (editing.mode === 'chat') {
                 void api.solveUpsertOutfit?.(editing.id || nm, rec)?.then(() => { setEditing(null); notify('已保存衣服串'); }).catch((e) => notify(String(e)));
               } else {
@@ -1807,6 +1818,8 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
                   catalog={catalog} category={f.category} notify={notify} />
               </Field>
             ))}
+            <ProseSegmentEditor value={editing.prose} onChange={(next) => setEditing({ ...editing, prose: next })}
+              title="服装自然语言描述段" hint="适合多层叠穿裁剪、不对称披肩与链扣、复合刺绣纹样等复杂服饰结构。段内英文逗号不会拆词，每段可整体调权（勿写英文双引号）。" />
             <Field label="服装专属负面 Tags" hint="例如「全裸」可在此排除 clothes / underwear / shoes 等。">
               <TagCapsuleInput value={editing.uc} onChange={(next) => setEditing({ ...editing, uc: next })} catalog={catalog} category="uc" notify={notify} />
             </Field>

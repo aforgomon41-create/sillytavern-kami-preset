@@ -730,6 +730,327 @@ function matchVisualChar(charEntry, visualChars) {
 
 var NAI_TRAIT_ORDER = ['gender', 'age', 'body', 'hairColor', 'hairStyle', 'eyes', 'face', 'species', 'accessories', 'extra'];
 var NAI_OUTFIT_ORDER = ['dress', 'top', 'bottom', 'outer', 'legwear', 'footwear', 'accessories', 'extra'];
+var NAI_PROSE_ZONES = { all: 1, head: 1, upper: 1, lower: 1, back: 1 };
+
+function naiNormProseSegment(raw, idx) {
+  var obj = null, rawText = '', explicitWeight;
+  if (typeof raw === 'string') {
+    rawText = naiTrim(raw);
+  } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    obj = raw;
+    rawText = naiTrim(raw.text !== undefined ? raw.text : (raw.content !== undefined ? raw.content : (raw.prompt !== undefined ? raw.prompt : '')));
+    if (raw.weight !== undefined && raw.weight !== null && raw.weight !== '') {
+      var wn = Number(raw.weight);
+      if (Number.isFinite(wn)) { explicitWeight = wn; }
+    }
+  } else {
+    return null;
+  }
+  if (!rawText) { return null; }
+  rawText = rawText.replace(/\r?\n+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  var outerM = /^([-+]?\d+(?:\.\d+)?)::([\s\S]*?)\s*::\s*$/.exec(rawText);
+  if (outerM) {
+    var ow = Number(outerM[1]);
+    if (explicitWeight === undefined && Number.isFinite(ow)) { explicitWeight = ow; }
+    rawText = naiTrim(outerM[2]);
+  }
+  var text = rawText.replace(/"/g, '').replace(/::/g, ' ').replace(/\s{2,}/g, ' ').replace(/^[,，\s]+|[,，\s]+$/g, '').trim();
+  if (!text) { return null; }
+  var w = explicitWeight !== undefined ? Math.max(-5, Math.min(5, Number(explicitWeight.toFixed(2)))) : 1;
+  if (!Number.isFinite(w) || Math.abs(w - 1) < 0.001) { w = 1; }
+  var rawZone = obj && typeof obj.zone === 'string' ? naiTrim(obj.zone).toLowerCase() : 'all';
+  var zone = NAI_PROSE_ZONES[rawZone] ? rawZone : 'all';
+  var label = obj && typeof obj.label === 'string' ? naiTrim(obj.label).replace(/\r?\n+/g, ' ') : '';
+  var id = obj && typeof obj.id === 'string' && naiTrim(obj.id) ? naiTrim(obj.id) : ('prose-' + ((typeof idx === 'number' ? idx : 0) + 1));
+  return {
+    id: id,
+    label: label,
+    text: text,
+    weight: w,
+    zone: zone,
+    enabled: obj ? obj.enabled !== false : true
+  };
+}
+
+function naiNormProseList(raw) {
+  var list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+  var out = [], seenIdx = Object.create(null);
+  for (var i = 0; i < list.length; i++) {
+    var seg = naiNormProseSegment(list[i], out.length);
+    if (!seg) { continue; }
+    var key = seg.text.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!key) { continue; }
+    if (seenIdx[key] !== undefined) {
+      out[seenIdx[key]] = seg;
+      continue;
+    }
+    seenIdx[key] = out.length;
+    out.push(seg);
+  }
+  return out;
+}
+
+function naiFormatProseSegment(seg) {
+  var norm = naiNormProseSegment(seg, 0);
+  if (!norm || norm.enabled === false || !norm.text) { return ''; }
+  if (Math.abs(norm.weight - 1) < 0.001) { return norm.text; }
+  var w = Number(norm.weight.toFixed(2));
+  return w + '::' + norm.text + (/\d$/.test(norm.text) ? ' ::' : '::');
+}
+
+function naiStripNegWeightedBlocks(text) {
+  var s = String(text === undefined || text === null ? '' : text);
+  if (!s) { return ''; }
+  return s.replace(/-\d+(?:\.\d+)?::(?:(?!::)[\s\S])*?::/g, ' ');
+}
+
+function naiCollectNegWeightedKeys(text) {
+  var s = String(text === undefined || text === null ? '' : text);
+  var keys = Object.create(null);
+  var re = /-\d+(?:\.\d+)?::((?:(?!::)[\s\S])*?)::/g, m;
+  while ((m = re.exec(s))) {
+    var parts = naiSplitTags(m[1]);
+    for (var i = 0; i < parts.length; i++) {
+      var k = naiNormTagKey(parts[i]);
+      if (k) { keys[k] = 1; }
+    }
+  }
+  return keys;
+}
+
+function naiEscapeRegex(str) {
+  return String(str || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function naiHasAnyPhrase(hay, phrases) {
+  var lo = String(hay || '').toLowerCase().replace(/_/g, ' ');
+  if (!lo) { return false; }
+  for (var i = 0; i < phrases.length; i++) {
+    var p = String(phrases[i] || '').toLowerCase();
+    if (!p) { continue; }
+    var re = new RegExp('(?:^|[^a-z0-9])' + naiEscapeRegex(p) + '(?:$|[^a-z0-9])');
+    if (re.test(lo)) { return true; }
+  }
+  return false;
+}
+
+function naiJoinAtoms() {
+  var out = [];
+  for (var i = 0; i < arguments.length; i++) {
+    var v = arguments[i];
+    if (Array.isArray(v)) {
+      for (var j = 0; j < v.length; j++) {
+        var s = naiTrim(v[j]).replace(/^,+|,+$/g, '').trim();
+        if (s) { out.push(s); }
+      }
+    } else if (typeof v === 'string') {
+      var t = naiTrim(v).replace(/^,+|,+$/g, '').trim();
+      if (t) { out.push(t); }
+    }
+  }
+  return out.join(', ');
+}
+
+function naiFilterProseByRemove(proseList, override, extraRemove) {
+  if (!Array.isArray(proseList) || !proseList.length) { return []; }
+  var remArr = [];
+  if (override && typeof override === 'object') { remArr = remArr.concat(naiTagsToArray(override.remove)); }
+  if (extraRemove) { remArr = remArr.concat(naiTagsToArray(extraRemove)); }
+  if (!remArr.length) { return proseList.slice(); }
+  var remKeys = Object.create(null);
+  for (var i = 0; i < remArr.length; i++) {
+    var rk = naiNormTagKey(remArr[i]);
+    if (rk) { remKeys[rk] = 1; }
+  }
+  return proseList.filter(function (seg) {
+    if (!seg) { return false; }
+    var idKey = naiNormTagKey(seg.id || '');
+    var labelKey = naiNormTagKey(seg.label || '');
+    var textKey = naiNormTagKey(seg.text || '');
+    if (idKey && remKeys[idKey]) { return false; }
+    if (labelKey && remKeys[labelKey]) { return false; }
+    if (textKey && remKeys[textKey]) { return false; }
+    return true;
+  });
+}
+
+function naiFilterProseByViewport(proseList, vp) {
+  if (!Array.isArray(proseList) || !proseList.length || !vp) { return proseList || []; }
+  return proseList.filter(function (seg) {
+    if (!seg || seg.enabled === false) { return false; }
+    var z = seg.zone || 'all';
+    if (z === 'all') { return true; }
+    if (vp.crop === 'face_closeup') { return z === 'head' || z === 'upper'; }
+    if (vp.crop === 'portrait_bust') { return z === 'head' || z === 'upper' || (vp.backOnly && z === 'back'); }
+    if (vp.crop === 'upper_body') { return z !== 'lower'; }
+    if (vp.crop === 'lower_closeup') { return z === 'lower' || (vp.backOnly && z === 'back'); }
+    if (vp.crop === 'hand_closeup') { return z === 'upper' || z === 'all'; }
+    return true;
+  });
+}
+
+var NAI_FULL_VIEW_PHRASES = ['full body', 'wide shot', 'long shot', 'establishing shot', 'cowboy shot'];
+var NAI_CROP_LOCAL_PHRASES = ['cropped head', 'cropped torso', 'head out of frame', 'partial body'];
+var NAI_HAND_FOCUS_PHRASES = ['hand focus', 'hands focus', 'finger focus', 'pov hands'];
+var NAI_LOWER_FOCUS_PHRASES = ['lower body', 'foot focus', 'feet focus', 'leg focus', 'legs focus', 'thigh focus', 'ass focus', 'pussy focus', 'crotch focus', 'cropped torso', 'cropped head', 'head out of frame'];
+var NAI_FACE_CLOSEUP_PHRASES = ['extreme close-up', 'face focus', 'eye focus', 'eyes focus', 'mouth focus', 'lips focus', 'headshot', 'face', 'close-up'];
+var NAI_BUST_PHRASES = ['portrait', 'bust', 'from shoulders up', 'head and shoulders', 'neck focus'];
+var NAI_UPPER_PHRASES = ['upper body', 'waist up', 'chest up', 'medium close-up', 'torso'];
+var NAI_BACK_PHRASES = ['from behind', 'back focus', 'dorsal'];
+var NAI_FRONT_FACE_OVERRIDE = ['looking back', 'over-the-shoulder', 'over the shoulder', 'profile', 'facing viewer', 'front view', 'straight-on'];
+
+export function resolveViewportProfile(scene, charPrompt, framing) {
+  var posScene = naiStripNegWeightedBlocks(scene);
+  var posChar = naiStripNegWeightedBlocks(charPrompt);
+  var hay = (posScene + ' , ' + posChar).toLowerCase().replace(/_/g, ' ');
+  var crop = 'full';
+  var hasFull = naiHasAnyPhrase(hay, NAI_FULL_VIEW_PHRASES);
+  var hasCropLocal = naiHasAnyPhrase(hay, NAI_CROP_LOCAL_PHRASES);
+  var hasFaceOrUpper = naiHasAnyPhrase(hay, ['face', 'face focus', 'eye focus', 'upper body', 'portrait', 'bust', 'waist up', 'chest up']);
+  var hasUpperOrBust = naiHasAnyPhrase(hay, ['upper body', 'bust', 'waist up', 'chest up', 'portrait', 'from shoulders up', 'head and shoulders']);
+
+  if (!hasFull || hasCropLocal) {
+    if (naiHasAnyPhrase(hay, NAI_HAND_FOCUS_PHRASES) && (hasCropLocal || naiHasAnyPhrase(hay, ['close-up', 'extreme close-up']))) {
+      crop = 'hand_closeup';
+    } else if (naiHasAnyPhrase(hay, NAI_LOWER_FOCUS_PHRASES) && !hasFaceOrUpper) {
+      crop = 'lower_closeup';
+    } else if (naiHasAnyPhrase(hay, NAI_FACE_CLOSEUP_PHRASES) && !hasUpperOrBust) {
+      crop = 'face_closeup';
+    } else if (naiHasAnyPhrase(hay, NAI_BUST_PHRASES) && !naiHasAnyPhrase(hay, ['upper body', 'waist up'])) {
+      crop = 'portrait_bust';
+    } else if (naiHasAnyPhrase(hay, NAI_UPPER_PHRASES)) {
+      crop = 'upper_body';
+    }
+  }
+  // 明确指定的取景优先，未指定时从正文场景和动态动作自动判断。
+  if (framing === 'head') { crop = 'face_closeup'; }
+  else if (framing === 'upper') { crop = 'upper_body'; }
+  else if (framing === 'cowboy' || framing === 'full') { crop = 'full'; }
+  var backOnly = naiHasAnyPhrase(hay, NAI_BACK_PHRASES) && !naiHasAnyPhrase(hay, NAI_FRONT_FACE_OVERRIDE);
+  return {
+    crop: crop,
+    framing: framing || '',
+    backOnly: backOnly,
+    visible: {
+      head: crop !== 'lower_closeup' && crop !== 'hand_closeup',
+      upper: crop !== 'lower_closeup',
+      midriff: crop === 'full' || crop === 'upper_body' || crop === 'lower_closeup',
+      lower: crop === 'full' || crop === 'lower_closeup',
+      feet: (crop === 'full' && framing !== 'cowboy') || crop === 'lower_closeup',
+      faceFront: !backOnly && crop !== 'lower_closeup' && crop !== 'hand_closeup'
+    }
+  };
+}
+
+var NAI_UPPER_CLOTH_BLOCKERS = [
+  'naked apron', 'naked shirt', 'naked coat', 'naked sweater', 'naked towel', 'naked ribbon',
+  'bikini', 'swimsuit', 'one-piece swimsuit', 'school swimsuit', 'lingerie', 'bodysuit', 'leotard',
+  'dress', 'shirt', 'blouse', 't-shirt', 'sweater', 'cardigan', 'jacket', 'coat', 'blazer', 'hoodie',
+  'vest', 'camisole', 'tank top', 'bra', 'tube top', 'halterneck', 'sailor shirt', 'serafuku',
+  'maid dress', 'nightgown', 'slip dress', 'babydoll', 'apron', 'kimono', 'yukata', 'uniform',
+  'suit', 'armor', 'tunic', 'robe', 'bathrobe', 'towel'
+];
+var NAI_LOWER_CLOTH_BLOCKERS = [
+  'pants', 'jeans', 'shorts', 'skirt', 'miniskirt', 'pencil skirt', 'pleated skirt',
+  'panties', 'underwear', 'bikini bottom', 'swimsuit', 'bodysuit', 'leotard',
+  'dress', 'nightgown', 'trousers', 'leggings'
+];
+var NAI_FEET_CLOTH_BLOCKERS = [
+  'shoes', 'boots', 'sandals', 'slippers', 'heels', 'loafers', 'sneakers', 'pumps', 'mary janes'
+];
+var NAI_OFFSCREEN_LOWER_KEYS = {
+  'bare legs': 1, 'barefoot': 1, 'bare feet': 1, 'no panties': 1, 'pussy': 1, 'ass': 1,
+  'bare thighs': 1, 'thigh gap': 1, 'bottomless': 1, 'penis': 1
+};
+var NAI_OFFSCREEN_FACE_CLOSEUP_KEYS = {
+  'navel': 1, 'bare breasts': 1, 'breasts': 1, 'nipples': 1, 'areolae': 1, 'midriff': 1, 'bare midriff': 1, 'stomach': 1
+};
+var NAI_OFFSCREEN_BACK_KEYS = {
+  'cleavage': 1, 'nipples': 1, 'areolae': 1, 'navel': 1, 'bare breasts': 1, 'breasts': 1
+};
+var NAI_FEMALE_ONLY_ANATOMY_KEYS = {
+  'bare breasts': 1, 'breasts': 1, 'areolae': 1, 'cleavage': 1, 'sideboob': 1, 'underboob': 1,
+  'no bra': 1, 'no panties': 1, 'pussy': 1, 'vagina': 1
+};
+
+var NAI_UPPER_SUPPRESS_LIST = [
+  'clothes', 'clothing', 'shirt', 'top', 'blouse', 'collar', 'sailor collar', 'neckline',
+  'straps', 'spaghetti straps', 'sleeves', 'dress', 'bra', 'underwear', 'sweater',
+  'tank top', 'camisole', 'jacket', 'coat', 'clothed'
+];
+var NAI_LOWER_SUPPRESS_LIST = ['pants', 'shorts', 'skirt', 'panties', 'underwear', 'tights', 'pantyhose', 'clothes'];
+var NAI_FEET_SUPPRESS_LIST = ['shoes', 'boots', 'sandals', 'slippers', 'heels', 'socks', 'stockings', 'thighhighs', 'pantyhose'];
+var NAI_BACK_SUPPRESS_LIST = ['shirt', 'top', 'dress', 'jacket', 'coat', 'straps', 'bra', 'sleeves', 'clothes'];
+
+var NAI_SUPPRESS_SYNONYMS = {
+  'collar': ['choker', 'dog collar', 'leather collar', 'neck collar', 'bell collar'],
+  'straps': ['garter straps', 'thigh strap', 'bag strap'],
+  'clothes': ['blanket', 'bedsheet', 'towel'],
+  'clothing': ['blanket', 'bedsheet', 'towel'],
+  'clothed': ['blanket', 'bedsheet', 'towel']
+};
+
+function filterSuppressionAgainstPositive(candidates, positiveSources) {
+  var posParts = [];
+  for (var i = 0; i < positiveSources.length; i++) {
+    var clean = naiPositiveTagsExcludeNegPhrases(positiveSources[i]);
+    if (clean) { posParts.push(clean); }
+  }
+  var hay = posParts.join(' , ');
+  var out = [], seen = Object.create(null);
+  for (var j = 0; j < candidates.length; j++) {
+    var item = naiTrim(candidates[j]);
+    var k = naiNormTagKey(item);
+    if (!k || seen[k]) { continue; }
+    if (k === 'official outfit') {
+      seen[k] = 1; out.push(item); continue;
+    }
+    var blocked = naiHasAnyPhrase(hay, [k]);
+    if (!blocked && NAI_SUPPRESS_SYNONYMS[k]) {
+      blocked = naiHasAnyPhrase(hay, NAI_SUPPRESS_SYNONYMS[k]);
+    }
+    if (!blocked) { seen[k] = 1; out.push(item); }
+  }
+  return out;
+}
+
+function naiPositiveTagsExcludeNegPhrases(rawPos) {
+  /* 剥离负权重块及 "no X" / "without X" / "wearing no X, Y, or Z" 否定短语，避免 "no shirt" 误判成穿了 shirt */
+  var s = naiStripNegWeightedBlocks(rawPos).toLowerCase().replace(/_/g, ' ');
+  s = s.replace(/\bwearing no\s+(?:[a-z -]+,\s*)*(?:or\s+)?(?:clothes|clothing|garments?|undergarments?|underwear|shirt|top|blouse|collar|sailor collar|straps|bra|panties|pants|shorts|skirt|dress|jacket|coat|shoes|socks)(?:\s+of any kind)?/g, ' ');
+  s = s.replace(/\b(?:no|without)\s+(?:clothes|clothing|garments?|undergarments?|underwear|shirt|top|blouse|collar|sailor collar|straps|bra|panties|pants|shorts|skirt|dress|jacket|coat|shoes|socks)\b/g, ' ');
+  s = s.replace(/\b(?:topless|bottomless|shirtless|barefoot|unclothed|naked|nude)\b/g, ' ');
+  return s;
+}
+
+function naiDetectIsMale(rawGenderHay) {
+  var genderHay = naiStripNegWeightedBlocks(rawGenderHay || '').toLowerCase().replace(/_/g, ' ');
+  return naiHasAnyPhrase(genderHay, ['1boy', 'boy', 'male', 'man', 'shota', 'otoko', 'young man', 'mature male']) &&
+    !naiHasAnyPhrase(genderHay, ['1girl', 'girl', 'female', 'woman', 'loli', 'milf', 'onee-san']);
+}
+
+function detectCharExposureState(opts) {
+  var outfitId = naiTrim(opts.effectiveOutfitId).toLowerCase();
+  var rawClothPos = naiPositiveTagsExcludeNegPhrases(opts.fullClothingPos || '');
+  var rawClothAll = naiStripNegWeightedBlocks(opts.fullClothingPos || '').toLowerCase().replace(/_/g, ' ');
+  var isMale = naiDetectIsMale(opts.genderHay || '');
+  var hasUpperBlocker = naiHasAnyPhrase(rawClothPos, NAI_UPPER_CLOTH_BLOCKERS);
+  var hasLowerBlocker = naiHasAnyPhrase(rawClothPos, NAI_LOWER_CLOTH_BLOCKERS);
+  var hasFeetBlocker = naiHasAnyPhrase(rawClothPos, NAI_FEET_CLOTH_BLOCKERS);
+
+  var fullNude = (outfitId === 'builtin-outfit-nude' && !hasUpperBlocker && !hasLowerBlocker) ||
+    (naiHasAnyPhrase(rawClothAll, ['completely nude', 'nude', 'naked', 'unclothed', 'no clothes']) && !hasUpperBlocker && !hasLowerBlocker);
+  var upperBare = fullNude ||
+    (outfitId === 'builtin-outfit-topless' && !hasUpperBlocker) ||
+    (naiHasAnyPhrase(rawClothAll, ['topless', 'bare breasts', 'no top', 'shirtless']) && !hasUpperBlocker);
+  var lowerBare = fullNude ||
+    (naiHasAnyPhrase(rawClothAll, ['bottomless', 'no panties', 'naked skirt']) && !hasLowerBlocker);
+  var feetBare = fullNude ||
+    (naiHasAnyPhrase(rawClothAll, ['barefoot', 'bare feet']) && !hasFeetBlocker);
+  var backBare = fullNude || upperBare || naiHasAnyPhrase(rawClothAll, ['bare back', 'backless', 'naked apron']);
+
+  return { isMale: isMale, fullNude: fullNude, upperBare: upperBare, lowerBare: lowerBare, feetBare: feetBare, backBare: backBare };
+}
 
 function naiStripWeight(tag) {
   var s = naiTrim(tag);
@@ -864,27 +1185,19 @@ export function formatVisualIndexBlock(index) {
   return lines.join('\n');
 }
 
-function flattenVisualTraits(matched, framing) {
+function flattenVisualTraitsStructured(matched) {
+  var slots = {};
   if (!matched || !matched.traits || typeof matched.traits !== 'object') {
-    var baseRaw = naiTrim(matched && matched.base || '');
-    return baseRaw && framing && framing !== 'full'
-      ? naiDedupeJoin(filterTagsForFraming(baseRaw, framing, 'trait'))
-      : baseRaw;
+    slots.extra = naiTagsToArray(matched && matched.base || '');
+    return { slots: slots, prose: naiNormProseList(matched && matched.prose) };
   }
-  var collected = [];
   for (var i = 0; i < NAI_TRAIT_ORDER.length; i++) {
-    var dim = NAI_TRAIT_ORDER[i];
-    if (framing === 'head' && dim === 'body') { continue; }
-    var arr = naiTagsToArray(matched.traits[dim]);
-    for (var j = 0; j < arr.length; j++) { collected.push(arr[j]); }
+    var k = NAI_TRAIT_ORDER[i];
+    slots[k] = naiTagsToArray(matched.traits[k]);
   }
-  if (!collected.length) {
-    var fallbackBase = naiTrim(matched && matched.base || '');
-    return fallbackBase && framing && framing !== 'full'
-      ? naiDedupeJoin(filterTagsForFraming(fallbackBase, framing, 'trait'))
-      : fallbackBase;
-  }
-  return naiDedupeJoin(filterTagsForFraming(collected, framing, 'trait'));
+  var hasAny = Object.keys(slots).some(function (sk) { return slots[sk].length > 0; });
+  if (!hasAny && matched.base) { slots.extra = naiTagsToArray(matched.base); }
+  return { slots: slots, prose: naiNormProseList(matched.prose) };
 }
 // 图鉴复用正文取景结果，保留完整词串以便列出略去的标签或恢复手动编辑。
 export function frameArchiveTags(raw, frame, person, original, cropped, picks) {
@@ -933,33 +1246,29 @@ export function frameArchiveTags(raw, frame, person, original, cropped, picks) {
 }
 
 function flattenOutfitRecord(rec, framing) {
-  if (!rec) { return { pos: '', uc: '' }; }
-  if (typeof rec === 'string') {
-    return { pos: naiDedupeJoin(filterTagsForFraming(rec, framing, 'outfit')), uc: '' };
-  }
-  var collected = [];
+  if (!rec) { return { pos: '', uc: '', slots: {}, prose: [] }; }
+  if (typeof rec === 'string') { return { pos: naiTrim(rec), uc: '', slots: { extra: naiTagsToArray(rec) }, prose: [] }; }
+  var collected = [], slots = {};
   var parts = rec.parts && typeof rec.parts === 'object' ? rec.parts : null;
   if (parts) {
     for (var i = 0; i < NAI_OUTFIT_ORDER.length; i++) {
-      var partKey = NAI_OUTFIT_ORDER[i];
-      if (framing === 'cowboy' && partKey === 'footwear') { continue; }
-      if (framing === 'upper' && (partKey === 'bottom' || partKey === 'legwear' || partKey === 'footwear')) { continue; }
-      if (framing === 'head' && (partKey === 'dress' || partKey === 'bottom' || partKey === 'legwear' || partKey === 'footwear')) { continue; }
-      var arr = naiTagsToArray(parts[partKey]);
+      var k = NAI_OUTFIT_ORDER[i];
+      var arr = naiTagsToArray(parts[k]);
+      slots[k] = arr;
       for (var j = 0; j < arr.length; j++) { collected.push(arr[j]); }
     }
   } else if (rec.tags) {
     collected = naiTagsToArray(rec.tags);
+    slots.extra = collected.slice();
   }
-  return {
-    pos: naiDedupeJoin(filterTagsForFraming(collected, framing, 'outfit')),
-    uc: naiDedupeJoin(filterTagsForFraming(rec.uc || [], framing, 'uc'))
-  };
+  return { pos: naiDedupeJoin(collected), uc: naiDedupeJoin(filterTagsForFraming(rec.uc || [], framing, 'uc')), slots: slots, prose: naiNormProseList(rec.prose) };
 }
 function resolveSharedOutfit(outfitIdOrName, visualOutfits, matched, framing) {
   if (!outfitIdOrName) { return null; }
   if (visualOutfits && visualOutfits[outfitIdOrName]) {
-    return flattenOutfitRecord(visualOutfits[outfitIdOrName], framing);
+    var hit = flattenOutfitRecord(visualOutfits[outfitIdOrName], framing);
+    hit.resolvedId = outfitIdOrName;
+    return hit;
   }
   if (visualOutfits) {
     var keys = Object.keys(visualOutfits);
@@ -967,12 +1276,16 @@ function resolveSharedOutfit(outfitIdOrName, visualOutfits, matched, framing) {
     for (var i = 0; i < keys.length; i++) {
       var o = visualOutfits[keys[i]];
       if (o && typeof o === 'object' && naiTrim(o.name).toLowerCase() === target) {
-        return flattenOutfitRecord(o, framing);
+        var named = flattenOutfitRecord(o, framing);
+        named.resolvedId = keys[i];
+        return named;
       }
     }
   }
   if (matched && matched.outfits && matched.outfits[outfitIdOrName]) {
-    return flattenOutfitRecord(matched.outfits[outfitIdOrName], framing);
+    var own = flattenOutfitRecord(matched.outfits[outfitIdOrName], framing);
+    own.resolvedId = outfitIdOrName;
+    return own;
   }
   return null;
 }
@@ -1025,25 +1338,101 @@ function resolveEffectiveOverride(entry, matched, explicitOutfit) {
   return (matched && matched.outfitOverride) || null;
 }
 
-function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardrobe) {
+function pruneTraitsForViewport(slots, vp) {
+  var out = [];
+  for (var i = 0; i < NAI_TRAIT_ORDER.length; i++) {
+    var k = NAI_TRAIT_ORDER[i];
+    if (vp && vp.framing === 'head' && k === 'body') { continue; }
+    if (vp && vp.crop === 'lower_closeup' && (k === 'hairColor' || k === 'hairStyle' || k === 'eyes' || k === 'face')) { continue; }
+    if (vp && vp.crop === 'hand_closeup' && (k === 'hairColor' || k === 'hairStyle' || k === 'eyes' || k === 'face')) { continue; }
+    if (vp && vp.backOnly && (k === 'eyes' || k === 'face')) { continue; }
+    var arr = slots[k] || [];
+    for (var j = 0; j < arr.length; j++) { out.push(arr[j]); }
+  }
+  return naiDedupeJoin(filterTagsForFraming(out, vp && vp.framing, 'trait'));
+}
+
+function pruneOutfitSlotsForViewport(slots, vp, isMale) {
+  if (!slots || typeof slots !== 'object') { return ''; }
+  var out = [];
+  for (var i = 0; i < NAI_OUTFIT_ORDER.length; i++) {
+    var k = NAI_OUTFIT_ORDER[i];
+    if (vp && vp.framing === 'cowboy' && k === 'footwear') { continue; }
+    if (vp && vp.framing === 'upper' && k === 'bottom') { continue; }
+    if (vp && vp.framing === 'head' && k === 'dress') { continue; }
+    if (vp && (vp.crop === 'face_closeup' || vp.crop === 'portrait_bust') && (k === 'bottom' || k === 'legwear' || k === 'footwear')) { continue; }
+    if (vp && vp.crop === 'upper_body' && (k === 'legwear' || k === 'footwear')) { continue; }
+    if (vp && vp.crop === 'lower_closeup' && (k === 'top' || k === 'outer')) { continue; }
+    if (vp && vp.crop === 'hand_closeup' && (k === 'bottom' || k === 'legwear' || k === 'footwear')) { continue; }
+    var arr = slots[k] || [];
+    for (var j = 0; j < arr.length; j++) {
+      var tk = naiNormTagKey(arr[j]);
+      if (isMale && NAI_FEMALE_ONLY_ANATOMY_KEYS[tk]) { continue; }
+      if (vp && (vp.crop === 'face_closeup' || vp.crop === 'portrait_bust' || vp.crop === 'upper_body') && NAI_OFFSCREEN_LOWER_KEYS[tk]) { continue; }
+      if (vp && vp.crop === 'face_closeup' && NAI_OFFSCREEN_FACE_CLOSEUP_KEYS[tk]) { continue; }
+      if (vp && vp.backOnly && NAI_OFFSCREEN_BACK_KEYS[tk]) { continue; }
+      out.push(arr[j]);
+    }
+  }
+  return naiDedupeJoin(filterTagsForFraming(out, vp && vp.framing, 'outfit'));
+}
+
+function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardrobe, sceneText, family) {
   var dynPrompt = naiTrim(entry.prompt || entry.pose || '');
   var dynUc = naiTrim(entry.uc || entry.negative || '');
   var tempAdd = entry.tempAdd || entry.temp_states || [];
   var tempRemove = entry.tempRemove || entry.temp_removed || [];
+  var framing = normalizeCharFraming(entry.framing || entry.frame || entry.crop);
+  var vp = resolveViewportProfile(sceneText || '', dynPrompt, framing);
+  var allowNegWeights = family !== 'v3';
   var matched = useWardrobe ? matchVisualChar(entry, visualChars) : null;
   if (!matched) {
+    var soloExp = detectCharExposureState({
+      effectiveOutfitId: entry.outfit || '',
+      fullClothingPos: [entry.clothing || '', naiTagsToArray(tempAdd).join(', '), dynPrompt].join(', '),
+      genderHay: (sceneText || '') + ' ' + dynPrompt
+    });
+    var soloPosParts = [dynPrompt];
+    var soloUcParts = [dynUc];
+    var soloSuppress = [];
+    if (vp.crop === 'face_closeup' || vp.crop === 'portrait_bust') {
+      if (soloExp.upperBare) {
+        soloPosParts.push(soloExp.fullNude ? '1.5::completely nude::, 1.4::no clothes::' : '1.45::topless::, 1.35::no top::');
+        soloPosParts.push('1.45::bare shoulders::, 1.35::bare neck::, 1.35::collarbone::, 1.3::bare upper chest::, 1.2::bare skin::' + (soloExp.isMale ? ', bare chest' : ''));
+        if (!/naked from the shoulders up/i.test(dynPrompt)) {
+          soloPosParts.push(soloExp.fullNude
+            ? '1.35::completely naked from the shoulders up with bare neck, bare shoulders, collarbone, and bare upper chest, wearing no collar, straps, or clothes::'
+            : '1.3::topless with bare neck, bare shoulders, collarbone, and bare upper chest, wearing no top, collar, or straps::');
+        }
+        soloSuppress = filterSuppressionAgainstPositive(NAI_UPPER_SUPPRESS_LIST, [dynPrompt, entry.clothing || '', naiTagsToArray(tempAdd).join(', '), sceneText || '']);
+      }
+    } else if (vp.crop === 'upper_body' && soloExp.upperBare) {
+      soloPosParts.push(soloExp.fullNude ? '1.5::completely nude::, 1.4::no clothes::' : '1.45::topless::');
+      soloPosParts.push('1.4::bare shoulders::, 1.35::collarbone::, ' + (soloExp.isMale ? '1.35::bare chest::' : '1.35::bare breasts::, 1.3::nipples::'));
+      soloPosParts.push(soloExp.fullNude
+        ? '1.3::completely naked upper body with bare shoulders, collarbone, and unobstructed bare skin, wearing no clothes, shirt, collar, or straps::'
+        : '1.3::topless upper body with bare shoulders, collarbone, and unobstructed bare skin, wearing no top, shirt, collar, or straps::');
+      soloSuppress = filterSuppressionAgainstPositive(NAI_UPPER_SUPPRESS_LIST, [dynPrompt, entry.clothing || '', naiTagsToArray(tempAdd).join(', '), sceneText || '']);
+    }
+    if (soloSuppress.length) {
+      soloUcParts.push(soloSuppress.join(', '));
+      if (allowNegWeights) { soloPosParts.push('-1.8::' + soloSuppress.slice(0, 12).join(', ') + '::'); }
+    }
     return {
-      prompt: sanitizeNaiWeightSyntax(dynPrompt),
-      uc: sanitizeNaiWeightSyntax(dynUc),
-      center: entry.center && typeof entry.center.x === 'number' ? entry.center : { x: 0.5, y: 0.5 }
+      prompt: sanitizeNaiWeightSyntax(naiJoinAtoms(soloPosParts)),
+      uc: sanitizeNaiWeightSyntax(naiDedupeJoin(soloUcParts)),
+      center: entry.center && typeof entry.center.x === 'number' ? entry.center : { x: 0.5, y: 0.5 },
+      _meta: { vp: vp, exp: soloExp, suppress: soloSuppress, positiveText: [dynPrompt, entry.clothing || '', naiTagsToArray(tempAdd).join(', ')].join(', ') }
     };
   }
   var outfitPos = '';
   var outfitUc = '';
+  var outfitProse = [];
+  var fullClothingPosForExp = '';
+  var effectiveOutfitId = '';
   var mode = entry.clothingMode || 'wardrobe';
   var isFandom = matched.kind === 'fandom';
   var explicitOutfit = naiTrim(entry.outfit);
-  var framing = normalizeCharFraming(entry.framing || entry.frame || entry.crop);
   var effOv = resolveEffectiveOverride(entry, matched, explicitOutfit);
   if (effOv && framing && framing !== 'full') {
     effOv = {
@@ -1051,55 +1440,166 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
       remove: Array.isArray(effOv.remove) ? effOv.remove.slice() : []
     };
   }
+  var traitStruct = flattenVisualTraitsStructured(matched);
+  var traitStr = pruneTraitsForViewport(traitStruct.slots, vp);
+  var headTag = isFandom ? naiDedupeJoin(matched.nameTag || '', matched.copyright || '') : naiTrim(matched.nameTag || '');
+  var defaultUcStr = Array.isArray(matched.defaultUc) ? naiDedupeJoin(matched.defaultUc) : naiTrim(matched.defaultUc || '');
+  var genderHay = [naiTagsToArray(traitStruct.slots.gender).join(', '), headTag, dynPrompt, sceneText || ''].join(', ');
+  var isMaleChar = naiDetectIsMale(genderHay);
 
   if (mode === 'new') {
     outfitPos = applyOutfitOverride(entry.clothing || '', null, tempRemove, tempAdd);
+    fullClothingPosForExp = outfitPos;
   } else if (explicitOutfit === '__fandom_default__') {
     outfitPos = applyOutfitOverride(mode === 'modified' ? (entry.clothing || '') : '', null, tempRemove, tempAdd);
+    fullClothingPosForExp = outfitPos;
     outfitUc = '';
+    effectiveOutfitId = '__fandom_default__';
   } else if (mode === 'wardrobe') {
     if (explicitOutfit) {
       var exp = resolveSharedOutfit(explicitOutfit, visualOutfits, matched, framing);
       if (exp) {
-        outfitPos = applyOutfitOverride(exp.pos, effOv, tempRemove, tempAdd);
+        effectiveOutfitId = exp.resolvedId || explicitOutfit;
+        fullClothingPosForExp = applyOutfitOverride(exp.pos, effOv, tempRemove, tempAdd);
+        var prunedExpPos = pruneOutfitSlotsForViewport(exp.slots, vp, isMaleChar);
+        outfitPos = applyOutfitOverride(prunedExpPos, effOv, tempRemove, tempAdd);
+        outfitProse = naiFilterProseByRemove(exp.prose, effOv, tempRemove);
         outfitUc = stripOverriddenUc(exp.uc, [tempAdd, effOv && effOv.add]);
       } else if (/[,\s]/.test(explicitOutfit) && explicitOutfit.indexOf('builtin-') !== 0) {
         outfitPos = applyOutfitOverride(filterTagsForFraming(explicitOutfit, framing, 'outfit'), null, tempRemove, tempAdd);
+        fullClothingPosForExp = outfitPos;
       }
     } else if (!(isFandom && matched.useDefaultOutfit)) {
       var active = matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched, framing) : null;
       if (active) {
-        outfitPos = applyOutfitOverride(active.pos, effOv, tempRemove, tempAdd);
+        effectiveOutfitId = active.resolvedId || matched.activeOutfitId;
+        fullClothingPosForExp = applyOutfitOverride(active.pos, effOv, tempRemove, tempAdd);
+        var prunedActPos = pruneOutfitSlotsForViewport(active.slots, vp, isMaleChar);
+        outfitPos = applyOutfitOverride(prunedActPos, effOv, tempRemove, tempAdd);
+        outfitProse = naiFilterProseByRemove(active.prose, effOv, tempRemove);
         outfitUc = stripOverriddenUc(active.uc, [tempAdd, effOv && effOv.add]);
       } else {
         outfitPos = applyOutfitOverride(filterTagsForFraming(matched.wardrobe || '', framing, 'outfit'), effOv, tempRemove, tempAdd);
+        fullClothingPosForExp = outfitPos;
       }
     } else if (naiTagsToArray(tempAdd).length) {
       outfitPos = applyOutfitOverride('', null, tempRemove, tempAdd);
+      fullClothingPosForExp = outfitPos;
     }
   } else if (mode === 'modified') {
     var baseO = explicitOutfit
       ? resolveSharedOutfit(explicitOutfit, visualOutfits, matched, framing)
       : (matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched, framing) : null);
     if (baseO) {
-      var basePos = applyOutfitOverride(baseO.pos, effOv, tempRemove, null);
-      outfitPos = naiDedupeJoin(basePos, entry.clothing || '', tempAdd);
+      effectiveOutfitId = baseO.resolvedId || explicitOutfit || matched.activeOutfitId || '';
+      var fullBasePos = applyOutfitOverride(baseO.pos, effOv, tempRemove, null);
+      fullClothingPosForExp = naiDedupeJoin(fullBasePos, entry.clothing || '', tempAdd);
+      var prunedBasePos = applyOutfitOverride(pruneOutfitSlotsForViewport(baseO.slots, vp, isMaleChar), effOv, tempRemove, null);
+      outfitPos = naiDedupeJoin(prunedBasePos, entry.clothing || '', tempAdd);
+      outfitProse = naiFilterProseByRemove(baseO.prose, effOv, tempRemove);
       outfitUc = stripOverriddenUc(baseO.uc, [entry.clothing || '', tempAdd, effOv && effOv.add]);
     } else if (explicitOutfit && /[,\s]/.test(explicitOutfit) && explicitOutfit.indexOf('builtin-') !== 0) {
       var inlinePos = applyOutfitOverride(filterTagsForFraming(explicitOutfit, framing, 'outfit'), null, tempRemove, null);
       outfitPos = naiDedupeJoin(inlinePos, entry.clothing || '', tempAdd);
+      fullClothingPosForExp = outfitPos;
     } else {
       var fallbackPos = applyOutfitOverride(filterTagsForFraming(matched.wardrobe || '', framing, 'outfit'), effOv, tempRemove, null);
       outfitPos = naiDedupeJoin(fallbackPos, entry.clothing || '', tempAdd);
+      fullClothingPosForExp = outfitPos;
     }
   }
-  var traitStr = flattenVisualTraits(matched, framing);
-  var headTag = isFandom ? naiDedupeJoin(matched.nameTag || '', matched.copyright || '') : naiTrim(matched.nameTag || '');
-  var defaultUcStr = Array.isArray(matched.defaultUc) ? naiDedupeJoin(matched.defaultUc) : naiTrim(matched.defaultUc || '');
+
+  var charProseArr = naiFilterProseByViewport(traitStruct.prose, vp).map(naiFormatProseSegment).filter(Boolean);
+  var outfitProseArr = naiFilterProseByViewport(outfitProse, vp).map(naiFormatProseSegment).filter(Boolean);
+
+  /* Stage 2: 视口 × 裸露状态自洽护栏（含同人非原作常服防穿衣先验） */
+  var expState = detectCharExposureState({
+    effectiveOutfitId: effectiveOutfitId,
+    fullClothingPos: [fullClothingPosForExp, outfitProse.map(function (p) { return p.enabled !== false ? p.text : ''; }).join(', '), dynPrompt].join(', '),
+    genderHay: genderHay
+  });
+  var guardTags = [];
+  var guardProse = [];
+  var suppressRaw = [];
+  var hasUserProseLock = outfitProseArr.concat(charProseArr).some(function (s) {
+    return /naked from the shoulders up|wearing no (?:garments|clothes|collar|top)/i.test(s);
+  });
+
+  if (vp.crop === 'face_closeup' || vp.crop === 'portrait_bust') {
+    if (expState.upperBare) {
+      guardTags.push(expState.fullNude ? '1.5::completely nude::' : '1.45::topless::');
+      guardTags.push(expState.fullNude ? '1.4::no clothes::' : '1.35::no top::');
+      guardTags.push('1.45::bare shoulders::', '1.35::bare neck::', '1.35::collarbone::', '1.3::bare upper chest::', '1.2::bare skin::');
+      if (expState.isMale) { guardTags.push('bare chest'); }
+      if (!hasUserProseLock) {
+        guardProse.push(expState.fullNude
+          ? '1.35::completely naked from the shoulders up with bare neck, bare shoulders, collarbone, and bare upper chest, wearing no collar, straps, or clothes::'
+          : '1.3::topless with bare neck, bare shoulders, collarbone, and bare upper chest, wearing no top, collar, or straps::');
+      }
+      if (isFandom && effectiveOutfitId !== '__fandom_default__') { suppressRaw.push('official outfit'); }
+      suppressRaw = suppressRaw.concat(NAI_UPPER_SUPPRESS_LIST);
+    }
+  } else if (vp.crop === 'upper_body') {
+    if (expState.upperBare) {
+      guardTags.push(expState.fullNude ? '1.5::completely nude::' : '1.45::topless::');
+      if (expState.fullNude) { guardTags.push('1.4::no clothes::'); }
+      guardTags.push('1.4::bare shoulders::', '1.35::collarbone::');
+      if (expState.isMale) { guardTags.push('1.35::bare chest::'); }
+      else { guardTags.push('1.35::bare breasts::', '1.3::nipples::'); }
+      if (!hasUserProseLock) {
+        guardProse.push(expState.fullNude
+          ? '1.3::completely naked upper body with bare shoulders, collarbone, and unobstructed bare skin, wearing no clothes, shirt, collar, or straps::'
+          : '1.3::topless upper body with bare shoulders, collarbone, and unobstructed bare skin, wearing no top, shirt, collar, or straps::');
+      }
+      if (isFandom && effectiveOutfitId !== '__fandom_default__') { suppressRaw.push('official outfit'); }
+      suppressRaw = suppressRaw.concat(NAI_UPPER_SUPPRESS_LIST);
+    }
+  } else if (vp.crop === 'lower_closeup') {
+    if (expState.lowerBare) {
+      guardTags.push('1.45::bottomless::', '1.4::no panties::', '1.3::bare legs::');
+      guardProse.push('1.3::completely bare lower body wearing no skirt, pants, shorts, or panties::');
+      suppressRaw = suppressRaw.concat(NAI_LOWER_SUPPRESS_LIST);
+    }
+    if (expState.feetBare) {
+      guardTags.push('1.4::barefoot::', '1.3::bare feet::');
+      suppressRaw = suppressRaw.concat(NAI_FEET_SUPPRESS_LIST);
+    }
+  }
+  if (vp.backOnly && expState.backBare && vp.crop !== 'lower_closeup' && vp.crop !== 'hand_closeup') {
+    guardTags.push('1.45::bare back::', '1.35::bare shoulders::');
+    if (expState.fullNude) {
+      guardProse.push('1.3::completely bare back and bare shoulders with no fabric, straps, or clothing covering the back::');
+      suppressRaw = suppressRaw.concat(NAI_BACK_SUPPRESS_LIST);
+    }
+  }
+
+  var posSources = [headTag, traitStr, charProseArr.join(', '), outfitPos, outfitProseArr.join(', '), dynPrompt, sceneText || ''];
+  if (outfitUc) {
+    outfitUc = filterSuppressionAgainstPositive(naiTagsToArray(outfitUc), posSources).join(', ');
+  }
+  var suppressClean = suppressRaw.length ? filterSuppressionAgainstPositive(suppressRaw, posSources) : [];
+  var negWeightTail = '';
+  if (suppressClean.length && allowNegWeights) {
+    var nwVal = (isFandom && effectiveOutfitId !== '__fandom_default__') ? '-2.0' : '-1.8';
+    negWeightTail = nwVal + '::' + suppressClean.slice(0, 12).join(', ') + '::';
+  }
+  var baseTagsCombined = naiDedupeJoin(headTag, traitStr);
+  var clothTagsCombined = naiDedupeJoin(outfitPos, guardTags);
+  var finalPrompt = naiJoinAtoms(
+    baseTagsCombined,
+    charProseArr,
+    clothTagsCombined,
+    outfitProseArr,
+    guardProse,
+    dynPrompt,
+    negWeightTail
+  );
+  var finalUc = naiDedupeJoin(defaultUcStr, outfitUc, suppressClean, dynUc);
   return {
-    prompt: sanitizeNaiWeightSyntax(naiDedupeJoin(headTag, traitStr, outfitPos, dynPrompt)),
-    uc: sanitizeNaiWeightSyntax(naiDedupeJoin(defaultUcStr, outfitUc, dynUc)),
-    center: entry.center && typeof entry.center.x === 'number' ? entry.center : { x: 0.5, y: 0.5 }
+    prompt: sanitizeNaiWeightSyntax(finalPrompt),
+    uc: sanitizeNaiWeightSyntax(finalUc),
+    center: entry.center && typeof entry.center.x === 'number' ? entry.center : { x: 0.5, y: 0.5 },
+    _meta: { vp: vp, exp: expState, suppress: suppressClean, positiveText: [headTag, traitStr, charProseArr.join(', '), outfitPos, outfitProseArr.join(', '), dynPrompt].join(', ') }
   };
 }
 
@@ -1126,25 +1626,57 @@ export function composeNaiPrompt(opts) {
   var useWardrobe = opts.useWardrobe !== false;
   var visualChars = opts.visualChars || null;
   var visualOutfits = opts.visualOutfits || null;
+  var family = opts.model ? inferNaiModelFamily(opts.model) : 'v5';
 
+  var charMetas = [];
   var charCaptions = [];
   var rawChars = Array.isArray(parsed.characters) ? parsed.characters : [];
   for (var i = 0; i < rawChars.length; i++) {
-    var built = buildCharPromptWithWardrobe(rawChars[i], visualChars, visualOutfits, useWardrobe);
-    if (built.prompt) { charCaptions.push(built); }
+    var built = buildCharPromptWithWardrobe(rawChars[i], visualChars, visualOutfits, useWardrobe, parsed.scene || '', family);
+    if (built.prompt) {
+      charMetas.push(built._meta);
+      charCaptions.push({ prompt: built.prompt, uc: built.uc, center: built.center });
+    }
+  }
+
+  /* 全员均处于受限近景且同一裸露状态时，同步增强全局 base/negative（防多人穿衣场景误污染） */
+  var sceneWithAnchor = parsed.scene || '';
+  var extraGlobalNeg = '';
+  if (charMetas.length > 0) {
+    var allRestrictedUpperBare = charMetas.every(function (m) {
+      return m && (m.vp.crop === 'face_closeup' || m.vp.crop === 'portrait_bust' || m.vp.crop === 'upper_body') && m.exp.upperBare;
+    });
+    var allFullNude = charMetas.every(function (m) { return m && m.exp.fullNude; });
+    var allLowerBare = charMetas.every(function (m) { return m && m.vp.crop === 'lower_closeup' && m.exp.lowerBare; });
+    var allPosSources = [parsed.scene || ''].concat(charMetas.map(function (m) { return (m && m.positiveText) || ''; }));
+    if (allRestrictedUpperBare) {
+      var posSc = naiStripNegWeightedBlocks(sceneWithAnchor).toLowerCase();
+      var anchors = [];
+      if (allFullNude && !naiHasAnyPhrase(posSc, ['nude', 'naked', 'completely nude', 'no clothes'])) {
+        anchors.push('nude', 'no clothes');
+      }
+      if (!naiHasAnyPhrase(posSc, ['bare shoulders'])) { anchors.push('bare shoulders'); }
+      if (anchors.length) { sceneWithAnchor = naiCombine(sceneWithAnchor, anchors.join(', ')); }
+      var globalUpperSup = filterSuppressionAgainstPositive(NAI_UPPER_SUPPRESS_LIST, allPosSources);
+      if (globalUpperSup.length) { extraGlobalNeg = globalUpperSup.join(', '); }
+    } else if (allLowerBare) {
+      var globalLowerSup = filterSuppressionAgainstPositive(NAI_LOWER_SUPPRESS_LIST, allPosSources);
+      if (globalLowerSup.length) { extraGlobalNeg = globalLowerSup.join(', '); }
+    }
   }
 
   var baseCaption = sanitizeNaiWeightSyntax(naiCombine(
     gp.prefix || '',
     ap.positive || '',
-    parsed.scene || '',
+    sceneWithAnchor,
     ap.positiveSuffix || '',
     gp.suffix || ''
   ));
-  var negativeCaption = sanitizeNaiWeightSyntax(naiCombine(
+  var negativeCaption = sanitizeNaiWeightSyntax(naiDedupeJoin(
     gp.negative || '',
     ap.negative || '',
-    parsed.negative || ''
+    parsed.negative || '',
+    extraGlobalNeg
   ));
   var useCoords = charCaptions.some(function (c) { return c.center.x !== 0.5 || c.center.y !== 0.5; });
   return {
@@ -1213,9 +1745,26 @@ export function buildNaiGeneratePayload(opts) {
   }
 
   var charPrompts = (composed.charCaptions || []).map(function (c) {
+    var pTxt = c.prompt || '';
+    var ucTxt = c.uc || '';
+    /* NAI V5 Medium 协议不接受角色级 uc，自动把尚未在 prompt 负权重中出现的角色 uc 折算为末尾负权重，通用保活全部衣柜 uc */
+    if (family === 'v5' && medium && ucTxt) {
+      var existingNeg = naiCollectNegWeightedKeys(pTxt);
+      var ucArr = naiTagsToArray(ucTxt);
+      var folded = [];
+      for (var ui = 0; ui < ucArr.length && folded.length < 16; ui++) {
+        var uk = naiNormTagKey(ucArr[ui]);
+        if (!uk || existingNeg[uk]) { continue; }
+        existingNeg[uk] = 1;
+        folded.push(naiStripWeight(ucArr[ui]));
+      }
+      if (folded.length) {
+        pTxt = sanitizeNaiWeightSyntax(naiJoinAtoms(pTxt, '-1.5::' + folded.join(', ') + '::'));
+      }
+    }
     return {
-      prompt: c.prompt,
-      uc: (family === 'v5' && medium) ? '' : (c.uc || ''),
+      prompt: pTxt,
+      uc: (family === 'v5' && medium) ? '' : ucTxt,
       center: c.center || { x: 0.5, y: 0.5 },
       enabled: true
     };

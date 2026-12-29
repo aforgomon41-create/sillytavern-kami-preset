@@ -302,4 +302,84 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   eq(frozen[4].characters[0].outfitOverride, { add: [], remove: [] }, '同人默认常服冻结空 override');
 }
 
+/* 自然语言段（prose）：提示词规范、上下文透出、solve_ops 专属归一化/$push/$pull/$set */
+{
+  ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('visual.characters.<id>.prose') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('visual.outfits.<id>.prose'), '衣柜提示词明确支持角色与衣服自然语言段 prose');
+  ok(DEFAULT_POSTPROC_TASK.includes('视口外不省略 `outfit` 绑定'), '任务提示词包含泛化视口外不省略 outfit 绑定规则');
+
+  const proseBuilt = buildIllustrationPromptMessages({
+    allowModelSize: false,
+    maintainWardrobe: true,
+    chatCharacters: [{
+      id: 'lin_yue',
+      visual: {
+        name: '林月',
+        activeOutfitId: 'o_cloak',
+        traits: { hairColor: ['silver hair'] },
+        prose: [{ id: 'cp1', label: '机械翼', text: 'articulated brass wings, glowing at joints', weight: 1.3, zone: 'back' }]
+      }
+    }],
+    chatOutfits: {
+      o_cloak: {
+        id: 'o_cloak',
+        name: '红披风',
+        parts: { outer: ['crimson cloak'] },
+        prose: [{ id: 'op1', label: '肩扣', text: 'fastened with twin lion clasps, trailing gold chains', weight: 1.2, zone: 'upper' }]
+      }
+    },
+    globalOutfits: [{
+      id: 'builtin-outfit-nude',
+      name: '全裸',
+      parts: { dress: ['nude'] },
+      prose: [{ label: '全裸无衣锁定', text: 'completely naked body', weight: 1.25 }]
+    }],
+    targetText: '林月转身。'
+  });
+  const payloadStr = proseBuilt.messages.find(m => m.section === 'payload').content;
+  const protoStr = proseBuilt.messages.find(m => m.section === 'task_protocol').content;
+  ok(payloadStr.includes('articulated brass wings') && payloadStr.includes('twin lion clasps') && payloadStr.includes('proseLabels'), 'reference_library 透出角色 prose、聊天衣服 prose 与全局衣服 proseLabels');
+  ok(protoStr.includes('"prose"'), 'JSON schema 示例展示 prose 字段');
+
+  const proseOps = sanitizeIllustrationSolveOps([
+    {
+      $set: {
+        'visual.outfits.o_new': {
+          name: '复合装甲',
+          parts: { top: ['dark plate'] },
+          prose: [{ label: '胸口徽章', text: '1.35::wearing "imperial" crest, woven with silver threads::', zone: 'upper' }]
+        }
+      }
+    },
+    {
+      $push: {
+        'visual.characters.legacy_c.prose': '1.2::a long scar across her left shoulder, faded near the collarbone::'
+      }
+    },
+    {
+      $push: {
+        'visual.outfits.o_cloak.prose': { label: '链饰', text: 'thin silver chains draping from shoulder to waist', weight: 1.15, zone: 'upper' }
+      }
+    },
+    {
+      $pull: {
+        'visual.characters.lin_yue.prose': '机械翼'
+      }
+    }
+  ], {
+    existingVisual: {
+      legacy_c: { id: 'legacy_c', name: '旧角色' },
+      lin_yue: { id: 'lin_yue', prose: [{ id: 'cp1', label: '机械翼', text: 'articulated brass wings, glowing at joints', weight: 1.3, zone: 'back' }] }
+    },
+    existingOutfits: {
+      o_cloak: { id: 'o_cloak', prose: [{ id: 'op1', label: '肩扣', text: 'fastened with twin lion clasps', weight: 1.2, zone: 'upper' }] }
+    }
+  });
+  eq(proseOps.ops[0].$set['visual.outfits.o_new'].prose[0].text, 'wearing imperial crest, woven with silver threads', '$set 规范化 prose 保留内部逗号并去除双引号');
+  eq(proseOps.ops[0].$set['visual.outfits.o_new'].prose[0].weight, 1.35, '$set 自动从字符串抽离整段权重');
+  eq(proseOps.ops[1].$set['visual.characters.legacy_c.prose'].length, 1, '旧角色无 prose 时 $push 自动转为确定性 $set');
+  eq(proseOps.ops[1].$set['visual.characters.legacy_c.prose'][0].text, 'a long scar across her left shoulder, faded near the collarbone', '$push 绝不按逗号拆碎 prose');
+  eq(proseOps.ops[2].$set['visual.outfits.o_cloak.prose'].length, 2, '已有 prose 的衣服 $push 合并为 2 段并转为 $set');
+  eq(proseOps.ops[3].$set['visual.characters.lin_yue.prose'].length, 0, '$pull 支持按 label 精确移除 prose 段');
+}
+
 console.log('✓ 二次处理纯逻辑：' + count + ' 项通过');

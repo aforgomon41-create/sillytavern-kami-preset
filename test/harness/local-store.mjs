@@ -419,7 +419,7 @@ function makeHost(ls, fetchImpl) {
     illustration: {
       enabled: true, autoRun: false, minChars: 100, writeMode: 'solve', maintainWardrobe: true,
       defaultPromptRev: 4, taskCustom: false, wardrobeCustom: false,
-      promptConfig: { modelAdapter: 'auto', wardrobePrompt: '' },
+      promptConfig: { modelAdapter: 'auto', wardrobePrompt: '旧版未定制衣柜提示词' },
       prompts: { head: [], taskRole: 'system', task: rev4Task, tail: [] },
       promptTpls: [{ name: '默认', head: [], taskRole: 'system', task: rev4Task, tail: [] }, { name: '私人', head: [], taskRole: 'system', task: '保留私人模板', tail: [] }],
       promptTplCurrent: '默认'
@@ -434,6 +434,7 @@ function makeHost(ls, fetchImpl) {
   eq(ilUpg4.defaultPromptRev, 5, 'rev4 状态平滑升级到 rev5');
   eq(ilUpg4.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev4 未自定义默认任务自动升级为轻小说插图新版');
   eq(ilUpg4.promptTpls.find(t => t.name === '私人').task, '保留私人模板', 'rev4 升级保留自定义模板');
+  eq(ilUpg4.promptConfig.wardrobePrompt, '', 'rev4 未自定义衣柜提示词重置以跟随 rev5 默认');
   ppUpg4.shutdown();
 
   /* 主模型 <char_setting> 独立于二次处理开关落库、幂等去重与叙事注入解耦 */
@@ -1053,14 +1054,22 @@ function makeHost(ls, fetchImpl) {
         eq(bridge2.getNarrativeThreads().th1?.title, '失窃案', era.label + ' 保留 narrative.threads.th1');
       }
 
-      // Verify post-migration partial field update & default filling
+      // Verify post-migration partial field update & default filling (+ prose passthrough persistence)
       await bridge2.submitOps({
         $set: {
           'narrative.characters.rin.status': '受伤休养',
           'narrative.characters.newbie': { name: '新人' },
-          'narrative.threads.th_new': { title: '新暗线' }
+          'narrative.threads.th_new': { title: '新暗线' },
+          'visual.characters.rin.prose': [{ id: 'cp1', label: '泪痣', text: 'a tiny mole beneath her left eye, paired with a silver crescent earring', weight: 1.25, zone: 'head', enabled: true }]
         }
       });
+      if (era.expectOutfit) {
+        await bridge2.submitOps({
+          $set: {
+            'visual.outfits.sailor.prose': [{ id: 'op1', label: '领结刺绣', text: 'a crimson silk bow stitched with gold waves, brass anchor pin', weight: 1.2, zone: 'upper', enabled: true }]
+          }
+        });
+      }
       eq(bridge2.getNarrativeCharacters().rin?.status, '受伤休养', era.label + ' 迁移后支持部分字段 $set');
       eq(bridge2.getNarrativeCharacters().newbie?.tier, '配角', era.label + ' 迁移后新建角色自动补齐 tier 默认值');
       eq(bridge2.getNarrativeCharacters().newbie?.status, '', era.label + ' 迁移后新建角色自动补齐 status 默认值');
@@ -1075,6 +1084,10 @@ function makeHost(ls, fetchImpl) {
       eq(bridge3.getNarrativeCharacters().rin?.status, '受伤休养', era.label + ' 二次重载保留更新后字段');
       eq(bridge3.getNarrativeCharacters().newbie?.name, '新人', era.label + ' 二次重载保留新建角色');
       eq(bridge3.getVisualCharacters().rin?.name, '白石凛', era.label + ' 二次重载保留视觉角色');
+      eq(bridge3.getVisualCharacters().rin?.prose?.[0]?.label, '泪痣', era.label + ' 二次重载保留角色 prose');
+      if (era.expectOutfit) {
+        eq(bridge3.getVisualOutfits().sailor?.prose?.[0]?.weight, 1.2, era.label + ' 二次重载保留衣服 prose');
+      }
       eq(bridge3.getFloorImagetags('floor_2').length, 1, era.label + ' 二次重载保留 imagetags');
       await bridge3.dispose();
       void k2; void k3;

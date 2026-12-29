@@ -1283,7 +1283,8 @@ export function createKamiPostProcService(env) {
             if (hasSolveOps && typeof sanitizeIllustrationSolveOps === 'function') {
               var cleaned = sanitizeIllustrationSolveOps(parsed.solveOps, {
                 existingNarrative: solve.getNarrativeCharacters(),
-                existingVisual: preVisualChars
+                existingVisual: preVisualChars,
+                existingOutfits: typeof solve.getVisualOutfits === 'function' ? (solve.getVisualOutfits() || {}) : {}
               });
               if (cleaned.ops.length) {
                 /* 非 $group 顶层提交，单条算子校验失败不影响其余算子与 imagetags */
