@@ -315,6 +315,22 @@ const EXPECTED_BUILTIN_ARTIST_IDS = [
 ok(Array.isArray(naiPure.BUILTIN_ARTIST_PRESETS) && naiPure.BUILTIN_ARTIST_PRESETS.length === 5, '内置 5 套画师串');
 eq(naiPure.BUILTIN_ARTIST_PRESETS.map(p => p.id), EXPECTED_BUILTIN_ARTIST_IDS, '内置画师串声明顺序正确');
 ok(naiPure.BUILTIN_ARTIST_PRESETS[0].positive.includes('artist:shion (mirudakemann)'), '内置默认画师串包含用户指定画师');
+/* 星彩华美只负责画风，人物、服装、场景与采样继续使用本轮输入。 */
+{
+  const gal = naiPure.BUILTIN_ARTIST_PRESETS.find(p => p.id === 'builtin-artist-galgame');
+  const scene = 'rainy night, train platform, hard shadows';
+  const composed = composeNaiPrompt({
+    artistPreset: gal, parsed: { ...wb.blocks[0].parsed, scene },
+    visualChars: { alice: { name: 'alice', aliases: ['爱丽丝'], base: 'silver hair', wardrobe: 'navy raincoat' } }
+  });
+  const payload = buildNaiGeneratePayload({ model: 'nai-diffusion-5-full', composed, presetSampling: gal.params, globalSampling: { scale: 5.5 } });
+  ok(payload.input.includes('artist:bekkankou::') && payload.input.includes('artist:natsuno io::') && payload.input.includes('game cg::'), '星彩华美的两位主画师与 CG 权重传入 V5 Full');
+  ok(payload.input.includes(scene) && !/light novel illustration|bishoujo|crystalline lighting|sunbeams/.test(payload.input), '星彩华美保留场景，不预设人物性别或固定光源');
+  ok(payload.parameters.characterPrompts[0].prompt.includes('navy raincoat'), '星彩华美保留衣柜');
+  const uc = payload.parameters.negative_prompt.split(',').map(t => t.trim());
+  ok(uc.includes('dialogue box') && !['dark moody','harsh shadows','monochrome','lineart','navy raincoat'].some(t => uc.includes(t)), '抑制游戏对话框，保留暗景、硬影、线稿和衣柜');
+  eq(payload.parameters.scale, 5.5, '星彩华美继承全局采样');
+}
 const titledSample = '<image>\n<font color="steelblue">图1：雨巷执伞对峙</font>\nimage###size:landscape; Scene Composition: rain, alley;###\n</image>';
 const twb = parseImageWrapperBlocks(titledSample, 'image###', '###');
 eq(twb.blocks.length, 1);
