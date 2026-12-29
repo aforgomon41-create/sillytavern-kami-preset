@@ -379,7 +379,7 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const ilUpg2 = ppUpg2.getState().illustration;
-  eq(ilUpg2.defaultPromptRev, 4, 'rev2 状态升级到当前默认提示词版本 4');
+  eq(ilUpg2.defaultPromptRev, 5, 'rev2 状态升级到当前默认提示词版本 5');
   eq(ilUpg2.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev2 旧默认任务提示词升级为新版');
   eq(ilUpg2.promptTpls.find(t => t.name === '默认').task, postprocPure.DEFAULT_POSTPROC_TASK, '「默认」模板同步换成新版');
   eq(ilUpg2.promptTpls.find(t => t.name === '我的模板').task, '保留我的自定义任务', '自定义任务模板不被升级覆盖');
@@ -406,10 +406,35 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const ilUpg3 = ppUpg3.getState().illustration;
-  eq(ilUpg3.defaultPromptRev, 4, 'rev3 状态平滑升级到 rev4');
+  eq(ilUpg3.defaultPromptRev, 5, 'rev3 状态平滑升级到 rev5');
   eq(ilUpg3.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev3 未自定义默认任务同步更新至含换装提醒的新版');
   eq(ilUpg3.promptTpls.find(t => t.name === '定制').task, '保留定制模板', 'rev3 升级保留自定义模板');
   ppUpg3.shutdown();
+
+  /* rev4 未自定义任务与衣柜提示词平滑升级到 rev5 */
+  const lsUpg4 = makeMemLs();
+  const rev4Task = '你是「NovelAI V5 电影感视觉分镜导演」。\n【一、自适应导演美学与叙事节奏】\nrev4 默认任务';
+  lsUpg4.setItem('kami-store-v1:local:postproc', JSON.stringify({
+    _ts: 3000, v2: true,
+    illustration: {
+      enabled: true, autoRun: false, minChars: 100, writeMode: 'solve', maintainWardrobe: true,
+      defaultPromptRev: 4, taskCustom: false, wardrobeCustom: false,
+      promptConfig: { modelAdapter: 'auto', wardrobePrompt: '旧版未定制衣柜提示词' },
+      prompts: { head: [], taskRole: 'system', task: rev4Task, tail: [] },
+      promptTpls: [{ name: '默认', head: [], taskRole: 'system', task: rev4Task, tail: [] }],
+      promptTplCurrent: '默认'
+    }
+  }));
+  const ppUpg4 = createKamiPostProcService({
+    host: makeHost(lsUpg4), localStorage: () => lsUpg4, llmPool: pool,
+    readVariables: () => ({}), writeVariables: () => {},
+    createLocalStore: createKamiLocalStore
+  });
+  const ilUpg4 = ppUpg4.getState().illustration;
+  eq(ilUpg4.defaultPromptRev, 5, 'rev4 状态平滑升级到 rev5');
+  eq(ilUpg4.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev4 未自定义默认任务更新到 rev5');
+  eq(ilUpg4.promptConfig.wardrobePrompt, '', 'rev4 未自定义衣柜提示词重置以跟随 rev5 默认');
+  ppUpg4.shutdown();
 
   /* 主模型 <char_setting> 独立于二次处理开关落库、幂等去重与叙事注入解耦 */
   const submittedOps = [];
@@ -996,14 +1021,22 @@ function makeHost(ls, fetchImpl) {
         eq(bridge2.getNarrativeThreads().th1?.title, '失窃案', era.label + ' 保留 narrative.threads.th1');
       }
 
-      // Verify post-migration partial field update & default filling
+      // Verify post-migration partial field update & default filling (+ prose passthrough persistence)
       await bridge2.submitOps({
         $set: {
           'narrative.characters.rin.status': '受伤休养',
           'narrative.characters.newbie': { name: '新人' },
-          'narrative.threads.th_new': { title: '新暗线' }
+          'narrative.threads.th_new': { title: '新暗线' },
+          'visual.characters.rin.prose': [{ id: 'cp1', label: '泪痣', text: 'a tiny mole beneath her left eye, paired with a silver crescent earring', weight: 1.25, zone: 'head', enabled: true }]
         }
       });
+      if (era.expectOutfit) {
+        await bridge2.submitOps({
+          $set: {
+            'visual.outfits.sailor.prose': [{ id: 'op1', label: '领结刺绣', text: 'a crimson silk bow stitched with gold waves, brass anchor pin', weight: 1.2, zone: 'upper', enabled: true }]
+          }
+        });
+      }
       eq(bridge2.getNarrativeCharacters().rin?.status, '受伤休养', era.label + ' 迁移后支持部分字段 $set');
       eq(bridge2.getNarrativeCharacters().newbie?.tier, '配角', era.label + ' 迁移后新建角色自动补齐 tier 默认值');
       eq(bridge2.getNarrativeCharacters().newbie?.status, '', era.label + ' 迁移后新建角色自动补齐 status 默认值');
@@ -1018,6 +1051,10 @@ function makeHost(ls, fetchImpl) {
       eq(bridge3.getNarrativeCharacters().rin?.status, '受伤休养', era.label + ' 二次重载保留更新后字段');
       eq(bridge3.getNarrativeCharacters().newbie?.name, '新人', era.label + ' 二次重载保留新建角色');
       eq(bridge3.getVisualCharacters().rin?.name, '白石凛', era.label + ' 二次重载保留视觉角色');
+      eq(bridge3.getVisualCharacters().rin?.prose?.[0]?.label, '泪痣', era.label + ' 二次重载保留角色 prose');
+      if (era.expectOutfit) {
+        eq(bridge3.getVisualOutfits().sailor?.prose?.[0]?.weight, 1.2, era.label + ' 二次重载保留衣服 prose');
+      }
       eq(bridge3.getFloorImagetags('floor_2').length, 1, era.label + ' 二次重载保留 imagetags');
       await bridge3.dispose();
       void k2; void k3;

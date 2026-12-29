@@ -371,6 +371,7 @@ export function expandPanelGestures(root, code) {
     ['SLOP_CLEAN','_slop-clean.js'],
     ['HUB_FIT','_hub-fit.js'],
     ['LOCAL_STORE','_local-store.js'],
+    ['PRESET_SWITCHES','_preset-switches.js'],
     ['RESUME_PURE','_resume-pure.js'],
     ['LLM_POOL','_llm-pool.js'],
     ['TAG_CATALOG','_tag-catalog.js'],

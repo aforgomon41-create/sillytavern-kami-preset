@@ -210,6 +210,15 @@ export interface PreviewSlotState {
   activeImageId: string;
   activeUrl: string;
 }
+export type VisualProseZone = 'all' | 'head' | 'upper' | 'lower' | 'back';
+export interface VisualProseSegment {
+  id?: string;
+  label?: string;
+  text: string;
+  weight?: number;
+  zone?: VisualProseZone;
+  enabled?: boolean;
+}
 export type VisualTraits = Record<string, string[]>;
 export type OutfitParts = Record<string, string[]>;
 export interface OutfitRecord {
@@ -218,6 +227,7 @@ export interface OutfitRecord {
   folder?: string;
   builtin?: boolean;
   parts: OutfitParts;
+  prose?: VisualProseSegment[];
   uc: string[];
 }
 export interface VisualCharData {
@@ -231,6 +241,7 @@ export interface VisualCharData {
   copyright?: string;
   useDefaultOutfit?: boolean;
   traits?: VisualTraits;
+  prose?: VisualProseSegment[];
   activeOutfitId?: string;
   outfitOverride?: { add: string[]; remove: string[] };
   base?: string;

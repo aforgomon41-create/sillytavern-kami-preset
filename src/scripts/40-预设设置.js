@@ -128,6 +128,7 @@
   /* 「清八股」纯逻辑（src/scripts/_slop-clean.js）：纯文本禁词 → 替换词列表随机替换（直接修改原始正文，保护标签与非正文区）。 */
   /* @@KAMI_SLOP_CLEAN@@ */
   /* @@KAMI_LOCAL_STORE@@ */
+  /* @@KAMI_PRESET_SWITCHES@@ */
 
   /* ───────── 宿主窗口 ───────── */
 
@@ -332,6 +333,7 @@
       }
       /* 写完再发事件：只有真的改过东西才需要让原生面板重画 */
       notifyPresetChanged(raw.ctx);
+      if (!replayingSwitches) { try { persistCurrentSwitches(); } catch (eSw) { } }
       log('写入 prompt_order：改动 ' + changed + ' 条' + (missing.length ? ('，找不到 ' + missing.length + ' 条') : '') +
         '（saveSettingsDebounced 共 ' + saveCount + ' 次）');
     } else {
@@ -1954,6 +1956,31 @@
     setTimeout(function () { try { HOST.location.reload(); } catch (e) { try { location.reload(); } catch (e2) { } } }, INHERIT_RELOAD_MS);
   }
 
+  function persistInheritedSwitches(merged) {
+    if (!switchStore || !merged || typeof merged !== 'object' || typeof extractPresetSwitchSnapshot !== 'function' || typeof isKamiSwitchTree !== 'function') {
+      return;
+    }
+    try {
+      var ord = pickOrder(merged);
+      if (!ord || !Array.isArray(ord.order)) { return; }
+      var tree = null;
+      try {
+        tree = parsePreset({
+          name: merged.name || merged.preset_name || '当前预设',
+          prompts: merged.prompts || [],
+          prompt_order: [ord]
+        });
+      } catch (eParse) { tree = null; }
+      if (!tree || !isKamiSwitchTree(tree, ord.order)) { return; }
+      var mVars = merged.extensions && merged.extensions.tavern_helper && merged.extensions.tavern_helper.variables && merged.extensions.tavern_helper.variables[VARS_KEY];
+      var mModel = (mVars && typeof mVars.currentModel === 'string' && mVars.currentModel) ? mVars.currentModel : currentModel;
+      var mDialog = (mVars && mVars.dialogSaved && typeof mVars.dialogSaved === 'object' && mVars.dialogSaved.on) ? mVars.dialogSaved : dialogSaved;
+      var snap = extractPresetSwitchSnapshot(tree, ord.order, { currentModel: mModel, dialogSaved: mDialog });
+      lastSwitchSnap = snap;
+      switchStore.save(snap, { silentDirty: true });
+    } catch (e) { log('继承后同步条目开关镜像失败：' + ((e && e.message) || e)); }
+  }
+
   function applyInheritedToLive(merged, targetName) {
     if (disposed || savingBusy()) { return { ok: false, msg: disposed ? '脚本已关闭' : SAVE_BUSY }; }
     if (!merged || typeof merged !== 'object') { return { ok: false, msg: '合并结果不是一份预设' }; }
@@ -1993,6 +2020,7 @@
     /* 写完之后把酒馆的预设选择钉回当前这一份（保存通道自己会挪它） */
     var sel = restorePresetSelection(ctx, r.name || targetName);
     syncHelperStore(merged);
+    persistInheritedSwitches(merged);
     log('继承写盘完成：覆盖 ' + changed.length + ' 个字段（' + (changed.join('、') || '无变化') +
       '）→ 酒馆自己的通道落到「' + (r.name || targetName) + '」' +
       (sel.checked ? ('；预设选择=' + (sel.ok ? '正确' : '没拨回来')) : ''));
@@ -2048,6 +2076,7 @@
       syncModel(pairs[i].identifier, pairs[i].value);
     }
     saveVars();
+    try { persistCurrentSwitches(); } catch (eSw) { }
     renderStatus();
     log('选中模型 ' + emoji + '（改动 ' + pairs.length + ' 条，当前模型闸门已重刷）' +
       (skipped.length ? '；按「非必要不开」跳过 ' + skipped.length + ' 条：' + skipped.join('、') : ''));
@@ -2229,6 +2258,142 @@
       }
     }
   }) : null;
+
+  var SWITCH_VARS_KEY = 'kami-preset-switches';
+  var lastPresetSwitchName = '';
+  var lastSwitchSnap = null;
+  var replayingSwitches = false;
+  var switchesReady = false;
+
+  var switchStore = typeof createKamiLocalStore === 'function' ? createKamiLocalStore({
+    host: HOST,
+    namespace: 'preset-switches',
+    varKey: SWITCH_VARS_KEY,
+    readVariables: readPresetScriptVars,
+    writeVariables: writePresetScriptVars,
+    onScopeChange: function () {
+      if (disposed || inheritReloading) { return; }
+      if (!switchStore.isDirty()) {
+        syncPresetSwitchesOnLoad('scope-ready');
+      } else {
+        var cur = captureLiveSwitchSnapshot(liveData);
+        if (cur) {
+          lastSwitchSnap = cur;
+          switchStore.save(cur, { localOnly: true, silentDirty: true });
+        }
+      }
+    }
+  }) : null;
+
+  function captureLiveSwitchSnapshot(rawTree) {
+    if (!rawTree || !rawTree.ok || !rawTree.tree || !rawTree.order || !Array.isArray(rawTree.order.order)) {
+      return null;
+    }
+    if (typeof isKamiSwitchTree !== 'function' || typeof extractPresetSwitchSnapshot !== 'function') {
+      return null;
+    }
+    if (!isKamiSwitchTree(rawTree.tree, rawTree.order.order)) { return null; }
+    return extractPresetSwitchSnapshot(rawTree.tree, rawTree.order.order, {
+      currentModel: currentModel || null,
+      dialogSaved: dialogSaved || null
+    });
+  }
+
+  function persistCurrentSwitches(opts) {
+    if (!switchStore || disposed || inheritReloading || replayingSwitches) { return false; }
+    var rawTree = readTree();
+    var snap = captureLiveSwitchSnapshot(rawTree);
+    if (!snap) { return false; }
+    lastSwitchSnap = snap;
+    var nm = presetNameNow();
+    if (nm) { lastPresetSwitchName = nm; }
+    switchStore.save(snap, opts || {});
+    return true;
+  }
+
+  function applySwitchSnapshotToLive(savedSnap, reason) {
+    var norm = typeof normalizePresetSwitchSnapshot === 'function' ? normalizePresetSwitchSnapshot(savedSnap) : null;
+    if (!norm) { return false; }
+    if (!liveData || !liveData.ok || typeof isKamiSwitchTree !== 'function' || !isKamiSwitchTree(liveData.tree, liveData.order.order)) {
+      return false;
+    }
+    var lockedMap = collectLockedSwitchIds(liveData.tree);
+    var pairs = diffPresetSwitchSnapshot(liveData.order.order, norm.entries, lockedMap);
+    var metaChanged = false;
+    replayingSwitches = true;
+    try {
+      if (pairs.length > 0) {
+        var res = commit(pairs);
+        if (!res.ok) { log('恢复条目开关失败（' + reason + '）：' + res.msg); return false; }
+        for (var i = 0; i < pairs.length; i++) { syncModel(pairs[i].identifier, pairs[i].value); }
+        log('本地持久化：已恢复 ' + pairs.length + ' 条预设开关（' + reason + '）');
+      }
+      if (norm.currentModel && liveData.tree.modelTab && Array.isArray(liveData.tree.modelTab.cards)) {
+        var hasModel = liveData.tree.modelTab.cards.some(function (c) { return c && c.emoji === norm.currentModel; });
+        if (hasModel && currentModel !== norm.currentModel) {
+          currentModel = norm.currentModel;
+          metaChanged = true;
+        }
+      }
+      var curDlgJson = '', nextDlgJson = '';
+      try { curDlgJson = JSON.stringify(dialogSaved || null); nextDlgJson = JSON.stringify(norm.dialogSaved || null); } catch (e) { }
+      if (curDlgJson !== nextDlgJson) {
+        dialogSaved = norm.dialogSaved ? { at: String(norm.dialogSaved.at || ''), on: norm.dialogSaved.on } : null;
+        metaChanged = true;
+      }
+      if (pairs.length > 0 || metaChanged) {
+        refresh(false);
+        saveVars();
+      }
+    } finally {
+      replayingSwitches = false;
+    }
+    var afterSnap = captureLiveSwitchSnapshot(liveData);
+    if (afterSnap) {
+      lastSwitchSnap = afterSnap;
+      if (switchStore) { switchStore.save(afterSnap, { silentDirty: true }); }
+    }
+    return pairs.length > 0 || metaChanged;
+  }
+
+  function syncPresetSwitchesOnLoad(trigger) {
+    if (!switchStore || disposed || inheritReloading) { return false; }
+    if (!liveData || !liveData.ok) { liveData = readTree(); }
+    var curSnap = captureLiveSwitchSnapshot(liveData);
+    if (!curSnap) { return false; }
+    var nm = presetNameNow();
+    if (nm) { lastPresetSwitchName = nm; }
+    var loaded = switchStore.load();
+    switchesReady = true;
+    if (loaded && loaded.source === 'local' && loaded.data) {
+      var savedLocal = normalizePresetSwitchSnapshot(loaded.data);
+      if (savedLocal) {
+        var changed = applySwitchSnapshotToLive(savedLocal, trigger || 'local');
+        if (!changed) {
+          lastSwitchSnap = curSnap;
+          var allVars = readPresetScriptVars();
+          if (!allVars || !allVars[SWITCH_VARS_KEY]) {
+            switchStore.save(curSnap, { silentDirty: true });
+          }
+        }
+        return changed;
+      }
+    } else if (loaded && loaded.source === 'vars' && loaded.data) {
+      var savedVars = normalizePresetSwitchSnapshot(loaded.data);
+      if (savedVars) {
+        lastSwitchSnap = curSnap;
+        if (!presetSwitchSnapshotsEqual(curSnap, savedVars)) {
+          return applySwitchSnapshotToLive(savedVars, trigger || 'vars');
+        }
+        return false;
+      }
+    }
+    lastSwitchSnap = curSnap;
+    if (switchStore.getScope() !== null) {
+      switchStore.save(curSnap, { silentDirty: true });
+    }
+    return false;
+  }
 
   function readVars() {
     var all = readPresetScriptVars();
@@ -2463,6 +2628,7 @@
     continuationEnvelope = null;
     disposed = true;
     if (presetStore) { try { presetStore.dispose(); } catch (e) { } }
+    if (switchStore) { try { switchStore.dispose(); } catch (e) { } }
     if (tagReferenceRelease) { tagReferenceRelease(); tagReferenceRelease = null; }
     unbindChatFloorWatch();
     tagFixCurFloor = -1; tagFixSelection = null;
@@ -2506,7 +2672,28 @@
       else if (changed && typeof changed.stop === 'function') { unsubs.push(changed); }
       /* 新界面（读写桥）跟着预设变化重读：切预设、在酒馆原生面板里改开关，都会发这个事件 */
       if (tavern_events.OAI_PRESET_CHANGED_AFTER) {
-        var presetChanged = eventOn(tavern_events.OAI_PRESET_CHANGED_AFTER, function () { if (!disposed) { refresh(false); toolsNotify(); } });
+        var presetChanged = eventOn(tavern_events.OAI_PRESET_CHANGED_AFTER, function () {
+          if (disposed || replayingSwitches || inheritReloading) { return; }
+          refresh(false);
+          if (switchStore && liveData && liveData.ok) {
+            var nowName = presetNameNow();
+            if (!switchesReady || (nowName && lastPresetSwitchName && nowName !== lastPresetSwitchName)) {
+              syncPresetSwitchesOnLoad('preset-switch');
+            } else if (switchStore.getScope() !== null) {
+              var curAllVars = readPresetScriptVars();
+              if ((!curAllVars || !curAllVars[SWITCH_VARS_KEY]) && switchStore.readLocal()) {
+                syncPresetSwitchesOnLoad('preset-reimport');
+              } else {
+                var snapNow = captureLiveSwitchSnapshot(liveData);
+                if (snapNow && !presetSwitchSnapshotsEqual(snapNow, lastSwitchSnap)) {
+                  lastSwitchSnap = snapNow;
+                  switchStore.save(snapNow);
+                }
+              }
+            }
+          }
+          toolsNotify();
+        });
         if (typeof presetChanged === 'function') { unsubs.push({ stop: presetChanged }); }
         else if (presetChanged && typeof presetChanged.stop === 'function') { unsubs.push(presetChanged); }
       }
@@ -2543,8 +2730,10 @@
     log('启动 v' + VERSION + '（解析器、兜底皮肤、标签处理逻辑已内联）');
     readVars();
     if (presetStore) { presetStore.resolveScope(); }
+    if (switchStore) { switchStore.resolveScope(); }
     syncTagReferenceResponse();
     refresh(true);
+    syncPresetSwitchesOnLoad('boot');
     log('读活设置：' + (liveData.ok
       ? ('预设「' + liveData.preset.name + '」· prompt_order ' + liveData.order.order.length + ' 条 · tab ' + view.length)
       : ('失败 —— ' + liveData.error)));

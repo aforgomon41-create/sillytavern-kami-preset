@@ -28,6 +28,14 @@ export var OUTFIT_PART_FIELDS = [
   { key: 'extra', label: '裸露状态与细节', category: 'exposure' }
 ];
 
+export var PROSE_ZONE_OPTIONS = [
+  { value: 'all', label: '通用' },
+  { value: 'head', label: '头部/面部' },
+  { value: 'upper', label: '上身/肩胸' },
+  { value: 'lower', label: '下身/鞋袜' },
+  { value: 'back', label: '背面' }
+];
+
 export var REMOTE_TAG_DICT_SOURCES = {
   general: [
     'https://testingcf.jsdelivr.net/gh/amenorira/danbooru-tags-data-zh@main/tags/general.csv',
@@ -330,7 +338,17 @@ export var BUILTIN_GLOBAL_OUTFITS = [
       accessories: ['exposed skin'],
       extra: ['no bra', 'no panties', 'bare shoulders', 'bare back', 'collarbone', '1.3::bare breasts::', '1.3::nipples::', 'areolae', 'navel']
     },
-    uc: ['clothes', 'clothing', 'dress', 'shirt', 'skirt', 'pants', 'shorts', 'jacket', 'underwear', 'bra', 'panties', 'lingerie', 'swimsuit', 'bikini', 'socks', 'thighhighs', 'pantyhose', 'shoes', 'boots', 'uniform', 'apron', 'towel']
+    prose: [
+      {
+        id: 'builtin-nude-prose',
+        label: '全裸无衣锁定',
+        text: 'completely naked body with unobstructed bare skin, bare shoulders and collarbone, wearing no garments or undergarments of any kind',
+        weight: 1.25,
+        zone: 'all',
+        enabled: true
+      }
+    ],
+    uc: ['clothes', 'clothing', 'dress', 'shirt', 'top', 'blouse', 'sweater', 'tank top', 'camisole', 'collar', 'sailor collar', 'neckline', 'sleeves', 'straps', 'spaghetti straps', 'skirt', 'pants', 'shorts', 'jacket', 'underwear', 'bra', 'panties', 'lingerie', 'swimsuit', 'bikini', 'socks', 'thighhighs', 'pantyhose', 'shoes', 'boots', 'uniform', 'apron', 'towel', 'clothed', 'dressed']
   },
   {
     id: 'builtin-outfit-topless',
@@ -347,7 +365,7 @@ export var BUILTIN_GLOBAL_OUTFITS = [
       accessories: [],
       extra: ['1.5::topless::', '1.4::bare breasts::', '1.4::nipples::', '1.2::areolae::', '1.3::no bra::', 'bare shoulders', 'bare back', 'collarbone', 'navel']
     },
-    uc: ['shirt', 'top', 'blouse', 't-shirt', 'bra', 'sweater', 'jacket', 'coat', 'dress', 'bikini top']
+    uc: ['shirt', 'top', 'blouse', 't-shirt', 'bra', 'sweater', 'tank top', 'camisole', 'collar', 'sailor collar', 'neckline', 'sleeves', 'straps', 'spaghetti straps', 'jacket', 'coat', 'dress', 'bikini top', 'clothed']
   },
   {
     id: 'builtin-outfit-naked-apron',
@@ -668,6 +686,74 @@ export function normalizeTagList(v) {
   return out;
 }
 
+var PROSE_ZONES = { all: 1, head: 1, upper: 1, lower: 1, back: 1 };
+
+export function normalizeProseSegment(raw, idx) {
+  var obj = null, rawText = '', explicitWeight;
+  if (typeof raw === 'string') {
+    rawText = tcTrim(raw);
+  } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    obj = raw;
+    rawText = tcTrim(raw.text !== undefined ? raw.text : (raw.content !== undefined ? raw.content : (raw.prompt !== undefined ? raw.prompt : '')));
+    if (raw.weight !== undefined && raw.weight !== null && raw.weight !== '') {
+      var wn = Number(raw.weight);
+      if (Number.isFinite(wn)) { explicitWeight = wn; }
+    }
+  } else {
+    return null;
+  }
+  if (!rawText) { return null; }
+  rawText = rawText.replace(/\r?\n+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  var outerM = /^([-+]?\d+(?:\.\d+)?)::([\s\S]*?)\s*::\s*$/.exec(rawText);
+  if (outerM) {
+    var ow = Number(outerM[1]);
+    if (explicitWeight === undefined && Number.isFinite(ow)) { explicitWeight = ow; }
+    rawText = tcTrim(outerM[2]);
+  }
+  var text = rawText.replace(/"/g, '').replace(/::/g, ' ').replace(/\s{2,}/g, ' ').replace(/^[,，\s]+|[,，\s]+$/g, '').trim();
+  if (!text) { return null; }
+  var w = explicitWeight !== undefined ? Math.max(-5, Math.min(5, Number(explicitWeight.toFixed(2)))) : 1;
+  if (!Number.isFinite(w) || Math.abs(w - 1) < 0.001) { w = 1; }
+  var rawZone = obj && typeof obj.zone === 'string' ? tcTrim(obj.zone).toLowerCase() : 'all';
+  var zone = PROSE_ZONES[rawZone] ? rawZone : 'all';
+  var label = obj && typeof obj.label === 'string' ? tcTrim(obj.label).replace(/\r?\n+/g, ' ') : '';
+  var id = obj && typeof obj.id === 'string' && tcTrim(obj.id) ? tcTrim(obj.id) : ('prose-' + ((typeof idx === 'number' ? idx : 0) + 1));
+  return {
+    id: id,
+    label: label,
+    text: text,
+    weight: w,
+    zone: zone,
+    enabled: obj ? obj.enabled !== false : true
+  };
+}
+
+export function normalizeProseList(raw) {
+  var list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+  var out = [], seenIdx = Object.create(null);
+  for (var i = 0; i < list.length; i++) {
+    var seg = normalizeProseSegment(list[i], out.length);
+    if (!seg) { continue; }
+    var key = seg.text.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!key) { continue; }
+    if (seenIdx[key] !== undefined) {
+      out[seenIdx[key]] = seg;
+      continue;
+    }
+    seenIdx[key] = out.length;
+    out.push(seg);
+  }
+  return out;
+}
+
+export function formatProseSegment(seg) {
+  var norm = normalizeProseSegment(seg, 0);
+  if (!norm || norm.enabled === false || !norm.text) { return ''; }
+  if (Math.abs(norm.weight - 1) < 0.001) { return norm.text; }
+  var w = Number(norm.weight.toFixed(2));
+  return w + '::' + norm.text + (/\d$/.test(norm.text) ? ' ::' : '::');
+}
+
 export function emptyVisualTraits() {
   var o = {};
   for (var i = 0; i < VISUAL_TRAIT_FIELDS.length; i++) { o[VISUAL_TRAIT_FIELDS[i].key] = []; }
@@ -711,6 +797,7 @@ export function normalizeOutfitRecord(raw, fallbackId) {
     builtin: !!raw.builtin,
     userEdited: !!raw.userEdited,
     parts: parts,
+    prose: normalizeProseList(raw.prose),
     uc: normalizeTagList(raw.uc)
   };
 }
@@ -737,6 +824,7 @@ export function normalizeVisualChar(raw, fallbackId) {
     copyright: tcTrim(raw.copyright || ''),
     useDefaultOutfit: !!raw.useDefaultOutfit,
     traits: traits,
+    prose: normalizeProseList(raw.prose),
     activeOutfitId: tcTrim(raw.activeOutfitId || ''),
     outfitOverride: {
       add: normalizeTagList(ovRaw.add),

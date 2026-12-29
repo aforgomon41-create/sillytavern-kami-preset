@@ -414,7 +414,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
                 <Button size="sm" variant="ghost" onClick={() => onJump('image', 'wardrobe')}>前往衣柜 {External ? <External width={13} height={13} aria-hidden="true" /> : null}</Button>
               </Row>
               <Note>
-                控制副模型如何通过 SOLVE 算子建档、换装，以及在衣服串中补全裸露状态与暴露部位标签。留空或恢复默认将随新版预设自动更新。
+                控制副模型如何通过 SOLVE 算子建档、换装、用自然语言段（<code>prose</code>）表达复杂结构与复合装饰，以及在衣服串中补全裸露状态与暴露部位标签。留空或恢复默认将随新版预设自动更新。
               </Note>
               <CommitArea
                 rows={9}

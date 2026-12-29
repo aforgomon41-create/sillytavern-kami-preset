@@ -467,4 +467,235 @@ pvSvc.shutdown();
   ok(fanComp.charCaptions[0].prompt.includes('furina (genshin impact)') && !fanComp.charCaptions[0].prompt.includes('navy school swimsuit'), '__fandom_default__ 隔离后期泳装切换');
 }
 
+/* 自然语言段（prose）整段保留/调权/剔除 + 泛化视口/裸露自洽编译器 + V5 Medium 折叠角色 UC */
+{
+  const vpFace = naiPure.resolveViewportProfile('1girl, close-up, face focus, -1.5::full body::', 'looking at viewer');
+  eq(vpFace.crop, 'face_closeup', '负权重 -1.5::full body:: 不干扰面部特写识别');
+  eq(vpFace.backOnly, false, '正面特写 backOnly 为 false');
+  eq(naiPure.resolveViewportProfile('1girl, portrait, soft lighting', 'smiling').crop, 'portrait_bust', 'portrait 识别为胸肩头像');
+  eq(naiPure.resolveViewportProfile('1girl, upper body, indoor', 'standing').crop, 'upper_body', 'upper body 识别为半身');
+  eq(naiPure.resolveViewportProfile('1girl, close-up, thigh focus, cropped torso', 'bare legs').crop, 'lower_closeup', '腿部特写识别为下身局部');
+  eq(naiPure.resolveViewportProfile('1girl, extreme close-up, hand focus, head out of frame', 'holding cup').crop, 'hand_closeup', '手部特写识别为手部局部');
+  eq(naiPure.resolveViewportProfile('1girl, from behind, standing in rain', '').backOnly, true, '纯背影 backOnly 为 true');
+  eq(naiPure.resolveViewportProfile('1girl, from behind, looking back', '').backOnly, false, '回头看 backOnly 为 false');
+
+  const complexOutfits = {
+    'builtin-outfit-nude': {
+      id: 'builtin-outfit-nude',
+      name: '全裸',
+      parts: {
+        dress: ['1.5::completely nude::', '1.3::no clothes::'],
+        legwear: ['bare legs'],
+        footwear: ['barefoot'],
+        extra: ['no panties', 'bare shoulders', 'collarbone', '1.3::bare breasts::', '1.3::nipples::', 'navel']
+      },
+      prose: [{ id: 'n1', label: '全裸无衣', text: 'completely naked body with unobstructed bare skin, bare shoulders and collarbone, wearing no garments or undergarments', weight: 1.25, zone: 'all', enabled: true }],
+      uc: ['clothes', 'shirt', 'collar', 'sailor collar', 'straps', 'dress', 'bra', 'panties']
+    },
+    'builtin-outfit-topless': {
+      id: 'builtin-outfit-topless',
+      name: '半裸·无上衣',
+      parts: { extra: ['1.5::topless::', '1.4::bare breasts::', '1.4::nipples::', 'bare shoulders'] },
+      uc: ['shirt', 'top', 'bra', 'collar']
+    },
+    'o_armored': {
+      id: 'o_armored',
+      name: '复合礼装',
+      parts: { top: ['white blouse'], bottom: ['crimson pleated skirt'], legwear: ['black thighhighs'], footwear: ['leather boots'] },
+      prose: [
+        { id: 'p_up', label: '肩甲链扣', text: 'an asymmetrical crimson cloak, fastened at the right shoulder with a brass chain and gold embroidery', weight: 1.3, zone: 'upper', enabled: true },
+        { id: 'p_low', label: '裙摆纹章', text: 'a double-layered skirt hem stitched with golden compass motifs, tiny bells along the border', weight: 1.2, zone: 'lower', enabled: true },
+        { id: 'p_off', label: '停用段', text: 'should never appear when disabled', weight: 1.5, zone: 'all', enabled: false }
+      ],
+      uc: ['uniform']
+    },
+    'o_suit': {
+      id: 'o_suit',
+      name: '西装',
+      parts: { top: ['black suit jacket', 'white shirt'], bottom: ['black pants'] },
+      uc: ['skirt']
+    },
+    'o_apron': {
+      id: 'o_apron',
+      name: '裸体围裙',
+      parts: { dress: ['1.4::naked apron::', 'white frilled apron'], extra: ['no bra', 'no panties', 'bare back'] },
+      uc: ['shirt']
+    }
+  };
+  const complexChars = {
+    lin: {
+      name: '林月',
+      kind: 'oc',
+      traits: { gender: ['girl'], hairColor: ['1.4::silver hair::'], eyes: ['amber eyes'], face: ['mole under eye'] },
+      prose: [
+        { id: 'cp_head', label: '星纹耳饰', text: 'a silver crescent earring dangling beside her jaw, catching soft moonlight', weight: 1.15, zone: 'head', enabled: true },
+        { id: 'cp_back', label: '机械翼', text: 'two articulated brass wings mounted behind her shoulders, glowing softly at every joint', weight: 1.35, zone: 'back', enabled: true }
+      ],
+      activeOutfitId: 'o_armored',
+      defaultUc: []
+    },
+    fan: {
+      name: '芙宁娜',
+      kind: 'fandom',
+      nameTag: 'furina (genshin impact)',
+      copyright: 'genshin impact',
+      traits: { gender: ['girl'] },
+      activeOutfitId: 'builtin-outfit-nude',
+      defaultUc: []
+    },
+    boy: {
+      name: '少年',
+      kind: 'oc',
+      traits: { gender: ['boy'], hairColor: ['black hair'] },
+      activeOutfitId: 'builtin-outfit-nude',
+      defaultUc: []
+    }
+  };
+
+  /* 1) 自然语言段原子保留、整段权重、停用跳过、tempRemove 按 label 剔除、new 模式跳过衣柜 prose */
+  const fullArmored = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, full body, cathedral', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_armored', prompt: 'standing' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(fullArmored.charCaptions[0].prompt.includes('1.3::an asymmetrical crimson cloak, fastened at the right shoulder with a brass chain and gold embroidery::'), '衣柜 prose 完整保留内部逗号与整段权重');
+  ok(fullArmored.charCaptions[0].prompt.includes('1.15::a silver crescent earring dangling beside her jaw, catching soft moonlight::'), '角色 prose 完整保留');
+  ok(!fullArmored.charCaptions[0].prompt.includes('should never appear'), '停用的 prose 段不输出');
+
+  const removedProse = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, full body', negative: '', characters: [{ ref: 'lin', clothingMode: 'modified', outfit: 'o_armored', tempRemove: ['肩甲链扣'], prompt: 'standing' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(!removedProse.charCaptions[0].prompt.includes('asymmetrical crimson cloak'), 'tempRemove 支持按 label 剔除衣柜 prose 段');
+  ok(removedProse.charCaptions[0].prompt.includes('double-layered skirt hem'), '未被移除的衣柜 prose 段仍保留');
+
+  const newModeProse = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, full body', negative: '', characters: [{ ref: 'lin', clothingMode: 'new', clothing: 'simple white robe', prompt: 'standing' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(!newModeProse.charCaptions[0].prompt.includes('asymmetrical crimson cloak'), 'clothingMode:new 时跳过衣柜 prose');
+
+  /* 2) 近景裁剪对穿衣角色同样生效（下身槽位与 lower prose 自动裁除） */
+  const bustArmored = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, portrait, soft lighting', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_armored', prompt: 'smiling' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(bustArmored.charCaptions[0].prompt.includes('white blouse') && bustArmored.charCaptions[0].prompt.includes('asymmetrical crimson cloak'), '胸肩头像保留上衣与 upper prose');
+  ok(!bustArmored.charCaptions[0].prompt.includes('crimson pleated skirt') && !bustArmored.charCaptions[0].prompt.includes('black thighhighs') && !bustArmored.charCaptions[0].prompt.includes('double-layered skirt hem'), '胸肩头像自动裁掉视口外裙子/袜子/靴子与 lower prose');
+
+  /* 3) 下身特写裁掉头脸发色上装与 head prose */
+  const lowerArmored = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, close-up, thigh focus, cropped head', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_armored', prompt: 'walking' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(lowerArmored.charCaptions[0].prompt.includes('crimson pleated skirt') && lowerArmored.charCaptions[0].prompt.includes('double-layered skirt hem'), '下身特写保留裙装与 lower prose');
+  ok(!lowerArmored.charCaptions[0].prompt.includes('amber eyes') && !lowerArmored.charCaptions[0].prompt.includes('silver crescent earring') && !lowerArmored.charCaptions[0].prompt.includes('white blouse'), '下身特写裁掉头脸与上衣');
+
+  /* 4) 纯背影裁掉眼睛/脸部与正面胸词，回头看时保留 */
+  const backView = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, upper body, from behind', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'builtin-outfit-nude', prompt: 'standing' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(!backView.charCaptions[0].prompt.includes('amber eyes') && backView.charCaptions[0].prompt.includes('bare back') && backView.charCaptions[0].prompt.includes('articulated brass wings'), '纯背影裁掉瞳色并保留 bare back 与 back prose');
+
+  /* 5) 头像/半身全裸：裁下身词 + 补可见区裸肩锁骨锚 + 自然语言锁定 + 负权重去衣 + 全局联动 */
+  const faceNude = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, close-up, face focus, -1.5::full body::', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'builtin-outfit-nude', prompt: 'blushing' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(faceNude.charCaptions[0].prompt.includes('1.45::bare shoulders::') && faceNude.charCaptions[0].prompt.includes('1.35::collarbone::'), '头像全裸注入可见区裸肩锁骨锚点');
+  ok(!faceNude.charCaptions[0].prompt.includes('bare legs') && !faceNude.charCaptions[0].prompt.includes('no panties') && !faceNude.charCaptions[0].prompt.includes('navel'), '头像全裸裁除视口外下身与脐部词');
+  ok(faceNude.charCaptions[0].prompt.includes('-1.8::') && faceNude.charCaptions[0].prompt.includes('sailor collar'), '头像全裸角色侧追加负权重去衣');
+  ok(faceNude.baseCaption.includes('bare shoulders') && faceNude.negativeCaption.includes('clothes'), '全员全裸头像时全局 base/negative 联动补强');
+
+  const fanBustNude = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, portrait', negative: '', characters: [{ ref: 'fan', clothingMode: 'wardrobe', outfit: 'builtin-outfit-nude', prompt: 'looking away' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(fanBustNude.charCaptions[0].prompt.includes('-2.0::') && fanBustNude.charCaptions[0].prompt.includes('official outfit'), '同人角色非原作常服全裸强化负权至 -2.0 并排除 official outfit');
+
+  const boyUpperNude = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1boy, upper body', negative: '', characters: [{ ref: 'boy', clothingMode: 'wardrobe', outfit: 'builtin-outfit-nude', prompt: 'standing' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(boyUpperNude.charCaptions[0].prompt.includes('bare chest') && !boyUpperNude.charCaptions[0].prompt.includes('bare breasts'), '男性全裸半身使用 bare chest，不误加 bare breasts');
+
+  /* 6) 正向白名单保护：全裸戴 choker、盖 blanket、穿裸体围裙不误杀 */
+  const chokerNude = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, portrait', negative: '', characters: [{ ref: 'lin', clothingMode: 'modified', outfit: 'builtin-outfit-nude', tempAdd: ['black choker', 'blanket'], prompt: 'smiling' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  const chokerUcTags = chokerNude.charCaptions[0].uc.split(',').map(s => s.trim().toLowerCase());
+  const chokerNegMatch = /-1\.8::([^:]+)::/.exec(chokerNude.charCaptions[0].prompt);
+  const chokerNegTags = chokerNegMatch ? chokerNegMatch[1].split(',').map(s => s.trim().toLowerCase()) : [];
+  ok(!chokerUcTags.includes('collar') && !chokerUcTags.includes('clothes') && !chokerNegTags.includes('collar') && !chokerNegTags.includes('clothes'), '正向含 choker / blanket 时自动从负压中剔除 collar / clothes 避免误杀');
+
+  const apronBust = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, upper body', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_apron', prompt: 'cooking' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(!apronBust.charCaptions[0].prompt.includes('naked from the shoulders up') && !apronBust.negativeCaption.includes('clothes'), '裸体围裙不被误判为全裸，不注射全裸去衣负压');
+
+  /* 7) 多人混合穿衣（一裸一穿西装）不污染全局 negativeCaption */
+  const mixedPair = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: {
+      scene: '1girl, 1boy, upper body',
+      negative: '',
+      characters: [
+        { ref: 'lin', clothingMode: 'wardrobe', outfit: 'builtin-outfit-nude', prompt: 'hugging' },
+        { ref: 'boy', clothingMode: 'wardrobe', outfit: 'o_suit', prompt: 'standing' }
+      ]
+    },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  ok(!mixedPair.negativeCaption.includes('clothes') && !mixedPair.negativeCaption.includes('shirt'), '多人中存在穿衣角色时绝不污染全局 negativeCaption');
+
+  /* 8) NAI V5 Medium：API 保持 charPrompts[].uc === ''，并将衣柜 uc 折叠为末尾负权重 */
+  const v5mComp = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full-medium',
+    parsed: { scene: '1girl, full body', negative: '', characters: [{ ref: 'boy', clothingMode: 'wardrobe', outfit: 'o_suit', prompt: 'standing' }] },
+    visualChars: complexChars,
+    visualOutfits: complexOutfits,
+    useWardrobe: true
+  });
+  const v5mPayload = buildNaiGeneratePayload({ model: 'nai-diffusion-5-full-medium', composed: v5mComp, width: 832, height: 1216 });
+  eq(v5mPayload.parameters.characterPrompts[0].uc, '', 'V5 Medium 维持 API 角色级 uc 为空串');
+  ok(v5mPayload.parameters.characterPrompts[0].prompt.includes('-1.5::skirt::'), 'V5 Medium 自动将角色/衣柜 uc 折叠进末尾负权重生效');
+}
+
 console.log('✓ NAI 纯引擎与解析器：' + count + ' 项通过');

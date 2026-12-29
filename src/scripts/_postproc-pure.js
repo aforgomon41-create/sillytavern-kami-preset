@@ -39,8 +39,8 @@ export var POSTPROC_MODEL_ADAPTERS = {
         role: 'user',
         content: [
           '【中英分域硬约束】',
-          '- title、anchor.quote、role/narrativeHint、角色中文名、衣服中文名与文件夹名使用简体中文；',
-          '- scene、prompt、traits.*、parts.*、tempAdd、tempRemove、uc、negative、nameTag、copyright 必须全部使用英文 NovelAI V5 标签（复杂空间/多人互动句亦用简洁英文自然语言），严禁混入中文！',
+          '- title、anchor.quote、role/narrativeHint、角色中文名、衣服中文名、文件夹名与 prose[].label 使用简体中文；',
+          '- scene、prompt、traits.*、parts.*、prose[].text、tempAdd、tempRemove、uc、negative、nameTag、copyright 必须全部使用英文 NovelAI V5 标签或英文自然语言（复杂结构与空间/多人互动句亦用简洁英文自然语言），严禁混入中文！',
           '- 现在直接输出合法 JSON 对象，勿附带多余寒暄。'
         ].join('\n')
       }
@@ -81,7 +81,7 @@ export function detectPostProcModelAdapter(modelName) {
   return 'none';
 }
 
-export var POSTPROC_DEFAULT_PROMPT_REV = 4;
+export var POSTPROC_DEFAULT_PROMPT_REV = 5;
 
 export var DEFAULT_POSTPROC_PROMPT_CONFIG = {
   modelAdapter: 'auto', // 'auto' | 'gemini' | 'ds_glm' | 'claude' | 'none'
@@ -125,6 +125,10 @@ export var DEFAULT_POSTPROC_WARDROBE_PROMPT = [
   '  - 原创：`kind: "oc"`、`nameTag: ""`，在 10 维 `traits`（`gender / age / body / hairColor / hairStyle / eyes / face / species / accessories / extra`）中填入丰富英文标签，核心辨识特征大胆加权（如 `1.4::silver hair::`、`1.3::mole under eye::`）；`gender` 写 `girl` / `boy`（不带数字，防干扰总人数）；可附带 `narrativeHint`（一句中文简述，仅当角色无叙事记录时落入 `narrative`）。',
   '  - 同人：`kind: "fandom"`、`nameTag` 填标准 Danbooru 角色 Tag（如 `furina (genshin impact)`），`copyright` 填作品 Tag；穿原作常服时 `useDefaultOutfit: true`。',
   '- **新衣服签名细则**：`visual.outfits.<id>` 含 `name`、`parts`（`top / bottom / dress / outer / legwear / footwear / accessories / extra`）、`uc`；每件服装写明颜色 + 款式 + 长度（裙/靴/袜/外套必标长度），核心材质与主色大胆加权 `1.2~1.5::...::`。',
+  '- **自然语言描述段 `prose`（复杂结构、复合装饰与部位连接关系）**：',
+  '  - 简单基础特征（发色/瞳色/肤色/单品颜色长度等）继续写结构化 `traits.*` / `parts.*`，便于标签检索、`tempRemove` 局部脱衣与复用；',
+  '  - 遇到短 Danbooru Tag 难以精确表达的**复杂结构**（不对称披肩与链扣连接、多层叠穿裁剪与开衩走向、机械义肢/外骨骼关节、异形角翼与光环相对排布）、**复合装饰**（特定部位刺绣纹样、宝石镶嵌、缎带缠绕路径、徽章流苏层次）或特殊材质/战损/纹身走向时，**主动写入** `visual.characters.<id>.prose` 或 `visual.outfits.<id>.prose`；',
+  '  - `prose` 为对象数组：`[{ "label": "简短中文标题", "text": "简洁画面导向的英文自然语言句（禁英文双引号）", "weight": 1.2, "zone": "all|head|upper|lower|back" }]`。建议单个实体 `0~3` 段、每段聚焦单一复杂结构（约 10~35 英文词），按主次设整段 `weight`（默认 `1`，常用 `0.8~1.5`）；`zone` 可选，便于近景裁切时自动隐藏视口外描述（如裙摆刺绣填 `lower`，背翼填 `back`）。',
   '- 无任何新增或永久变更时，`solve_ops` 返回 `[]`。'
 ].join('\n');
 
@@ -175,6 +179,7 @@ export var DEFAULT_POSTPROC_TASK = [
   '  - **入画角色隔离**：每个入画角色独立放入 `characters[]`；已有角色填 `ref` 后，固定外貌与常服由引擎自动拼装，禁止重复抄写固定发色瞳色。',
   '  - **无脸局部特写的 `ref` 防拉远处理**：当拍纯手部、足部、衣角等**不包含面部**的极近局部特写时，为防止 `ref` 自动拼装的发色瞳色与全身常服把镜头强行拉远，优先使用 `tempRemove` 移除视口外的全身服饰，或在无需角色面容识别时省略 `ref`，仅在描述中精准写出可见的局部特征（如袖口款式、配饰、肤色、指甲、袜边与具体动作）。',
   '  - **动态栏 `prompt` 必须严格服从当前景别与裁切范围，只写画面中真正可见的部位与状态**：',
+  '    - **视口外不省略 `outfit` 绑定**：无论采用半身（`upper body` / `bust`）、头像/面部特写（`portrait` / `close-up` / `face focus`）、下身局部特写还是纯背影，**严禁因局部画幅省略角色 `outfit`**（如角色全裸拍头像/半身仍必须显式填 `outfit: "builtin-outfit-nude"`），并须在 `prompt` 与 `scene` 补写当前视口内**真正可见**的边缘状态锚点（如全裸半身/头像必写 `bare shoulders, collarbone, bare upper chest`，下身真空腿部特写写可见的下身裸露锚点，纯背影不写瞳色与正面特征）；',
   '    - 全景/中景：写躯干朝向、核心动作、视线方向、表情基调与衣物/连续状态；',
   '    - 面部/眼神特写：**只写**面部微表情、眼神光/瞳孔变化、视线方向、唇部状态、汗珠/泪痕/红晕及入画的颈肩边缘，**严禁**写双手动作或下半身/躯干姿态（否则 V5 会强行拉远镜头）；',
   '    - 局部肢体特写：**只写**该入画部位的动作、肌理、接触状态与局部衣物边缘，**严禁**写面部表情或视线。',
@@ -347,10 +352,79 @@ function ppPickFields(src, allowed) {
 }
 
 var PP_NARRATIVE_FIELDS = ['name', 'role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits'];
-var PP_VISUAL_FIELDS = ['kind', 'name', 'folder', 'aliases', 'nameTag', 'copyright', 'useDefaultOutfit', 'traits', 'activeOutfitId', 'outfitOverride', 'base', 'wardrobe', 'outfits', 'defaultUc'];
+var PP_VISUAL_FIELDS = ['kind', 'name', 'folder', 'aliases', 'nameTag', 'copyright', 'useDefaultOutfit', 'traits', 'prose', 'activeOutfitId', 'outfitOverride', 'base', 'wardrobe', 'outfits', 'defaultUc'];
 var PP_ALLOWED_SOLVE_OPS = ['$set', '$push', '$pull', '$unset'];
 var PP_ALLOWED_NARR_HINT_FIELDS = ['name', 'role', 'appearanceText', 'tier'];
 var PP_TAG_ARRAY_LEAF_KEYS = { aliases: 1, defaultUc: 1, uc: 1 };
+var PP_PROSE_ZONES = { all: 1, head: 1, upper: 1, lower: 1, back: 1 };
+
+function ppNormalizeProseSegment(raw, idx) {
+  var obj = null, rawText = '', explicitWeight;
+  if (typeof raw === 'string') {
+    rawText = ppTrim(raw);
+  } else if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    obj = raw;
+    rawText = ppTrim(raw.text !== undefined ? raw.text : (raw.content !== undefined ? raw.content : (raw.prompt !== undefined ? raw.prompt : '')));
+    if (raw.weight !== undefined && raw.weight !== null && raw.weight !== '') {
+      var wn = Number(raw.weight);
+      if (Number.isFinite(wn)) { explicitWeight = wn; }
+    }
+  } else {
+    return null;
+  }
+  if (!rawText) { return null; }
+  rawText = rawText.replace(/\r?\n+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  var outerM = /^([-+]?\d+(?:\.\d+)?)::([\s\S]*?)\s*::\s*$/.exec(rawText);
+  if (outerM) {
+    var ow = Number(outerM[1]);
+    if (explicitWeight === undefined && Number.isFinite(ow)) { explicitWeight = ow; }
+    rawText = ppTrim(outerM[2]);
+  }
+  var text = rawText.replace(/"/g, '').replace(/::/g, ' ').replace(/\s{2,}/g, ' ').replace(/^[,，\s]+|[,，\s]+$/g, '').trim();
+  if (!text) { return null; }
+  var w = explicitWeight !== undefined ? Math.max(-5, Math.min(5, Number(explicitWeight.toFixed(2)))) : 1;
+  if (!Number.isFinite(w) || Math.abs(w - 1) < 0.001) { w = 1; }
+  var rawZone = obj && typeof obj.zone === 'string' ? ppTrim(obj.zone).toLowerCase() : 'all';
+  var zone = PP_PROSE_ZONES[rawZone] ? rawZone : 'all';
+  var label = obj && typeof obj.label === 'string' ? ppTrim(obj.label).replace(/\r?\n+/g, ' ') : '';
+  var id = obj && typeof obj.id === 'string' && ppTrim(obj.id) ? ppTrim(obj.id) : ('prose-' + ((typeof idx === 'number' ? idx : 0) + 1));
+  return {
+    id: id,
+    label: label,
+    text: text,
+    weight: w,
+    zone: zone,
+    enabled: obj ? obj.enabled !== false : true
+  };
+}
+
+function ppNormalizeProseList(raw) {
+  var list = Array.isArray(raw) ? raw : (raw ? [raw] : []);
+  var out = [], seenIdx = Object.create(null);
+  for (var i = 0; i < list.length; i++) {
+    var seg = ppNormalizeProseSegment(list[i], out.length);
+    if (!seg) { continue; }
+    var key = seg.text.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (!key) { continue; }
+    if (seenIdx[key] !== undefined) {
+      out[seenIdx[key]] = seg;
+      continue;
+    }
+    seenIdx[key] = out.length;
+    out.push(seg);
+  }
+  return out;
+}
+
+function ppCompactProseForPrompt(raw) {
+  var list = ppNormalizeProseList(raw);
+  return list.map(function (seg) {
+    var item = { label: seg.label || '', text: seg.text, weight: seg.weight };
+    if (seg.zone && seg.zone !== 'all') { item.zone = seg.zone; }
+    if (seg.enabled === false) { item.enabled = false; }
+    return item;
+  });
+}
 
 function ppIsSafeId(seg) {
   return !!seg && !/[.\s/@$]/u.test(seg) && seg !== '__proto__' && seg !== 'constructor' && seg !== 'prototype';
@@ -385,7 +459,9 @@ function ppNormalizeTagArraysInObject(obj, parentKey) {
     var k = keys[i];
     var v = obj[k];
     if (v === undefined || v === null) { continue; }
-    if ((parentKey === 'traits' || parentKey === 'parts' || parentKey === 'outfitOverride' || PP_TAG_ARRAY_LEAF_KEYS[k]) && (typeof v === 'string' || Array.isArray(v))) {
+    if (k === 'prose') {
+      out.prose = ppNormalizeProseList(v);
+    } else if ((parentKey === 'traits' || parentKey === 'parts' || parentKey === 'outfitOverride' || PP_TAG_ARRAY_LEAF_KEYS[k]) && (typeof v === 'string' || Array.isArray(v))) {
       out[k] = ppSplitWeightedTags(v);
     } else if ((k === 'traits' || k === 'parts' || k === 'outfitOverride') && typeof v === 'object' && !Array.isArray(v)) {
       out[k] = ppNormalizeTagArraysInObject(v, k);
@@ -399,6 +475,9 @@ function ppNormalizeTagArraysInObject(obj, parentKey) {
 function ppNormalizeSetLeafValue(segs, val) {
   var last = segs[segs.length - 1];
   var prev = segs.length >= 2 ? segs[segs.length - 2] : '';
+  if (last === 'prose') {
+    return ppNormalizeProseList(val);
+  }
   if ((prev === 'traits' || prev === 'parts' || prev === 'outfitOverride' || PP_TAG_ARRAY_LEAF_KEYS[last]) && (typeof val === 'string' || Array.isArray(val))) {
     return ppSplitWeightedTags(val);
   }
@@ -436,11 +515,19 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
   opts = opts || {};
   var existingNarr = opts.existingNarrative || {};
   var existingVisual = opts.existingVisual || {};
+  var existingOutfits = opts.existingOutfits || {};
   var flat = ppFlattenOps(rawOps);
   var ops = [];
   var warnings = [];
   var charActiveChanged = Object.create(null);
   var charOverrideTouched = Object.create(null);
+  var pendingProse = Object.create(null); // path -> normalized array (for deterministic $push/$pull on prose)
+
+  function getEntityProseRef(clsObj) {
+    var map = clsObj.kind === 'outfits' ? existingOutfits : existingVisual;
+    var ent = map && map[clsObj.id];
+    return (ent && Array.isArray(ent.prose)) ? ppNormalizeProseList(ent.prose) : null;
+  }
 
   for (var i = 0; i < flat.length; i++) {
     var stmt = flat[i];
@@ -541,6 +628,53 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
           }
           if (cls.kind === 'characters' && cls.segs.length >= 4 && cls.segs[3] === 'outfitOverride') {
             charOverrideTouched[cls.id] = true;
+          }
+          /* prose 字段专属处理：严禁按逗号拆碎；首次 $push 或 $pull 统一转为确定性 $set */
+          if ((cls.kind === 'characters' || cls.kind === 'outfits') && cls.segs.length === 4 && cls.segs[3] === 'prose') {
+            var baseKey = cls.path;
+            var curProse = Object.prototype.hasOwnProperty.call(pendingProse, baseKey)
+              ? pendingProse[baseKey]
+              : getEntityProseRef(cls);
+            var incomingProse = ppNormalizeProseList(val);
+            if (op === '$push') {
+              if (!incomingProse.length) { continue; }
+              if (curProse === null) {
+                pendingProse[baseKey] = incomingProse.slice();
+                var setNewProse = {}; setNewProse[baseKey] = pendingProse[baseKey].slice();
+                ops.push({ $set: setNewProse });
+              } else {
+                var mergedP = ppNormalizeProseList(curProse.concat(incomingProse));
+                pendingProse[baseKey] = mergedP;
+                var setAppProse = {}; setAppProse[baseKey] = mergedP.slice();
+                ops.push({ $set: setAppProse });
+              }
+            } else {
+              var pullTargets = Array.isArray(val) ? val : [val];
+              var rmKeys = Object.create(null);
+              for (var rpi = 0; rpi < pullTargets.length; rpi++) {
+                var rt = pullTargets[rpi];
+                if (typeof rt === 'string') {
+                  var rsk = ppNormTagKey(rt);
+                  if (rsk) { rmKeys[rsk] = 1; }
+                } else if (rt && typeof rt === 'object') {
+                  if (rt.id) { rmKeys[ppNormTagKey(rt.id)] = 1; }
+                  if (rt.label) { rmKeys[ppNormTagKey(rt.label)] = 1; }
+                  if (rt.text) { rmKeys[ppNormTagKey(rt.text)] = 1; }
+                }
+              }
+              if (curProse !== null) {
+                var keptP = curProse.filter(function (seg) {
+                  if (seg.id && rmKeys[ppNormTagKey(seg.id)]) { return false; }
+                  if (seg.label && rmKeys[ppNormTagKey(seg.label)]) { return false; }
+                  if (seg.text && rmKeys[ppNormTagKey(seg.text)]) { return false; }
+                  return true;
+                });
+                pendingProse[baseKey] = keptP;
+                var setPullProse = {}; setPullProse[baseKey] = keptP.slice();
+                ops.push({ $set: setPullProse });
+              }
+            }
+            continue;
           }
           /* SOLVE 原生 $push 一次仅接受单个元素；数组自动拆分为多条单元素操作 */
           var items = Array.isArray(val) ? val : (typeof val === 'string' ? ppSplitWeightedTags(val) : [val]);
@@ -869,8 +1003,29 @@ function ppBuildDynamicProtocolText(opts) {
   var schemaObj = { shouldDraw: true };
   if (maintainWardrobe) {
     schemaObj.solve_ops = [
-      { $set: { 'visual.outfits.o_trench': { name: '米色风衣', parts: { outer: ['1.3::beige long trench coat::'] }, uc: [] } } },
-      { $set: { 'visual.characters.lin_yue': { name: '林月', kind: 'oc', aliases: ['月姐'], traits: { gender: ['girl'], hairColor: ['1.4::silver hair::'], eyes: ['1.3::amber eyes::'] }, activeOutfitId: 'o_trench', defaultUc: [] } } }
+      {
+        $set: {
+          'visual.outfits.o_trench': {
+            name: '米色风衣',
+            parts: { outer: ['1.3::beige long trench coat::'] },
+            prose: [{ label: '肩章与腰带', text: 'an asymmetrical beige trench coat with brass shoulder tabs and a loosely knotted waist belt', weight: 1.2, zone: 'upper' }],
+            uc: []
+          }
+        }
+      },
+      {
+        $set: {
+          'visual.characters.lin_yue': {
+            name: '林月',
+            kind: 'oc',
+            aliases: ['月姐'],
+            traits: { gender: ['girl'], hairColor: ['1.4::silver hair::'], eyes: ['1.3::amber eyes::'] },
+            prose: [{ label: '泪痣与耳坠', text: 'a tiny beauty mark below her left eye paired with a thin silver crescent earring', weight: 1.2, zone: 'head' }],
+            activeOutfitId: 'o_trench',
+            defaultUc: []
+          }
+        }
+      }
     ];
   }
   schemaObj.imagetags = [sampleImg];
@@ -945,6 +1100,8 @@ export function buildIllustrationPromptMessages(opts) {
           itemSnap.outfitOverride = { add: ovAdd, remove: ovRem };
         }
       }
+      var charProseCompact = ppCompactProseForPrompt(v.prose);
+      if (charProseCompact.length) { itemSnap.prose = charProseCompact; }
       return itemSnap;
     });
     libSections.push('#### 当前聊天角色（详表，可直接使用 ref 或用 solve_ops 增量更新）\n' + JSON.stringify(chatSnap));
@@ -966,13 +1123,19 @@ export function buildIllustrationPromptMessages(opts) {
   for (var coi = 0; coi < coKeys.length; coi++) {
     var co = chatOutfits[coKeys[coi]];
     if (!co) { continue; }
-    outfitLines.push({ id: co.id || coKeys[coi], scope: 'chat', name: co.name || coKeys[coi], folder: co.folder || '', kw: ppOutfitKeywords(co) });
+    var coSnap = { id: co.id || coKeys[coi], scope: 'chat', name: co.name || coKeys[coi], folder: co.folder || '', kw: ppOutfitKeywords(co) };
+    var coProse = ppCompactProseForPrompt(co.prose);
+    if (coProse.length) { coSnap.prose = coProse; }
+    outfitLines.push(coSnap);
   }
   var globalOutfits = cfg.includeGlobalOutfits ? ppFilterByFolders(opts.globalOutfits || [], cfg.globalOutfitFolders) : [];
   for (var goi = 0; goi < globalOutfits.length; goi++) {
     var go = globalOutfits[goi];
     if (!go || chatOutfits[go.id]) { continue; }
-    outfitLines.push({ id: go.id, scope: 'global', name: go.name || go.id, folder: go.folder || '', kw: ppOutfitKeywords(go) });
+    var goSnap = { id: go.id, scope: 'global', name: go.name || go.id, folder: go.folder || '', kw: ppOutfitKeywords(go) };
+    var goProseLabels = ppNormalizeProseList(go.prose).map(function (s) { return s.label || ppTruncate(s.text, 36); }).filter(Boolean);
+    if (goProseLabels.length) { goSnap.proseLabels = goProseLabels; }
+    outfitLines.push(goSnap);
   }
   if (outfitLines.length) {
     libSections.push('#### 可用共享衣柜索引（聊天 + 全局，可直接填 activeOutfitId / outfit 复用）\n' + JSON.stringify(outfitLines));
@@ -1175,10 +1338,12 @@ export function buildSolveOpsFromPostProc(opts) {
         }
         var merged = Object.assign({
           name: op.id, aliases: [], kind: 'oc', nameTag: '', copyright: '', useDefaultOutfit: false,
-          traits: {}, activeOutfitId: '', outfitOverride: { add: [], remove: [] },
+          traits: {}, prose: [], activeOutfitId: '', outfitOverride: { add: [], remove: [] },
           base: '', wardrobe: '', outfits: {}, defaultUc: []
         }, curV, op.visual);
         merged.outfits = mergedOutfits;
+        if (op.visual.prose !== undefined) { merged.prose = ppNormalizeProseList(op.visual.prose); }
+        else if (curV.prose !== undefined) { merged.prose = ppNormalizeProseList(curV.prose); }
         if (Object.keys(mergedTraits).length) { merged.traits = mergedTraits; }
         setMap['visual.characters.' + op.id] = merged;
       }

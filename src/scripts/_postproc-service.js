@@ -65,7 +65,7 @@ export function createKamiPostProcService(env) {
     };
   }
 
-  var PROMPT_REV = typeof POSTPROC_DEFAULT_PROMPT_REV === 'number' ? POSTPROC_DEFAULT_PROMPT_REV : 4;
+  var PROMPT_REV = typeof POSTPROC_DEFAULT_PROMPT_REV === 'number' ? POSTPROC_DEFAULT_PROMPT_REV : 5;
   var DEFAULT_WARDROBE_PROMPT = typeof DEFAULT_POSTPROC_WARDROBE_PROMPT === 'string' ? DEFAULT_POSTPROC_WARDROBE_PROMPT : '';
   function looksLikeBuiltinPostProcTask(text) {
     var s = String(text === undefined || text === null ? '' : text).trim();
@@ -1177,7 +1177,8 @@ export function createKamiPostProcService(env) {
             if (hasSolveOps && typeof sanitizeIllustrationSolveOps === 'function') {
               var cleaned = sanitizeIllustrationSolveOps(parsed.solveOps, {
                 existingNarrative: solve.getNarrativeCharacters(),
-                existingVisual: preVisualChars
+                existingVisual: preVisualChars,
+                existingOutfits: typeof solve.getVisualOutfits === 'function' ? (solve.getVisualOutfits() || {}) : {}
               });
               if (cleaned.ops.length) {
                 /* 非 $group 顶层提交，单条算子校验失败不影响其余算子与 imagetags */
