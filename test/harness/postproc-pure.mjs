@@ -131,7 +131,7 @@ const offTask = offBuilt.messages.find(m => m.section === 'task_protocol').conte
 ok(!offTask.includes('画幅自选规则') && !offTask.includes('"size"'), '关闭自选画幅时不注入 size 规则与字段');
 ok(!offTask.includes('solve_ops'), '关闭维护角色衣柜时不注入 solve_ops');
 ok(offBuilt.messages.some(m => m.section === 'adapter_cot'), 'Gemini 默认附带卡原生思维链');
-ok(offTask.includes('电影级景别节奏铁律') && offTask.includes('只要本次规划 ≥ 2 帧'), '任务正文使用新版导演提示词（景别节奏 / 特写铁律）');
+ok(offTask.includes('轻小说插图定位与 NSFW 配额法则') && offTask.includes('只要本轮规划 ≥ 2 帧'), '任务正文使用新版轻小说插图分镜提示词（配额法则 / 四档取景框）');
 
 const onBuilt = buildIllustrationPromptMessages({
   activeModelName: 'claude-3-7-sonnet',
@@ -146,13 +146,13 @@ ok(onTask.includes('solve_ops'), '开启维护角色衣柜时注入 SOLVE 算子
 ok(onBuilt.messages.some(m => m.section === 'adapter_prefill' && m.content === '{'), 'Claude 开启预填时末尾加 assistant {');
 
 /* 角色/衣柜管理提示词独立导出 + 自定义覆写 + 裸露部位规则 + 关闭时严格排除 */
-ok(POSTPROC_DEFAULT_PROMPT_REV === 4, 'POSTPROC_DEFAULT_PROMPT_REV = 4：旧版默认任务提示词升级时会被新版替换');
+ok(POSTPROC_DEFAULT_PROMPT_REV === 5, 'POSTPROC_DEFAULT_PROMPT_REV = 5：旧版默认任务提示词升级时会被新版替换');
 ok(DEFAULT_POSTPROC_TASK.includes('characters[].outfit') && DEFAULT_POSTPROC_TASK.includes('anchor.p'), '新版任务提示词保留单楼多次换装逐帧绑定提醒');
-ok(DEFAULT_POSTPROC_TASK.startsWith('你是「NovelAI V5 电影感视觉分镜导演」。请仅针对 <target_message> 中带 [P1][P2]... 编号的最新正文，规划一组具有电影剪辑质感与画面张力的决定性瞬间插图分镜。'), '新版任务提示词首句正确');
-for (const h of ['【一、自适应导演美学与叙事节奏】', '【二、电影感构图、视线与光影语法】', '【三、纯 NovelAI V5 语法与视口自洽规范】', '【四、精准段落锚点】']) { ok(DEFAULT_POSTPROC_TASK.includes(h), '新版任务提示词含章节：' + h); }
-for (const k of ['彻底打破中景惯性', '至少包含 1 帧特写或局部特写', '严禁默认使用 `looking at viewer`', '1.4::close-up::', 'cropped head', 'negative space', 'dramatic shadow', 'source#', 'tempRemove', 'Text: ...', '-1.5::full body::', '4~12 字']) { ok(DEFAULT_POSTPROC_TASK.includes(k), '新版任务提示词含规则：' + k); }
-ok(!DEFAULT_POSTPROC_TASK.includes('取消一切镜头禁忌') && !DEFAULT_POSTPROC_TASK.includes('【一、自适应导演美学与构图】'), '旧版默认任务提示词已完全替换');
-ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('topless') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('bare breasts') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('nipples') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('uc'), '默认衣柜管理提示词包含裸露部位标签与 uc 排除规则');
+ok(DEFAULT_POSTPROC_TASK.startsWith('### 插图分镜规范（NovelAI V5 · 顶层 `shouldDraw` / `imagetags`）'), '新版任务提示词首句正确');
+for (const h of ['#### 轻小说插图定位与 NSFW 配额法则', '#### 构图节奏与轻小说画集色气语法', '#### 纯 NovelAI V5 语法与视口自洽规范', '#### 精准段落锚点']) { ok(DEFAULT_POSTPROC_TASK.includes(h), '新版任务提示词含章节：' + h); }
+for (const k of ['人物即绝对视觉中心', '保留 1~2 张前期氛围', '允许插入至多 1 张场景氛围图', '尽量每张都保留角色脸部与鲜活表情', '`framing`', '`head`', '`upper`', '`cowboy`', '`full`', '美少女画集', '绝不滥用', 'ahegao', 'source#', 'tempRemove', 'Text: ...', '-1.5::full body::', '4~12 字']) { ok(DEFAULT_POSTPROC_TASK.includes(k), '新版任务提示词含规则：' + k); }
+ok(!DEFAULT_POSTPROC_TASK.includes('你是「NovelAI V5 电影感视觉分镜导演」') && !DEFAULT_POSTPROC_TASK.includes('严禁默认使用 `looking at viewer`'), '旧版默认任务提示词已完全替换');
+ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('topless') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('bare breasts') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('nipples') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('uc') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('保留反差配饰'), '默认衣柜管理提示词包含裸露部位标签、uc 排除与反差配饰保留规则');
 const customWpBuilt = buildIllustrationPromptMessages({
   allowModelSize: false,
   maintainWardrobe: true,
@@ -228,6 +228,22 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
     ]
   }));
   eq(aliasParsed.imagetags[0].characters[0].outfit, 'o_uniform', 'outfitId 规范化为 outfit');
+  const frameParsed = parsePostProcJson(JSON.stringify({
+    imagetags: [
+      { id: 'f1', title: '头像', anchor: { p: 1, quote: '第一段' }, scene: '1girl', characters: [{ ref: 'a', framing: 'portrait', prompt: 'blushing' }] },
+      { id: 'f2', title: '半身', anchor: { p: 2, quote: '第二段' }, scene: '1girl', characters: [{ ref: 'a', frame: '半身', prompt: 'smiling' }] },
+      { id: 'f3', title: '非法', anchor: { p: 3, quote: '第三段' }, scene: '1girl', characters: [{ ref: 'a', framing: 'weird', prompt: 'standing' }] }
+    ]
+  }));
+  eq(frameParsed.imagetags[0].characters[0].framing, 'head', 'framing 别名 portrait 规范化为 head');
+  eq(frameParsed.imagetags[1].characters[0].framing, 'upper', 'frame 别名 半身 规范化为 upper');
+  eq('framing' in frameParsed.imagetags[2].characters[0], false, '非法 framing 忽略');
+  const piped = formatImagetagBlock({
+    size: 'portrait',
+    scene: '1girl, bedroom',
+    characters: [{ ref: 'a', outfit: 'o_maid', framing: 'upper', clothingMode: 'modified', tempAdd: ['wet'], tempRemove: ['apron'], prompt: 'blushing', center: { x: 0.3, y: 0.5 } }]
+  });
+  ok(piped.includes('|ref:a') && piped.includes('|outfit:o_maid') && piped.includes('|frame:upper') && piped.includes('|+wet') && piped.includes('|-apron') && piped.includes('|centers:b3'), 'formatImagetagBlock 输出完整管道指令');
   eq(aliasParsed.imagetags[1].characters[0].outfit, 'o_swimsuit', 'outfit_id 规范化为 outfit');
 }
 

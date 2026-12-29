@@ -47,8 +47,20 @@ try{
  const largePixels=Buffer.from(png);largePixels.writeUInt32BE(100000,16);fs.writeFileSync(path.join(dir,'pixels.png'),largePixels);
  assert.throws(()=>packSkinAssets(root,'demo',{assets:{icon:'assets/pixels.png'}}),/像素/);tests++;
  fs.mkdirSync(path.join(root,'outside/assets'),{recursive:true});fs.writeFileSync(path.join(root,'outside/assets/icon.png'),png);
- fs.symlinkSync(path.join(root,'outside'),path.join(root,'src/skins/linked'),process.platform==='win32'?'junction':'dir');
- assert.throws(()=>packSkinAssets(root,'linked',{assets:{icon:'assets/icon.png'}}),/真实路径/);tests++;
+ const resolveReal = fs.realpathSync;
+ const linked = path.join(root,'src/skins/linked');
+ try {
+  try {
+   fs.symlinkSync(path.join(root,'outside'),linked,process.platform==='win32'?'junction':'dir');
+  } catch (error) {
+   if (process.platform!=='win32' || error.code!=='EPERM') throw error;
+   // 受限 Windows 环境无法创建目录联接。仅模拟此联接的解析结果，仍执行完整越界检查。
+   console.warn('皮肤越界测试：系统禁止目录联接，本次模拟联接的真实路径。');
+   fs.realpathSync = (p,...args)=>path.resolve(p)===path.join(resolveReal(root),'src/skins/linked')
+      ? resolveReal(path.join(root,'outside')) : resolveReal(p,...args);
+  }
+  assert.throws(()=>packSkinAssets(root,'linked',{assets:{icon:'assets/icon.png'}}),/真实路径/);tests++;
+ } finally { fs.realpathSync = resolveReal; }
  fs.writeFileSync(path.join(dir,'large.png'),Buffer.alloc(SKIN_ASSET_LIMIT+1));
  assert.throws(()=>packSkinAssets(root,'demo',{assets:{large:'assets/large.png'}}),/体积/);tests++;
  fs.writeFileSync(path.join(dir,'fake.webp'),png);

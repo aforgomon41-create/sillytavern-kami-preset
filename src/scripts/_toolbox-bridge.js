@@ -87,6 +87,7 @@ export function bridgeNotify() {
       },
       search: SEARCH && SEARCH.bridge ? SEARCH.bridge() : null,
       manual: manual,
+      world: POSTPROC && POSTPROC.threadsApi ? POSTPROC.threadsApi() : null,
       postproc: POSTPROC ? POSTPROC.bridge() : null,
       imageGen: IMAGE_GEN ? IMAGE_GEN.bridge() : null,
       copy: COPY

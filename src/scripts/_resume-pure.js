@@ -13,11 +13,12 @@ var RESUME_STRUCT_TAGS = [
   'options',
   'char_setting',
   'world_threads',
+  'offstage',
   'search_results',
   'summary'
 ];
 
-var RESUME_REOPEN_TAGS = ['introduction', 'content', 'appendix', 'options', 'char_setting', 'world_threads'];
+var RESUME_REOPEN_TAGS = ['introduction', 'content', 'appendix', 'options', 'char_setting', 'world_threads', 'offstage'];
 
 export function analyzeTruncation(text) {
   var raw = typeof text === 'string' ? text : '';
@@ -96,7 +97,7 @@ export function buildResumeInstruction(opts) {
     : '<out_body>';
   var closeGuide = analysis.reason === 'unclosed_think'
     ? '先补完未闭合的思考并输出 </nyaruko_think>，再紧接着输出完整的 <out_body>...</out_body>。'
-    : '直接从断点继续写完剩余正文与必要的 <appendix>（如选项、角色或暗线块），并按逆序闭合全部未闭合标签直到 </out_body>。';
+    : '直接从断点继续写完剩余正文与必要的 <appendix>（如选项、角色、世界推演或场外故事块），并按逆序闭合全部未闭合标签直到 </out_body>。';
   var lines = [
     '<resume_continuation_task>',
     '本条请求是上一条助手回复的【断点续写】，不是新的一轮对话。',

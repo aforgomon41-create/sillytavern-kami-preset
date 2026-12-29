@@ -39,7 +39,7 @@ const COT_RELATED_IDS = [
   'be196908-b8cd-4fc7-ae3a-7ffce64125bb', // 塔罗牌
   '51fef4ae-d44c-4064-b8cf-9532074b086f', // 易经八卦
   'b4d90a34-14e3-41ed-b13a-69e573fcb60e', // 角色数据维护
-  'prompt_kami_world_threads_think', // 暗线推演
+  'prompt_kami_world_threads_think', // 世界推演核对
   'prompt_1789213990774_30y407j', // 全新剧情
   '3e198da8-e877-40f8-a47c-556568907534', // NPC战斗决策
   'e8c21a7c-108d-4ef1-acde-9c23bef96957', // 战斗推演
@@ -53,7 +53,7 @@ const PLUGIN_IDS = [
   'prompt_1789310982400_v7fihu3', // 文生图
   'prompt_1789213990774_30y407j', // 全新剧情
   'b4d90a34-14e3-41ed-b13a-69e573fcb60e', // 角色数据维护
-  'prompt_kami_world_threads_think', // 暗线推演
+  'prompt_kami_world_threads_think', // 世界推演核对
   'prompt_1789215251350_l1dts86', // 逻辑校验
   '3e198da8-e877-40f8-a47c-556568907534', // NPC战斗决策
   'e8c21a7c-108d-4ef1-acde-9c23bef96957', // 战斗推演
@@ -181,9 +181,9 @@ test('端到端宏展开与 Markdown 渲染：主阶段为 h5，已开启插件�
     expectedPlugins: string[];
   }> = [
     {
-      label: '默认开关（含塔罗牌/角色数据维护/暗线推演/逻辑校验）',
+      label: '默认开关（含塔罗牌/角色数据维护/世界推演核对/逻辑校验）',
       overrides: new Map(),
-      expectedPlugins: ['命运解读', '角色数据维护', '暗线推演', '逻辑校验', '终检与收敛'],
+      expectedPlugins: ['命运解读', '角色数据维护', '世界推演核对', '逻辑校验', '终检与收敛'],
     },
     {
       label: '全部推理工具开启（含易经八卦）',
@@ -196,7 +196,7 @@ test('端到端宏展开与 Markdown 渲染：主阶段为 h5，已开启插件�
         '设定集检索',
         '命运解读',
         '角色数据维护',
-        '暗线推演',
+        '世界推演核对',
         '全新发展',
         'NPC战斗决策',
         '战斗推演',
@@ -340,7 +340,7 @@ test('文风全量清洗与去自产八股守卫', () => {
   assert.ok(!antiDead.includes('不佳：') && !antiDead.includes('指节因用力而泛白'), '💀 反死人文风 不应包含反例或泛白样板');
 });
 
-test('活世界推进、暗线时钟、陈述式收尾与占卜升级结构完整', async () => {
+test('活世界推进、世界推演、陈述式收尾与占卜升级结构完整', async () => {
   const { parsePreset } = await import(
     pathToFileURL(path.resolve(process.cwd(), 'test/harness/preset-parse.mjs')).href
   );
@@ -361,9 +361,9 @@ test('活世界推进、暗线时钟、陈述式收尾与占卜升级结构完�
   assert.ok(reqTab, '应存在 📖 创作要求 页签');
   assert.ok(reqTab.cards.some((c: { name: string }) => c.name.includes('剧情主动性')), '剧情主动性卡片应解析进创作要求');
 
-  /* 暗线时钟与推演默认开启 */
-  assert.equal(orderMap.get('prompt_kami_world_threads_task'), true, '⏳ 暗线时钟 应默认开启');
-  assert.equal(orderMap.get('prompt_kami_world_threads_think'), true, '⏳ 暗线推演 应默认开启');
+  /* 世界推演与推演默认开启 */
+  assert.equal(orderMap.get('prompt_kami_world_threads_task'), true, '⏳ 世界推演 应默认开启');
+  assert.equal(orderMap.get('prompt_kami_world_threads_think'), true, '⏳ 世界推演核对 应默认开启');
 
   /* 尾部防出戏改为陈述式动态节点 */
   const tail = byId.get('5d4fcd99-d6bc-4a8d-9959-981186207535')?.content || '';

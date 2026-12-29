@@ -24,15 +24,17 @@ const pr = (preset.prompts || []).find((x) => x.identifier === 'prompt_kami_scen
 ok(!!pr, '① 预设存在 prompt_kami_scene_clock');
 if (pr) {
   ok(pr.name === '🕰️ 场景时钟' && pr.enabled === true, '① 条目名与默认开启正确', pr.name);
-  for (const k of ['历法', '年', '月', '日', '星期', '节日', '时', '分', '区域', '地点', '天气', '温度']) {
+  for (const k of ['历法', '年', '月', '日', '星期', '节日', '时', '分', '区域', '地点', '环境', '天气']) {
     ok(String(pr.content).includes(k), '① 提示词包含字段 ' + k);
   }
   ok(String(pr.content).includes('<scene_clock_task note="在<introduction>中输出场景时计JSON">') && String(pr.content).includes('</scene_clock_task>'), '① 任务条目骨架沿用 <xxx_task note> 与闭合标签');
   ok(String(pr.content).includes('## 目标与格式') && String(pr.content).includes('## 天气范围') && String(pr.content).includes('## 硬性规则'), '① 小节标题与仓库任务条目一致');
-  ok(String(pr.content).includes('其他：现象名') && String(pr.content).includes('否则写「其他」') && String(pr.content).includes('同类词可直写'), '① 提示词含天气范围与兜底规则');
+  const example = JSON.parse(pr.content.match(/<scene_state>(.+?)<\/scene_state>/)[1]);
+  ok(pr.content.includes('每轮写全') && Object.keys(example.天气).join(',') === '天空,降水,强度,风力,气温,能见度,特殊' && Array.isArray(example.天气.特殊), '① 要求每轮完整七键天气，特殊现象为数组');
   ok(String(pr.content).includes('保留哨兵') && String(pr.content).includes('未知留空不编造'), '① 提示词含保留哨兵与缺失留空规则');
   ok(String(pr.content).includes('公历') && String(pr.content).includes('农历') && String(pr.content).includes('禁写公元年') && String(pr.content).includes('奇幻用自定历法'), '① 历法规则随世界观');
-  ok(String(pr.content).length < 690, '① 提示词精简（<690 字符；gpt-tokenizer 实测 667 字符 / 487 token，cl100k 与 o200k 一致）', 'chars=' + String(pr.content).length);
+  ok(String(pr.content).length < 690, '① 提示词精简（<690 字符）', 'chars=' + String(pr.content).length);
+  ok(pr.content.includes('主动变天') && pr.content.includes('短时延续'), '① 提示词要求主动变天和短时延续');
 }
 
 const ord = ((preset.prompt_order || []).find((x) => x.character_id === 100001) || {}).order || [];

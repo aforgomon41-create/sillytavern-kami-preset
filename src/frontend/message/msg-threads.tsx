@@ -1,3 +1,5 @@
+import { WorldView } from '../panels/world-settings';
+import type { WorldApi } from '../panels/world-types';
 /**
  * 最新 AI 楼层「暗线时钟（narrative.threads）」轻量折叠条与管理弹窗：
  * - 平时折叠为单行细条（与思维链 / 搜索资料同一视觉体系），默认开启「暗线防剧透」遮罩；
@@ -78,7 +80,7 @@ function ClockPips({ progress, maxSteps }: { progress: number; maxSteps: number 
   );
 }
 
-export function MsgThreads({ api, busy = false, dialogPortal = null }: {
+function LegacyThreads({ api, busy = false, dialogPortal = null }: {
   api: WorldThreadsApi;
   busy?: boolean;
   dialogPortal?: HTMLElement | null;
@@ -362,4 +364,98 @@ export function MsgThreads({ api, busy = false, dialogPortal = null }: {
       {dialogNode}
     </section>
   );
+}
+
+/** 历史楼层只读本条候选。当前环境、角色入口只挂在最新楼层。 */
+export function MsgThreads({api,floor=0,latest=true,busy,dialogPortal}:{
+  api:WorldThreadsApi;floor?:number;latest?:boolean;busy?:boolean;dialogPortal?:HTMLElement|null
+}):React.JSX.Element|null {
+  if (!('snapshot' in api)) return <LegacyThreads api={api} busy={!!busy} dialogPortal={dialogPortal??null}/>;
+  return <WorldFold api={api as WorldApi} floor={floor} latest={latest} busy={!!busy} portal={dialogPortal??null}/>;
+}
+
+function WorldFold({api,floor,latest,busy,portal}:{api:WorldApi;floor:number;latest:boolean;busy:boolean;portal:HTMLElement|null}) {
+  const [,refresh]=React.useReducer((n:number)=>n+1,0);
+  React.useEffect(()=>api.subscribe(refresh),[api]);
+  const data=api.messageInfo(floor,latest);
+  const {mode,display,world,archive}=data;
+  const [open,setOpen]=React.useState(display==='open');
+  const [peek,setPeek]=React.useState<Set<string>>(new Set());
+  const [target,setTarget]=React.useState<{id?:string;page?:string}|null>(null);
+  React.useEffect(()=>{setOpen(display==='open');setPeek(new Set());setTarget(null);},[display,mode,data.chatId,floor]);
+  const visit=api.openWorld || setTarget;
+  const foldId=React.useId();
+  const stories=busy || !world || !archive || mode==='hero' ? [] : data.stories;
+  const events=data.events.filter(t=>mode!=='hero'||t.visibility==='known');
+  const canOpen=latest && (world || archive);
+  if(display==='hidden' || (!stories.length && !canOpen)) return null;
+  const label=latest && world?'世界推演':latest && archive?'世界档案':'场外故事';
+  const count=[events.length?events.length+' 件事件':'',stories.length?stories.length+' 则场外':''].filter(Boolean).join(' · ');
+  const person=(id:string)=>data.characters.find(c=>c.id===id);
+  const present=archive && latest ? data.characters.filter(c=>c.tier==='玩家角色'||(mode!=='hero'&&c.present)) : [];
+  const toggle=(key:string)=>setPeek(prev=>{
+    const next=new Set(prev);
+    if(next.has(key))next.delete(key);else next.add(key);
+    return next;
+  });
+  const visible=(key:string)=>mode==='all'||peek.has(key);
+  const revealButton=(key:string)=><button type="button" className="kwa-link" onClick={()=>toggle(key)}>{visible(key)?'遮住':'揭示'}</button>;
+  const Icon=ICONS['hourglass'];
+  return <section {...k('msg-threads')} className="kwa-fold" data-state={open?'open':'closed'} data-kami-nocopy="">
+    <div {...part('head')}>
+      <button type="button" {...part('toggle')} style={{flexWrap:'wrap'}} aria-expanded={open} aria-controls={foldId} onClick={()=>{setOpen(!open);setPeek(new Set());}}>
+        {Icon && <span {...part('icon')}><Icon width="100%" height="100%"/></span>}
+        <span {...part('title')}>{label}</span>
+        {count && <span {...part('count')} style={{flexShrink:1,whiteSpace:'normal'}}>{count}</span>}
+        <span {...part('chevron')}><IconChevronDown width={16} height={16}/></span>
+      </button>
+      {canOpen && <button type="button" className="kwa-link" disabled={busy} onClick={()=>visit({})}>档案</button>}
+    </div>
+    <div {...part('fold')} data-state={open?'open':'closed'} aria-hidden={!open}>
+      <div {...part('body')} id={foldId}>
+        {open && <div className="kwa-flow">
+          {events.map(t=>{
+            const key=JSON.stringify(t), guarded=t.visibility==='hidden' && mode==='mask';
+            const show=!guarded || visible(key);
+            return <article key={t.id}>
+              <div className="kwa-line">
+                <strong>{show?t.title:'主角未知的事件'}</strong>
+                {guarded && revealButton(key)}
+                {show && mode!=='hero' && <small>{t.progress} / {t.maxSteps}</small>}
+              </div>
+              {show && mode!=='hero' && <p>{t.stage || t.actor}</p>}
+            </article>;
+          })}
+          {stories.map((story,i)=>{
+            const key=JSON.stringify([i,story]);
+            return <article key={key}>
+              <div className="kwa-line"><strong>场外故事{stories.length>1?' · '+(i+1):''}</strong>
+                {mode==='mask' && revealButton(key)}
+              </div>
+              {!visible(key)?<p>人物、地点与经过已隐藏</p>:<>
+                <div className="kwa-cast">{story.place}
+                  {story.ids.map((id,j)=>archive && person(id)?
+                    <button type="button" key={j} onClick={()=>visit({id})}>{person(id)?.name}</button>:
+                    <span key={j}>{id}</span>)}
+                </div>
+                <p>{story.text}</p>
+              </>}
+            </article>;
+          })}
+          {present.length>0 && <div className="kwa-cast">
+            {present.map(c=><button type="button" key={c.id} disabled={busy} onClick={()=>visit({id:c.id})}>
+              <span aria-hidden="true">{Array.from(c.name)[0]}</span>{c.tier==='玩家角色'?'我的角色':c.name}
+            </button>)}
+          </div>}
+          {latest && world && <button type="button" className="kwa-link" disabled={busy} onClick={()=>visit({page:'events'})}>环境事件 ›</button>}
+          {!events.length && !stories.length && !present.length && <p>暂无可展示的动态。</p>}
+        </div>}
+      </div>
+    </div>
+    {target!==null && <PortalProvider container={portal}>
+      <Dialog clean open title="世界档案" size="lg" onOpenChange={v=>{if(!v)setTarget(null);}}>
+        <WorldView api={{...api,openImage:sub=>{setTarget(null);api.openImage?.(sub);},jump:floor=>{setTarget(null);api.jump(floor);}}} {...(target.id?{initialId:target.id}:{})} {...(target.page?{initialPage:target.page}:{})}/>
+      </Dialog>
+    </PortalProvider>}
+  </section>;
 }

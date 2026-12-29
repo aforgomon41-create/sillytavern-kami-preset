@@ -379,7 +379,7 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const ilUpg2 = ppUpg2.getState().illustration;
-  eq(ilUpg2.defaultPromptRev, 4, 'rev2 状态升级到当前默认提示词版本 4');
+  eq(ilUpg2.defaultPromptRev, 5, 'rev2 状态升级到当前默认提示词版本 5');
   eq(ilUpg2.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev2 旧默认任务提示词升级为新版');
   eq(ilUpg2.promptTpls.find(t => t.name === '默认').task, postprocPure.DEFAULT_POSTPROC_TASK, '「默认」模板同步换成新版');
   eq(ilUpg2.promptTpls.find(t => t.name === '我的模板').task, '保留我的自定义任务', '自定义任务模板不被升级覆盖');
@@ -406,10 +406,35 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const ilUpg3 = ppUpg3.getState().illustration;
-  eq(ilUpg3.defaultPromptRev, 4, 'rev3 状态平滑升级到 rev4');
-  eq(ilUpg3.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev3 未自定义默认任务同步更新至含换装提醒的新版');
+  eq(ilUpg3.defaultPromptRev, 5, 'rev3 状态平滑升级到 rev5');
+  eq(ilUpg3.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev3 未自定义默认任务同步更新至新版');
   eq(ilUpg3.promptTpls.find(t => t.name === '定制').task, '保留定制模板', 'rev3 升级保留自定义模板');
   ppUpg3.shutdown();
+
+  /* rev4 未自定义默认任务升级到 rev5，自定义模板保留 */
+  const lsUpg4 = makeMemLs();
+  const rev4Task = '你是「NovelAI V5 电影感视觉分镜导演」。请仅针对 <target_message> 中带 [P1][P2]... 编号的最新正文，规划一组具有电影剪辑质感与画面张力的决定性瞬间插图分镜。';
+  lsUpg4.setItem('kami-store-v1:local:postproc', JSON.stringify({
+    _ts: 3000, v2: true,
+    illustration: {
+      enabled: true, autoRun: false, minChars: 100, writeMode: 'solve', maintainWardrobe: true,
+      defaultPromptRev: 4, taskCustom: false, wardrobeCustom: false,
+      promptConfig: { modelAdapter: 'auto', wardrobePrompt: '' },
+      prompts: { head: [], taskRole: 'system', task: rev4Task, tail: [] },
+      promptTpls: [{ name: '默认', head: [], taskRole: 'system', task: rev4Task, tail: [] }, { name: '私人', head: [], taskRole: 'system', task: '保留私人模板', tail: [] }],
+      promptTplCurrent: '默认'
+    }
+  }));
+  const ppUpg4 = createKamiPostProcService({
+    host: makeHost(lsUpg4), localStorage: () => lsUpg4, llmPool: pool,
+    readVariables: () => ({}), writeVariables: () => {},
+    createLocalStore: createKamiLocalStore
+  });
+  const ilUpg4 = ppUpg4.getState().illustration;
+  eq(ilUpg4.defaultPromptRev, 5, 'rev4 状态平滑升级到 rev5');
+  eq(ilUpg4.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev4 未自定义默认任务自动升级为轻小说插图新版');
+  eq(ilUpg4.promptTpls.find(t => t.name === '私人').task, '保留私人模板', 'rev4 升级保留自定义模板');
+  ppUpg4.shutdown();
 
   /* 主模型 <char_setting> 独立于二次处理开关落库、幂等去重与叙事注入解耦 */
   const submittedOps = [];
@@ -838,6 +863,38 @@ function makeHost(ls, fetchImpl) {
       return { host, ctx };
     };
 
+    {
+      const { host, ctx } = makeRealHost('world-archive');
+      installKernel({ scope: host });
+      const bridge = createKamiSolveBridge({ host });
+      ok(await bridge.connect() && bridge.ready(), '世界档案连接真实内核');
+      const bundle = ['_postproc-pure','_world','_postproc-service'].map(f=>
+        fs.readFileSync(new URL('../../src/scripts/'+f+'.js',import.meta.url),'utf8').replace(/^export /gm,'')).join('\n');
+      const createWorldService = new Function(bundle+';return createKamiPostProcService;')();
+      const pp = createWorldService({host,context:()=>ctx,solve:bridge,llmPool:{},presetSync:{worldPace:()=>1.5}});
+      const api = pp.threadsApi();
+      ok(pp.worldDispatch(1,'regenerate').includes('narrative.boredom'), '动态派发');
+      ctx.chat[2].mes = ctx.chat[2].swipes[0] = '<world_threads>[{"$inc":{"narrative.boredom":10}}]</world_threads>';
+      const result = await pp.ingestMainWorldThreads(2);
+      ok(result.ok, '无聊值写入成功 '+JSON.stringify(result));
+      await pp.ingestMainWorldThreads(2);
+      eq(bridge.getWorldState().boredom,15,'真实内核同候选计分一次，应用推进系数');
+      await api.saveCharacter('me',{name:'玩家',tier:'玩家角色'});
+      await api.saveCharacter('lin',{name:'林月',tier:'核心',present:false,relations:{me:{relation:'朋友',attitude:'信任'}},
+        knowledge:[{content:'陈风失踪',source:'苏雨转述',type:'听闻'}],secrets:['隐藏身份']});
+      eq(api.snapshot().characters.find(c=>c.id==='lin').knowledge[0].type,'听闻','实际回读保留认知来源层次');
+      ok(!bridge.getNarrativeCharacters().me.relations?.lin,'单向关系不自动反写');
+      await api.saveCharacter('lin',{relations:{}});
+      eq(bridge.getNarrativeCharacters().lin.relations,{},'清空原有关联');
+      pp.shutdown(); await bridge.dispose();
+      delete host.__SOLVE_KERNEL__;
+      installKernel({scope:host});
+      const reopened = createKamiSolveBridge({host});
+      ok(await reopened.connect() && reopened.ready(),'世界档案重新加载');
+      eq(reopened.getWorldState().boredom,15,'重新打开后无聊值仍在');
+      eq(reopened.getNarrativeCharacters().lin.secrets,['隐藏身份'],'独立秘密持久化');
+      await reopened.dispose();
+    }
     {
       const { host, ctx } = makeRealHost('live-threads');
       installKernel({ scope: host });

@@ -32,5 +32,5 @@ test('对话框：全部共用 Dialog，自带关闭按钮；点遮罩默认不�
     const n = (readFileSync(f, 'utf8').match(/\bdismissOnOutsideClick\b/g) || []).length;
     if (n) { optIns.push(rel(f) + ':' + n); }
   }
-  assert.deepEqual(optIns.sort(), ['message/msg-image.tsx:1', 'panels/display-panel.tsx:1', 'panels/image-panel.tsx:2', 'panels/postproc-panel.tsx:1'].sort(), '只有皮肤试看、图片预览、Prompt 预览 / 大图这些纯查看弹窗允许点遮罩关闭');
+  assert.deepEqual(optIns.sort(), ['message/msg-image.tsx:1', 'panels/display-panel.tsx:1', 'panels/image-panel.tsx:2', 'panels/postproc-panel.tsx:1', 'panels/world-archive.tsx:1', 'panels/world-portrait.tsx:1'].sort(), '只有皮肤试看、图片预览、Prompt 预览 / 大图这些纯查看弹窗允许点遮罩关闭');
 });

@@ -1,3 +1,4 @@
+import type { PreviewApi } from './world-types';
 /**
  * 工具箱「生图」页签：四个子页（概览 / 画师 / 衣柜 / 画廊）。
  * - 概览顶部为「接口与并发」（支持自动拉取站点模型，配置与密钥存本机，导入新预设不丢失）
@@ -338,20 +339,22 @@ function OverviewTab({ api, notify, onJumpPostProc, onSub }: {
 
 const EMPTY_PREVIEW_STATE: PreviewSlotState = { status: 'idle', queuePos: 0, error: '', history: [], activeImageId: '', activeUrl: '' };
 
-function usePreviewSlot(api: ImageGenBridge, slotKey: string): PreviewSlotState {
+export function usePreviewSlot(api: PreviewApi | null, slotKey: string): PreviewSlotState {
   const [tick, setTick] = React.useState(0);
   React.useEffect(() => {
-    if (!slotKey || !api.subscribePreview) { return undefined; }
+    if (!slotKey || !api?.subscribePreview) { return undefined; }
     return api.subscribePreview(slotKey, () => setTick((n) => n + 1));
   }, [api, slotKey]);
   return React.useMemo(() => {
-    if (!slotKey || !api.getPreviewState) { return EMPTY_PREVIEW_STATE; }
+    if (!slotKey || !api?.getPreviewState) { return EMPTY_PREVIEW_STATE; }
     return api.getPreviewState(slotKey);
   }, [api, slotKey, tick]);
 }
 
-function PreviewStrip({ api, slotKey, label, onGenerate, beforeControls, notify }: {
-  api: ImageGenBridge;
+export function PreviewStrip({ api, slotKey, label, onGenerate, beforeControls, notify, disabled, generateLabel }: {
+  api: PreviewApi;
+  disabled?: boolean;
+  generateLabel?: string;
   slotKey: string;
   label: string;
   onGenerate: () => void | Promise<unknown>;
@@ -370,7 +373,7 @@ function PreviewStrip({ api, slotKey, label, onGenerate, beforeControls, notify 
   const btnText = ps.status === 'queued' ? ('排队#' + ps.queuePos)
     : ps.status === 'generating' ? '生成中…'
     : hasImg ? '重画'
-    : '生成预览';
+    : generateLabel || '生成预览';
   const step = React.useCallback((dir: 1 | -1): void => {
     if (ps.history.length <= 1 || !api.selectPreviewReroll) { return; }
     const nextIdx = ((activeIdx >= 0 ? activeIdx : 0) + dir + ps.history.length) % ps.history.length;
@@ -438,8 +441,8 @@ function PreviewStrip({ api, slotKey, label, onGenerate, beforeControls, notify 
       ) : null}
       <div style={{ display: 'grid', gap: 6, minWidth: 0 }}>
         {beforeControls}
-        <div data-k-compact-row="" style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <Button size="sm" variant={hasImg ? 'default' : 'primary'} onClick={() => {
+        <div data-k-compact-row="" style={{ display: 'flex', flexWrap: generateLabel ? 'wrap' : 'nowrap', alignItems: 'center', gap: 6, minWidth: 0 }}>
+          <Button size="sm" disabled={!!disabled && !busy} variant={hasImg ? 'default' : 'primary'} onClick={() => {
             if (busy) { api.cancelPreview?.(slotKey); }
             else { void Promise.resolve(onGenerate()).catch((err) => notify(err instanceof Error ? err.message : String(err))); }
           }}>
@@ -1480,7 +1483,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                 <Grid2>
                   <Field label="评级">
                     <Select size="sm" aria-label="角色评级" value={editing.tier || '配角'}
-                      options={[{ value: '龙套', label: '龙套' }, { value: '配角', label: '配角' }, { value: '核心', label: '核心' }]}
+                      disabled={editing.tier === '玩家角色'} options={['玩家角色','核心','主要配角','次要配角','边缘','龙套','配角'].filter(t => t !== '玩家角色' || t === editing.tier).map(value=>({value,label:value}))}
                       onValueChange={(v) => setEditing({ ...editing, tier: v })} />
                   </Field>
                   <Field label="当前状态"><TextField size="sm" value={editing.status} placeholder="如 活跃 / 暂离 / 失联 / 已故" onChange={(e) => setEditing({ ...editing, status: e.target.value })} /></Field>

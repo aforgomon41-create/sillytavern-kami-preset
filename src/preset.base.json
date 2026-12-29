@@ -44,7 +44,7 @@
         "regexes": [
           {
             "disabled": false,
-            "findRegex": "/(<(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting|world_threads)>)(?:[ \\t]*\\r?\\n)+(?!```)/g",
+            "findRegex": "/(<(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting|world_threads|offstage)>)(?:[ \\t]*\\r?\\n)+(?!```)/g",
             "id": "74697a14-5e3e-4725-a6f8-1038f8033348",
             "markdownOnly": true,
             "maxDepth": null,
@@ -62,7 +62,7 @@
           },
           {
             "disabled": false,
-            "findRegex": "/(?<!```)(?:[ \\t]*\\r?\\n)+(<\\/(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting|world_threads)>)/g",
+            "findRegex": "/(?<!```)(?:[ \\t]*\\r?\\n)+(<\\/(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting|world_threads|offstage)>)/g",
             "id": "afa707b3-b2bf-401a-8276-ac93c526df63",
             "markdownOnly": true,
             "maxDepth": null,
@@ -285,7 +285,7 @@
           },
           {
             "disabled": false,
-            "findRegex": "/<summary>[\\s\\S]*?<\\/summary>|<char_setting>[\\s\\S]*?<\\/char_setting>|<world_threads>[\\s\\S]*?<\\/world_threads>/gs",
+            "findRegex": "/<summary>[\\s\\S]*?<\\/summary>|<char_setting>[\\s\\S]*?<\\/char_setting>|<world_threads>[\\s\\S]*?<\\/world_threads>|<offstage>[\\s\\S]*?(?:<\\/offstage>|$)/gs",
             "id": "f5147dee-4011-411a-86ae-dbf05b7269ba",
             "markdownOnly": true,
             "maxDepth": null,
@@ -324,7 +324,7 @@
     "regex_scripts": [
       {
         "disabled": false,
-        "findRegex": "/(<(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting|world_threads)>)(?:[ \\t]*\\r?\\n)+(?!```)/g",
+        "findRegex": "/(<(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting|world_threads|offstage)>)(?:[ \\t]*\\r?\\n)+(?!```)/g",
         "id": "74697a14-5e3e-4725-a6f8-1038f8033348",
         "markdownOnly": true,
         "maxDepth": null,
@@ -342,7 +342,7 @@
       },
       {
         "disabled": false,
-        "findRegex": "/(?<!```)(?:[ \\t]*\\r?\\n)+(<\\/(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting|world_threads)>)/g",
+        "findRegex": "/(?<!```)(?:[ \\t]*\\r?\\n)+(<\\/(?:out_body|introduction|nyaruko_think|content|appendix|summary|options|char_setting|world_threads|offstage)>)/g",
         "id": "afa707b3-b2bf-401a-8276-ac93c526df63",
         "markdownOnly": true,
         "maxDepth": null,
@@ -565,7 +565,7 @@
       },
       {
         "disabled": false,
-        "findRegex": "/<summary>[\\s\\S]*?<\\/summary>|<char_setting>[\\s\\S]*?<\\/char_setting>|<world_threads>[\\s\\S]*?<\\/world_threads>/gs",
+        "findRegex": "/<summary>[\\s\\S]*?<\\/summary>|<char_setting>[\\s\\S]*?<\\/char_setting>|<world_threads>[\\s\\S]*?<\\/world_threads>|<offstage>[\\s\\S]*?(?:<\\/offstage>|$)/gs",
         "id": "f5147dee-4011-411a-86ae-dbf05b7269ba",
         "markdownOnly": true,
         "maxDepth": null,
@@ -928,7 +928,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{trim}}\n{{//用于每次请求构建上下文时清空变量，防止含变量的条目开关导致的变量残留}}\n{{setvar::cot_start::}}\n{{setvar::cot_end::}}\n{{setvar::nyaruko_cot_start::}}\n{{setvar::nyaruko_cot_end::}}\n{{setvar::out_body_start::}}\n{{setvar::out_body_end::}}\n{{setvar::introduction_start::}}{{setvar::introduction_end::}}\n{{setvar::content_start::}}\n{{setvar::content_end::}}\n{{setvar::appendix_start::}}\n{{setvar::appendix_end::}}\n{{setvar::image_start::}}\n{{setvar::image_end::}}\n{{setvar::medium_start::}}\n{{setvar::medium_end::}}\n{{setvar::medium_content_start::}}\n{{setvar::medium_content_end::}}\n{{setvar::summary_start::}}\n{{setvar::summary_end::}}\n{{setvar::options_start::}}\n{{setvar::options_end::}}\n{{setvar::cot_budget::}}\n{{setvar::content_token_min::}}\n{{setvar::content_token_max::}}\n{{setvar::image_count_min::}}\n{{setvar::image_count_max::}}\n{{setvar::new_plot::}}\n{{setvar::genesis_char::}}\n{{setvar::world_threads_think::}}\n{{setvar::logic_check::}}\n{{setvar::NPC_combat_decisions::}}\n{{setvar::battle_rehearsal::}}\n{{setvar::draft_mode::}}\n{{setvar::destiny_interpret::}}\n{{setvar::image_plan::}}\n{{setvar::world_info_read::}}\n{{setvar::language::}}\n{{setvar::cot_core_s1::}}\n{{setvar::cot_core_s2::}}\n{{setvar::cot_core_s3::}}\n{{setvar::cot_core_s4_head::}}\n{{setvar::cot_core_s4_tail::}}\n",
+      "content": "{{trim}}\n{{//用于每次请求构建上下文时清空变量，防止含变量的条目开关导致的变量残留}}\n{{setvar::cot_start::}}\n{{setvar::cot_end::}}\n{{setvar::nyaruko_cot_start::}}\n{{setvar::nyaruko_cot_end::}}\n{{setvar::out_body_start::}}\n{{setvar::out_body_end::}}\n{{setvar::introduction_start::}}{{setvar::introduction_end::}}\n{{setvar::content_start::}}\n{{setvar::content_end::}}\n{{setvar::appendix_start::}}\n{{setvar::appendix_end::}}\n{{setvar::image_start::}}\n{{setvar::image_end::}}\n{{setvar::medium_start::}}\n{{setvar::medium_end::}}\n{{setvar::medium_content_start::}}\n{{setvar::medium_content_end::}}\n{{setvar::summary_start::}}\n{{setvar::summary_end::}}\n{{setvar::options_start::}}\n{{setvar::options_end::}}\n{{setvar::cot_budget::}}\n{{setvar::content_token_min::}}\n{{setvar::content_token_max::}}\n{{setvar::image_count_min::}}\n{{setvar::image_count_max::}}\n{{setvar::new_plot::}}\n{{setvar::genesis_char::}}\n{{setvar::world_threads_think::}}\n{{setvar::logic_check::}}\n{{setvar::NPC_combat_decisions::}}\n{{setvar::battle_rehearsal::}}\n{{setvar::draft_mode::}}\n{{setvar::destiny_interpret::}}\n{{setvar::image_plan::}}\n{{setvar::world_info_read::}}\n{{setvar::language::}}\n{{setvar::cot_core_s1::}}\n{{setvar::cot_core_s2::}}\n{{setvar::cot_core_s3::}}\n{{setvar::cot_core_s4_head::}}\n{{setvar::cot_core_s4_tail::}}\n{{setvar::kami_pace::}}\n",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -1153,7 +1153,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "<output_rules>\n## 1. 总体 XML 结构与硬性边界\n你的正式回复必须是一份以 `<out_body>` 为根节点的纯 XML 文档，严禁外包 ```xml 代码块，严禁在 `<out_body>` 外输出任何内容。\n\n```xml\n<out_body>\n  <introduction>【前置任务块（如显式思考/搜索结果）；若无则固定只写 <!-- 奈亚子做前锋了~ -->】</introduction>\n  <content>【正文排版文本，可按需嵌入成对的 <image> 或 <medium>+<medium_content>】</content>\n  <appendix>【后置任务块（如摘要/选项/角色存档）；若无则固定只写 <!-- 奈亚子要殿后了~ -->】</appendix>\n</out_body>\n```\n\n- **严禁输出未闭合的标签**（即使放在反引号 ` 中也不允许）。\n- **尖括号隔离规则**：正文自然文本严禁用尖括号指代人物、术语或系统区块，统一改用 `【名称】`（全角方括号）。尖括号仅允许用于本规范登记的 XML 标签与下文指定的三类固定注释哨兵（`<!-- 步骤N/TokenM -->`、`<!-- 奈亚子做前锋了~ -->`、`<!-- 奈亚子要殿后了~ -->`）。\n- **内部免转义**：`<introduction>`、`<content>`、`<appendix>` 内部自然文本不作 `&lt;` / `&amp;` 等 XML 实体转义。\n\n## 2. 正文排版规范\n1. **步骤注释（强制）**：严格按思考规划的最终线路步骤推进，每步开始前顶格独占一行书写：`<!-- 步骤[序号]/Token[预估token数] -->`（例如 `<!-- 步骤1/Token400 -->`）。\n2. **对话**：全角日式双引号 `「...」`（例：「我明白了。」）。\n3. **内心**：单星号 `*...*`（例：*她为何会在这里？*他感到一丝不安。）。\n4. **角色名称**：所有出现的角色名{{getglobalvar::kami_name_wrap_rule}}，同一条回复内不得混用。\n   - 格式：<n>角色名</n>\n   - 示例：<n>艾莉亚</n>转过身来，看着眼前的<n>卡恩</n>。\n5. **关键词**：谨慎使用 `**...**` 强调核心事物（例：那是传说中的**圣剑**）。\n6. **段落与场景**：每自然段段首使用两个全角空格（`　　`），段间空纯空行；场景或时间跳转使用顶格 `___`；严禁碎片化电报短句连发。\n\n## 3. 组件成对与篇幅规则\n- **动态组件**：未触发插图或媒介卡片时输出纯正文；一旦触发实体媒介可视化，`<medium>` 与 `<medium_content>` 必须先卡后文严格成对，绝不可只写 `<medium_content>`。\n- **篇幅控制**：`<content>` 内纯文字内容（不计入 `<image>` 与 `<medium>` 代码块字符）大致控制在 **{{getvar::content_token_min}}–{{getvar::content_token_max}} token**；步骤上的 Token 标注用于大致分配各段篇幅比重，严禁为凑精确数字而注水或生硬截断。\n\n## 4. 标准输出示例\n<out_body>\n<introduction>\n<!-- 奈亚子做前锋了~ -->\n</introduction>\n<content>\n<!-- 步骤1/Token320 -->\n　　<n>艾莉亚</n>推开沉重的橡木门，目光落在大厅中央。\n\n　　*这里的气氛比想象中还要诡异。*<n>她</n>握紧了腰间的佩剑，低声说道：「有人在吗？」\n\n　　【步骤1的其余正文】\n<!-- 步骤2/Token280 -->\n　　声音在空旷的大厅中回荡。*难道我们还是失败了吗？*\n\n___\n\n　　空气中突然泛起微光，显现出古老符文的轮廓。那是传说中的**守护结界**。\n\n　　【步骤2的其余正文】\n</content>\n<appendix>\n<!-- 奈亚子要殿后了~ -->\n</appendix>\n</out_body>\n</output_rules>",
+      "content": "<output_rules>\n## 1. 总体 XML 结构与硬性边界\n你的正式回复必须是一份以 `<out_body>` 为根节点的纯 XML 文档，严禁外包 ```xml 代码块，严禁在 `<out_body>` 外输出任何内容。\n\n```xml\n<out_body>\n  <introduction>【前置任务块（如显式思考/搜索结果）；若无则固定只写 <!-- 奈亚子做前锋了~ -->】</introduction>\n  <content>【正文排版文本，可按需嵌入成对的 <image> 或 <medium>+<medium_content>】</content>\n  <appendix>【后置任务块（如摘要/选项/角色存档/世界推演/场外故事；角色存档按主条目维护，世界推演与场外故事仅在派发时）；若无则固定只写 <!-- 奈亚子要殿后了~ -->】</appendix>\n</out_body>\n```\n\n- **严禁输出未闭合的标签**（即使放在反引号 ` 中也不允许）。\n- **尖括号隔离规则**：正文自然文本严禁用尖括号指代人物、术语或系统区块，统一改用 `【名称】`（全角方括号）。尖括号仅允许用于本规范登记的 XML 标签与下文指定的三类固定注释哨兵（`<!-- 步骤N/TokenM -->`、`<!-- 奈亚子做前锋了~ -->`、`<!-- 奈亚子要殿后了~ -->`）。\n- **内部免转义**：`<introduction>`、`<content>`、`<appendix>` 内部自然文本不作 `&lt;` / `&amp;` 等 XML 实体转义。\n- **世界推演与场外块**：`<world_threads>`、`<offstage>` 与 `<char_setting>` 按各自任务规则输出并放在 `<appendix>` 内；`<world_threads>`、`<offstage>` 仅在 `<world_dispatch>` 派发对应子项时出现，没有派发就不写，绝不放进 `<content>`。`<offstage>` 每则一块，首行 `[角色ID,角色ID] 地点`，后续是简述，必须成对闭合。\n\n## 2. 正文排版规范\n1. **步骤注释（强制）**：严格按思考规划的最终线路步骤推进，每步开始前顶格独占一行书写：`<!-- 步骤[序号]/Token[预估token数] -->`（例如 `<!-- 步骤1/Token400 -->`）。\n2. **对话**：全角日式双引号 `「...」`（例：「我明白了。」）。\n3. **内心**：单星号 `*...*`（例：*她为何会在这里？*他感到一丝不安。）。\n4. **角色名称**：所有出现的角色名{{getglobalvar::kami_name_wrap_rule}}，同一条回复内不得混用。\n   - 格式：<n>角色名</n>\n   - 示例：<n>艾莉亚</n>转过身来，看着眼前的<n>卡恩</n>。\n5. **关键词**：谨慎使用 `**...**` 强调核心事物（例：那是传说中的**圣剑**）。\n6. **段落与场景**：每自然段段首使用两个全角空格（`　　`），段间空纯空行；场景或时间跳转使用顶格 `___`；严禁碎片化电报短句连发。\n\n## 3. 组件成对与篇幅规则\n- **动态组件**：未触发插图或媒介卡片时输出纯正文；一旦触发实体媒介可视化，`<medium>` 与 `<medium_content>` 必须先卡后文严格成对，绝不可只写 `<medium_content>`。\n- **篇幅控制**：`<content>` 内纯文字内容（不计入 `<image>` 与 `<medium>` 代码块字符）大致控制在 **{{getvar::content_token_min}}–{{getvar::content_token_max}} token**；步骤上的 Token 标注用于大致分配各段篇幅比重，严禁为凑精确数字而注水或生硬截断。\n\n## 4. 标准输出示例\n<out_body>\n<introduction>\n<!-- 奈亚子做前锋了~ -->\n</introduction>\n<content>\n<!-- 步骤1/Token320 -->\n　　<n>艾莉亚</n>推开沉重的橡木门，目光落在大厅中央。\n\n　　*这里的气氛比想象中还要诡异。*<n>她</n>握紧了腰间的佩剑，低声说道：「有人在吗？」\n\n　　【步骤1的其余正文】\n<!-- 步骤2/Token280 -->\n　　声音在空旷的大厅中回荡。*难道我们还是失败了吗？*\n\n___\n\n　　空气中突然泛起微光，显现出古老符文的轮廓。那是传说中的**守护结界**。\n\n　　【步骤2的其余正文】\n</content>\n<appendix>\n<!-- 奈亚子要殿后了~ -->\n</appendix>\n</out_body>\n</output_rules>",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -1270,7 +1270,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "- **剧情推进（快速推进）**：聚焦核心事件与强因果节点，非关键过渡桥段直接略写或场景跳转。",
+      "content": "{{setvar::kami_pace::1.5}}- **剧情推进（快速推进）**：聚焦核心事件与强因果节点，非关键过渡桥段直接略写或场景跳转。",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -1283,7 +1283,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "- **剧情推进（详略得当）**：重点展开关键剧情与高张力节点，琐碎过渡简写掠过，确保核心氛围饱满。",
+      "content": "{{setvar::kami_pace::1}}- **剧情推进（详略得当）**：重点展开关键剧情与高张力节点，琐碎过渡简写掠过，确保核心氛围饱满。",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -1296,7 +1296,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "- **剧情推进（慢速推进）**：细致打磨人物互动、环境质感与细节伏笔，稳步推送情节但避免原地踏步。",
+      "content": "{{setvar::kami_pace::0.5}}- **剧情推进（慢速推进）**：细致打磨人物互动、环境质感与细节伏笔，稳步推送情节但避免原地踏步。",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -1322,7 +1322,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "- **叙事视角（限知第三人称）**：以第三人称指代`<user>`，叙述严格受限于`<user>`的感官范围，不直接揭示他人心理或未察觉的事件。",
+      "content": "- **叙事视角（限知第三人称）**：以第三人称指代`<user>`，叙述严格受限于`<user>`的感官范围，不直接揭示他人心理、秘密或未察觉的事件；其他角色也只依据自身亲历、确知或听闻的信息行动与说话。",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -1855,7 +1855,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//开启后角色仅能根据亲眼所见与亲耳所闻行动，杜绝超游掌握场外信息；不开则角色可能未卜先知。}}\n- **防全知**：角色只依据自身亲见、亲闻与既有情报判断局势，他人的内心活动（`*...*`）与场外信息落在其视野之外。",
+      "content": "{{//开启后角色仅能依据自身已确知的信息行动，杜绝超游掌握场外信息；不开则角色可能未卜先知。}}\n- **防全知**：角色只依据自身亲历、亲闻与既有情报判断局势，行动、台词与心理均不得使用其不知情的信息。他人的内心活动（`*...*`）、未公开的 `secrets`、`hidden` 事件、未到场的经历与场外故事不在其视野内；对传闻、推测与误信，必须按角色 `knowledge` 中记录的来源与可信状态处理，不得写成客观事实。参与同一事件或场外互动也不等于互通知情。",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2478,7 +2478,7 @@
       "enabled": true,
       "marker": false,
       "role": "system",
-      "content": "{{//开启后在正文前输出场景时计；不开则不显示。}}\n<scene_clock_task note=\"在<introduction>中输出场景时计JSON\">\n## 目标与格式\n在`<introduction>`内哨兵后输出时计块，保留哨兵：\n<scene_state>{\"历法\":\"公历\",\"年\":2026,\"月\":12,\"日\":24,\"星期\":\"\",\"节日\":\"\",\"时\":22,\"分\":47,\"区域\":\"\",\"地点\":\"旧校舍\",\"天气\":\"小雨\",\"温度\":14}</scene_state>\n\n## 天气范围\n天气只填一个短标准词，优先从下列选（同类词可直写）：晴/多云/阴；雨/暴雨/雷暴；雪/暴雪/冰雹/霜冻；雾/霾/沙尘暴；微风/大风/台风；严寒/酷热/潮湿；极光/彩虹/日食/血月/流星雨；魔潮/灵潮/灵雾/圣光；裂隙/阴煞/诡雾/永夜；毒雾/酸雨/血雨/辐射尘/孢子雨；室内温暖/地下潮湿/洞穴阴冷。\n范围外写「其他：现象名」（≤8字）；否则写「其他」。\n\n## 硬性规则\n- 12 个键：历法、年、月、日、星期、节日、时、分、区域、地点、天气、温度；值仅字符串/数字/空串`\"\"`，未知留空不编造。\n- 历法按世界观：现代用公历数字年月日时分；古代用农历、年号、农历月日、时辰刻数（如景和三年冬月廿三戌时三刻），禁写公元年；奇幻用自定历法。\n- 区域写大区域、地点写具体位置（可只填一）；与本轮正文一致并推进。\n- 严禁块内包代码围栏或注释；标签成对闭合；无内容不输出。\n</scene_clock_task>",
+      "content": "{{//开启后输出场景时计；不开则不显示。}}\n<scene_clock_task note=\"在<introduction>中输出场景时计JSON\">\n## 目标与格式\n每轮在<introduction>内保留哨兵，紧随其后输出完整场景，例：\n<scene_state>{\"历法\":\"公历\",\"年\":2026,\"月\":4,\"日\":12,\"星期\":\"周日\",\"节日\":\"\",\"时\":20,\"分\":24,\"区域\":\"江南\",\"地点\":\"渡口\",\"环境\":\"室外\",\"天气\":{\"天空\":\"阴\",\"降水\":\"雨\",\"强度\":\"中\",\"风力\":2,\"气温\":16,\"能见度\":\"薄雾\",\"特殊\":[]}}</scene_state>\n## 天气范围\n天气七键每轮写全，即使不变也不省略，禁用旧版单词或“同上”。\n天空：晴/少云/多云/阴。降水：无/雨/雪/雨夹雪/冰雹/冻雨。强度：微/小/中/大/暴，无降水填“无”。\n风力：0~17级数字。气温：摄氏度数字。能见度：正常/薄雾/雾/浓雾/霾/浮尘/扬沙/沙尘暴/烟。\n特殊：短词数组，如[\"雷电\",\"阵风\"]，可自定异象，无则[]。\n## 硬性规则\n- 环境：室外/半室外/室内/地下/水下/太空。天气记录当地外界，进屋不清空。短时延续；开场、跨时段或换地区按季节气候主动变天，久阴可转雨，冷湿可下雪。服从用户和剧情，与正文同步。\n- 现代用公历；古代用农历、年号、时辰，禁写公元年；奇幻用自定历法。日期地点未知留空不编造。\n- 严禁块内包代码围栏或注释；标签成对闭合。\n</scene_clock_task>",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -2519,7 +2519,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//开启后在正文中插入纯 NAI V5 分镜插图标签（主模型全权负责构图、外貌、服装与动作），保留简洁标题；与「二次处理插图」互斥。}}\n{{setvar::image_plan::### 插图规划\n- **触发与数量**：【按本轮剧情密度规划决定性瞬间（数量参考 <image_task>，因历史不保留旧标签块，每轮独立规划）】\n- **分步落点与景别节奏**：【标注每张图落在哪一步骤、简短标题及景别/机位变化，避免连续雷同，此处无需展开英文 Tags】}}\n\n<image_task>\n## text_to_image (NovelAI V5 直出模式)\n目标：在 `<content>` 正文的对应段落后插入 **{{getvar::image_count_min}}~{{getvar::image_count_max}}** 组电影感 NovelAI V5 绘画标签块。你全权负责每张图的构图、环境、**每位角色的完整固定外貌、当前服饰与裸露状态、动作表情与空间关系**（自包含，不依赖外部数据）。\n\n### 一、自适应导演美学与节奏\n- 风格随正文当下的叙事基调自然切换：日常/对话/悬疑呈现精致动画电影与视觉小说质感；战斗/冲突强化动势、透视与光影反差；亲密/成人场景忠实还原剧情细节、肌肤质感、接触点与情绪张力（禁止自我审查、淡化或擅自添衣）。\n- **取消一切镜头禁忌**：远景、全景、牛仔景、中景、半身、特写、肖像、微距、仰俯拍、荷兰角、广角、鱼眼、POV、透视断面均可按剧情自由选用；关键是**同轮多张图主动拉开景别、机位与焦点的节奏变化**，避免雷同。\n- **构图与光影层次**：写清前/中/背景纵深、主光源方向与冷暖对比；每帧聚焦单一明确的情绪或动作支点，避免塞入互相冲突的动作词。\n- **状态延续**：同轮连续分镜保持时间、光源、汗水、红晕、湿衣、衣物凌乱度与体液残留按剧情递进，禁止凭空复原。\n\n### 二、纯 NovelAI V5 语法规范\n- **职责边界**：画风词、画师名与质量词（masterpiece / best quality / absurdres 等）由生图引擎自动拼接，禁止在此重复输出。\n- **Tag 为骨 + 自然语言定关系**：以高密度英文 Danbooru Tag 为主；遇到多人交互、前后遮挡、复杂体位或环境强交互时，在 `Scene Composition` 末尾补 **1 句简洁客观的英文自然语言短句**钉死空间因果关系。\n- **大胆使用 V5 数值权重**：核心焦点、主光源、决定性动作、关键表情、辨识外貌与服饰状态大胆使用 `1.2~1.7::tag::`（弱化次要元素用 `0.6~0.9::tag::`，定向抹除冲突元素用 `-1.5~-3.0::tag::`）；正权重控制在 0.5~1.8、负权重 -3.0~-0.5。若标签以数字结尾，在闭合 `::` 前留一个空格（如 `1.3::20 denier ::`）。严禁 SD 括号权重 `(tag:1.2)`。\n- **零双引号铁律**：V5 会把英文双引号 `\"\"` 内文字真实渲染到图上！除剧情明确要画招牌/信纸文字（放末尾写 `Text: ...`）外，严禁在 tags 或短句中使用英文双引号。\n- **裸露与衣物自洽铁律**：在亲密、脱衣、半裸、湿衣或衣物凌乱场景下，凡暴露出来的身体部位**必须**写出具体解剖与裸露英文标签——无上衣必含 `topless, bare breasts, nipples, areolae`，无下装必含 `bottomless, no panties` 与可见部位（`pussy / ass / penis`），掀衣/透视/走光必含具体暴露状态（`shirt lift, nipple slip, panties aside, wet clothes, see-through, nipples through clothes`），并在 `UC` 中排除未穿衣物防止自动补衣。\n- **多人角色隔离与互动**：`Scene Composition` 只写总人数（如 `1girl, 1boy`）、关系、景别机位、具象环境道具（拒绝抽象地点词）、光影氛围与关系短句；每个角色独立写入 `Character N Prompt`（完整写清该角色性别/体型/发色发型/瞳色面部/当前服装与暴露部位/本帧动作/表情视线/生理特效，防多人串色）。多人互动成对使用 `source#`（主动）/ `target#`（被动）/ `mutual#`（相互）前缀。\n- **坐标按需**：单人或紧密接触互动（拥抱、吻、亲密体位）时留空交由 V5 自动摆位；明确左右/前后分立时才在角色栏末尾附加 `|centers:b3` 等 5×5 坐标（列 `a`~`e`，行 `1`~`5`）。\n- **画幅提示（可选）**：可在开头按需写 `size:portrait` / `size:landscape` / `size:square` / `size:tall` / `size:wide`（后接 `;`）。\n- **视口自洽**：按当前景别与机位只描述可见部位与衣物状态。\n\n### 三、输出格式（保留简洁标题，严禁额外 HTML 注释）\n<image>\n<font color=\"steelblue\">图1：雨巷执伞对峙</font>\nimage###size:landscape; Scene Composition: 1girl, 1boy, 1.3::medium shot::, wet narrow alley, 1.4::neon reflections::, dramatic rim lighting, a woman pins a man against a wet brick wall while closing an umbrella; Character 1 Prompt: 1girl, 1.4::silver hair::, long hair, 1.3::amber eyes::, beige long trench coat, 1.3::wet clothes::, 1.4::source#wall slam::, leaning forward, 1.3::narrowed eyes:: |centers:b3; Character 1 UC: hat; Character 2 Prompt: 1boy, faceless male, dark short hair, hair over eyes, grey shirt, dark jeans, target#wall slam, leaning back against wall |centers:d3;###\n</image>\n</image_task>",
+      "content": "{{//开启后在正文中插入以人物为中心的轻小说插图 / 美少女画集风格、混合场景优先给 NSFW 配额的纯 NAI V5 分镜标签；自动兼容 <kami_visual_index> 角色库与衣柜只读引用及 4 档取景框（|frame:）；与「二次处理插图」互斥。}}\n{{setvar::image_plan::### 插图规划\n- **触发与配额分配**：【按本轮剧情密度规划插图（数量参考 <image_task>）；若前半段有铺垫、后半段进入亲密/NSFW，保留 1~2 张铺垫/氛围图，其余配额全部集中给 NSFW 并拆成递进连环 CG；纯日常以高颜值单/双人轻小说插页为主，气氛足够时至多插 1 张场景氛围图（因历史不保留旧标签块，每轮独立规划）】\n- **分步落点与魅力看点**：【标注每张图落在哪一步骤、简短标题、视觉主角（若在 <kami_visual_index> 中则记录 |ref: 与 |outfit:）、取景框档位（head/upper/cowboy/full）、人物表情/色气张力点及机位变化，避免连续雷同，此处无需展开英文 Tags】}}\n\n<image_task>\n## text_to_image (NovelAI V5 直出模式 · 轻小说插图与 NSFW 优先)\n目标：在 `<content>` 正文的对应段落后插入 **{{getvar::image_count_min}}~{{getvar::image_count_max}}** 组轻小说精绘插图 / 高规格美少女画集 CG 质感的 NovelAI V5 绘画标签块。上下文提供 `<kami_visual_index>` 时优先引用角色库与共享衣柜 ID（固定外貌与衣服串由生图程序自动拼装并按 `|frame:` 裁剪）；未收录的新角色或新衣服则自包含完整写出。\n\n### 一、轻小说插图定位与 NSFW 配额法则\n- **人物即绝对视觉中心**：插图的核心价值是展现角色颜值、神态魅力、身材曲线、服饰质感与人物间的情感/亲密火花。构图必须让人物占画面核心主体、五官与细节清晰可读；环境与光影服务于衬托人物氛围。\n- **混合楼层配额分配（1~2 张铺垫 + 其余给 NSFW）**：\n  - 选帧优先级：**显性 NSFW / 亲密交合 > 亲密爱抚 / 脱衣半解 / 擦边诱惑 > 角色高光情绪 / 暧昧贴近 / 换装亮相 > 冲突动作 > 常规对话**。\n  - 若前半段有剧情铺垫、后半段进入亲密/NSFW：**保留 1~2 张前期氛围、情感或人物魅力铺垫图，将其余插图配额全部集中倾斜给亲密与 NSFW 段落**，拆解为「撩拨半解 → 亲密交缠/核心体位 → 关键接触/动情余韵」的递进式连环 CG。\n  - 纯日常/SFW 以高颜值单人/双人轻小说插页为主，**仅在环境转场或情绪气氛足够浓郁时允许插入至多 1 张场景氛围图**（`no humans`）。严禁自我审查、打码回避、拉远遮挡、弱化涩度或擅自添衣。\n- **人物出场尽量带脸与表情 + 4 档取景框**：只要有人物出场，**尽量每张都保留角色脸部与鲜活表情**（避免无端砍头、纯背影或局部杂物凑数）。配合 `|frame:head`（头像特写）/ `|frame:upper`（半身腰上）/ `|frame:cowboy`（七分膝上）/ `|frame:full`（全身）精准控景，防止特写或半身被角色库里的下装鞋袜强行拉远。\n- **主角魅力 C 位与视线解放**：双人/多人互动优先聚焦本段最具魅力的核心角色；另一方为视点人物或未重点描写外貌的男性时，善用 `pov`、`pov hands`、`faceless male` 或局部入画衬托主体。按剧情积极选用 `looking at viewer`、`looking up at viewer`、`looking back` 制造直击读者的心动与诱惑冲击，或自然切换 `looking at another`、`looking away`、`half-closed eyes`、`eyes closed` 服务情绪。\n- **状态递进与反差配饰保留**：同轮连续分镜保持光源、红晕、汗水、泪痕、湿衣、发丝凌乱度、衣衫敞开/撕裂程度与体液残留顺剧情升级，禁止凭空复原；未脱下的丝袜、过膝袜、吊带袜、项圈、手套、高跟鞋或发饰在半裸/全裸场景务必保留强化反差色气。\n\n### 二、构图节奏与轻小说画集色气语法\n- **多档取景框与同框张力**：同轮多张图主动在 `head` / `upper` / `cowboy` / `full` 与不同机位间拉开节奏，避免雷同。NSFW 主 CG 优先让角色的动情表情与关键裸露曲线、衣物半解或结合点同框，灵活运用 `from above, high angle`（俯拍仰望迷离眼神/锁骨乳沟/压制臣服）、`from below, low angle`（仰拍腿臀曲线/骑乘主导）、`from behind` / `from side`（弓背腰臀线条/后入侧入，配 `looking back` 保留回眸脸部表情）、`pov`（强代入感）、`dutch angle`（迷乱动感）。\n- **克制使用极端特效**：以精致唯美的**美少女画集**色气为主线，**重度失神崩坏表情（`ahegao`、`rolling eyes`、`heart-shaped pupils`、`torogao`）与断面透视（`x-ray`、`cross-section`）绝不滥用**，仅在正文明确写到彻底失神高潮崩坏或强冲击节点时才克制启用，且不取代带角色脸庞的主 CG。\n- **四大感官张力词簇（拒绝干巴巴静态描写）**：\n  - **美少女神态与动情层次（主力）**：日常用 `soft smile, smug, teasing, blush, parted lips, sparkling eyes, seductive smile, bedroom eyes`；情欲升温用 `flushed face, full-face blush, heavy breathing, panting, biting lip, half-closed eyes, moist eyes, teary eyes, shy, embarrassed, saliva trail, tongue out, trembling`；极端高潮崩坏仅剧情明确写到时用 `ahegao, rolling eyes, heart-shaped pupils, torogao`。\n  - **肌肤肉感与受力**：`skin indentation, thigh indentation, grabbing breasts, breast squeeze, breast press, squished breasts, grabbing hips, arched back, spread legs, clenched hands, curled toes, head back, sweat, sweaty skin, glistening skin, wet skin, steam, hickey, bite mark, red marks, messy hair, hair stuck to skin`。\n  - **衣衫半解与反差**：`disheveled clothes, clothes pull, shirt lift, skirt lift, dress lift, bra pull, strap slip, unbuttoned, unzipped, panties aside, panties around one leg, torn clothes, torn pantyhose, wet clothes, clinging clothes, see-through, nipples through clothes, zettai ryouiki, thighhighs, garter straps`。\n  - **直白体位与体液递进**：按剧情直白写标准体位词（`sex, vaginal, missionary, cowgirl position, reverse cowgirl, doggystyle, standing sex, mating press, paizuri, fellatio, cunnilingus, fingering, footjob, thigh sex, french kiss`）与体液递进（`precum, pussy juice, juice trail, saliva, cum, cumdrip, cum in pussy, cum on breasts, cum on face, cum overflow, after sex`）。\n- **光影与单一焦点**：善用 `rim lighting, backlighting, volumetric lighting, dappled sunlight, dramatic shadow, shallow depth of field, bokeh` 雕琢肌肤通透感与氛围；每帧聚焦单一明确的情绪或动作支点，禁塞冲突动作词。\n\n### 三、纯 NovelAI V5 语法与角色库引用规范\n- **职责边界**：画风词、画师名与质量词（masterpiece / best quality / absurdres 等）由生图引擎自动拼接，禁止在此重复输出。\n- **角色库与衣柜只读引用（存在 `<kami_visual_index>` 时优先使用）**：\n  - 若角色已列在 `<kami_visual_index>` 中，在 `Character N Prompt:` 末尾通过竖线管道附加：`|ref:<角色ID>`、`|outfit:<衣柜ID>`（按本帧实际穿着显式指定；同人原作常服填 `__fandom_default__`）、`|frame:head|upper|cowboy|full`（程序自动裁剪视口外特征与衣物部件）；单帧临时暴露/凌乱改动可用 `|+增补词` 与 `|-移除词`（如 `|+1.4::strap slip::, bare shoulder |-blazer`）。此时正文只需写本帧动态表情、眼神、动作与生理状态，**不要重复抄写固定发色瞳色和整套衣服**。\n  - 未列在 `<kami_visual_index>` 的新角色或新穿着照旧自包含手写完整外貌与服饰，并同样按视口只写可见部位。\n- **Tag 为骨 + 自然语言定关系**：以高密度英文 Danbooru Tag 为主；遇到多人亲密体位、前后遮挡、复杂手部接触或环境强交互时，在 `Scene Composition` 末尾补 **1 句简洁客观、不带委婉语的英文自然语言短句**钉死空间方位与互动因果（勿把单人外貌服饰写进 `Scene Composition`）。\n- **V5 数值权重梯度**：核心焦点、关键体位、决定性微表情与眼神、暴露与衣物拉扯状态、关键景别机位与主光源大胆使用 `1.2~1.7::tag::`（次要背景用 `0.6~0.9::tag::`，防特写拉远或定向排除用 `-1.5~-3.0::tag::` 如 `-1.5::full body::`）；正权重 0.5~1.8、负权重 -3.0~-0.5；标签以数字结尾时在闭合 `::` 前留一个空格（如 `1.3::20 denier ::`）；严禁 SD 括号权重 `(tag:1.2)`。\n- **零双引号铁律**：V5 会把英文双引号 `\"\"` 内文字真实渲染到图上！除剧情明确要画招牌/信纸文字（放末尾写 `Text: ...`）外，严禁在 tags 或短句中使用英文双引号。\n- **裸露与衣物自洽铁律**：凡视口内可见的暴露身体部位**必须**写出具体解剖与裸露英文标签——无上衣必含 `topless, bare breasts, nipples, areolae`，无下装必含 `bottomless, no panties` 与可见部位（`pussy / ass / anus / penis`），掀衣/拨开/透视/走光写明具体暴露状态并配合 `|-移除遮挡衣物` 与 `Character N UC` 防止自动补衣。\n- **多人角色隔离与互动**：`Scene Composition` 只写总人数（如 `1girl, 1boy`）、体位关系、景别机位、光影氛围、衬托环境道具与空间短句；每个角色独立写入 `Character N Prompt`。双人真实物理/亲密/视线交互动词成对使用 `source#`（主动）/ `target#`（被动）/ `mutual#`（相互）前缀。\n- **坐标按需**：单人、特写及一切拥抱/接吻/紧密亲密体位**留空**交由 V5 自动融合摆位；明确左右/前后分立时才在角色栏末尾附加 `|centers:b3` 等 5×5 坐标（列 `a`~`e`，行 `1`~`5`）。\n- **画幅提示（可选）**：可在开头按需写 `size:portrait` / `size:landscape` / `size:square` / `size:tall` / `size:wide`（后接 `;`）。\n- **视口自洽**：动态标签严格匹配当前 `|frame:` 档位（`head` 只写面部神态唇舌与颈肩，`upper` 只写上半身与胸肩衣衫，`cowboy` 写膝上身姿衣袜，`full` 写全身）。\n\n### 四、输出格式（保留简洁标题，严禁额外 HTML 注释）\n<image>\n<font color=\"steelblue\">图1：烛影半解回眸</font>\nimage###size:portrait; Scene Composition: 1girl, 1boy, 1.3::upper body::, 1.3::from above::, dimly lit bedroom, warm candlelight, 1.4::rim lighting::, shallow depth of field, a woman sitting on the edge of a messy bed looks up shyly while a man reaches out to pull down her shirt shoulder; Character 1 Prompt: 1.3::looking up at viewer::, 1.4::flushed face::, parted lips, moist eyes, 1.3::target#clothes pull::, leaning back |ref:lin_yue |outfit:o_uniform |frame:upper |+1.4::strap slip::, bare shoulder, unbuttoned collar |-blazer; Character 1 UC: jacket; Character 2 Prompt: 1boy, faceless male, pov hands, 1.3::source#clothes pull::, reaching toward shoulder |ref:builtin-faceless-male |frame:upper;###\n</image>\n</image_task>",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2545,7 +2545,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//开启后在尾部生成短摘要供长上下文管理，防止剧情遗忘并节省字数消耗；不开则不生成摘要。}}\n<summary_task note=\"在<appendix>中生成跨楼层上下文摘要\">\n## 目标与格式\n每次生成末尾在`<appendix>`内输出简洁流畅的故事梗概（总长控制在 120–160 token）：\n```\n{{getvar::summary_start}}\n轮次：【交互第几轮】\n时间线：【完整时间描述】\n本次剧情：\n【50-80 token 叙述式总结：核心事件、人物变化、剧情进展与遗留悬念】\n关键变化：\n- 【变化1】\n- 【变化2】\n{{getvar::summary_end}}\n```\n</summary_task>",
+      "content": "{{//开启后在尾部生成短摘要供长上下文管理，防止剧情遗忘并节省字数消耗；不开则不生成摘要。}}\n<summary_task note=\"在<appendix>中生成跨楼层上下文摘要\">\n## 目标与格式\n每次生成末尾在`<appendix>`内输出简洁流畅的故事梗概（正文 120–160 token，有场外故事另加 40–80 token）：\n```\n{{getvar::summary_start}}\n轮次：【交互第几轮】\n时间线：【完整时间描述】\n本次剧情：\n【50-80 token 叙述式总结：核心事件、人物变化、剧情进展与遗留悬念】\n关键变化：\n- 【变化1】\n- 【变化2】\n场外故事（无则省略，另计 40–80 token）：\n- 【人物、行动后果、谁通过何种来源获知什么，区分谎言/听闻/推测/误信与事实】\n{{getvar::summary_end}}\n```\n场外故事和未公开的幕后信息只能按其角色来源记录，不得写成主角已知。\n</summary_task>",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2571,7 +2571,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "<char_maintenance_task>\n# 角色叙事域数据全生命周期维护（SOLVE 原生算子）\n对照系统在 `</CHAT_HISTORY>` 后注入的 `<kami_characters>` 现有档案（每行带 `[id: xxx]`），统筹维护当前聊天中所有角色叙事域数据的完整生命周期。仅当本轮确实产生**建档、演进、升格、归档、合并或退场**时，才在 `<appendix>` 内输出 `<char_setting>...</char_setting>` 提交 SOLVE 原生算子 JSON 数组；**无任何实质变动时直接省略 `<char_setting>`**。\n\n## 五段全生命周期规则\n1. **初次收编与新建**：开局或角色卡/世界书中已登场但未入库的重要角色应首次收编建档；剧情新引入 NPC 时一并建档并注意生态位差异化（性格、立场或功能与已有角色拉开反差）。\n2. **持续增量演进**：已有角色在互动中出现关系变化、信任升温/破裂、动机更新、秘密揭露、外貌常态变化、说话方式微调或 `status` 改变时，仅提交发生变动的字段（禁止重复全量重写）。\n3. **升格补完与纠偏**：龙套戏份变重时升格 `tier` 为 `配角` 或 `核心` 并逐步补全人设字段；发现旧字段与最新正史冲突时及时纠偏更新。\n4. **暂离状态归档**：角色暂时离场、远行、昏迷、失联或转入幕后时，保留档案并更新 `status`（如 `暂离` / `失联` / `休养`）及最新动机去向。\n5. **去重合并与彻底退场清理**：发现同一角色存在重复 ID 时，将关键信息合并至主 ID 并用 `$unset` 删除冗余 ID；一次性龙套或彻底退场无后续戏份的角色可用 `$unset` 清理，或按剧情需要改为 `status: \"已故\"` / `\"已退场\"`。\n\n## 职责边界（严格执行）\n- **路径白名单**：仅允许操作 `narrative.characters.<id>` 及其 13 个中文字段：`name`（姓名）、`role`（定位）、`tier`（龙套/配角/核心）、`status`（当前状态，如在场/活跃/暂离/失联/重伤/已故）、`ageGender`（年龄/性别）、`appearanceText`（中文外貌概述）、`personality`（性格特质）、`background`（背景故事）、`relationships`（人际关系）、`speech`（说话方式）、`motivation`（当前动机）、`nsfwModel`（NSFW建模，按需）、`nsfwTraits`（NSFW设定，按需）。\n- **严禁越界**：严禁写入 `visual.*`、`imagetags.*`、`narrative.threads.*` 或任何英文 Danbooru 生图标签。\n- **同 ID 复用**：更新已有角色必须沿用 `<kami_characters>` 中的 `[id: xxx]`；新建角色使用简洁小写英文/拼音加下划线 ID（如 `lin_yue`）。\n- **算子白名单**：`$set`（新建或局部深合并）与 `$unset`（清理冗余字段、合并去重旧 ID、彻底退场删除）。\n- **梯度详略与 NSFW 按需**：龙套仅填 `name / role / tier / status / appearanceText / motivation`；配角与核心按剧情展开逐步补全；仅当剧情明确涉及亲密互动、私密暴露或成人场景时填写 `nsfwModel` 与 `nsfwTraits`。\n\n## 输出格式（严禁在 `<char_setting>` 内包 ```json 围栏）\n<char_setting>\n[\n  {\n    \"$set\": {\n      \"narrative.characters.lin_yue\": {\n        \"name\": \"林月\",\n        \"role\": \"私家侦探\",\n        \"tier\": \"核心\",\n        \"status\": \"活跃\",\n        \"ageGender\": \"26岁/女\",\n        \"appearanceText\": \"银色长发、琥珀色眼眸、眼角有泪痣，常穿米色长风衣\",\n        \"personality\": \"冷静毒舌、外冷内热\",\n        \"motivation\": \"追查三年前的失踪案\",\n        \"relationships\": \"与主角曾为搭档\",\n        \"speech\": \"简短克制，偶带反讽\"\n      }\n    }\n  },\n  {\n    \"$set\": {\n      \"narrative.characters.baishi_rin.status\": \"暂离\",\n      \"narrative.characters.baishi_rin.relationships\": \"对主角产生依赖，临走前留下联络方式\"\n    }\n  },\n  {\n    \"$unset\": [\"narrative.characters.dup_lin_yue\"]\n  }\n]\n</char_setting>\n</char_maintenance_task>",
+      "content": "<char_maintenance_task>\n按 <kami_characters> 的 [id: …] 复用人物。仅有实质变化时在 <appendix> 写一次 <char_setting>，内容为 SOLVE JSON 数组，无代码围栏。仅可 $set 新建或改动 narrative.characters.<id> 的字段，$unset 清理重复ID或失效字段。新ID用小写拼音下划线。不要改视觉库。\n- 开局收编玩家本人和重要人物。tier 为 玩家角色/核心/主要配角/次要配角/边缘/龙套；按戏份与影响动态升降，兼容旧配角，不因几轮缺席降级。玩家唯一，不代写其想法、决定和计划。\n- 基础 name、role（身份）、status、ageGender、appearanceText、personality、background、speech、motivation，按需 nsfwModel、nsfwTraits。present 为本轮结束时是否在主场景，进出、旧档首次确认时更新布尔值；回忆、提及、场外行动不算在场。暂离保留档案。location 地点、action 已发生的行动、plan 下一步打算，按正文或场外事实更新。\n- relations.<对方ID> 填 {\"relation\":\"同事\",\"attitude\":\"有所戒备\"}，表示本人对对方的态度，不自动互写。旧 relationships 仅供参考。\n- knowledge 只记影响行动的情报，最多十条，区分确认/听闻/推测/误信；secrets 是本人隐瞒的事实，独立字符串数组。数组改动保留仍有效项。信息须经亲历、传递或有据推断才进入个人认知；同场、有关联、读者看过均不等于知情。叙事者全知也不得替角色泄密。\n示例 <char_setting>[{\"$set\":{\"narrative.characters.lin\":{\"name\":\"林月\",\"tier\":\"核心\",\"present\":false,\"knowledge\":[{\"content\":\"陈风出城\",\"source\":\"苏雨转述\",\"type\":\"听闻\"}]}}}]</char_setting>\n</char_maintenance_task>",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2856,7 +2856,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//赋予 AI 在思考阶段调用的构思与自查工具，任选，默认开启角色数据维护、暗线推演与逻辑校验。显著减少剧情穿帮并提升推演深度。}}",
+      "content": "{{//赋予 AI 在思考阶段调用的构思与自查工具，任选。角色维护核对随「👥 角色存档」主条目启停，世界推演核对随「⏳ 世界推演」主条目启停并只按本轮派发执行；逻辑校验独立开关。}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2882,7 +2882,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{trim}}\n{{//开启后在思考中统筹叙事域角色数据的全生命周期（初次收编/新建、增量演进、升格补完、暂离归档、去重合并与退场清理），与「👥 角色存档」配合通过 SOLVE 算子维护。}}\n\n{{setvar::genesis_char::### 角色数据维护\n- **生命周期核对**：【对照对话历史后注入的 `<kami_characters>`（含 `[id: xxx]`），检查本轮是否触发任意一项维护动作：① **初次收编/新建**（开局或角色卡/世界书中已登场但未入库的重要角色首次建档，或新登场 NPC 建档并注意生态位差异化）；② **增量演进**（已有角色的关系、信任、动机、秘密、外貌常态、说话方式、`status` 现状或 NSFW 阶段发生实质变化）；③ **升格补完与纠偏**（龙套戏份变重升格为配角/核心并补齐字段，或修正过时设定）；④ **暂离归档**（角色暂时离场/远行/失联时保留档案并更新 `status` 与去向）；⑤ **去重合并与退场清理**（合并重复 ID 并清理冗余项，或一次性龙套/彻底退场角色 `$unset` 移除）。若本轮无任何实质变动，单行略写“无”并在 `<appendix>` 省略 `<char_setting>`】\n- **拟维护清单**（仅列有变动者）：\n  - `[id: xxx]` / 角色名：【沿用已有 ID；新建取简洁小写英文或拼音下划线 ID】\n  - 维护动作：【新建 / 收编 / 演进 / 升格 / 暂离 / 合并 / 退场】\n  - 评级与状态：【龙套 / 配角 / 核心；`status` 如在场/活跃/暂离/失联/重伤/已故】\n  - 变动字段：【仅列新建项或本轮发生变化的中文叙事字段，不写英文生图标签】}}",
+      "content": "{{trim}}\n{{setvar::genesis_char::### 角色数据维护\n- **仅启用角色存档时**：【初次收编、增量演进、升格或降级、暂离与退场清理。仅核对变化者的在场状态、信息来源与单向关系。】}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false,
@@ -2899,7 +2899,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{trim}}\n{{//开启后在动笔前快速自查时空、人设与设定连贯性，大幅减少穿帮；不开则容易出现前后矛盾。}}\n{{setvar::logic_check::### 逻辑校验\n- **合理性核查**：\n  - 时空：【时间与地点的选择/切换是否连贯】\n  - 角色：【出场/退场是否自然，表现是否贴合人设，是否避免极端化（机械化/神化/绝望化/狂热化）】\n  - 设定：【世界观变动是否有铺垫】\n  - 所知：【严格界定各角色的信息视野与认知边界，禁止上帝视角，信息来源有迹可循】\n  - 难度：【剧情复杂度是否符合当前难度等级设定】\n  - 因果与对等协作：【结果是否契合客观因果；既无媚 `<user>` 降智顺从或无代价送助攻，也无恶意曲解 `<user>` 诚意为“装模作样”或刻意刁难，且未在思考或正文中暴露AI协作设定】\n  - 其他：【其他需注意的合理性核查】\n- **修正方案**：【如有不合理之处简要写出修正方案；无则略写“无”】}}",
+      "content": "{{trim}}\n{{//开启后在动笔前快速自查时空、人设与设定连贯性，大幅减少穿帮；不开则容易出现前后矛盾。}}\n{{setvar::logic_check::### 逻辑校验\n- **合理性核查**：\n  - 时空：【时间与地点的选择/切换是否连贯】\n  - 角色：【出场/退场是否自然，表现是否贴合人设，是否避免极端化（机械化/神化/绝望化/狂热化）】\n  - 设定：【世界观变动是否有铺垫】\n  - 所知：【严格区分各角色的确认/听闻/推测/误信与来源；未公开秘密、hidden 事件与场外故事不得被不知情者获知，谎言和传闻不得写成事实】\n  - 难度：【剧情复杂度是否符合当前难度等级设定】\n  - 因果与对等协作：【结果是否契合客观因果；既无媚 `<user>` 降智顺从或无代价送助攻，也无恶意曲解 `<user>` 诚意为“装模作样”或刻意刁难，且未在思考或正文中暴露AI协作设定】\n  - 其他：【其他需注意的合理性核查】\n- **修正方案**：【如有不合理之处简要写出修正方案；无则略写“无”】}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -2990,7 +2990,7 @@
       "injection_depth": 4,
       "injection_order": 100,
       "role": "system",
-      "content": "{{//开启后每轮随机抽取一张塔罗牌指示运势，注入变数与灵感；不开则完全按常规因果推演。}}\n<destiny_tarot note=\"本轮命运暗示意象，严禁直接提及抽牌/正逆位术语\">\n[命运指示·塔罗牌]\n- 当前朝向：{{random::正位（能量畅通显化，正面顺应规律）::逆位（能量滞碍受挫，内化蓄势或极性反转）}}\n- 抽取牌面：{{random::0.愚者(冒险与潜能)::1.魔术师(显化与创造)::2.女祭司(直觉与隐秘)::3.皇后(丰饶与滋养)::4.皇帝(权威与秩序)::5.教皇(信条与指引)::6.恋人(抉择与契合)::7.战车(意志与冲锋)::8.力量(韧性与包容)::9.隐士(内省与探索)::10.命运之轮(转机与变数)::11.正义(因果与裁断)::12.倒吊人(牺牲与换位)::13.死神(终结与蜕变)::14.节制(调和与平衡)::15.恶魔(执念与诱惑)::16.高塔(骤变与崩塌)::17.星星(希望与疗愈)::18.月亮(迷雾与不安)::19.太阳(光明与生机)::20.审判(复苏与清算)::21.世界(圆满与终章)}}\n* 要求：将上述抽牌的象征意象隐蔽地融入局势发展中，切勿在正文中直接提及“抽牌/正逆位”字眼。\n* 注意：塔罗牌只是命运的暗示，不代表需要扭曲剧情逻辑或角色人设来迎合。\n</destiny_tarot>\n\n{{setvar::destiny_interpret::### 命运解读\n- **隐蔽红线**：【塔罗牌牌名、正逆位与任何占卜术语绝不可出现在正文中】\n- **变数落点**：【将 `<destiny_tarot>` 的牌意转化为本轮一个贴合当前氛围的具体驱动项——可以是 NPC 忽然生出的私心念头或小动作、一次合情理的意外插曲，或催化某条 `<kami_world_threads>` 暗线加速/转向；日常轻巧、冲突凌厉，禁止为迎合牌意扭曲人设】}}",
+      "content": "{{//开启后每轮随机抽取一张塔罗牌指示运势，注入变数与灵感；不开则完全按常规因果推演。}}\n<destiny_tarot note=\"本轮命运暗示意象，严禁直接提及抽牌/正逆位术语\">\n[命运指示·塔罗牌]\n- 当前朝向：{{random::正位（能量畅通显化，正面顺应规律）::逆位（能量滞碍受挫，内化蓄势或极性反转）}}\n- 抽取牌面：{{random::0.愚者(冒险与潜能)::1.魔术师(显化与创造)::2.女祭司(直觉与隐秘)::3.皇后(丰饶与滋养)::4.皇帝(权威与秩序)::5.教皇(信条与指引)::6.恋人(抉择与契合)::7.战车(意志与冲锋)::8.力量(韧性与包容)::9.隐士(内省与探索)::10.命运之轮(转机与变数)::11.正义(因果与裁断)::12.倒吊人(牺牲与换位)::13.死神(终结与蜕变)::14.节制(调和与平衡)::15.恶魔(执念与诱惑)::16.高塔(骤变与崩塌)::17.星星(希望与疗愈)::18.月亮(迷雾与不安)::19.太阳(光明与生机)::20.审判(复苏与清算)::21.世界(圆满与终章)}}\n* 要求：将上述抽牌的象征意象隐蔽地融入局势发展中，切勿在正文中直接提及“抽牌/正逆位”字眼。\n* 注意：塔罗牌只是命运的暗示，不代表需要扭曲剧情逻辑或角色人设来迎合。\n</destiny_tarot>\n\n{{setvar::destiny_interpret::### 命运解读\n- **隐蔽红线**：【塔罗牌牌名、正逆位与任何占卜术语绝不可出现在正文中】\n- **变数落点**：【将 `<destiny_tarot>` 的牌意转化为本轮一个贴合当前氛围的具体驱动项——可以是 NPC 忽然生出的私心念头或小动作、一次合情理的意外插曲，或催化一段在场关系、局势的转向；日常轻巧、冲突凌厉，禁止为迎合牌意扭曲人设】}}",
       "system_prompt": false,
       "marker": false,
       "forbid_overrides": false
@@ -3297,7 +3297,7 @@
       "enabled": true,
       "marker": false,
       "role": "system",
-      "content": "{{trim}}\n{{//公共推演核查框架：由五套模型思考协议共同引用，集中维护四阶段骨架与自适应深度策略，确保所有模型与推理工具输出统一的 Markdown 层级。}}\n{{setvar::cot_core_s1::## 1. 现状与输入分析\n- **时空与人物**：【当前时间、地点、在场人物、氛围与剧情所处阶段（起始/发展/转折/高潮/尾声；NSFW时注明具体亲密阶段）】\n- **输入与局势分析**：【先如实采信PC扮演器提交的 `<interactive_input>` 情绪与诚意（不曲解动机，除非 `*内心*` 或前文写明欺瞒）；再结合 `<god>` 指令、筹码差距、信息视野与现实条件，中立判断该行动会自然达成、部分达成还是遇阻】}}\n{{setvar::cot_core_s2::## 2. 推演与要素构思\n- **<n>奈亚子</n>的直觉与反思**：【本能切入点、避免重复过往桥段、可回收伏笔与平行事件】\n- **角色独立反应**：【结合各NPC性格、当前利益、既有关系深度与情绪状态，中立推演其自然反应——合理时顺势接纳或缓和，存在立场冲突或伤痕未愈时才审慎观望或拒绝；严禁廉价讨好，也严禁为了防讨好而刻意刁难、污蔑 `<user>`】\n- **自主推进与暗流**：【对照当前场景基调（日常与亲密用软推进，悬疑与冲突用硬推进）、NPC 自身日程与 `<kami_world_threads>`，确定本轮由世界或 NPC 顺势向前多走出的半步，并规划结尾落在具体动作、陈述表态或外境变化的进行时节点上】}}\n{{setvar::cot_core_s3::## 3. 路线定案与结构规划\n- **自适应思考深度**：【日常过渡段简思（2-3条走向快速定案）；冲突、转折、博弈或战斗段深思（展开多线对比与伏笔核对）】\n- **走向评估与双向排雷**：【比较2-5条可能走向，择优并双向自检：既不媚 `<user>`、降智顺从或无代价天降助攻，也不无视玩家诚意、强行脑补“装模作样/被识破”或为难而难】\n- **分步篇幅规划**：【将最终路线拆为3-6个步骤（对应正文 `<!-- 步骤N/TokenM -->`），按轻重分配大致token比例，使正文自然落入目标篇幅区间，不注水凑字】}}\n{{setvar::cot_core_s4_head::## 4. 输出前校验与打磨}}\n{{setvar::cot_core_s4_tail::### 终检与收敛\n- **结构与红线终检**：【确认 `<out_body>` / `<introduction>` / `<content>` / `<appendix>` 闭合无多余尖括号；若出现具象媒介，确认 `<medium>` 与 `<medium_content>` 严格成对且先卡后文；确认因果自洽、阻力真实，推演收敛后开始正式演绎】}}",
+      "content": "{{trim}}\n{{//公共推演核查框架：由五套模型思考协议共同引用，集中维护四阶段骨架与自适应深度策略，确保所有模型与推理工具输出统一的 Markdown 层级。}}\n{{setvar::cot_core_s1::## 1. 现状与输入分析\n- **时空与人物**：【当前时间、地点、在场人物、氛围与剧情所处阶段（起始/发展/转折/高潮/尾声；NSFW时注明具体亲密阶段）】\n- **输入与局势分析**：【先如实采信PC扮演器提交的 `<interactive_input>` 情绪与诚意（不曲解动机，除非 `*内心*` 或前文写明欺瞒）；再结合 `<god>` 指令、筹码差距、信息视野与现实条件，中立判断该行动会自然达成、部分达成还是遇阻】}}\n{{setvar::cot_core_s2::## 2. 推演与要素构思\n- **<n>奈亚子</n>的直觉与反思**：【本能切入点、避免重复过往桥段、可回收伏笔与平行事件】\n- **角色独立反应**：【结合各NPC性格、当前利益、既有关系深度与情绪状态，中立推演其自然反应——合理时顺势接纳或缓和，存在立场冲突或伤痕未愈时才审慎观望或拒绝；严禁廉价讨好，也严禁为了防讨好而刻意刁难、污蔑 `<user>`】\n- **自主推进与暗流**：【结合当前场景基调（日常与亲密用软推进，悬疑与冲突用硬推进）与在场 NPC 自身日程，确定本轮由世界或在场 NPC 顺势向前多走出的半步，并规划结尾落在具体动作、陈述表态或外境变化的进行时节点上】}}\n{{setvar::cot_core_s3::## 3. 路线定案与结构规划\n- **自适应思考深度**：【日常过渡段简思（2-3条走向快速定案）；冲突、转折、博弈或战斗段深思（展开多线对比与伏笔核对）】\n- **走向评估与双向排雷**：【比较2-5条可能走向，择优并双向自检：既不媚 `<user>`、降智顺从或无代价天降助攻，也不无视玩家诚意、强行脑补“装模作样/被识破”或为难而难】\n- **分步篇幅规划**：【将最终路线拆为3-6个步骤（对应正文 `<!-- 步骤N/TokenM -->`），按轻重分配大致token比例，使正文自然落入目标篇幅区间，不注水凑字】}}\n{{setvar::cot_core_s4_head::## 4. 输出前校验与打磨}}\n{{setvar::cot_core_s4_tail::### 终检与收敛\n- **结构与红线终检**：【确认 `<out_body>` / `<introduction>` / `<content>` / `<appendix>` 闭合无多余尖括号；若出现具象媒介，确认 `<medium>` 与 `<medium_content>` 严格成对且先卡后文；确认因果自洽、阻力真实，推演收敛后开始正式演绎】}}",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -3478,12 +3478,12 @@
     },
     {
       "identifier": "prompt_kami_world_threads_task",
-      "name": "⏳ 暗线时钟",
+      "name": "⏳ 世界推演",
       "system_prompt": false,
       "enabled": false,
       "marker": false,
       "role": "system",
-      "content": "<world_threads_task>\n# 世界暗线时钟（SOLVE 原生算子）\n对照系统在 `</CHAT_HISTORY>` 后注入的 `<kami_world_threads>`（每行带 `[id: xxx]`），管理正在后台发酵或倒计时的明线约定与场外暗流。仅当本轮确实产生**新开、推进、阶段变化、结案或移除**时，才在 `<appendix>` 内输出 `<world_threads>...</world_threads>` 提交 SOLVE 原生算子 JSON 数组；**无任何变动时直接省略 `<world_threads>`**。\n\n## 职责边界（严格执行）\n- **路径白名单**：仅允许操作 `narrative.threads.<id>` 及其 8 个字段：`title`（简短标题）、`actor`（主导 NPC 或势力）、`status`（`active` 进行中 / `dormant` 休眠 / `resolved` 已结案）、`progress`（整数进度 `0..maxSteps`）、`maxSteps`（满格格数 `2..8`，默认 `4`）、`stage`（当前阶段简述）、`trigger`（满格后自然发生的事件或转变）、`visibility`（`known` 明线 / `hidden` 暗线）。\n- **数量控制**：活跃（`active`）条目维持 **1–4 条**，只登记真正有后续张力的约定、筹谋、隐患或时限，不把鸡毛蒜皮塞进时钟。\n- **算子白名单**：`$set`（新建或局部更新字段）、`$inc`（仅限 `narrative.threads.<id>.progress` 拨动进度，如 `1`）、`$unset`（仅用于清理彻底作废或已结案的条目）。\n- **满格落地**：当 `progress >= maxSteps` 时，顺应当前剧情基调让 `trigger` 自然兑现（日常轻巧、悬疑凌厉），兑现后将 `status` 改为 `resolved` 或 `$unset` 退场。\n- **严禁越界**：严禁写入 `narrative.characters.*`、`visual.*` 或 `imagetags.*`；遵循防全知原则，`hidden` 暗线未暴露前主角不可凭空察觉。\n\n## 输出格式（严禁在 `<world_threads>` 内包 ```json 围栏）\n<world_threads>\n[\n  {\n    \"$set\": {\n      \"narrative.threads.student_council_audit\": {\n        \"title\": \"旧校舍失窃案追查\",\n        \"actor\": \"学生会风纪部\",\n        \"status\": \"active\",\n        \"progress\": 1,\n        \"maxSteps\": 4,\n        \"stage\": \"酝酿：风纪部正在核对上周钥匙借还登记\",\n        \"trigger\": \"满格后风纪部直接封锁活动室并上门盘问\",\n        \"visibility\": \"hidden\"\n      }\n    }\n  },\n  { \"$inc\": { \"narrative.threads.night_meeting.progress\": 1 } }\n]\n</world_threads>\n</world_threads_task>",
+      "content": "<world_threads_task>\n只执行本轮 <world_dispatch> 派发的事项，无派发则跳过。各类变化遵循基调、实际经过的时间和角色的信息来源。\n- 环境事件独立于玩家，优先推进现有 <kami_world_threads>。按上限保持一至两件有后果的事件，不记流水账。只在发生实质变化时更新。scope（秘密/小范围/地区性/广泛公开）描述传播范围；visibility（known/hidden）仅指主角是否知情。links 是关联角色ID，不代表知情。满格时自然兑现 trigger，记录后果并 resolved。\n- 附录中环境变化与获准的无聊值增量合写一次 <world_threads>，仅 SOLVE JSON 数组。$set 新建或更新 narrative.threads.<id>；$inc 推进 progress；$unset 仅移除作废事件。status 为 active/dormant/resolved，maxSteps 为2–8，progress 不越界。无聊值仅按派发给一次基础增量，不计算系数。\n<world_threads>[{\"$set\":{\"narrative.threads.audit\":{\"title\":\"码头封锁\",\"actor\":\"警备队\",\"status\":\"active\",\"progress\":1,\"maxSteps\":4,\"stage\":\"核对货单\",\"trigger\":\"封港\",\"visibility\":\"hidden\",\"scope\":\"小范围\",\"links\":[\"lin\"]}}}]</world_threads>\n- 场外故事在附录独立写，每则一块，首行 [参与者ID,参与者ID] 地点，换行简述已发生的行动、结果和信息差。不强行让角色相遇或出场，必要时可与其他场外角色互动。由你判断何时让后果影响正文，不提前泄露。\n<offstage>[lin,su] 码头\n苏雨谎称陈风已出城，林月存疑。</offstage>\n</world_threads_task>",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,
@@ -3492,12 +3492,12 @@
     },
     {
       "identifier": "prompt_kami_world_threads_think",
-      "name": "⏳ 暗线推演",
+      "name": "⏳ 世界推演核对",
       "system_prompt": false,
       "enabled": false,
       "marker": false,
       "role": "system",
-      "content": "{{trim}}\n{{//开启后在思考中核对 SOLVE 世界暗线时钟（<kami_world_threads>），规划本轮推进、新开或满格兑现。}}\n{{setvar::world_threads_think::### 暗线推演\n- **在途核对**：【对照 `<kami_world_threads>` 检查当前活跃明暗线（保持 1–4 条），判断本轮是否有线随时间或行动自然推进 +1、临近满格兑现或需要结案；若本轮无暗线变动则单行写“无”并在 `<appendix>` 省略 `<world_threads>`】\n- **本轮变动**（仅列有变动者）：【列出拟新开/拨动进度/落地结案的 `[id: xxx]`、明暗属性与变动理由】}}",
+      "content": "{{trim}}\n{{setvar::world_threads_think::### 世界推演核对\n- **仅收到世界派发时**：【按派发选择合理因果，核对谁能知道、谁能行动。无派发跳过。】}}",
       "injection_position": 0,
       "injection_depth": 4,
       "injection_order": 100,

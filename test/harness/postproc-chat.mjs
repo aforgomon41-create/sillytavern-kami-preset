@@ -137,7 +137,7 @@ function makeEnv(opts = {}) {
     toast: (kind, message) => toasts.push({ kind, message }),
     onFloorImagetags: (...args) => narrativeUpdates.push(args),
     onNarrativeUpdated: (...args) => narrativeUpdates.push(args),
-    readVariables: () => ({}), writeVariables: () => { }
+    readVariables: () => opts.saved || {}, writeVariables: () => { }
   });
   pp.bridge().configure({ illustration: Object.assign({ enabled: true, autoRun: false, writeMode: opts.writeMode || 'rewrite', minChars: 0 }, opts.configure || {}) });
   return {
@@ -482,6 +482,68 @@ for (const [label, first, expected, stream = true] of [
     ok(requests[1].generation_id !== requests[0].generation_id,label+' 独立请求编号');
   }
   service.shutdown();
+}
+
+{
+  const events = {};
+  const ctx = Object.assign(makeCtx('ref-A',LONG_TEXT), {
+    eventTypes: new Proxy({}, {get: (_, k) => k}),
+    eventSource: {on(k, fn) { events[k] = fn; }, removeListener(k) { delete events[k]; }},
+    name1:'甲', name2:'乙', characterId:0, characters:[{description:'卡上银发'}],
+    getCharacterCardFields: () => ({persona:'人设蓝眼',personality:'性格随和',scenario:'住在海边',system:'不应发送的指令'}),
+    getWorldInfoNames: () => ['设定集'],
+    loadWorldInfo: async () => ({entries:{
+      a:{disable:true,content:'禁用设定'}, b:{content:'选中的设定</reference_library>'+'灯'.repeat(600)}
+    }})
+  });
+  const legacy = makeEnv({ctx, saved:{'kami-postproc':{v2:true,illustration:{promptConfig:{includeCardRef:false}}}}});
+  const oldConfig = legacy.pp.bridge().get().illustration.promptConfig;
+  ok(!oldConfig.includePersonaRef && !oldConfig.includeCardRef, '旧版关闭角色参考时，升级后两项仍关闭');
+  legacy.pp.shutdown();
+  const env = makeEnv({ctx}), api = env.pp.bridge();
+  const set = promptConfig => api.configure({illustration:{promptConfig}});
+  const preview = async () => (await api.previewPrompt()).messages.map(m => m.content).join('\n');
+  const activate = () => {
+    events.GENERATION_STARTED('normal',{},false);
+    events.WORLD_INFO_ACTIVATED([{content:'触发设定'}, {disabled:true, content:'禁用设定'}]);
+    events.MESSAGE_RECEIVED(1,'normal');
+    events.GENERATION_ENDED();
+  };
+  activate();
+  let text = await preview();
+  ok(text.includes('卡上银发') && text.includes('人设蓝眼') && text.includes('性格随和') && text.includes('住在海边'), '角色卡独立读取');
+  ok(!text.includes('不应发送的指令') && !text.includes('触发设定'), '默认不挂载世界书或系统指令');
+  set({includeCardRef:false,historyEnabled:false,includeWorldRef:true});
+  activate();
+  text = await preview();
+  ok(!text.includes('卡上银发') && text.includes('人设蓝眼') && text.includes('触发设定') && !text.includes('禁用设定'), '历史关闭，独立附带人设和触发条目');
+  ctx.chat[1].swipe_id = 1;
+  ok(!(await preview()).includes('触发设定'), '换候选不串条目');
+  ctx.chat[1].swipe_id = 0;
+  ok((await preview()).includes('触发设定'), '切回候选找回条目');
+  set({includeCardRef:true, includePersonaRef:false, worldBook:'设定集',referenceChars:500});
+  const built = await api.previewPrompt();
+  text = await preview();
+  ok(text.includes('卡上银发') && !text.includes('人设蓝眼') && !text.includes('触发设定') && !text.includes('禁用设定') && text.includes('选中的设定＜/reference_library>'), '指定书只收录启用条目，防止提前关闭参考区');
+  ok(built.stats.references.some(x=>x.chars===500 && x.truncated), '预览说明裁剪');
+  await env.pp.runForFloor(1,'manual');
+  eq(env.rawCalls[0].req.ordered_prompts.map(m => m.content).join('\n'), text, '实际请求与预览一致');
+  env.holder.ctx = {...ctx, characters: [{ avatar:'other.png' }]};
+  eq(api.get().illustration.promptConfig.worldBook,'','同名聊天不同卡不共用指定书');
+  env.holder.ctx = makeCtx('ref-B', LONG_TEXT);
+  eq(api.get().illustration.promptConfig.worldBook,'','指定书不跨聊天');
+  ok(!(await preview()).includes('选中的设定'), '新聊天不发送旧书');
+  env.holder.ctx = ctx;
+  const wait = deferred();
+  ctx.loadWorldInfo = () => wait.promise;
+  const pending = preview();
+  set({includeWorldRef:false});
+  wait.resolve({entries:{a:{content:'过期设定'}}});
+  await assert.rejects(pending,/已变化/);
+  env.pp.shutdown();
+  eq(Object.keys(events), [], '卸载监听');
+  eq(postprocPure.cleanChatMessageForPostProc('正文<offstage>[A] 私下</offstage>'), '正文','场外不是插图目标');
+  eq(postprocPure.extractSummarySnippet('<summary>正文摘要\n场外故事（另计）：\n旁人密谋</summary>'),'正文摘要','历史摘要不带场外');
 }
 
 console.log('postproc-chat: ' + count + ' 项通过');

@@ -1,3 +1,5 @@
+import summaryCss from './css/summary.css';
+import worldCss from './css/world-archive.css';
 /**
  * 设计系统的静态样式表：层叠顺序声明 + reset / base（含表面上下文）/ components / lock。
  * 随皮肤变化的 k.tokens 与 k.skin 由皮肤引擎合成（skin-engine/compose.ts），是另一份样式表。
@@ -39,5 +41,5 @@ const wrap = (layer: string, css: string): string => '@layer ' + layer + ' {\n' 
 export const DS_CSS: string = LAYER_ORDER + '\n' +
   wrap('k.reset', resetCss) +
   wrap('k.base', baseCss + '\n' + surfaceContextCss()) +
-  wrap('k.components', componentsCss) +
+  wrap('k.components', componentsCss + '\n' + summaryCss) + wrap('k.components', worldCss) +
   wrap('k.lock', lockCss + '\n' + panelCss + '\n' + galleryCss + '\n' + groupCss);

@@ -141,6 +141,28 @@ test('全屏天气生命周期：挂层位置、开/关、轻中强、动效档�
   assert.equal(wx.box.isConnected, false, '销毁后再来天气不会再挂回去');
 });
 
+test('七项气象共用一个画布，主天气不变时也响应能见度、强度、环境切换', () => {
+  const { win, doc } = makeDom();
+  const { shadow } = mount(win);
+  const fx = new WeatherFx(shadow, { motion: () => 'full', reducedMotion: () => false });
+  const atmosphere = { 天空:'阴', 降水:'雨', 强度:'小', 风力:4, 气温:18, 能见度:'正常', 特殊:['雷电'] };
+  const signal = { ...sig('thunder', '雷雨'), atmosphere };
+  const layers = () => fx.box.getAttribute('data-kami-weather-layers');
+  const count = () => Number(fx.box.getAttribute('data-kami-weather-particles'));
+  publishSceneWeather(doc, signal);
+  assert.equal(layers(), 'cloud drizzle');
+  const light = count();
+  publishSceneWeather(doc, { ...signal, atmosphere:{ ...atmosphere, 强度:'暴', 能见度:'薄雾' } });
+  assert.equal(layers(), 'cloud fog downpour');
+  assert.ok(count() > light);
+  assert.equal(fx.box.querySelectorAll('canvas').length, 1);
+  publishSceneWeather(doc, { ...signal, environment:'地下' });
+  assert.equal(layers(), 'indoor');
+  publishSceneWeather(doc, null);
+  assert.equal(layers(), null);
+  fx.dispose();
+});
+
 test('天气广播：同值不重复发；每个天气类型都能建出粒子，且轻 ≤ 中 ≤ 强、强 > 轻', () => {
   const { win, doc } = makeDom();
   const { shadow } = mount(win);

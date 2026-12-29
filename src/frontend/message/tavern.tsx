@@ -29,7 +29,7 @@ import { MsgResume, type ResumeBarApi } from './msg-resume';
 import { MsgThreads, type WorldThreadsApi } from './msg-threads';
 import { cleanCopyText } from '../../scripts/_copy-clean.js';
 import { SceneClock, type SceneClockEditorApi } from './SceneClock';
-import { parseSceneClockFromRaw, buildSceneClockView, type SceneClockFields, type SceneClockViewModel } from './scene-clock';
+import { parseSceneClockFromRaw, buildSceneClockView, clockNight, type SceneClockFields, type SceneClockViewModel } from './scene-clock';
 import type { SceneWeatherSignal } from '../fx/weather';
 
 export interface TavernMessage {
@@ -443,7 +443,7 @@ export class ChatFrontend {
         this.unbody(text);
         if (clockNode && clockFields) { this.sceneClockFallback(text, id, clockFields, clockEditor, clockPortal); } else { this.dropKind(text, 'clock'); }
       }
-      this.threads(text, id === latest, streaming);
+      this.threads(text, id, id === latest, streaming, msg.mes);
       if (on.options) { this.options(text, id, id === latest ? reply.options : null, streaming); } else { this.dropKind(text, 'options'); }
       this.resume(text, id, id === latest && !editing);
       this.images(text, id, msg, streaming, editing);
@@ -470,11 +470,18 @@ export class ChatFrontend {
         const v = hit.view;
         if (v && v.hasWeather && v.weatherLabel) {
           next = { kind: v.weatherKind, label: v.weatherLabel, tint: v.tint, flavor: v.flavor };
+          if (v.atmosphere) {
+            const month=Number(v.month.replace(/月$/,''));
+            next.atmosphere=v.atmosphere;
+            next.night=clockNight(v.hour);
+            next.environment=v.environment || '室外';
+            next.season=v.season || (month>=1 && month<=12 ? '冬春夏秋冬'[Math.floor(month/3)]! : '');
+          }
           break;
         }
       }
     }
-    const key = next ? [next.kind, next.label, next.tint, next.flavor].join('|') : '';
+    const key = next ? JSON.stringify(next) : '';
     if (key !== this.lastWeatherKey) {
       this.lastWeatherKey = key;
       this.o.onSceneWeather?.(next);
@@ -673,17 +680,18 @@ export class ChatFrontend {
   }
 
   /* ───── 暗线时钟（仅最新一条 AI 回复） ───── */
-  private threads(text: HTMLElement, latest: boolean, streaming: boolean): void {
-    if (!latest) { this.dropKind(text, 'threads'); return; }
+  private threads(text: HTMLElement, id: number, latest: boolean, streaming: boolean, raw: string): void {
+    if (!latest && !/<\/offstage>/i.test(raw)) { this.dropKind(text, 'threads'); return; }
     const api = this.o.worldThreads ? this.o.worldThreads() : null;
     if (!api) { this.dropKind(text, 'threads'); return; }
     const enabled = api.enabled();
     const items = api.list();
-    if (!enabled && !items.length) { this.dropKind(text, 'threads'); return; }
+    const hasWorld = 'snapshot' in api;
+    if ((!latest && !hasWorld) || (!hasWorld && !enabled && !items.length)) { this.dropKind(text, 'threads'); return; }
     const host = this.hostFor(text, 'threads');
     const portal = this.o.dialogPortal ? this.o.dialogPortal() : null;
-    this.paint(host, 'threads|' + streaming + '|' + enabled + '|' + items.length,
-      <MsgPart kind="threads"><MsgThreads api={api} busy={streaming} dialogPortal={portal} /></MsgPart>);
+    this.paint(host, ['threads', id, latest, streaming, enabled, items.length, !streaming && /<offstage>/i.test(raw) ? raw : ''].join('|'),
+      <MsgPart kind="threads"><MsgThreads api={api} floor={id} latest={latest} busy={streaming} dialogPortal={portal} /></MsgPart>);
   }
 
   /* ───── 行动选项（只有最新一条）：标题与内容逐个走统一管线 ───── */

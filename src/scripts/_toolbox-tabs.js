@@ -2,9 +2,10 @@
   var toolboxTab = 'compress';
   var SEARCH = null, MANUAL_SEARCH_UI = null, SOLVE_BRIDGE = null, IMAGE_DB = null, IMAGE_GEN = null, POSTPROC = null;
   var VALID_TABS = ['compress', 'search', 'postproc', 'image', 'other', 'update'];
-export function openToolbox(key) {
+export function openToolbox(key, sub) {
+    if (key === 'world') { var ui = nextUi(); if (ui && ui.openWorld) ui.openWorld(sub); return; }
     if (key && VALID_TABS.indexOf(key) >= 0 && toolboxTab !== key) { toolboxTab = key; saveVars(); }
-    var n = nextUi(); if (n) { n.open(toolboxTab); }
+    var n = nextUi(); if (n) { n.open(toolboxTab, sub); }
   }
   function toggleToolbox() { togglePanel(); }
 
@@ -209,6 +210,20 @@ export function openToolbox(key) {
         if (!v || !v.ok || !v.state || !v.state.on) { return true; }
         return v.state.on[PRESET_CHAR_ARCHIVE_ID] !== false;
       },
+      sceneClockEnabled: function () {
+        var pb = getPresetBridge(), v = pb && pb.view();
+        return !!(v && v.ok && v.state && v.state.on && v.state.on.prompt_kami_scene_clock);
+      },
+      worldPace: function () {
+        var pb = getPresetBridge(), v = pb && pb.view(), on = v && v.state && v.state.on || {};
+        var ctx = stCtx(), entries = ctx && ctx.chatCompletionSettings && ctx.chatCompletionSettings.prompts;
+        var active = Array.isArray(entries) && entries.find(function (p) {
+          return on[p.identifier] && /setvar::kami_pace::[.\d]+/.test(p.content);
+        });
+        var m = active && /setvar::kami_pace::([.\d]+)/.exec(active.content);
+        if (m && Number(m[1])>0) return Math.min(3,Number(m[1]));
+        return on.prompt_1788958152723_dnu95j3 ? 1.5 : on.prompt_1788958211748_jr6lsvp ? 0.5 : 1;
+      },
       isWorldThreadsEnabled: function () {
         var pb = getPresetBridge();
         if (!pb) { return true; }
@@ -242,6 +257,9 @@ export function openToolbox(key) {
     } catch (e) { log('生图服务初始化失败：' + msgOf(e)); IMAGE_GEN = null; }
     try {
       POSTPROC = createKamiPostProcService({
+        openWorld: function (target) { openToolbox('world',target); },
+        openImage: function (sub) { openToolbox('image',sub); },
+        archiveArt: IMAGE_GEN && IMAGE_GEN.archiveArt ? IMAGE_GEN.archiveArt() : null,
         host: HOST, llmPool: LLM_POOL, solve: SOLVE_BRIDGE, presetSync: presetSync,
         getImageDelims: function () {
           var stImg = IMAGE_GEN ? IMAGE_GEN.getState() : null;

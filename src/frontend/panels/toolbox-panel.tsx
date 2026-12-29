@@ -1,3 +1,4 @@
+import { resumeArt } from './world-art';
 /**
  * 工具箱面板（新前端）。四个页签：压缩 / 网络搜索 / 其他功能 / 更新（用户 2026-10-29：原预设设置的「关于」挪进来改成「更新」，页签都带图标）。
  * 界面照预览（design/previews/toolbox）定稿；数据全部来自旧脚本的读写桥（toolbox-types.ts），面板不保存任何业务状态：
@@ -864,6 +865,8 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
     if (sub && t === 'image') { setImgSub(sub === 'api' ? 'overview' : sub); }
     setTab(t);
   }, [setImgSub, setTab]);
+  const archive = toolbox?.world;
+  const pendingArt = tab==='image' && resumeArt(archive?.art,toolbox?.imageGen?.currentChatId?.() || '');
   const jumpPostProc = React.useCallback((): void => { jumpTab('postproc'); }, [jumpTab]);
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
   const timer = React.useRef(0);
@@ -886,8 +889,9 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
               renderModel={(api, title, note) => <ModelConfig api={api} title={title} note={note} />} />
           ) : missing },
           { value: 'image', label: tabLabel('image', '生图'), content: toolbox?.imageGen ? (
+            <>{pendingArt && archive?.openWorld && archive.flags?.().archive!==false && <Button size="sm" variant="ghost" onClick={()=>archive.openWorld?.({id:pendingArt.id})}>‹ 返回人物配图</Button>}
             <ImagePanel api={toolbox.imageGen} notify={notify} subTab={imgSub} onSubTabChange={setImgSub}
-              onJumpPostProc={jumpPostProc} />
+              onJumpPostProc={jumpPostProc} /></>
           ) : missing },
           { value: 'other', label: tabLabel('wrench', '其他功能'), content: <Other api={other || undefined} notify={notify} /> },
           { value: 'update', label: tabLabel('refresh', '更新'), content: <Update api={update || undefined} /> }

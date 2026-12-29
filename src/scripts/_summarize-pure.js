@@ -1,7 +1,7 @@
 /* ============================================================
  * 📜 压缩 · 纯逻辑（构建期内联进 60-工具箱.js；不是独立脚本，meta.json 里没有它）
  * ------------------------------------------------------------
- * 这里只放**不碰酒馆 API、不碰 DOM、不碰网络**的纯函数，两块：
+ * 这里只放**不碰酒馆 API、不碰 DOM、不碰网络**的纯函数，按用途分为：
  *
  *   A. 摘要响应解析（parseSummaryResponse / assembleBlockText）
  *      只认结构化输出，别的一律判失败。当年「供应商报错被当成压缩块写进
@@ -13,6 +13,14 @@
  *      块条目（名字里的楼层范围 + 正文）是**唯一真相**，账本只提供结构。
  *      账本里有档案、条目却没了的段 ⇒ 记进 pending，下次大总结重新总结
  *      （用户删块 = 要求这段重来）。同一份逻辑既服务面板显示，也服务流水线。
+ *
+ *   C. 流水线取材（rangesOf / countFloors / pendingFloors 等）
+ *      大总结按区间挑出真正需要重做的楼层。
+ *
+ *   D. 楼层材料截取（clipFloorForSummary）
+ *      大总结单楼摘要有字数上限；<summary> / <char_setting> / <world_threads> /
+ *      <offstage> 都在楼层尾部，硬截断会把知情来源、秘密与场外事实一起丢掉。
+ *      这里只把普通叙述截短，再把完整闭合的后处理块原样附在末尾。
  *
  * 内联规则与 _preset-cards.js 完全一致：构建期只去掉**行首**的 export 前缀。
  * 离线测试：node test/harness/summarize-pure.mjs
@@ -132,7 +140,7 @@ export var SUMMARY_SCHEMA = {
     changes: {
       type: 'array',
       items: { type: 'string' },
-      description: '关键变化清单：人物状态与关系、物品地点与时间线、尚未回收的伏笔'
+      description: '关键变化清单：原有 0 到 8 条（人物状态与关系、物品地点与时间线、尚未回收的伏笔）。有场外行动或知情变化时另追加 1 到 3 条以「知情与传闻：」开头的条目（合计约 40 到 80 token），记清谁知道什么、来源与认知状态（确认/听闻/推测/误信）；秘密、谎言和传闻不可写成事实'
     }
   },
   required: ['timeline', 'plot', 'changes'],
@@ -479,4 +487,39 @@ export function pendingFloors(range, len, pins) {
     out.push(f);
   }
   return out;
+}
+
+/* ───────── D. 大总结楼层材料截取 ─────────
+
+   原有 clip 在 max 字处硬截断，但 summary / char_setting / world_threads / offstage
+   通常都压在楼层尾部（appendix），整块截掉就丢掉了知情来源、秘密、谎言与场外事实，
+   和「知情与传闻」的留存要求冲突。这里改为：
+     · 普通叙述只留开头 max 预算以内；
+     · 找到完整闭合的四类后处理块，原样移到末尾（顺序不变）；
+     · 后处理块本身超过预算时退回旧的硬截断，绝不返回半个标签。
+   返回值可能比 max 短（不会超过 max）；没有超长时原样返回。 */
+export function clipFloorForSummary(text, max) {
+  var s = String(text === undefined || text === null ? '' : text);
+  var cap = (typeof max === 'number' && isFinite(max) && max > 0) ? Math.floor(max) : 12000;
+  if (s.length <= cap) { return s; }
+  var suffix = '……（本楼过长，已截断）';
+  var blockRe = /<(summary|char_setting|world_threads|offstage)\b[^>]*>[\s\S]*?<\/\1>/gi;
+  var blocks = [], spans = [], m;
+  while ((m = blockRe.exec(s)) !== null) {
+    blocks.push(m[0]);
+    spans.push([m.index, blockRe.lastIndex]);
+  }
+  if (!blocks.length) { return s.slice(0, cap) + suffix; }
+  var plain = '', cursor = 0;
+  for (var i = 0; i < spans.length; i++) {
+    plain += s.slice(cursor, spans[i][0]);
+    cursor = spans[i][1];
+  }
+  plain += s.slice(cursor);
+  var marker = '\n……（本楼过长，中段已截断；后处理块保留）……\n';
+  var tail = blocks.join('\n');
+  if (tail.length + marker.length + 2 > cap) { return s.slice(0, cap) + suffix; }
+  var headBudget = cap - tail.length - marker.length - 2;
+  var head = plain.slice(0, headBudget).replace(/\s+$/, '');
+  return (head ? head + marker : '') + tail;
 }

@@ -175,3 +175,12 @@ test('皮肤 CSS 检查：容器组件的部件必须用 > 直接子元素选择
   assert.deepEqual(lintSkinCss('[data-k="panel"] > [data-k-part="head"] > [data-k-part="title"] { letter-spacing: 1px; }'), []);
   assert.deepEqual(lintSkinCss('[data-k="card"] [data-k="button"] [data-k-part="label"] { letter-spacing: 1px; }'), [], '卡片里按钮自己的部件不算泄漏');
 });
+
+test('底栏、摘要和封面可以通过公开部件单独换肤',()=>{
+  assert.deepEqual(lintSkinCss(`
+    [data-k="nav"][data-layout="bottom"] > [data-k-part="item"][data-state="active"] { color:var(--k-on-selected); }
+    [data-k="info-summary"] > [data-k-part="reading"] > [data-k-part="value"] { font-weight:600; }
+    [data-k="media-cover"][data-variant="portrait"][data-kind="full"] > [data-k-part="shade"] { opacity:.9; }
+    [data-k="media-cover"] > [data-k-part="caption"] { letter-spacing:1px; }
+  `),[]);
+});

@@ -603,12 +603,43 @@ export function parsePromptContent(inner) {
   while ((pm = rePrompt.exec(text))) {
     var idx = Number(pm[1]);
     var body = naiTrim(pm[2]);
-    var coordM = /\|\s*centers\s*:\s*([a-e][1-5]|auto)/i.exec(body);
-    var center = coordM ? parseGridCoord(coordM[1]) : { x: 0.5, y: 0.5 };
-    if (coordM) { body = naiTrim(body.replace(coordM[0], '')); }
+    var segs = body.split('|');
+    var promptParts = [];
+    var center = { x: 0.5, y: 0.5 };
+    var ref = '', outfit = '', mode = '', framing = '';
+    var tempAdd = [], tempRemove = [];
+    for (var si = 0; si < segs.length; si++) {
+      var seg = naiTrim(segs[si]);
+      if (!seg) { continue; }
+      var dm;
+      if ((dm = /^centers\s*:\s*([a-e][1-5]|auto)$/i.exec(seg))) {
+        center = parseGridCoord(dm[1]);
+      } else if ((dm = /^ref\s*:\s*(.+)$/i.exec(seg))) {
+        ref = naiTrim(dm[1]);
+      } else if ((dm = /^outfit\s*:\s*(.+)$/i.exec(seg))) {
+        outfit = naiTrim(dm[1]);
+      } else if ((dm = /^mode\s*:\s*(wardrobe|modified|new)$/i.exec(seg))) {
+        mode = dm[1].toLowerCase();
+      } else if ((dm = /^(?:frame|framing|crop)\s*:\s*(.+)$/i.exec(seg))) {
+        framing = normalizeCharFraming(dm[1]);
+      } else if ((dm = /^(?:\+|add\s*:)\s*(.+)$/i.exec(seg))) {
+        tempAdd = tempAdd.concat(naiSplitTags(dm[1]));
+      } else if ((dm = /^(?:-|remove\s*:)\s*(.+)$/i.exec(seg))) {
+        tempRemove = tempRemove.concat(naiSplitTags(dm[1]));
+      } else {
+        promptParts.push(seg);
+      }
+    }
     var item = charMap[idx] || (charMap[idx] = { id: 'char' + idx, prompt: '', uc: '', center: { x: 0.5, y: 0.5 } });
-    item.prompt = body;
+    item.prompt = promptParts.join(', ');
     item.center = center;
+    if (ref) { item.ref = ref; }
+    if (outfit) { item.outfit = outfit; }
+    if (framing) { item.framing = framing; }
+    if (mode) { item.clothingMode = mode; }
+    else if (tempAdd.length || tempRemove.length) { item.clothingMode = 'modified'; }
+    if (tempAdd.length) { item.tempAdd = tempAdd; }
+    if (tempRemove.length) { item.tempRemove = tempRemove; }
   }
   var reUc = /Character\s+(\d+)\s+UC\s*:\s*([^;]+)/gi, um;
   while ((um = reUc.exec(text))) {
@@ -762,36 +793,173 @@ function naiDedupeJoin() {
   }
   return out.join(', ');
 }
-function flattenVisualTraits(matched) {
+export function normalizeCharFraming(raw) {
+  var s = naiTrim(raw).toLowerCase();
+  if (!s) { return ''; }
+  if (s === 'head' || s === 'face' || s === 'closeup' || s === 'close-up' || s === 'portrait' || s === '头像' || s === '面部') { return 'head'; }
+  if (s === 'upper' || s === 'half' || s === 'bust' || s === 'waist' || s === 'upper_body' || s === 'upper body' || s === '半身') { return 'upper'; }
+  if (s === 'cowboy' || s === 'thigh' || s === 'knee' || s === 'cowboy_shot' || s === 'cowboy shot' || s === '七分' || s === '膝上') { return 'cowboy'; }
+  if (s === 'full' || s === 'body' || s === 'full_body' || s === 'full body' || s === '全身') { return 'full'; }
+  return '';
+}
+
+var NAI_FOOTWEAR_RE = /\b(?:barefoot|bare\s*feet|feet|foot|toes?|shoes?|boots?|heels?|high\s*heels?|stiletto|pumps?|loafers?|sneakers?|sandals?|slippers?|mary\s*janes?|footwear|ankle\s*socks?|anklet|toe\s*ring|geta|zori)\b/i;
+var NAI_LOWER_BODY_RE = /\b(?:barefoot|bare\s*feet|feet|foot|toes?|shoes?|boots?|heels?|high\s*heels?|stiletto|pumps?|loafers?|sneakers?|sandals?|slippers?|mary\s*janes?|footwear|ankle\s*socks?|anklet|toe\s*ring|geta|zori|skirt|miniskirt|pleated\s*skirt|pencil\s*skirt|pants|jeans|shorts|hotpants|trousers|leggings|tights|pantyhose|stockings?|thighhighs?|kneehighs?|socks?|garter|zettai\s*ryouiki|panties|underwear|no\s*panties|no\s*underwear|bottomless|briefs|boxers|thong|pussy|vulva|vagina|clitoris|ass|butt|buttocks|anus|penis|cock|testicles|crotch|groin|cameltoe|bare\s*legs?|legs?|thighs?|thigh\s*gap|wide\s*hips?|hips?|pelvis|knees?|calves|ankles?|denier|back\s*slit|high-waist|waist\s*bow|petticoat)\b/i;
+var NAI_UPPER_PULLBACK_RE = /\b(?:completely\s*nude|full\s*body)\b/i;
+var NAI_TORSO_PULLBACK_RE = /\b(?:breasts?|boobs?|sideboob|underboob|cleavage|nipples?|areolae?|chest|torso|navel|belly|midriff|stomach|waist|back|bare\s*back|sleeves?|cuffs?|hem|pockets?|apron|bra|no\s*bra|bikini|swimsuit|bodysuit|leotard|corset|vest|gloves?|wrist|wristwatch|belt|bag|lanyard|emblem|crest|buttons?|tucked[- ]?in|form[- ]?fitting|completely\s*nude|nude|naked|unclothed|topless|no\s*clothes|no\s*underwear|exposed\s*skin)\b/i;
+var NAI_HEAD_SHOULDER_KEEP_RE = /\b(?:collar|collarbone|bare\s*shoulders?|off[- ]?shoulder|strapless|neckerchief|choker|necklace|scarf|tie|bow\s*tie|necktie|ribbon|headdress|headband|hairband|hairpin|hair\s*ornament|hairclip|hat|beret|cap|hood|veil|tiara|crown|glasses|eyewear|eyepatch|earrings?|headphones?|mask|piercing|turtleneck|halterneck|cravat|ascot|shawl|lapel|shoulder\s*straps?|strap\s*slip|exposed\s*collarbone)\b/i;
+var NAI_HEAD_UC_DROP_RE = /\b(?:bra|lingerie|swimsuit|bikini|apron|towel|gloves?|belt)\b/i;
+
+function filterTagsForFraming(tags, framing, kind) {
+  var arr = naiTagsToArray(tags);
+  if (!arr.length || !framing || framing === 'full') { return arr; }
+  var out = [];
+  for (var i = 0; i < arr.length; i++) {
+    var clean = naiStripWeight(arr[i]);
+    if (!clean) { continue; }
+    if (framing === 'cowboy') {
+      if (NAI_FOOTWEAR_RE.test(clean)) { continue; }
+    } else if (framing === 'upper') {
+      if (NAI_LOWER_BODY_RE.test(clean)) { continue; }
+      if (kind !== 'uc' && NAI_UPPER_PULLBACK_RE.test(clean)) { continue; }
+    } else if (framing === 'head') {
+      if (NAI_LOWER_BODY_RE.test(clean)) { continue; }
+      if (kind === 'uc') {
+        if (NAI_HEAD_UC_DROP_RE.test(clean)) { continue; }
+      } else if (kind === 'trait') {
+        if (NAI_TORSO_PULLBACK_RE.test(clean)) { continue; }
+      } else {
+        if (NAI_TORSO_PULLBACK_RE.test(clean) || !NAI_HEAD_SHOULDER_KEEP_RE.test(clean)) { continue; }
+      }
+    }
+    out.push(arr[i]);
+  }
+  return out;
+}
+
+export function formatVisualIndexBlock(index) {
+  if (!index || typeof index !== 'object') { return ''; }
+  var chars = Array.isArray(index.chars) ? index.chars : [];
+  var outfits = Array.isArray(index.outfits) ? index.outfits : [];
+  if (!chars.length && !outfits.length) { return ''; }
+  var lines = ['<kami_visual_index note="仅供直出 <image> 通过 |ref:ID 与 |outfit:ID 引用，固定外貌与衣服串由生图程序自动拼装并按 |frame: 裁剪">'];
+  if (chars.length) {
+    var charParts = chars.map(function (c) {
+      var nm = naiTrim(c.name) || c.id;
+      var al = Array.isArray(c.aliases) ? c.aliases.map(naiTrim).filter(Boolean).slice(0, 2) : [];
+      var label = al.length ? (nm + '/' + al.join('/')) : nm;
+      var curO = naiTrim(c.activeOutfitId);
+      if (!curO && c.kind === 'fandom' && c.useDefaultOutfit) { curO = '__fandom_default__'; }
+      return c.id + '(' + label + (curO ? (', 当前衣柜:' + curO) : '') + ')';
+    });
+    lines.push('可用视觉角色（|ref:ID）：' + charParts.join('; '));
+  }
+  if (outfits.length) {
+    var outfitParts = outfits.map(function (o) {
+      return o.id + '(' + (naiTrim(o.name) || o.id) + ')';
+    });
+    lines.push('可用衣柜（|outfit:ID）：' + outfitParts.join('; '));
+  }
+  lines.push('</kami_visual_index>');
+  return lines.join('\n');
+}
+
+function flattenVisualTraits(matched, framing) {
   if (!matched || !matched.traits || typeof matched.traits !== 'object') {
-    return naiTrim(matched && matched.base || '');
+    var baseRaw = naiTrim(matched && matched.base || '');
+    return baseRaw && framing && framing !== 'full'
+      ? naiDedupeJoin(filterTagsForFraming(baseRaw, framing, 'trait'))
+      : baseRaw;
   }
   var collected = [];
   for (var i = 0; i < NAI_TRAIT_ORDER.length; i++) {
-    var arr = naiTagsToArray(matched.traits[NAI_TRAIT_ORDER[i]]);
+    var dim = NAI_TRAIT_ORDER[i];
+    if (framing === 'head' && dim === 'body') { continue; }
+    var arr = naiTagsToArray(matched.traits[dim]);
     for (var j = 0; j < arr.length; j++) { collected.push(arr[j]); }
   }
-  return collected.length ? naiDedupeJoin(collected) : naiTrim(matched.base || '');
+  if (!collected.length) {
+    var fallbackBase = naiTrim(matched && matched.base || '');
+    return fallbackBase && framing && framing !== 'full'
+      ? naiDedupeJoin(filterTagsForFraming(fallbackBase, framing, 'trait'))
+      : fallbackBase;
+  }
+  return naiDedupeJoin(filterTagsForFraming(collected, framing, 'trait'));
 }
-function flattenOutfitRecord(rec) {
+// 图鉴复用正文取景结果，保留完整词串以便列出略去的标签或恢复手动编辑。
+export function frameArchiveTags(raw, frame, person, original, cropped, picks) {
+  var close = frame === 'avatar';
+  var bust = frame === 'bust';
+  if (!close && !bust && frame !== 'full' && frame !== 'scene') return {prompt:raw,removed:[]};
+  var removed = [], hide = new Set(), keep = new Set();
+  var traits = person && person.traits || {};
+  var framing = close ? 'head' : bust ? 'upper' : 'full';
+  function mark(set, tags) { naiTagsToArray(tags).forEach(function (t) { set.add(naiNormTagKey(t)); }); }
+  ['gender','age','hairColor','hairStyle','eyes','face'].forEach(function (k) { mark(keep,traits[k]); });
+  if (person) { mark(keep,person.nameTag); mark(keep,person.copyright); }
+  if (cropped !== original) {
+    mark(hide,original.prompt);
+    naiTagsToArray(cropped.prompt).forEach(function (tag) { hide.delete(naiNormTagKey(tag)); });
+  }
+  function skip(tag) {
+    var k = naiNormTagKey(tag);
+    // 仅替换旧的神态、姿势与背景，保留眼型、发色等常驻设定。
+    if (picks && picks.expression && /^(?:(?:slight|soft|gentle|wide|nervous) )?(?:smile|smiling|laughing|crying|angry|happy|sad|frown|surprised|wink|expressionless|closed eyes|open mouth|closed mouth|parted lips|blush|smirk|微笑|闭眼|大笑|生气)$/.test(k)) return true;
+    if (picks && picks.pose && /^(?:standing|sitting|walking|running|lying|kneeling|jumping|crossed arms|neutral pose|facing viewer|looking at viewer|looking away|looking back|profile|站立|坐姿|回眸)$/.test(k)) return true;
+    if (picks && picks.background && /^(?:(?:simple|solid|white|black|grey|plain|detailed) background|indoors|outdoors|白色背景|纯色背景)$/.test(k)) return true;
+    if (keep.has(k)) return false;
+    if (/\b(?:full body|upper body|cowboy shot|portrait|close[ -]?up|wide shot|legs? focus|feet focus|face focus)\b|全身照|半身照|面部特写/.test(k)) return true;
+    if (!close && !bust) return false;
+    if (/\b(?:skin|complexion|freckles|tan|hair|eyes?|glasses|eyepatch|ears?|earrings?|piercings?|horns?|collar|choker|necklace|scarf|hat|hood|headwear|headband|mask|veil|makeup)\b|肤色|皮肤|眼镜|发饰|耳饰|项链|围巾|衣领/.test(k)) return false;
+    if (hide.has(k) || !filterTagsForFraming([k],framing,'trait').length) return true;
+    if (/鞋|袜|长裤|短裤|牛仔裤|短裙|百褶裙|赤脚/.test(k)) return true;
+    if (!close) return false;
+    if (/\b(?:standing|kneeling|sitting|walking|running|squatting|jumping|lying|pose|tail|wings?|height|tall|short stature|slim|petite|muscular|curvy|waist|hips?|breasts?|chest|abs|navel|midriff|belt|gloves?|bracelets?|wristwatch|handbag|backpack|sword|hands?|arms?|sleeves?|dress|gown)\b|站立|坐姿|跪姿|身高|身材|长裙|连衣裙|手套|腰带|翅膀|尾巴/.test(k)) return true;
+    return false;
+  }
+  // 权重包住多项时逐项筛，保留外层权重及其余标签。
+  function filter(s,depth) {
+    return naiTagsToArray(s).map(function (tag) {
+      var m = tag.match(/^([+-]?(?:\d+\.?\d*|\.\d+)::)([\s\S]+)(::)$/) || tag.match(/^([{[])([\s\S]+)([}\]])$/);
+      if (m && depth < 8 && /[,，]/.test(m[2])) {
+        var inner = filter(m[2],depth+1);
+        return inner ? m[1]+inner+m[3] : '';
+      }
+      if (skip(tag)) { removed.push(tag); return ''; }
+      return tag;
+    }).filter(Boolean).join(', ');
+  }
+  return {prompt:filter(raw,0),removed:removed};
+}
+
+function flattenOutfitRecord(rec, framing) {
   if (!rec) { return { pos: '', uc: '' }; }
-  if (typeof rec === 'string') { return { pos: naiTrim(rec), uc: '' }; }
+  if (typeof rec === 'string') {
+    return { pos: naiDedupeJoin(filterTagsForFraming(rec, framing, 'outfit')), uc: '' };
+  }
   var collected = [];
   var parts = rec.parts && typeof rec.parts === 'object' ? rec.parts : null;
   if (parts) {
     for (var i = 0; i < NAI_OUTFIT_ORDER.length; i++) {
-      var arr = naiTagsToArray(parts[NAI_OUTFIT_ORDER[i]]);
+      var partKey = NAI_OUTFIT_ORDER[i];
+      if (framing === 'cowboy' && partKey === 'footwear') { continue; }
+      if (framing === 'upper' && (partKey === 'bottom' || partKey === 'legwear' || partKey === 'footwear')) { continue; }
+      if (framing === 'head' && (partKey === 'dress' || partKey === 'bottom' || partKey === 'legwear' || partKey === 'footwear')) { continue; }
+      var arr = naiTagsToArray(parts[partKey]);
       for (var j = 0; j < arr.length; j++) { collected.push(arr[j]); }
     }
   } else if (rec.tags) {
     collected = naiTagsToArray(rec.tags);
   }
-  return { pos: naiDedupeJoin(collected), uc: naiDedupeJoin(rec.uc || []) };
+  return {
+    pos: naiDedupeJoin(filterTagsForFraming(collected, framing, 'outfit')),
+    uc: naiDedupeJoin(filterTagsForFraming(rec.uc || [], framing, 'uc'))
+  };
 }
-function resolveSharedOutfit(outfitIdOrName, visualOutfits, matched) {
+function resolveSharedOutfit(outfitIdOrName, visualOutfits, matched, framing) {
   if (!outfitIdOrName) { return null; }
   if (visualOutfits && visualOutfits[outfitIdOrName]) {
-    return flattenOutfitRecord(visualOutfits[outfitIdOrName]);
+    return flattenOutfitRecord(visualOutfits[outfitIdOrName], framing);
   }
   if (visualOutfits) {
     var keys = Object.keys(visualOutfits);
@@ -799,12 +967,12 @@ function resolveSharedOutfit(outfitIdOrName, visualOutfits, matched) {
     for (var i = 0; i < keys.length; i++) {
       var o = visualOutfits[keys[i]];
       if (o && typeof o === 'object' && naiTrim(o.name).toLowerCase() === target) {
-        return flattenOutfitRecord(o);
+        return flattenOutfitRecord(o, framing);
       }
     }
   }
   if (matched && matched.outfits && matched.outfits[outfitIdOrName]) {
-    return flattenOutfitRecord(matched.outfits[outfitIdOrName]);
+    return flattenOutfitRecord(matched.outfits[outfitIdOrName], framing);
   }
   return null;
 }
@@ -875,7 +1043,14 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
   var mode = entry.clothingMode || 'wardrobe';
   var isFandom = matched.kind === 'fandom';
   var explicitOutfit = naiTrim(entry.outfit);
+  var framing = normalizeCharFraming(entry.framing || entry.frame || entry.crop);
   var effOv = resolveEffectiveOverride(entry, matched, explicitOutfit);
+  if (effOv && framing && framing !== 'full') {
+    effOv = {
+      add: filterTagsForFraming(effOv.add, framing, 'outfit'),
+      remove: Array.isArray(effOv.remove) ? effOv.remove.slice() : []
+    };
+  }
 
   if (mode === 'new') {
     outfitPos = applyOutfitOverride(entry.clothing || '', null, tempRemove, tempAdd);
@@ -884,41 +1059,41 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
     outfitUc = '';
   } else if (mode === 'wardrobe') {
     if (explicitOutfit) {
-      var exp = resolveSharedOutfit(explicitOutfit, visualOutfits, matched);
+      var exp = resolveSharedOutfit(explicitOutfit, visualOutfits, matched, framing);
       if (exp) {
         outfitPos = applyOutfitOverride(exp.pos, effOv, tempRemove, tempAdd);
         outfitUc = stripOverriddenUc(exp.uc, [tempAdd, effOv && effOv.add]);
       } else if (/[,\s]/.test(explicitOutfit) && explicitOutfit.indexOf('builtin-') !== 0) {
-        outfitPos = applyOutfitOverride(explicitOutfit, null, tempRemove, tempAdd);
+        outfitPos = applyOutfitOverride(filterTagsForFraming(explicitOutfit, framing, 'outfit'), null, tempRemove, tempAdd);
       }
     } else if (!(isFandom && matched.useDefaultOutfit)) {
-      var active = matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched) : null;
+      var active = matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched, framing) : null;
       if (active) {
         outfitPos = applyOutfitOverride(active.pos, effOv, tempRemove, tempAdd);
         outfitUc = stripOverriddenUc(active.uc, [tempAdd, effOv && effOv.add]);
       } else {
-        outfitPos = applyOutfitOverride(matched.wardrobe || '', effOv, tempRemove, tempAdd);
+        outfitPos = applyOutfitOverride(filterTagsForFraming(matched.wardrobe || '', framing, 'outfit'), effOv, tempRemove, tempAdd);
       }
     } else if (naiTagsToArray(tempAdd).length) {
       outfitPos = applyOutfitOverride('', null, tempRemove, tempAdd);
     }
   } else if (mode === 'modified') {
     var baseO = explicitOutfit
-      ? resolveSharedOutfit(explicitOutfit, visualOutfits, matched)
-      : (matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched) : null);
+      ? resolveSharedOutfit(explicitOutfit, visualOutfits, matched, framing)
+      : (matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched, framing) : null);
     if (baseO) {
       var basePos = applyOutfitOverride(baseO.pos, effOv, tempRemove, null);
       outfitPos = naiDedupeJoin(basePos, entry.clothing || '', tempAdd);
       outfitUc = stripOverriddenUc(baseO.uc, [entry.clothing || '', tempAdd, effOv && effOv.add]);
     } else if (explicitOutfit && /[,\s]/.test(explicitOutfit) && explicitOutfit.indexOf('builtin-') !== 0) {
-      var inlinePos = applyOutfitOverride(explicitOutfit, null, tempRemove, null);
+      var inlinePos = applyOutfitOverride(filterTagsForFraming(explicitOutfit, framing, 'outfit'), null, tempRemove, null);
       outfitPos = naiDedupeJoin(inlinePos, entry.clothing || '', tempAdd);
     } else {
-      var fallbackPos = applyOutfitOverride(matched.wardrobe || '', effOv, tempRemove, null);
+      var fallbackPos = applyOutfitOverride(filterTagsForFraming(matched.wardrobe || '', framing, 'outfit'), effOv, tempRemove, null);
       outfitPos = naiDedupeJoin(fallbackPos, entry.clothing || '', tempAdd);
     }
   }
-  var traitStr = flattenVisualTraits(matched);
+  var traitStr = flattenVisualTraits(matched, framing);
   var headTag = isFandom ? naiDedupeJoin(matched.nameTag || '', matched.copyright || '') : naiTrim(matched.nameTag || '');
   var defaultUcStr = Array.isArray(matched.defaultUc) ? naiDedupeJoin(matched.defaultUc) : naiTrim(matched.defaultUc || '');
   return {
@@ -926,6 +1101,21 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
     uc: sanitizeNaiWeightSyntax(naiDedupeJoin(defaultUcStr, outfitUc, dynUc)),
     center: entry.center && typeof entry.center.x === 'number' ? entry.center : { x: 0.5, y: 0.5 }
   };
+}
+
+export function archiveShotUc(frame, positive) {
+  var frames = {
+    avatar:'full body, cowboy shot, wide shot, distant view, tiny face, cropped head, face out of frame, faceless, back view, feet',
+    bust:'full body, extreme close-up, wide shot, distant view, cropped head, face out of frame, feet',
+    full:'portrait, close-up, upper body, cowboy shot, cropped, cropped head, cropped legs, feet out of frame, out of frame',
+    scene:'extreme close-up, character sheet, reference sheet, isolated character, empty scene, no humans'
+  };
+  if (!Object.hasOwn(frames,frame)) return '';
+  return stripOverriddenUc('crowd, multiple views, text, watermark, '+frames[frame],positive);
+}
+
+export function archiveCharacterCaption(entry, character, outfits) {
+  return buildCharPromptWithWardrobe(entry,{[entry.ref]:character},outfits,true);
 }
 
 export function composeNaiPrompt(opts) {

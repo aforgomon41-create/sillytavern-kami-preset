@@ -113,7 +113,7 @@ export function createKamiImageService(env) {
       globalPrompts: {
         prefix: 'best quality, very aesthetic, absurdres',
         suffix: '',
-        negative: 'lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, cropped, worst quality, low quality, jpeg artifacts, signature, watermark, blurry'
+        negative: 'lowres, bad anatomy, bad hands, text, error, missing fingers, extra digit, fewer digits, worst quality, low quality, jpeg artifacts, signature, watermark, blurry'
       },
       activeConnectionId: 'official-nai',
       connections: [
@@ -128,6 +128,7 @@ export function createKamiImageService(env) {
         artistSeed: 20261220,
         artistSize: 'portrait'
       }),
+      artPresets: [],
       charTemplates: [],
       outfitTemplates: [],
       charFolders: [],
@@ -138,6 +139,7 @@ export function createKamiImageService(env) {
 
   function applySavedObject(d, s) {
     if (!s || typeof s !== 'object') { return d; }
+    if (Array.isArray(s.artPresets)) d.artPresets = cleanArtPresets(s.artPresets);
     var bools = ['enabled', 'wrapperEnabled', 'autoGenerateLatest', 'webpStorage', 'vibesEnabled', 'followPresetVibes', 'useWardrobe', 'concurrencyEnabled', 'allowModelSize', 'lockOpus1Mp'];
     for (var i = 0; i < bools.length; i++) { if (typeof s[bools[i]] === 'boolean') { d[bools[i]] = s[bools[i]]; } }
     if (typeof s.openDelim === 'string' && s.openDelim) { d.openDelim = s.openDelim; }
@@ -449,6 +451,7 @@ export function createKamiImageService(env) {
       activeConnectionId: state.activeConnectionId, connections: connSafe,
       activeArtistPresetId: state.activeArtistPresetId, artistPresetExplicitNone: !!state.artistPresetExplicitNone,
       artistPresets: presetsSafe,
+      artPresets: cleanArtPresets(state.artPresets),
       previewConfig: Object.assign({}, state.previewConfig),
       charTemplates: state.charTemplates,
       outfitTemplates: state.outfitTemplates,
@@ -959,7 +962,7 @@ export function createKamiImageService(env) {
       mime: packed.mime,
       width: snapshot.width,
       height: snapshot.height,
-      chatId: '',
+      chatId: built.chatId || '',
       mesIndex: -1,
       swipeId: 0,
       source: 'preview',
@@ -976,7 +979,7 @@ export function createKamiImageService(env) {
   function enqueuePreview(slotKey, buildFn) {
     if (!db) { return Promise.reject(new Error('图片数据库未就绪')); }
     if (!slotKey) { return Promise.reject(new Error('无效的预览槽位')); }
-    if (queuePosOf(slotKey) > 0 || (slotStatus[slotKey] && slotStatus[slotKey].status === 'generating')) {
+    if (queuePosOf(slotKey) > 0 || (slotStatus[slotKey] && ['queued','generating'].includes(slotStatus[slotKey].status))) {
       return Promise.resolve(null);
     }
     var ac = new host.AbortController();
@@ -1052,6 +1055,149 @@ export function createKamiImageService(env) {
       generateArtistPreview(p.id).catch(function () { });
     }
     return { queued: queued };
+  }
+
+  // 图鉴只读取本聊天同一 ID 的视觉数据。全身图沿用生图面板已有的角色预览。
+  var archiveFrames = {
+    avatar: [1024,1024,'portrait, close-up, face focus, centered, looking at viewer, simple background'],
+    bust: [832,1216,'upper body, three-quarter view, relaxed pose, soft lighting, simple background'],
+    full: [832,1216,'1.3::full body::, standing, feet in frame, neutral pose, simple background, character reference sheet'],
+    scene: [1216,832,'cinematic composition, medium shot, detailed background, atmospheric lighting']
+  };
+  function archiveKey(chatId, id, frame) {
+    if (!chatId || !id || (frame !== 'expression' && !Object.hasOwn(archiveFrames,frame))) return '';
+    return previewKey(frame === 'full' ? 'char' : 'archive-' + frame, id, 'chat_' + chatId);
+  }
+  function cleanArtPresets(rows) {
+    return (Array.isArray(rows) ? rows : []).filter(function (r) {
+      return r && ['expression','pose','background'].includes(r.group) && typeof r.id === 'string' &&
+        /^art-[\w-]+$/.test(r.id) && typeof r.name === 'string' && r.name.trim() && typeof r.tags === 'string' && r.tags.trim();
+    }).map(function (r) { return {group:r.group,id:r.id,name:r.name.trim(),tags:r.tags.trim()}; });
+  }
+  function saveArtPreset(group, name, tags, id) {
+    var row = cleanArtPresets([{group:group,name:name,tags:tags,id:id || imUid('art')}])[0];
+    if (!row) throw new Error('请填写名称和标签。');
+    var list = state.artPresets;
+    if (list.some(function (r) { return r.group === group && r.name === row.name && r.id !== id; })) {
+      throw new Error('已有同名组合，请换个名称或更新原组合。');
+    }
+    if (id) {
+      var index = list.findIndex(function (r) { return r.group === group && r.id === id; });
+      if (index < 0) throw new Error('原组合已不存在。');
+      list[index] = row;
+    } else list.push(row);
+    save(); notifyGlobal();
+    return Object.assign({},row);
+  }
+  function deleteArtPreset(id) {
+    state.artPresets = state.artPresets.filter(function (r) { return r.id !== id; });
+    save(); notifyGlobal();
+  }
+  function archiveSubject(chatId,id,outfit,frame,picks) {
+    var ctx = contextFn();
+    if (!chatId || !ctx || String(ctx.chatId) !== chatId || !solve || !solve.ready()) return null;
+    var chars = solve.getWorldState().characters || {};
+    if (!Object.hasOwn(chars,id)) return null;
+    var visual = solve.getVisualCharacters() || {};
+    var v = Object.hasOwn(visual,id) ? visual[id] : {};
+    var matched = Object.assign({},v,{id:id});
+    var wardrobe = typeof solve.getVisualOutfits === 'function' ? solve.getVisualOutfits() || {} : {};
+    var choices = [];
+    var selected;
+    function offer(scope,label,key,rec) {
+      if (!rec || !key) return;
+      var value = scope + ':' + key;
+      choices.push({value:value,label:label+' · '+(rec.name || key)});
+      if (outfit === value) selected = rec;
+    }
+    Object.entries(wardrobe).forEach(function (p) { offer('chat','聊天',p[0],p[1]); });
+    Object.entries(v.outfits || {}).forEach(function (p) { offer('own','角色',p[0],p[1]); });
+    state.outfitTemplates.forEach(function (o) { offer('tpl','模板',o.id,o); });
+    // 同名或同 ID 的套装按来源取值。临时换装不套用原衣服的增删词。
+    var entry = {ref:id,clothingMode:'wardrobe'};
+    var clothes = getMergedVisualMaps().outfits;
+    if (outfit && outfit !== 'current') {
+      if (outfit === 'manual') entry.clothingMode = 'new';
+      else if (selected) {
+        entry.outfit = 'archive-selection';
+        entry.outfitOverride = {add:[],remove:[]};
+        clothes = {'archive-selection':selected};
+      } else return null;
+    }
+    var built = archiveCharacterCaption(entry,matched,clothes);
+    var ch = chars[id];
+    var gender = [ch.ageGender,v.base,v.traits && v.traits.gender].join(' ');
+    var tag = /男|\b(?:1boy|boy|male|man)\b/i.test(gender) ? '1boy' :
+      /女|\b(?:1girl|girl|female|woman)\b/i.test(gender) ? '1girl' : '';
+    var traits = v.traits || {};
+    var hasLook = !!(v.nameTag || v.base || Object.keys(traits).some(function (k) {
+      return k !== 'gender' && Array.isArray(traits[k]) && traits[k].length;
+    }));
+    var prompt = [!(/\b1(?:girl|boy)\b/i.test(built && built.prompt || '')) && tag, !hasLook && ch.appearanceText, built && built.prompt].filter(Boolean).join(', ');
+    var framing = frame === 'avatar' ? 'head' : frame === 'bust' ? 'upper' : 'full';
+    var cropped = framing === 'full' ? built : archiveCharacterCaption(Object.assign({},entry,{framing:framing}),matched,clothes);
+    var view = frameArchiveTags(prompt,frame,v,built,cropped,picks);
+    var p = picks || {};
+    var artist = activeArtistPreset() || {};
+    var gp = state.globalPrompts || {};
+    var shotUc = archiveShotUc(frame,[p.look == null ? view.prompt : p.look, p.detail,p.expression,p.pose,p.background,
+      gp.prefix,gp.suffix,artist.positive,artist.positiveSuffix,gp.negative,artist.negative,cropped.uc]);
+    return {outfits:choices, shotUc:shotUc, prompt:view.prompt, original:prompt, removed:view.removed, uc:cropped.uc || '', hasLook:hasLook};
+  }
+  function archiveProblem() {
+    if (!state.enabled) return '生图已关闭。请在工具箱的「生图」中开启。';
+    if (!db) return '本地图片库暂不可用。';
+    var conn = activeConnection();
+    if (!conn || !conn.baseUrl || !conn.apiKey) return '请先在「生图 → 概览」配置连接和密钥。';
+    return '';
+  }
+  async function generateArchiveArt(opts) {
+    if (!Object.hasOwn(archiveFrames,opts.frame)) throw new Error('不支持的配图类型。');
+    var key = archiveKey(opts.chatId,opts.id,opts.frame);
+    var subject = archiveSubject(opts.chatId,opts.id,opts.outfit,opts.frame,opts);
+    if (!key || !subject) throw new Error('聊天或人物已变更，请重新打开档案。');
+    if (archiveProblem()) throw new Error(archiveProblem());
+    var look = String(opts.look == null ? subject.prompt : opts.look).trim();
+    var detail = String(opts.detail || '').trim();
+    if (!look) throw new Error('请先填写人物外貌。');
+    var frame = archiveFrames[opts.frame];
+    var expression = String(opts.expression || '').trim();
+    var pose = String(opts.pose || '').trim();
+    var background = String(opts.background || '').trim();
+    var composition = frame[2];
+    // 换了姿势或背景就去掉默认值，避免同时要求站姿与坐姿、纯色背景与街景。
+    if (pose) composition = composition.replace(/, (?:standing|neutral pose|relaxed pose|three-quarter view|looking at viewer|character reference sheet)(?=,|$)/g,'');
+    if (background) composition = composition.replace(/, (?:simple background|detailed background|character reference sheet)(?=,|$)/g,'');
+    var composed = composeNaiPrompt({
+      parsed:{ scene:['solo',composition,background,detail].filter(Boolean).join(', '),
+        negative:opts.shotUc == null ? subject.shotUc : String(opts.shotUc).trim(),
+        characters:[{prompt:[look,expression,pose].filter(Boolean).join(', '),uc:subject.uc}] },
+      globalPrompts:state.globalPrompts,artistPreset:activeArtistPreset() || {}
+    });
+    var preset = activeArtistPreset(), conn = activeConnection();
+    var dims = resolveNaiDimensions({presetWidth:frame[0],presetHeight:frame[1],allowModelSize:false,lockOpus1Mp:state.lockOpus1Mp});
+    var model = conn.model;
+    // V5 Medium 不接收独立角色 UC；图鉴为单人画面，可把角色和服装 UC 并入整图。
+    if (isV5MediumModel(model) && subject.uc) {
+      composed.negativeCaption = [composed.negativeCaption,subject.uc].filter(Boolean).join(', ');
+    }
+    var vibes = state.vibesEnabled && state.followPresetVibes && preset && Array.isArray(preset.vibes) ? preset.vibes : [];
+    var payload = buildNaiGeneratePayload({model:model,composed:composed,globalSampling:state.globalSampling,
+      presetSampling:preset && preset.params || {}, width:dims.width,height:dims.height,vibes:vibes});
+    return enqueuePreview(key,function () {
+      if (!state.enabled || activeConnection() !== conn || !archiveSubject(opts.chatId,opts.id)) {
+        throw new Error('聊天、角色或生图设置已变更，请重新生成。');
+      }
+      return {conn:conn,preset:preset,composed:composed,dims:dims,model:model,payload:payload,chatId:opts.chatId};
+    });
+  }
+  function archiveArt() {
+    var b = bridge();
+    return {key:archiveKey,subject:archiveSubject,problem:archiveProblem,generate:generateArchiveArt,
+      presets:function () { return cleanArtPresets(state.artPresets); },savePreset:saveArtPreset,deletePreset:deleteArtPreset,
+      getPreviewState:b.getPreviewState,subscribePreview:b.subscribePreview,cancelPreview:b.cancelPreview,
+      selectPreviewReroll:b.selectPreviewReroll,deletePreviewReroll:b.deletePreviewReroll,
+      uploadPreviewImage:b.uploadPreviewImage,db:db ? {download:saveImageDownload} : null};
   }
 
   function generateCharPreview(opts) {
@@ -1703,6 +1849,83 @@ export function createKamiImageService(env) {
     return count;
   }
 
+  function hasVisualPayload(v) {
+    if (!v || typeof v !== 'object') { return false; }
+    if (String(v.nameTag || '').trim() || String(v.base || '').trim()) { return true; }
+    if (v.traits && typeof v.traits === 'object') {
+      var tk = Object.keys(v.traits);
+      for (var i = 0; i < tk.length; i++) {
+        var tv = v.traits[tk[i]];
+        if (Array.isArray(tv) ? tv.some(function (x) { return !!String(x || '').trim(); }) : !!String(tv || '').trim()) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function getVisualIndex() {
+    var chars = [], seenC = Object.create(null);
+    if (solve && solve.ready()) {
+      var list = solve.getAllCharacters() || [];
+      for (var i = 0; i < list.length; i++) {
+        var e = list[i];
+        if (!e || !e.id) { continue; }
+        var v = e.visual || {}, n = e.narrative || {};
+        if (!hasVisualPayload(v)) { continue; }
+        seenC[e.id] = 1;
+        chars.push({
+          id: e.id,
+          name: String(n.name || v.name || e.id),
+          aliases: Array.isArray(v.aliases) ? v.aliases : [],
+          kind: v.kind === 'fandom' ? 'fandom' : 'oc',
+          useDefaultOutfit: !!v.useDefaultOutfit,
+          activeOutfitId: String(v.activeOutfitId || ''),
+          scope: 'chat'
+        });
+      }
+    }
+    for (var j = 0; j < state.charTemplates.length; j++) {
+      var ct = state.charTemplates[j];
+      if (!ct || !ct.id || seenC[ct.id] || !hasVisualPayload(ct)) { continue; }
+      seenC[ct.id] = 1;
+      chars.push({
+        id: ct.id,
+        name: String(ct.name || ct.id),
+        aliases: Array.isArray(ct.aliases) ? ct.aliases : [],
+        kind: ct.kind === 'fandom' ? 'fandom' : 'oc',
+        useDefaultOutfit: !!ct.useDefaultOutfit,
+        activeOutfitId: String(ct.activeOutfitId || ''),
+        scope: 'global'
+      });
+    }
+    var outfits = [], seenO = Object.create(null);
+    if (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') {
+      var svo = solve.getVisualOutfits() || {};
+      var keys = Object.keys(svo);
+      for (var ok = 0; ok < keys.length; ok++) {
+        var co = svo[keys[ok]];
+        if (!co) { continue; }
+        var oid = String(co.id || keys[ok]);
+        seenO[oid] = 1;
+        outfits.push({ id: oid, name: String(co.name || oid), scope: 'chat' });
+      }
+    }
+    for (var oj = 0; oj < state.outfitTemplates.length; oj++) {
+      var ot = state.outfitTemplates[oj];
+      if (!ot || !ot.id || seenO[ot.id]) { continue; }
+      seenO[ot.id] = 1;
+      outfits.push({ id: String(ot.id), name: String(ot.name || ot.id), scope: 'global' });
+    }
+    return { chars: chars, outfits: outfits };
+  }
+
+  function getVisualIndexBlock() {
+    if (state.useWardrobe === false) { return ''; }
+    if (typeof formatVisualIndexBlock !== 'function') { return ''; }
+    return formatVisualIndexBlock(getVisualIndex());
+  }
+
   var slotApiCache = null;
   function slotApi() {
     if (slotApiCache) { return slotApiCache; }
@@ -1712,6 +1935,7 @@ export function createKamiImageService(env) {
       stripText: function (text) { return (state.enabled && state.wrapperEnabled) ? stripImageWrapperBlocks(text, state.openDelim, state.closeDelim) : text; },
       getFloorSlots: getFloorSlots,
       maybeAutoTriggerFloor: maybeAutoTriggerFloor,
+      getVisualIndex: getVisualIndex,
       getSlotState: function (slotKey) {
         var meta = slotMetaCache[slotKey] || { history: [], activeImageId: '', override: null };
         var st = slotStatus[slotKey] || { status: 'idle', error: '' };
@@ -1906,7 +2130,14 @@ export function createKamiImageService(env) {
       importTspCharacters: importTspCharacters,
       solveConnect: function () { return solve ? solve.connect() : Promise.resolve(false); },
       solveUpsertChar: function (id, narr, vis) { return solve ? solve.upsertCharacter(id, narr, vis).then(function (r) { notifyGlobal(); return r; }) : Promise.reject(new Error('SOLVE 未挂载')); },
-      solveRemoveChar: function (id) { return solve ? solve.removeCharacter(id).then(function () { cleanupPreviewSlot(previewKey('char', id, 'chat')); notifyGlobal(); }) : Promise.resolve(); },
+      solveRemoveChar: function (id) {
+        var chatId = (contextFn() || {}).chatId;
+        var keys = Object.keys(archiveFrames).concat('expression').map(function (frame) { return archiveKey(chatId,id,frame); });
+        return solve ? solve.removeCharacter(id).then(function () {
+          keys.forEach(function (key) { if (key) { cancelSlot(key); cleanupPreviewSlot(key); } });
+          notifyGlobal();
+        }) : Promise.resolve();
+      },
       solveUpsertOutfit: function (id, outfit) { return solve && typeof solve.upsertOutfit === 'function' ? solve.upsertOutfit(id, outfit).then(function (r) { notifyGlobal(); return r; }) : Promise.reject(new Error('SOLVE 未挂载')); },
       solveRemoveOutfit: function (id) { return solve && typeof solve.removeOutfit === 'function' ? solve.removeOutfit(id).then(function () { cleanupPreviewSlot(previewKey('outfit', id, 'chat')); notifyGlobal(); }) : Promise.resolve(); },
       previewKey: previewKey,
@@ -1998,8 +2229,11 @@ export function createKamiImageService(env) {
     getState: function () { return state; },
     setKeyScope: setKeyScope,
     setAllowModelSizeQuiet: setAllowModelSizeQuiet,
+    archiveArt: archiveArt,
     bridge: bridge,
     slotApi: slotApi,
+    getVisualIndex: getVisualIndex,
+    getVisualIndexBlock: getVisualIndexBlock,
     notifyGlobal: notifyGlobal,
     notifySlotsChanged: notifySlotsChanged,
     clearFloorSlots: clearFloorSlots,

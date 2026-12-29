@@ -177,3 +177,10 @@
 [data-k="card"][data-role="choice"][data-state="selected"] > [data-k-part="info"] > [data-k="info-button"]:is(:hover,[data-state="open"]) {
   background: var(--k-accent); color: var(--k-on-accent);
 }
+
+/* 独立世界面板使用自己的标题栏，保留原面板的尺寸、拖动和皮肤。 */
+[data-k="panel"]:has(>[data-k-part="body"]>.kwa)>[data-k-part="head"]{
+ position:absolute;inset:0 auto auto 0;z-index:3;width:100%;height:7px;min-height:0;padding:0;overflow:hidden;opacity:0
+}
+[data-k="panel"]:has(>[data-k-part="body"]>.kwa)>[data-k-part="head"] button{display:none}
+[data-k="panel"]>[data-k-part="body"]:has(>.kwa){overflow:hidden;padding:0;display:flex;flex-direction:column;min-height:0}

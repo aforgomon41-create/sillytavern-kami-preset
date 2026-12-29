@@ -3,7 +3,7 @@
  * ----------------------------------------------------------------------------
  * 干什么：按用户自定义的「纯文本禁词 → 替换词列表」直接清洗原始正文。
  *   命中时从对应替换词列表随机挑一项（列表 ≥ 2 项时尽量不连重），单遍扫描不二次误伤，
- *   并严格跳过思维链、行动选项、摘要、HTML/XML 标签与美化卡片，避免破坏结构。
+ *   并严格跳过思维链、行动选项、摘要、场外故事、HTML/XML 标签与美化卡片，避免破坏结构。
  * ========================================================================== */
 
 export var SLOP_EXAMPLE_RULES = [
@@ -91,6 +91,7 @@ function findContentSpans(text, lower) {
   var skipOuter = {
     think: 1, thought: 1, thinking: 1, nyaruko_think: 1,
     options: 1, summary: 1, char_setting: 1, character_archive: 1,
+    offstage: 1,
     medium: 1, medium_content: 1, details: 1, style: 1, script: 1
   };
   while (pos < text.length) {
@@ -137,6 +138,7 @@ function splitEditableSegments(slice, lowerSlice, offset) {
   var skipBlocks = {
     think: 1, thought: 1, thinking: 1, nyaruko_think: 1,
     options: 1, summary: 1, char_setting: 1, character_archive: 1,
+    offstage: 1,
     medium: 1, medium_content: 1, details: 1, style: 1, script: 1,
     pre: 1, code: 1
   };

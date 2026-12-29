@@ -23,6 +23,8 @@
  *   <medium_content>  HTML 美化的留档文字             → 隐藏|HTML美化留档文字
  *   <summary>         摘要                            → 隐藏|摘要/设定、压缩|摘要/设定
  *   <char_setting>    角色设定                        → 同上两条
+ *   <world_threads>   世界推演                        → 隐藏|摘要/设定、压缩|摘要/设定
+ *   <offstage>        场外故事                        → 隐藏|摘要/设定（只隐藏楼层显示，原文保留）
  *   <options>         行动选项                        → 前端|行动选项 v0.2
  *
  *   `<summary>` 未闭合是**双重伤害**：摘要原文会露在楼层里，而且「压缩|摘要/设定」那条正则
@@ -68,7 +70,8 @@ export var TAG_SPECS = [
   { tag: 'medium_content', label: 'HTML 留档', sibling: false },
   { tag: 'summary', label: '摘要', sibling: true },
   { tag: 'char_setting', label: '角色设定', sibling: true },
-  { tag: 'world_threads', label: '暗线时钟', sibling: true },
+  { tag: 'world_threads', label: '世界推演', sibling: true },
+  { tag: 'offstage', label: '场外故事', sibling: true },
   { tag: 'options', label: '行动选项', sibling: true },
   { tag: 'image', label: '文生图', sibling: true },
   { tag: 'image_Tag', label: '图片标签', sibling: true },

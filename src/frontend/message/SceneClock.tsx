@@ -7,10 +7,11 @@
  */
 import * as React from 'react';
 import { k, part } from '../ds/hooks';
-import { Button, Dialog, Field, ICONS, PortalProvider, TextField } from '../ds';
+import { Button, Dialog, Field, ICONS, PortalProvider, Select, TextField } from '../ds';
+import { readWeatherObject, weatherChoices } from '../../scripts/_scene-weather.js';
 import { buildSceneClockView, parseSceneClockFromRaw, SCENE_CLOCK_FIELD_NAMES, type SceneClockData, type SceneClockFields, type SceneWeatherKind } from './scene-clock';
 
-const WeatherSvg = ({ kind }: { kind: SceneWeatherKind }): React.JSX.Element => {
+export const WeatherSvg = ({ kind }: { kind: SceneWeatherKind }): React.JSX.Element => {
   const p = {
     viewBox: '0 0 24 24', className: 'sc-icon-svg', 'aria-hidden': true as const, focusable: 'false' as const,
     fill: 'none', stroke: 'currentColor', strokeWidth: 1.45, strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const
@@ -75,7 +76,7 @@ export interface SceneClockEditorApi {
   save(mesId: number, fields: SceneClockFields): Promise<unknown>;
 }
 
-const SCENE_FIELD_KEYS: ReadonlyArray<readonly [typeof SCENE_CLOCK_FIELD_NAMES[number], keyof SceneClockFields]> = [
+const SCENE_FIELD_KEYS: ReadonlyArray<readonly [typeof SCENE_CLOCK_FIELD_NAMES[number], Exclude<keyof SceneClockFields, 'atmosphere'|'environment'|'season'|'reportedWeather'>]> = [
   ['历法', 'calendar'], ['年', 'year'], ['月', 'month'], ['日', 'day'],
   ['星期', 'weekday'], ['节日', 'festival'], ['时', 'hour'], ['分', 'minute'],
   ['区域', 'region'], ['地点', 'place'], ['天气', 'weather'], ['温度', 'temperature']
@@ -90,6 +91,9 @@ export function SceneClock({ fields, className = '', fallback = false, mesId, ed
   dialogPortal?: HTMLElement | null;
 }) {
   const [editing, setEditing] = React.useState(false);
+  const [details, setDetails] = React.useState(false);
+  const [special, setSpecial] = React.useState('');
+  const [wind, setWind] = React.useState('');
   const [draft, setDraft] = React.useState<SceneClockFields | null>(null);
   const [saving, setSaving] = React.useState(false);
   const [errMsg, setErrMsg] = React.useState('');
@@ -107,6 +111,9 @@ export function SceneClock({ fields, className = '', fallback = false, mesId, ed
     ev.stopPropagation();
     if (!canEdit || !editor || typeof mesId !== 'number') { return; }
     editor.begin?.();
+    setDetails(false);
+    setSpecial(fields.atmosphere?.特殊.join('、') ?? '');
+    setWind(String(fields.atmosphere?.风力 ?? 0));
     setDraft({ ...fields });
     setErrMsg('');
     setEditing(true);
@@ -114,9 +121,22 @@ export function SceneClock({ fields, className = '', fallback = false, mesId, ed
 
   const handleSave = (): void => {
     if (!draft || !editor || typeof mesId !== 'number' || saving) { return; }
+    let next = draft;
+    if (draft.atmosphere) {
+      const tags = special.split(/[,，、]/).map(t => t.trim()).filter(Boolean);
+      if (tags.length > 16 || tags.some(t => t.length > 24 || /[<>]/.test(t))) {
+        setErrMsg('最多填写 16 个特殊现象，每个不超过 24 字，不能含尖括号。');
+        return;
+      }
+      if (!/^\d+$/.test(wind) || Number(wind) > 17 || !/^[+-]?\d+(?:\.\d+)?$/.test(draft.temperature.trim()) || !Number.isFinite(Number(draft.temperature))) {
+        setErrMsg('风力请填 0 到 17 的整数，气温请填摄氏度数值。');
+        return;
+      }
+      next = { ...draft, atmosphere: { ...draft.atmosphere, 特殊: tags, 风力: Number(wind), 气温: Number(draft.temperature) } };
+    }
     setSaving(true);
     setErrMsg('');
-    void Promise.resolve(editor.save(mesId, draft)).then(() => {
+    void Promise.resolve(editor.save(mesId, next)).then(() => {
       setEditing(false);
     }).catch((err: unknown) => {
       setErrMsg(err && (err as Error).message ? (err as Error).message : String(err));
@@ -136,7 +156,7 @@ export function SceneClock({ fields, className = '', fallback = false, mesId, ed
         <div style={{ display: 'grid', gap: 10 }}>
           {errMsg ? <p style={{ margin: 0, fontSize: 12, color: 'var(--k-danger-text, var(--k-danger))' }} role="alert">{errMsg}</p> : null}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 8 }}>
-            {SCENE_FIELD_KEYS.map(([label, key]) => (
+            {SCENE_FIELD_KEYS.filter(([, key]) => !draft.atmosphere || (key !== 'weather' && key !== 'temperature')).map(([label, key]) => (
               <Field key={key} label={label}>
                 <TextField size="sm" value={draft[key]} onChange={(e) => {
                   const val = e.target.value;
@@ -144,6 +164,21 @@ export function SceneClock({ fields, className = '', fallback = false, mesId, ed
                 }} />
               </Field>
             ))}
+            {draft.atmosphere ? <>
+              {(['环境', '天空', '能见度', '降水', '强度'] as const).map(key => (
+                <Field key={key} label={key}>
+                  <Select size="sm" aria-label={key} disabled={key === '强度' && draft.atmosphere!.降水 === '无'}
+                    options={weatherChoices[key].filter(v => key !== '强度' || v !== '无' || draft.atmosphere!.降水 === '无').map(value => ({ label: value, value }))}
+                    value={key === '环境' ? draft.environment || '室外' : draft.atmosphere![key]}
+                    onValueChange={value => setDraft(prev => !prev?.atmosphere ? prev : key === '环境'
+                      ? { ...prev, environment: value }
+                      : { ...prev, atmosphere: readWeatherObject({ ...prev.atmosphere, [key]: value })! })} />
+                </Field>
+              ))}
+              <Field label="风力（级）"><TextField size="sm" inputMode="numeric" value={wind} onChange={e => setWind(e.target.value)} /></Field>
+              <Field label="气温（℃）"><TextField size="sm" value={draft.temperature} onChange={e => setDraft({ ...draft, temperature: e.target.value })} /></Field>
+              <Field label="特殊现象"><TextField size="sm" placeholder="雷电、阵风" value={special} onChange={e => setSpecial(e.target.value)} /></Field>
+            </> : null}
           </div>
           <small>保存会改写本条回复的场景时钟，其他候选回复保持原样。</small>
         </div>
@@ -197,7 +232,13 @@ export function SceneClock({ fields, className = '', fallback = false, mesId, ed
       {(hasWeather || hasPlace) ? (
         <div {...part('row')} data-row="meta">
           {hasWeather ? (
-            <span {...part('weather')}>
+            <span {...part('weather')} {...(fields.atmosphere ? {
+              role: 'button', tabIndex: 0, title: '查看气象详情', style: { cursor: 'pointer' },
+              onClick: (e: React.MouseEvent) => { e.stopPropagation(); setDetails(true); },
+              onKeyDown: (e: React.KeyboardEvent) => {
+                if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); setDetails(true); }
+              }
+            } : {})}>
               <span {...part('icon')}><WeatherSvg kind={v.weatherKind} /></span>
               {v.weatherLabel ? <span {...part('condition')} title={v.weatherLabel}>{v.weatherLabel}</span> : null}
               {v.tempText ? <span {...part('temp')}>{v.tempText}</span> : null}
@@ -214,6 +255,25 @@ export function SceneClock({ fields, className = '', fallback = false, mesId, ed
         </div>
       ) : null}
       {dialogNode}
+      {details && fields.atmosphere ? (
+        <PortalProvider container={dialogPortal ?? null}>
+          <Dialog clean open onOpenChange={setDetails} title="气象详情" size="md"
+            footer={<>
+              {canEdit ? <Button size="sm" variant="ghost" onClick={openEdit}>编辑场景时钟</Button> : null}
+              <Button size="sm" variant="primary" onClick={() => setDetails(false)}>关闭</Button>
+            </>}>
+            <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(2,minmax(0,1fr))', gap: 12 }}>
+              {Object.entries({ 地点: v.placeFull || '未注明', 环境: fields.environment || '未注明', ...fields.atmosphere }).map(([key, value]) => (
+                <div key={key}>
+                  <dt style={{ opacity: 0.72, fontSize: 12 }}>{key}</dt>
+                  <dd style={{ margin: 0, overflowWrap: 'anywhere' }}>{Array.isArray(value) ? value.join('、') || '无'
+                    : value === '' ? '未知' : String(value) + (key === '气温' ? '℃' : key === '风力' ? '级' : '')}</dd>
+                </div>
+              ))}
+            </dl>
+          </Dialog>
+        </PortalProvider>
+      ) : null}
     </div>
   );
 }

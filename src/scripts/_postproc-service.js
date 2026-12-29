@@ -65,13 +65,13 @@ export function createKamiPostProcService(env) {
     };
   }
 
-  var PROMPT_REV = typeof POSTPROC_DEFAULT_PROMPT_REV === 'number' ? POSTPROC_DEFAULT_PROMPT_REV : 4;
+  var PROMPT_REV = typeof POSTPROC_DEFAULT_PROMPT_REV === 'number' ? POSTPROC_DEFAULT_PROMPT_REV : 5;
   var DEFAULT_WARDROBE_PROMPT = typeof DEFAULT_POSTPROC_WARDROBE_PROMPT === 'string' ? DEFAULT_POSTPROC_WARDROBE_PROMPT : '';
   function looksLikeBuiltinPostProcTask(text) {
     var s = String(text === undefined || text === null ? '' : text).trim();
     if (!s) { return true; }
     if (s === String(DEFAULT_POSTPROC_TASK || '').trim()) { return true; }
-    return s.indexOf('你是「NovelAI V5') === 0 || s.indexOf('你是专业的轻小说') === 0 || s.indexOf('你是负责给小说') === 0;
+    return s.indexOf('### 插图分镜规范') === 0 || s.indexOf('你是「NovelAI V5') === 0 || s.indexOf('你是专业的轻小说') === 0 || s.indexOf('你是负责给小说') === 0;
   }
 
   function normPromptConfig(raw) {
@@ -79,15 +79,21 @@ export function createKamiPostProcService(env) {
       modelAdapter: 'auto', geminiBlockCot: true, claudePrefill: false, customAdapterHead: '', customAdapterTail: '',
       wardrobePrompt: '',
       historyEnabled: true, historyCount: 6, historyIncludeAi: true, historyIncludeUser: true, historyTrimMode: 'smart',
-      historyPerFloorChars: 1200, historyTotalChars: 6000, includeCardRef: true, includePrevFloor: true,
+      historyPerFloorChars: 1200, historyTotalChars: 6000, includeCardRef: true, includePersonaRef: true, includeWorldRef: false, referenceChars: 6000, worldBooksByChat: {}, includePrevFloor: true,
       includeGlobalChars: true, includeGlobalOutfits: true, globalCharFolders: [], globalOutfitFolders: []
     });
     if (!raw || typeof raw !== 'object') { return base; }
     if (['auto', 'gemini', 'ds_glm', 'claude', 'none'].indexOf(raw.modelAdapter) >= 0) { base.modelAdapter = raw.modelAdapter; }
-    var boolKeys = ['geminiBlockCot', 'claudePrefill', 'historyEnabled', 'historyIncludeAi', 'historyIncludeUser', 'includeCardRef', 'includePrevFloor', 'includeGlobalChars', 'includeGlobalOutfits'];
+    var boolKeys = ['geminiBlockCot', 'claudePrefill', 'historyEnabled', 'historyIncludeAi', 'historyIncludeUser', 'includeCardRef', 'includePersonaRef', 'includeWorldRef', 'includePrevFloor', 'includeGlobalChars', 'includeGlobalOutfits'];
     for (var i = 0; i < boolKeys.length; i++) {
       if (typeof raw[boolKeys[i]] === 'boolean') { base[boolKeys[i]] = raw[boolKeys[i]]; }
     }
+    if (typeof raw.includePersonaRef !== 'boolean') base.includePersonaRef = base.includeCardRef;
+    if (Number.isFinite(raw.referenceChars)) base.referenceChars = Math.min(24000, Math.max(500, Math.floor(raw.referenceChars)));
+    base.worldBooksByChat = Object.create(null);
+    Object.keys(raw.worldBooksByChat || {}).forEach(function (key) {
+      if (key[0] === '[' && typeof raw.worldBooksByChat[key] === 'string') base.worldBooksByChat[key] = raw.worldBooksByChat[key];
+    });
     if (typeof raw.customAdapterHead === 'string') { base.customAdapterHead = raw.customAdapterHead; }
     if (typeof raw.customAdapterTail === 'string') { base.customAdapterTail = raw.customAdapterTail; }
     if (typeof raw.wardrobePrompt === 'string') { base.wardrobePrompt = raw.wardrobePrompt; }
@@ -157,6 +163,7 @@ export function createKamiPostProcService(env) {
     var saved = ppStore ? (ppStore.load().data) : rawVar;
     if (!saved || typeof saved !== 'object') { return d; }
 
+    d.world = saved.world;
     var isV2 = !!saved.v2;
     if (saved.llm && typeof saved.llm === 'object' && saved.llm.sumModel && typeof saved.llm.sumModel === 'object') {
       d.llm.sumModel = {
@@ -266,6 +273,7 @@ export function createKamiPostProcService(env) {
 
   function buildPayload() {
     return {
+      world: state.world,
       v2: true,
       illustration: {
         enabled: state.illustration.enabled,
@@ -309,6 +317,7 @@ export function createKamiPostProcService(env) {
       var local = ppStore.readLocal();
       if (local && local.data && typeof local.data === 'object' && local.ts > ppStore.getLoadedTs()) {
         var next = loadState();
+        state.world = next.world;
         Object.assign(state.illustration, next.illustration);
         state.llm.sumModel = state.illustration.sumModel;
         state.llm.prompts = state.illustration.prompts;
@@ -394,6 +403,14 @@ export function createKamiPostProcService(env) {
     if (hubDef) { hubDef.ping = Date.now(); }
   }
   var threadSubs = [];
+  var world = typeof createWorldEngine === 'function' ? createWorldEngine({
+    solve:solve,host:host,context:contextFn,preset:presetSync,notify:notifyThreads,api:threadsApi,
+    settings:function () { return worldSettings(state.world); },
+    configure:function (patch) {
+      state.world = worldSettings(Object.assign({},state.world,patch));
+      save(); notify();
+    }
+  }) : null;
   function notifyThreads() {
     var list = threadSubs.slice();
     for (var i = 0; i < list.length; i++) { try { list[i](); } catch (e) { } }
@@ -532,19 +549,6 @@ export function createKamiPostProcService(env) {
     return '';
   }
 
-  function collectCardRef(ctx) {
-    if (!ctx) { return ''; }
-    var parts = [];
-    try {
-      var ch = ctx.characters && typeof ctx.characterId === 'number' ? ctx.characters[ctx.characterId] : (ctx.characters && ctx.characterId ? ctx.characters[ctx.characterId] : null);
-      if (ch && ch.description) { parts.push('【AI角色卡描述】\n' + String(ch.description).trim()); }
-      else if (typeof ctx.description === 'string' && ctx.description.trim()) { parts.push('【AI角色卡描述】\n' + ctx.description.trim()); }
-      var persona = (ctx.powerUserSettings && ctx.powerUserSettings.persona_description) || ctx.persona_description || '';
-      if (persona && String(persona).trim()) { parts.push('【用户人设】\n' + String(persona).trim()); }
-    } catch (e) { }
-    return parts.join('\n\n');
-  }
-
   function collectFolderNames(explicit, items) {
     var out = [], seen = Object.create(null);
     var src = (Array.isArray(explicit) ? explicit : []).concat((Array.isArray(items) ? items : []).map(function (x) { return x && x.folder; }));
@@ -557,10 +561,110 @@ export function createKamiPostProcService(env) {
     return out;
   }
 
-  function buildPromptMessages(mesText, targetIndex, opts) {
+  function referenceKey(ctx) {
+    if (!ctx || !ctx.chatId) return '';
+    var card = ctx.characters && ctx.characters[ctx.characterId];
+    return JSON.stringify([ctx.groupId || '', ctx.groupId ? '' : (card && card.avatar || ctx.characterId || ''), ctx.chatId]);
+  }
+  function worldBookNames(ctx) {
+    try { return ctx && ctx.getWorldInfoNames ? ctx.getWorldInfoNames().filter(function (v) { return typeof v === 'string' && v; }) : []; }
+    catch (e) { return []; }
+  }
+  function selectedBook(ctx, pc) {
+    return (pc.worldBooksByChat || {})[referenceKey(ctx)] || '';
+  }
+  function worldText(entries) {
+    var parts = [], size = 0;
+    for (var item of entries) {
+      if (!item || item.disable || item.disabled || item.enabled === false || typeof item.content !== 'string' || !item.content.trim()) continue;
+      var line = (item.comment ? '【' + item.comment + '】\n' : '') + item.content.trim();
+      parts.push(line.slice(0, 24001 - size));
+      size += line.length;
+      if (size >= 24001) break;
+    }
+    return parts.join('\n\n');
+  }
+
+  // 只记录酒馆真实触发结果，预览及补图不重新扫描世界书，也不改变条目的冷却。
+  var triggeredBooks = new WeakMap(), pendingBook = null, bookListeners = [];
+  function clearBookCache() { pendingBook = null; triggeredBooks = new WeakMap(); }
+  function bindReferenceEvents() {
+    var ctx = contextFn(), bus = ctx && ctx.eventSource, types = ctx && ctx.eventTypes;
+    if (!bus || !bus.on || !types) return;
+    function listen(key, fn) {
+      if (!types[key]) return;
+      bus.on(types[key], fn);
+      bookListeners.push(function () { (bus.removeListener || bus.off).call(bus, types[key], fn); });
+    }
+    listen('GENERATION_STARTED', function (type, options, dry) {
+      if (dry || host.__kamiBgRawActive || type === 'quiet' || type === 'impersonate') return;
+      var now = contextFn(), pc = state.illustration.promptConfig;
+      pendingBook = pc.includeWorldRef && !selectedBook(now, pc) ? { key: referenceKey(now), text: '' } : null;
+    });
+    listen('WORLD_INFO_ACTIVATED', function (entries) {
+      if (pendingBook && state.illustration.promptConfig.includeWorldRef && !host.__kamiBgRawActive && Array.isArray(entries) && pendingBook.key === referenceKey(contextFn())) {
+        pendingBook.text = worldText(entries);
+      }
+    });
+    listen('MESSAGE_RECEIVED', function (index, type) {
+      if (!pendingBook || host.__kamiBgRawActive || type === 'first_message') return;
+      var now = contextFn(), row = now && now.chat && now.chat[index];
+      if (!row || row.is_user || row.is_system || pendingBook.key !== referenceKey(now)) return;
+      var bySwipe = triggeredBooks.get(row) || {};
+      bySwipe[floorKeyOf(row, index)] = pendingBook;
+      triggeredBooks.set(row, bySwipe);
+      pendingBook = null;
+    });
+    function clearPending() { pendingBook = null; }
+    listen('GENERATION_ENDED', clearPending);
+    listen('GENERATION_STOPPED', clearPending);
+    listen('CHAT_CHANGED', clearBookCache);
+  }
+  function collectCardRefs(ctx, row, pc) {
+    var result = { card: '', persona: '' };
+    if (!ctx || (!pc.includePersonaRef && !pc.includeCardRef)) return result;
+    var cards = ctx.characters || {}, id = ctx.characterId, fields = {};
+    if (ctx.groupId) {
+      id = Object.keys(cards).find(function (key) { return row && row.original_avatar && cards[key] && cards[key].avatar === row.original_avatar; });
+    }
+    var ch = cards[id] || {}, data = ch.data || {};
+    try {
+      if (ctx.getCharacterCardFields && !ctx.groupId) fields = ctx.getCharacterCardFields({ chid: id }) || {};
+    } catch (e) { /* 旧版酒馆使用原始卡片字段 */ }
+    function format(name, lines) {
+      var content = lines.filter(function (v) { return typeof v === 'string' && v.trim(); }).join('\n');
+      return content ? (name ? '【' + name + '】\n' : '') + content : '';
+    }
+    if (pc.includeCardRef) result.card = format(ch.name || ctx.name2, [
+      fields.description || ch.description || data.description || (!ctx.groupId && ctx.description),
+      fields.personality || ch.personality || data.personality,
+      fields.scenario || ch.scenario || data.scenario
+    ]);
+    if (pc.includePersonaRef) result.persona = format(ctx.name1, [
+      fields.persona || (ctx.powerUserSettings && ctx.powerUserSettings.persona_description) || ctx.persona_description
+    ]);
+    return result;
+  }
+
+  async function buildPromptMessages(mesText, targetIndex, opts) {
+    var ctx = contextFn(), row = ctx && ctx.chat && ctx.chat[targetIndex];
+    var pc = state.illustration.promptConfig, book = selectedBook(ctx, pc), key = referenceKey(ctx);
+    var fk = floorKeyOf(row, targetIndex), worldRef = '';
+    if (pc.includeWorldRef && book) {
+      if (!ctx.loadWorldInfo || !worldBookNames(ctx).includes(book)) throw new Error('指定世界书不可用，请重新选择或关闭世界书参考');
+      var loaded = await ctx.loadWorldInfo(book);
+      var current = contextFn();
+      if (disposed || key !== referenceKey(current) || !current || current.chat[targetIndex] !== row ||
+          floorKeyOf(row, targetIndex) !== fk || state.illustration.promptConfig !== pc) throw new Error('聊天、候选或参考设置已变化，请重试');
+      if (!loaded || !loaded.entries) throw new Error('无法读取指定世界书');
+      worldRef = worldText(Object.values(loaded.entries));
+    } else if (pc.includeWorldRef && row) {
+      var snapshot = (triggeredBooks.get(row) || {})[fk];
+      if (snapshot && snapshot.key === key) worldRef = snapshot.text;
+    }
+    var refs = collectCardRefs(ctx, row, pc);
     opts = opts || {};
     var range = effectiveCountRange();
-    var ctx = contextFn();
     var imgCtx = getImageContext ? getImageContext() : { allowModelSize: state.illustration.allowModelSize, openDelim: getImageDelims().openDelim, closeDelim: getImageDelims().closeDelim, charTemplates: [], outfitTemplates: [], charFolders: [], outfitFolders: [] };
     var chat = (ctx && Array.isArray(ctx.chat)) ? ctx.chat : [];
     var idx = (typeof targetIndex === 'number' && targetIndex >= 0 && targetIndex < chat.length) ? targetIndex : (chat.length - 1);
@@ -597,7 +701,7 @@ export function createKamiPostProcService(env) {
       chatOutfits: chatOutfits,
       globalCharacters: imgCtx.charTemplates || [],
       globalOutfits: imgCtx.outfitTemplates || [],
-      cardRefText: collectCardRef(ctx),
+      cardRefText: refs.card, personaRefText: refs.persona, worldRefText: worldRef, namedWorld: !!book,
       historyMessages: historyMessages,
       prevFloorShots: prevFloorShots,
       targetText: String(mesText || ''),
@@ -936,6 +1040,7 @@ export function createKamiPostProcService(env) {
     return signal;
   }
   function cancel() {
+    if (world) world.clear();
     cancelEpoch++;
     clearAutoTimer();
     settlePendingConfirm(false);
@@ -1072,7 +1177,8 @@ export function createKamiPostProcService(env) {
       }
       checkTarget();
       var selection = resolveSelection();
-      var built = buildPromptMessages(promptText, idx, { isPastFloor: isPastFloor });
+      var built = await Promise.race([buildPromptMessages(promptText, idx, { isPastFloor: isPastFloor }), signal.promise]);
+      checkTarget();
       var ordered = built.messages.map(function (m) { return { role: m.role, content: m.content }; });
       var usePrefill = built.adapterId === 'claude' && !!state.illustration.promptConfig.claudePrefill;
       var guardRun = function () { if (disposed || seq !== runSeq || epoch !== cancelEpoch || signal.cancelled) { throw new Error('任务已取消'); } };
@@ -1321,6 +1427,12 @@ export function createKamiPostProcService(env) {
       if (typeof il.injectNarrativeToMain === 'boolean') { state.illustration.injectNarrativeToMain = il.injectNarrativeToMain; }
       if (il.promptConfig && typeof il.promptConfig === 'object') {
         var nextPc = normPromptConfig(Object.assign({}, state.illustration.promptConfig, il.promptConfig));
+        if (typeof il.promptConfig.worldBook === 'string') {
+          var key = referenceKey(contextFn());
+          if (key && il.promptConfig.worldBook) nextPc.worldBooksByChat[key] = il.promptConfig.worldBook;
+          else delete nextPc.worldBooksByChat[key];
+        }
+        if (!nextPc.includeWorldRef) clearBookCache();
         if (Object.prototype.hasOwnProperty.call(il.promptConfig, 'wardrobePrompt')) {
           var wpTrim = String(nextPc.wardrobePrompt || '').trim();
           if (!wpTrim || wpTrim === DEFAULT_WARDROBE_PROMPT.trim()) {
@@ -1344,6 +1456,7 @@ export function createKamiPostProcService(env) {
   }
 
   function resetPromptConfig() {
+    clearBookCache();
     state.illustration.promptConfig = normPromptConfig(null);
     state.illustration.prompts.task = DEFAULT_POSTPROC_TASK;
     state.illustration.taskCustom = false;
@@ -1374,6 +1487,7 @@ export function createKamiPostProcService(env) {
   var ingestedCharSigs = new Set();
 
   async function ingestMainCharSetting(mesIndex) {
+    if (world && !world.flags().archive) { return {ok:true,skipped:true}; }
     if (disposed || typeof extractCharSettingBlock !== 'function' || typeof sanitizeMainNarrativeSolveOps !== 'function') {
       return { ok: false, skipped: true };
     }
@@ -1412,6 +1526,7 @@ export function createKamiPostProcService(env) {
     var existingNarr = solve.getNarrativeCharacters ? solve.getNarrativeCharacters() : {};
     var existingVis = solve.getVisualCharacters ? solve.getVisualCharacters() : {};
     var cleaned = sanitizeMainNarrativeSolveOps(block, { existingNarrative: existingNarr, existingVisual: existingVis });
+    if (world && cleaned.ok) cleaned.ops = world.protectHero(cleaned.ops, existingNarr);
     if (!cleaned.ok || !cleaned.ops.length) {
       if (cleaned.ok || cleaned.legacy) { ingestedCharSigs.add(sig); }
       return { ok: cleaned.ok, legacy: !!cleaned.legacy, opsCount: 0, warnings: cleaned.warnings };
@@ -1448,6 +1563,7 @@ export function createKamiPostProcService(env) {
   var ingestedThreadSigs = new Set();
 
   async function ingestMainWorldThreads(mesIndex) {
+    if (world && !world.flags().world) { return {ok:true,skipped:true}; }
     if (disposed || typeof extractWorldThreadsBlocks !== 'function' || typeof sanitizeMainWorldThreadBlocks !== 'function') {
       return { ok: false, skipped: true };
     }
@@ -1460,7 +1576,7 @@ export function createKamiPostProcService(env) {
     var msg = ctx.chat[idx];
     var rawText = String(msg.mes || '');
     var blocks = extractWorldThreadsBlocks(rawText);
-    if (!blocks.length) { return { ok: true, skipped: true }; }
+    if (!blocks.length && (!world || !/<\/offstage>/i.test(rawText))) { return { ok: true, skipped: true }; }
     var chatId = ctx.chatId || '';
     var fk = floorKeyOf(msg, idx);
     var sig = JSON.stringify([chatId, fk, blocks]);
@@ -1483,7 +1599,18 @@ export function createKamiPostProcService(env) {
     if (!stillCurrent()) { return { ok: false, skipped: true }; }
     if (ingestedThreadSigs.has(sig)) { return { ok: true, dedup: true }; }
     var existingThreads = solve.getNarrativeThreads();
-    var cleaned = sanitizeMainWorldThreadBlocks(blocks, { existingThreads: existingThreads, parseOperations: solve.parseOperations });
+    var prepared = world && world.prepare(ctx,idx,fk,blocks);
+    var usable = prepared ? prepared.blocks : blocks;
+    var cleaned = usable.length ? sanitizeMainWorldThreadBlocks(usable, { existingThreads: existingThreads, parseOperations: solve.parseOperations })
+      : {ok:true,ops:[],warnings:[],touchedIds:[],expected:{}};
+    if (prepared && cleaned.ok) {
+      var finalThreads = Object.assign({},existingThreads,cleaned.expected);
+      var activeCount = function (all) { return Object.values(all).filter(function (t) {return t && (!t.status || t.status==='active');}).length; };
+      if (activeCount(finalThreads)>Math.max(prepared.cap,activeCount(existingThreads))) {
+        cleaned.ops=[]; cleaned.touchedIds=[]; cleaned.warnings.push('超出环境事件上限，已保留原事件');
+      }
+      if (prepared.change) cleaned.ops.push(prepared.change);
+    }
     if (!cleaned.ok || !cleaned.ops.length) {
       return { ok: cleaned.ok, opsCount: 0, warnings: cleaned.warnings };
     }
@@ -1492,6 +1619,15 @@ export function createKamiPostProcService(env) {
       await solve.submitOps(cleaned.ops);
       if (!stillCurrent()) { return { ok: false, skipped: true }; }
       /* submit 完成也可能有单条操作被拒绝。按最终值核对，不能只看调用有没有抛错。 */
+      if (prepared && prepared.change) {
+        var updated = solve.getWorldState();
+        var wantState = prepared.change.$set;
+        if (!updated.worldMemory || updated.worldMemory.key !== wantState['narrative.worldMemory'].key ||
+            (wantState['narrative.boredom'] !== undefined && updated.boredom !== wantState['narrative.boredom'])) {
+          return {ok:false,error:'世界推演的计分或记录未保存',warnings:cleaned.warnings};
+        }
+      }
+      if (prepared) prepared.done();
       var actual = solve.getNarrativeThreads();
       var missed = cleaned.touchedIds.filter(function (id) {
         var want = cleaned.expected[id], got = actual[id];
@@ -1521,7 +1657,7 @@ export function createKamiPostProcService(env) {
     var enabled = presetSync && typeof presetSync.isWorldThreadsEnabled === 'function'
       ? !!presetSync.isWorldThreadsEnabled()
       : true;
-    if (!enabled) { return ''; }
+    if (!enabled || (world && !worldSettings(state.world).events)) { return ''; }
     return solve.formatThreadsContext();
   }
 
@@ -1563,6 +1699,8 @@ export function createKamiPostProcService(env) {
             maxSteps: maxSteps,
             stage: String(t.stage || ''),
             trigger: String(t.trigger || ''),
+            scope: t.scope || '秘密',
+            links: Array.isArray(t.links) ? t.links.slice() : [],
             visibility: vis
           });
         }
@@ -1599,6 +1737,7 @@ export function createKamiPostProcService(env) {
         };
       }
     };
+    if (world) Object.assign(threadsApiCache,world.methods,{art:env.archiveArt || null,openImage:env.openImage,openWorld:env.openWorld,flags:world.flags});
     return threadsApiCache;
   }
 
@@ -1652,7 +1791,10 @@ export function createKamiPostProcService(env) {
             writeMode: state.illustration.writeMode,
             maintainWardrobe: state.illustration.maintainWardrobe,
             injectNarrativeToMain: state.illustration.injectNarrativeToMain,
-            promptConfig: normPromptConfig(state.illustration.promptConfig),
+            promptConfig: Object.assign({}, normPromptConfig(state.illustration.promptConfig), {
+              worldBooksByChat: undefined, worldBook: selectedBook(contextFn(), state.illustration.promptConfig)
+            }),
+            availableWorldBooks: referenceKey(contextFn()) ? worldBookNames(contextFn()) : [],
             defaultWardrobePrompt: DEFAULT_WARDROBE_PROMPT,
             activeModelName: activeModelName,
             detectedAdapter: detectedAdapter,
@@ -1680,6 +1822,7 @@ export function createKamiPostProcService(env) {
 
   syncHubButton();
   bindFloorBtnEvents();
+  bindReferenceEvents();
   scheduleFloorButtons();
 
   return {
@@ -1694,6 +1837,7 @@ export function createKamiPostProcService(env) {
     ingestMainCharSetting: ingestMainCharSetting,
     ingestMainWorldThreads: ingestMainWorldThreads,
     threadsApi: threadsApi,
+    worldDispatch: world && world.dispatch,
     notifyThreads: notifyThreads,
     onGenerationEnded: onGenerationEnded,
     runForFloor: runForFloor,
@@ -1704,6 +1848,7 @@ export function createKamiPostProcService(env) {
     bridge: bridge,
     shutdown: function () {
       disposed = true;
+      bookListeners.splice(0).forEach(function (off) { try { off(); } catch (e) {} });
       if (unsubSolveForThreads) { try { unsubSolveForThreads(); } catch (e) { } unsubSolveForThreads = null; }
       threadSubs = [];
       closeConfirmDialog();

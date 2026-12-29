@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>场景时钟 2.0 · 天气模拟器</title>
+<style>/*styles*/</style>
+</head>
+<body>
+<div id="land" aria-hidden="true"><canvas id="vista"></canvas><div id="wash"></div><canvas id="fx"></canvas></div>
+<header>
+  <div class="identity"><svg viewBox="0 0 34 34" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="17" cy="17" r="14"/><path d="M17 6v10l7 4M3 21l8-7 6 6 5-4 8 6M7 25h20"/></svg>场景时钟<small>2.0</small></div>
+  <div class="actions">
+    <button id="motion" class="ico"></button>
+    <button id="theme" class="ico"></button>
+    <button id="focus" class="ico"></button>
+  </div>
+</header>
+<main>
+  <div id="calendar"></div>
+  <button id="clock" title="调整时间" aria-label="调整时间"></button>
+  <div class="meta">
+    <button id="weather" title="气象详情"></button><i></i>
+    <button id="place" title="编辑场景"></button>
+  </div>
+  <div class="ornament"></div>
+  <article id="story"></article>
+</main>
+<footer id="dock">
+  <nav aria-label="预设场景">
+    <button id="prev" class="ico" aria-label="上一场景" data-i="left"></button>
+    <div id="scenes"></div>
+    <button id="next" class="ico" aria-label="下一场景" data-i="right"></button>
+  </nav>
+  <div class="transport">
+    <button id="play" class="ico"></button>
+    <div class="scrub">
+      <input type="range" min="0" max="1439" step="1" id="time" aria-label="一天中的时间">
+      <div class="ticks"><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div>
+    </div>
+    <div class="tools">
+      <button id="settings" data-i="sliders">调节天气</button>
+      <button id="json" data-i="code">JSON</button>
+    </div>
+  </div>
+</footer>
+<dialog id="panel" aria-labelledby="heading">
+  <div class="panelTitle"><h2 id="heading"></h2><button id="close" class="ico" data-i="close" aria-label="关闭"></button></div>
+  <div id="scroll">
+    <section id="controls">
+      <div class="summary" id="summary"></div>
+      <div class="pair"><label>日期<input type="date" id="date" required></label><label>时间<input type="time" id="localTime" required></label></div>
+      <div class="pair"><label>区域<input id="region" maxlength="20"></label><label>地点<input id="spot" maxlength="20"></label></div>
+      <div class="pair"><label>所处环境<select id="env"></select></label><label>季节<select id="season"></select></label></div>
+      <div class="pair"><label>天空<select id="sky"></select></label><label>空气状况<select id="air"></select></label></div>
+      <div class="pair"><label>降水<select id="rain"></select></label><label>降水强度<select id="power"></select></label></div>
+      <label class="meter">风力<output id="windOut"></output><input id="wind" type="range" min="0" max="17" value="3"></label>
+      <label class="meter">气温<output id="tempOut"></output><input id="temp" type="range" min="-45" max="50"></label>
+      <div class="caption">特殊现象 · 可多选</div><div class="tags" id="marks"></div>
+      <div class="inline"><input id="custom" maxlength="12" placeholder="自定义现象名称" aria-label="自定义现象"><button id="add">添加</button></div>
+      <div class="caption">画面特效</div><div id="levels" class="tags"></div>
+    </section>
+    <section id="source" hidden>
+      <p>编辑当前场景数据，应用后即时预览。也可以只粘贴天气对象。</p>
+      <textarea spellcheck="false" id="editor" aria-label="场景 JSON"></textarea>
+      <p id="status" role="status"></p>
+    </section>
+  </div>
+  <div class="panelFoot"><button id="reset">恢复预设</button><button id="cancel">取消</button><button class="primary" id="apply">完成</button></div>
+</dialog>
+<div id="notice" role="status"></div>
+<script>/*bundle*/</script>
+</body>
+</html>

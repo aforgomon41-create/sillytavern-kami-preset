@@ -120,6 +120,10 @@ export interface PostProcPromptConfig {
   historyPerFloorChars: number;
   historyTotalChars: number;
   includeCardRef: boolean;
+  includePersonaRef: boolean;
+  includeWorldRef: boolean;
+  worldBook: string;
+  referenceChars: number;
   includePrevFloor: boolean;
   includeGlobalChars: boolean;
   includeGlobalOutfits: boolean;
@@ -138,6 +142,7 @@ export interface PostProcPromptPreview {
     globalCharCount: number;
     outfitCount: number;
     hasCardRef: boolean;
+    references?: Array<{ title: string; chars: number; truncated: boolean }>;
     hasPrevShots: boolean;
   };
 }
@@ -158,6 +163,7 @@ export interface PostProcState {
     defaultWardrobePrompt?: string;
     activeModelName?: string;
     detectedAdapter?: string;
+    availableWorldBooks?: string[];
     availableGlobalCharFolders?: string[];
     availableGlobalOutfitFolders?: string[];
   };
@@ -169,7 +175,7 @@ export interface PostProcBridge {
   llm: LlmApi;
   illustrationLlm?: LlmApi;
   configure(patch: Record<string, unknown>): void;
-  previewPrompt?(mesIndex?: number): PostProcPromptPreview;
+  previewPrompt?(mesIndex?: number): Promise<PostProcPromptPreview>;
   resetPromptConfig?(): void;
   setIllustrationLink(on: boolean): void;
   isPresetText2ImgOn(): boolean;
@@ -388,6 +394,7 @@ export interface ToolboxBridge extends Live {
   llmPool?: { list(): Array<{ name: string; source: string; apiurl: string; hasKey: boolean; model: string }>; get(name: string): unknown };
   search: SearchApi | null;
   manual: ManualApi | null;
+  world?: import("./world-types").WorldApi | null;
   postproc?: PostProcBridge | null;
   imageGen?: ImageGenBridge | null;
   copy?: CompressCopy;

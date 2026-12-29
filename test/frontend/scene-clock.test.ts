@@ -5,6 +5,18 @@ import { upsertSceneStateInRaw, parseSceneClockFromRaw, buildSceneClockView, cla
 
 const wrap = (json: string): string => '<out_body><introduction>\n<!-- 奈亚子做前锋了~ -->\n<scene_state>' + json + '</scene_state>\n</introduction><content>\u3000\u3000正文内容。</content></out_body>';
 
+test('完整天气七项往返保留零度、空数组，改天气不动正文和扩展字段', () => {
+  const wx = { 天空:'阴', 降水:'雪', 强度:'大', 风力:7, 气温:0, 能见度:'薄雾', 特殊:['雷电'] };
+  const raw = wrap(JSON.stringify({ 时:22, 天气:wx, 环境:'半室外', 扩展:1 }));
+  const f = parseSceneClockFromRaw(raw)!;
+  assert.deepEqual(f.atmosphere, wx);
+  assert.equal(buildSceneClockView(f)!.weatherLabel, '暴风雪伴雷电');
+  assert.equal(buildSceneClockView(f)!.tempText, '0°');
+  const next = upsertSceneStateInRaw(raw, { ...f, atmosphere:{ ...wx, 降水:'无', 特殊:[] } });
+  assert.deepEqual(parseSceneClockFromRaw(next)!.atmosphere, { ...wx, 降水:'无', 强度:'无', 特殊:[] });
+  assert.ok(next.includes('"扩展":1') && next.includes('正文内容') && !next.includes('"温度"'));
+});
+
 test('场景时计解析：正常 JSON 与数字/字符串混合字段', () => {
   const f = parseSceneClockFromRaw(wrap('{"历法":"公历","年":2026,"月":12,"日":24,"星期":"周四","节日":"平安夜","时":22,"分":47,"区域":"老城区","地点":"旧校舍","天气":"小雨","温度":14}'));
   assert.ok(f);
@@ -98,16 +110,17 @@ test('天气词典全量识别，提示词按仓库任务条目风格精简同�
   assert.ok(p.content.startsWith('{{//开启后') && p.content.includes('；不开则不显示。}}'), '注释沿用「开启后…；不开…」写法');
   assert.ok(p.content.includes('<scene_clock_task note="在<introduction>中输出场景时计JSON">') && p.content.trimEnd().endsWith('</scene_clock_task>'));
   for (const h of ['## 目标与格式', '## 天气范围', '## 硬性规则']) { assert.ok(p.content.includes(h), '缺少小节 ' + h); }
-  // 提示词精简到 500 token 以下（gpt-tokenizer cl100k_base / o200k_base 实测均为 487 token，667 字符）；穷举 399 词只留在前端词典
-  assert.ok(p.content.length < 690, '提示词字符数需 <690（实测 ' + p.content.length + ' 字符 / 487 token）');
+  // 按字符数约束篇幅，完整天气词表仅保留在前端词典。
+  assert.ok(p.content.length < 690, '提示词字符数需 <690（实测 ' + p.content.length + ' 字符）');
   assert.ok(!p.content.includes('\u0060\u0060\u0060'), '提示词内不写代码围栏');
-  // 关键天气代表词（覆盖现实、天象、奇幻、诡谲、灾变、室内）
-  for (const kw of ['晴', '多云', '阴', '雨', '暴雨', '雷暴', '雪', '暴雪', '冰雹', '霜冻', '雾', '霾', '沙尘暴', '微风', '大风', '台风', '严寒', '酷热', '潮湿', '极光', '彩虹', '日食', '血月', '流星雨', '魔潮', '灵潮', '灵雾', '圣光', '裂隙', '阴煞', '诡雾', '永夜', '毒雾', '酸雨', '血雨', '辐射尘', '孢子雨', '室内温暖', '地下潮湿', '洞穴阴冷']) { assert.ok(p.content.includes(kw), '提示词缺少代表天气词 ' + kw); }
-  assert.ok(p.content.includes('同类词可直写'), '提示词允许同类短词直写');
-  assert.ok(p.content.includes('其他：现象名') && p.content.includes('≤8字') && p.content.includes('否则写「其他」'), '提示词含「其他：现象名」与「其他」兜底');
+  const sample = JSON.parse(p.content.match(/<scene_state>(.+?)<\/scene_state>/)[1]);
+  assert.deepEqual(Object.keys(sample.天气), ['天空','降水','强度','风力','气温','能见度','特殊']);
+  assert.deepEqual(sample.天气.特殊, []);
+  assert.ok(p.content.includes('每轮写全') && p.content.includes('即使不变也不省略'));
+  for (const word of ['冻雨','冰雹','雨夹雪','沙尘暴','雷电','阵风','可自定异象']) assert.ok(p.content.includes(word));
   assert.ok(p.content.includes('保留哨兵') && p.content.includes('禁止') === false && p.content.includes('严禁块内包代码围栏或注释'));
   assert.ok(p.content.includes('未知留空不编造'), '缺失字段留空不编造');
-  for (const k of ['历法', '年', '月', '日', '星期', '节日', '时', '分', '区域', '地点', '天气', '温度']) { assert.ok(p.content.includes(k), '提示词缺少字段 ' + k); }
+  for (const k of ['历法', '年', '月', '日', '星期', '节日', '时', '分', '区域', '地点', '环境', '天气']) { assert.ok(p.content.includes(k), '提示词缺少字段 ' + k); }
   assert.ok(p.content.includes('公历') && p.content.includes('农历') && p.content.includes('年号') && p.content.includes('禁写公元年') && p.content.includes('奇幻用自定历法'), '历法规则随世界观');
 });
 
@@ -186,4 +199,13 @@ test('时钟编辑仅改最后一个有效前言时钟，保留额外资料、�
   assert.equal(parseSceneClockFromRaw(out)?.weather,'小雪');
   assert.equal(upsertSceneStateInRaw('普通正文',fields),'普通正文');
   assert.throws(() => upsertSceneStateInRaw(raw,{...fields, weather:'雨'.repeat(81)}));
+});
+
+test('概况能区分未填写、零值和只提供环境的场景',()=>{
+  const parse=(scene:object)=>parseSceneClockFromRaw('<introduction><scene_state>'+JSON.stringify(scene)+'</scene_state></introduction>');
+  const partial=parse({天气:{风力:0,气温:0}});
+  assert.deepEqual(partial?.reportedWeather,['风力','气温']);
+  assert.equal(partial?.temperature,'0');
+  assert.equal(parse({环境:'室内'})?.environment,'室内');
+  assert.equal(parse({季节:'冬'})?.season,'冬');
 });

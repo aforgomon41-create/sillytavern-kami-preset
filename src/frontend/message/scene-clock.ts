@@ -1,16 +1,15 @@
 /**
  * 场景时计（书眉编目行）：数据解析纯函数与天气分类词典。
  * - 数据源：每条 AI 回复原文中 <introduction>…</introduction> 内的 <scene_state>{12 字段 JSON}</scene_state>。
- * - 只读、不存库、不走 SOLVE、不做楼层指纹；12 个字段均允许字符串、数字、null 或缺失。
- * - 天气词表（SCENE_WEATHER_GROUPS）是提示词与前端词典的唯一真相：预设提示词引用本表生成，
- *   前端据此把词表内每一个标准词映射到对应视觉类型；词表外的现象由「其他」/「其他：<描述>」兜底。
+ * - 新版天气为七项对象，旧版天气词与温度继续独立解析。
  */
 
+import { readWeatherObject, type WeatherData } from '../../scripts/_scene-weather.js';
 export const SCENE_CLOCK_PROMPT_ID = 'prompt_kami_scene_clock';
 export const SCENE_CLOCK_FIELD_NAMES = ['历法', '年', '月', '日', '星期', '节日', '时', '分', '区域', '地点', '天气', '温度'] as const;
 
 export type SceneFieldValue = string | number | null | undefined;
-export type SceneClockData = Record<string, SceneFieldValue>;
+export type SceneClockData = Record<string, SceneFieldValue | WeatherData>;
 
 /** 天气视觉类型（23 类 + other 兜底）：每类有自己的细线图标与天气色 */
 export type SceneWeatherKind =
@@ -144,24 +143,71 @@ const FIELD_MAP: ReadonlyArray<[string, string]> = [
 export interface SceneClockFields {
   calendar: string; year: string; month: string; day: string; weekday: string; festival: string;
   hour: string; minute: string; region: string; place: string; weather: string; temperature: string;
+  atmosphere?: WeatherData;
+  reportedWeather?: (keyof WeatherData)[];
+  environment?: string;
+  season?: string;
 }
 
-/** 把解析出的 JSON 对象校验并规整为 12 字段；任一字段类型非法或超长返回 null（整块不显示）；全空也返回 null */
+export function clockNight(hour: string): boolean {
+  if (/^[0-9]{1,2}(?:时|点)?$/.test(hour)) return parseInt(hour,10)<6 || parseInt(hour,10)>=19;
+  return /夜|子时|丑时|寅时|戌时|亥时/.test(hour);
+}
+
+export function describeWeather(wx: WeatherData, hour: string): SceneWeatherInfo {
+  const {天空:sky,降水:rain,强度:power,风力:wind,能见度:air,特殊:tags}=wx;
+  const thunder=tags.some(t=>/雷|闪电/.test(t));
+  const night=clockNight(hour);
+  if (rain==='雨') {
+    const special=tags.find(t=>/^(血雨|酸雨|黑雨|孢子雨)$/.test(t));
+    const kind=power==='微'||power==='小'?'drizzle':power==='大'||power==='暴'?'downpour':'rain';
+    const label=power==='微'?'毛毛雨':power+'雨';
+    if (thunder) return {kind:'thunder',label:special?special+'伴雷电':power==='暴'?'雷暴雨':'雷雨'};
+    return {kind,label:special || (sky==='晴'&&!night?'太阳雨':label)};
+  }
+  if (rain==='雪') {
+    const storm=wind>=6 && (power==='暴'||power==='大');
+    const label=tags.includes('黑雪')?'黑雪':storm?'暴风雪':power==='微'?'零星飘雪':power+'雪';
+    return {kind:storm||power==='暴'?'blizzard':'snow',label:label+(thunder?'伴雷电':'')};
+  }
+  if (rain!=='无') return {kind:'sleet',label:rain+(thunder?'伴雷电':'')};
+  if (thunder) return {kind:'thunder',label:'雷电'};
+  const tag=tags.find(t=>t!=='阵风');
+  if (tag) return classifySceneWeather(tag,'');
+  if (air!=='正常') return {kind:air.includes('雾')?'fog':'haze',label:air==='雾'&&/^(?:0?[4-8])$/.test(hour)?'晨雾':air};
+  if (wind>=6 || tags.includes('阵风')) return {kind:'gale',label:wind>=10?'狂风':wind>=6?'大风':'阵风'};
+  if (sky==='晴') return {kind:night?'moon':'sun',label:night?'晴夜':Number(wx.气温)>=35?'烈日':'晴'};
+  return {kind:sky==='阴'?'cloud':'partly',label:sky};
+}
+
+/** 兼容旧字段，结构化天气在读入与保存时共用一套校验。 */
 export function validateSceneClockObject(obj: unknown): SceneClockFields | null {
   if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { return null; }
   const rec = obj as Record<string, unknown>;
   const out = {} as SceneClockFields;
+  const wx=readWeatherObject(rec.天气 ?? rec.weather);
   let any = false;
   for (const [cn, key] of FIELD_MAP) {
     let rawVal: unknown;
     if (Object.prototype.hasOwnProperty.call(rec, cn)) { rawVal = rec[cn]; }
     else if (Object.prototype.hasOwnProperty.call(rec, key)) { rawVal = rec[key]; }
+    if (wx && key==='weather') rawVal=describeWeather(wx,out.hour).label;
+    if (wx && key==='temperature') rawVal=wx.气温;
     const v = strField(rawVal);
     if (v === null) { return null; }
     (out as unknown as Record<string, string>)[key] = v;
     if (v) { any = true; }
   }
-  return any ? out : null;
+  if (wx) {
+    out.atmosphere=wx;
+    const raw=(rec.天气??rec.weather) as Record<string,unknown>;
+    // 概况只展示实际提供的字段。动画和楼层仍使用规范化气象数据。
+    out.reportedWeather=(Object.keys(wx) as (keyof WeatherData)[]).filter(k=>raw[k]!=null&&raw[k]!=='');
+  }
+  const environment=strField(rec.环境), season=strField(rec.季节);
+  if (environment) out.environment=environment;
+  if (season) out.season=season;
+  return any || environment || season ? out : null;
 }
 
 function tryParseJsonBlock(inner: string): SceneClockFields | null {
@@ -288,7 +334,7 @@ function buildFlavor(calendar: string, weekday: string, month: string, day: stri
 
 export function buildSceneClockView(f: SceneClockFields): SceneClockViewModel | null {
   if (![f.calendar, f.year, f.month, f.day, f.weekday, f.festival, f.hour, f.minute, f.region, f.place, f.weather, f.temperature].some(Boolean)) { return null; }
-  const w = classifySceneWeather(f.weather, f.temperature);
+  const w = f.atmosphere ? describeWeather(f.atmosphere,f.hour) : classifySceneWeather(f.weather, f.temperature);
   const tempText = f.temperature ? (/^-?\d+(?:\.\d+)?$/.test(f.temperature) ? f.temperature + '°' : f.temperature) : '';
   const tempIsNumeric = /^[+-]?\d+(?:\.\d+)?°$/.test(tempText);
   const time = buildTimeView(f.hour, f.minute);
@@ -325,11 +371,17 @@ export function upsertSceneStateInRaw(raw: string, fields: SceneClockFields): st
       const cleaned = block[1]!.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
       const data = JSON.parse(cleaned) as Record<string, unknown>;
       for (const [label, key] of FIELD_MAP) {
-        const name = key as keyof SceneClockFields;
+        if (fields.atmosphere && (key==='weather'||key==='temperature')) continue;
+        const name = key as Exclude<keyof SceneClockFields,'atmosphere'|'environment'|'season'|'reportedWeather'>;
         const value = fields[name].trim();
         if (value === current[name]) continue;
         if (value.length > MAX_FIELD_LEN) throw new Error(label + '不能超过 ' + MAX_FIELD_LEN + ' 个字符');
         data[label] = value;
+      }
+      if (fields.atmosphere) {
+        data.天气=readWeatherObject(fields.atmosphere);
+        delete data.温度;
+        data.环境=fields.environment || '室外';
       }
       const json = JSON.stringify(data).replace(/</g, '\\u003c');
       if (!tryParseJsonBlock(json)) throw new Error('请至少保留一项场景信息，并检查内容长度');

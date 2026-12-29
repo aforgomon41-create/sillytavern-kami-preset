@@ -1,0 +1,129 @@
+/* 预览外框留在页面流里，面板和弹窗的表面交由皮肤引擎绘制。 */
+:host{display:block}
+#stage{position:relative;isolation:isolate;min-height:100dvh;background:var(--k-bg);-webkit-font-smoothing:antialiased}
+#stage,[data-k-level]{
+  --ink:var(--k-on);--sub:var(--k-on-muted);--line:var(--k-divider);
+  --a:var(--k-link);--gold:var(--k-link);--paper:var(--k-here);
+  --tint:color-mix(in srgb,var(--k-accent) 6%,transparent);
+  --hit:color-mix(in srgb,var(--k-accent) 13%,transparent);
+  --serif:var(--k-font-heading)
+}
+#bg{position:fixed;inset:0;z-index:-1;overflow:hidden;pointer-events:none;background:radial-gradient(ellipse at 45% 40%,var(--tint),transparent)}
+#bg svg{width:100%;height:100%;opacity:.32;filter:blur(10px) saturate(.68);transform:scale(1.04)}
+#stage[data-k-skin=horizon] #bg svg{opacity:.8}
+#stage[data-k-mode=dark] #bg svg{filter:blur(9px) brightness(.7)}
+main[data-k=panel]{position:relative;inset:auto;width:auto;height:auto;display:block;isolation:isolate}
+main[data-k=panel]>header{cursor:default;touch-action:auto;gap:var(--k-space-2);padding-block:9px}
+main[data-k=panel]>header h1{flex:none;font-size:var(--k-fs-xl)}
+main[data-k=panel]>header>[data-k-part=actions]{margin-left:auto;flex:none;gap:3px}
+main[data-k=panel]>header>[data-k-ornament=panel-head-start]{flex-shrink:0}
+main[data-k=panel]>header>[data-k-ornament=panel-art]{min-width:0}
+main .booknav{padding:8px 16px;justify-content:center;border-bottom:1px solid var(--line)}
+main .booknav button{padding:8px 17px}
+main .weather{display:inline-flex;align-items:center;gap:5px}
+main .land:after{background:linear-gradient(90deg,var(--k-surface-1) 0%,color-mix(in srgb,var(--k-surface-1) 85%,transparent) 31%,transparent 74%)}
+main .land .kicker{color:var(--a)}
+main .land .where{color:var(--ink)}
+main .land{background:var(--k-surface-1);border-bottom:1px solid var(--line)}
+main .land .jump{border-color:transparent}
+main .land>svg{opacity:.94}
+
+main .land h1{font-family:var(--k-font-heading)}
+
+main .portrait>svg{filter:drop-shadow(0px 1px 1px var(--line))}
+[data-k-mode=dark] .portrait>svg{filter:drop-shadow(0 0 1px var(--k-link))}
+main .portrait>svg path[stroke]{opacity:.92}
+
+main[data-k=panel] .booknav{margin-inline:auto}
+main .booknav button{min-height:36px}
+main .land{color:var(--ink)}
+main .land svg{max-width:none}
+main .portrait svg{max-width:50%}
+main .portrait>svg{width:46%}
+main .bars .lit{background:var(--k-accent)}
+main .bars .hot{background:var(--k-link)}
+main .char.hero{border-color:color-mix(in srgb,var(--k-accent) 31%,transparent)}
+main .fold .link{white-space:nowrap}
+main .fold small{white-space:normal}
+main .prose{line-height:var(--k-read-lh);font-size:var(--k-read-size)}
+main .directory .char small{max-width:100%}
+main .directory .char:has(.tag){flex-wrap:wrap}
+main .directory .char .grow{min-width:58px}
+main .pill,main .mode,.tools button{flex:none}
+main .tools{flex-wrap:wrap}
+main .search{min-width:88px}
+main .side,main .left,main .directory{min-width:0}
+main .event .between,.cap,.tabs{flex-wrap:wrap}
+main .event .row,.entry .row,.char .row{flex-wrap:wrap;gap:6px}
+main .event .between{row-gap:3px}
+main .event .row:has(.bars){flex-wrap:nowrap}
+main .char{gap:9px}
+.status{white-space:nowrap}
+main .tag{max-width:100%;white-space:normal}
+main .char .tag{font-size:var(--k-fs-xs)}
+
+main .unpeek{white-space:nowrap}
+#sheet{margin:0;width:min(510px,95vw);max-height:88dvh;padding:0}
+#sheet:not([open]){display:none}
+#sheet[open]{display:flex}
+#sheet::backdrop{background:var(--k-scrim);backdrop-filter:blur(4px)}
+#sheet>header{background:none;padding:10px 17px;gap:5px}
+#sheet .inner{padding:var(--k-pad-panel);overflow-y:auto}
+#sheet .rail{flex-wrap:wrap}
+#sheet button.solid{padding:10px 16px}
+#stage:has(#root.phone) #sheet{width:min(390px,95vw)}
+#sheet .tabs{justify-content:space-between;gap:8px;flex-wrap:wrap}
+.bar,.demo,.nav,#picker,#modes{display:flex;align-items:center}
+.bar{position:relative;z-index:3;justify-content:space-between;gap:8px;width:min(calc(100% - 40px),962px);margin:0 auto;padding:17px 0;font:13px/1.4 system-ui,"Microsoft YaHei",sans-serif;color:var(--k-on-surface-1)}
+.demo{gap:10px}.bar .nav,#picker,.bar .size{background:var(--k-surface-1);border:1px solid var(--k-divider-surface-1);border-radius:var(--k-r-xl);box-shadow:var(--k-shadow-1);padding:4px;gap:3px}
+.bar button,.bar select{min-height:34px;border-radius:var(--k-r-lg);padding-inline:12px;white-space:nowrap}
+.bar i{font:600 11px system-ui;opacity:.68}
+.bar button.active,.bar button[aria-pressed=true]{color:var(--k-on-accent);background:var(--k-accent);font-weight:600}
+.bar .cycle,.bar .size{width:34px;padding:0}
+.bar .size{width:42px;height:42px}
+#skin{width:124px;padding-inline:6px;font-weight:600;cursor:pointer}
+#skin option,#skin optgroup{color:var(--k-on-surface-1);background:var(--k-surface-1)}
+#modes{gap:2px;border-left:1px solid var(--k-divider-surface-1);padding-left:5px}
+#display{gap:6px}
+#toast{font-size:14px}
+@container preview (max-width:740px){
+  main[data-k=panel]>header{min-height:57px;padding:8px 10px;gap:2px}
+  main[data-k=panel]>header h1{font-size:min(4.5cqw,var(--k-fs-lg));gap:6px;letter-spacing:.03em}
+  main[data-k=panel]>header>[data-k-part=actions]{gap:1px;margin-left:auto}
+  main[data-k=panel] .booknav{flex-basis:100%;padding-bottom:0}
+  main[data-k=panel] .booknav button{min-width:0;padding-inline:6px;font-size:min(4.2cqw,var(--k-fs-md))}
+  main .mode{padding-inline:7px;font-size:min(3.5cqw,var(--k-fs-md))}
+  main .left,main .side{padding:16px}
+  main .booknav{flex-wrap:wrap}
+  main .portrait>svg{width:49%}
+  main .char .row{gap:3px}
+  main .tabs{gap:6px;justify-content:space-between}
+  main .foldhead{flex-wrap:wrap}
+  main .foldhead button:first-child{flex-wrap:wrap}
+  main .land h1{font-size:24px}
+  main .land:after{background:linear-gradient(90deg,var(--k-surface-1),color-mix(in srgb,var(--k-surface-1) 91%,transparent) 36%,transparent 90%)}
+  main[data-k=panel] .booknav{padding:6px 8px;gap:6px}
+  main[data-k=panel]>header:has(.unpeek)>[data-k-ornament=panel-head-start]{display:none}
+  main .weather{display:none}
+}
+@container preview (max-width:400px){
+ main[data-k=panel]>header>[data-k-ornament=panel-head-start],main .mode .ico:first-child{display:none}
+ main[data-k=panel]>header:has(.unpeek) .mode .ico{display:none}
+ main[data-k=panel]>header:has(.unpeek) .mode{padding:0 5px}
+ main .crumb{flex-wrap:wrap}
+ main .unpeek{font-size:11px;padding-inline:3px}
+ main .land .where{max-width:62%;flex-wrap:wrap;gap:4px;font-size:min(3.75cqw,var(--k-fs-sm))}
+}
+@media(max-width:920px){
+ .bar{flex-direction:column;gap:7px;padding:9px 0;width:100%}
+ .bar .nav{width:min(440px,calc(100vw - 16px));justify-content:space-around}
+ .demo{gap:6px}
+ .bar .size{display:none}
+ .nav button{flex:1;gap:4px;padding-inline:6px;font-size:13px}
+ #picker{width:min(440px,calc(100vw - 16px));gap:2px;justify-content:space-between}
+ #skin{width:0;min-width:0;flex:1;max-width:165px;font-size:13px}
+ #modes button,#display,.bar .cycle{padding-inline:8px;min-height:36px}
+ #display span{display:none}
+ #sheet[open]{inset:auto 0 0;width:100%;max-width:100%;transform:none;border-bottom-left-radius:0;border-bottom-right-radius:0}
+}
+@media(max-width:385px){.bar .cycle{width:26px}#modes button,#display{padding-inline:6px}.nav i{display:none}}

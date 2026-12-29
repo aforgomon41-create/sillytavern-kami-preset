@@ -12,7 +12,8 @@
  * 关闭天气条目 / 消息前端停止 / 无天气 / 关闭开关 / 动效非「完整」/ 系统减少动态 / 页面隐藏 时自动停表清屏。
  */
 
-import type { SceneWeatherKind } from '../message/scene-clock';
+import { WEATHER_TINT, type SceneWeatherKind } from '../message/scene-clock';
+import type { WeatherData } from '../../scripts/_scene-weather.js';
 
 export type WeatherLevel = 'light' | 'medium' | 'strong';
 export type WeatherMotion = 'full' | 'calm' | 'off';
@@ -24,6 +25,10 @@ export const WEATHER_FX_EVENT = 'kami:weatherfx-changed';
 export const WEATHER_SIGNAL_EVENT = 'kami:scene-weather';
 
 export interface SceneWeatherSignal {
+  atmosphere?: WeatherData;
+  environment?: string;
+  night?: boolean;
+  season?: string;
   kind: SceneWeatherKind;
   label: string;
   tint: string;
@@ -74,7 +79,7 @@ const latestByDoc = new WeakMap<Document, SceneWeatherSignal | null>();
 
 function sameSignal(a: SceneWeatherSignal | null, b: SceneWeatherSignal | null): boolean {
   if (!a || !b) { return a === b; }
-  return a.kind === b.kind && a.label === b.label && a.tint === b.tint && a.flavor === b.flavor;
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /** 聊天前端发布当前场景天气（null = 现在没有有效天气）。同值不重复广播。 */
@@ -163,6 +168,7 @@ interface Particle {
   life: number;
   wrapX: boolean;
   wrapY: boolean;
+  impactY?: number;
 }
 
 interface SceneState {
@@ -175,6 +181,11 @@ interface SceneState {
   t: number;
   nextFlash: number;
   flash: number;
+  gust: number;
+  lightning?: boolean;
+  windowRain?: boolean;
+  sky?: HTMLCanvasElement | null;
+  trail?: CanvasGradient;
   dead: boolean;
   /** frost / cold：屏幕边缘结霜贴图（按场景尺寸预渲染一次） */
   frostSheet?: HTMLCanvasElement | null;
@@ -186,7 +197,7 @@ const pick = <T,>(arr: readonly T[]): T => arr[Math.floor(Math.random() * arr.le
 
 /** 每种天气的基础粒子数（桌面、中档、intensity=1 时），实际数字会再乘以强度/档位/面积/设备系数 */
 const BASE_COUNTS: Partial<Record<WeatherFamily, number>> = {
-  rain: 105, sleet: 70, snow: 100, fog: 15, haze: 10, cloud: 14, sun: 46, moon: 95,
+  rain: 185, sleet: 90, snow: 148, fog: 10, haze: 10, cloud: 10, sun: 46, moon: 95,
   frost: 70, cold: 44, heat: 44, leaves: 28, magic: 80, weird: 36, toxic: 70, indoor: 18, other: 42
 };
 
@@ -213,7 +224,7 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
   const spec = WEATHER_FX_SPEC[kind];
   const family = spec.family;
   const m = density(kind, level, w, h, coarse);
-  const s: SceneState = { kind, family, level, w, h, palette, particles: [], t: 0, nextFlash: rnd(3.6, 8), flash: 0, dead: false };
+  const s: SceneState = { kind, family, level, w, h, palette, particles: [], t: 0, nextFlash: rnd(3.6, 8), flash: 0, gust: 0, dead: false };
   const list = s.particles;
   const base = BASE_COUNTS[family] || 20;
   const n = (k = 1, min = 1): number => Math.max(min, Math.round(base * k * m));
@@ -224,7 +235,7 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
   const hue = mix(tint, accent, 0.3);
   const inkHue = mix(ink, hue, 0.5);
   const softInk = mix(ink, tint, 0.35);
-  const snowRgb = mix(ink, mix(tint, { r: 255, g: 255, b: 255 }, 0.35), 0.32);
+  const snowRgb = mix({ r: 255, g: 255, b: 255 }, tint, 0.1);
 
   const P = (shape: Shape, x: number, y: number, vx: number, vy: number, size: number, o: Partial<Particle> = {}): Particle => {
     const p: Particle = {
@@ -236,18 +247,19 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
   };
 
   if (family === 'rain') {
-    /* 细雨/雨/暴雨/雷雨：斜落的雨丝；雷雨另带很轻的远闪 */
+    /* 远处雨丝细而缓，近处雨丝长而亮，抵达下沿时原地溅起。 */
     const count = n();
     const heavy = kind === 'downpour' || kind === 'thunder';
+    const fine = kind === 'drizzle';
+    const water = mix(palette.mode === 'dark' ? { r: 185, g: 222, b: 255 } : { r: 38, g: 85, b: 133 }, tint, 0.18);
     for (let i = 0; i < count; i++) {
-      const z = Math.random();
-      const vy = rnd(820, 1320) * (0.86 + z * 0.3) * (heavy ? 1.12 : 1);
-      const vx = vy * rnd(0.085, 0.13);
-      P('drop', rnd(-w * 0.12, w * 1.12), rnd(-h, h), vx, vy, rnd(0.8, 1.15 + z * 0.65), {
-        len: rnd(14, 28) * (heavy ? 1.25 : 1) * (0.8 + z * 0.45),
-        alpha: rnd(0.27, 0.54) * (0.82 + z * 0.32),
-        rgb: mix(ink, tint, rnd(0.32, 0.56)),
-        wrapY: true
+      const z = (i + Math.random()) / count;
+      const vy = (490 + 870 * z) * rnd(0.9, 1.1) * (fine ? 0.68 : heavy ? 1.21 : 1);
+      const vx = vy * ((heavy ? 0.23 : fine ? 0.06 : 0.12) + rnd(-0.018, 0.018));
+      P('drop', rnd(0, w), rnd(0, h), vx, vy, (0.65 + z * z * 1.15) * (fine ? 0.78 : 1), {
+        len: vy * rnd(0.019, 0.032) * (heavy ? 1.23 : 1),
+        alpha: 0.29 + z * 0.46, rgb: water, wrapY: true,
+        impactY: z > 0.64 ? h - rnd(3, Math.min(105, h * 0.13)) : Infinity, life: rnd(0.18, 0.32)
       });
     }
   } else if (family === 'sleet') {
@@ -255,7 +267,7 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
     for (let i = 0; i < drops; i++) {
       const z = Math.random();
       const vy = rnd(760, 1220) * (0.86 + z * 0.3);
-      P('drop', rnd(-w * 0.12, w * 1.12), rnd(-h, h), vy * rnd(0.08, 0.12), vy, rnd(0.8, 1.3), {
+      P('drop', rnd(0, w), rnd(0, h), vy * rnd(0.08, 0.12), vy, rnd(0.8, 1.3), {
         len: rnd(12, 24) * (0.85 + z * 0.4), alpha: rnd(0.2, 0.4), rgb: mix(ink, tint, rnd(0.3, 0.5)), wrapY: true
       });
     }
@@ -271,10 +283,10 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
     const count = n();
     for (let i = 0; i < count; i++) {
       const z = Math.random();
-      const vy = rnd(26, 68) * (0.74 + m * 0.5) * (blizzard ? 1.45 : 1) * (0.8 + z * 0.5);
-      const vx = blizzard ? rnd(95, 220) * (0.7 + z * 0.6) : rnd(-14, 18);
-      P('flake', rnd(-w * 0.08, w * 1.08), rnd(-h, h), vx, vy, rnd(1.3, 2.9) * (0.82 + z * 0.55) * (blizzard ? 1.15 : 1), {
-        alpha: rnd(0.5, 0.9) * (0.8 + z * 0.3), rgb: snowRgb,
+      const vy = (21 + z * 64) * rnd(0.72, 1.16) * (blizzard ? 1.65 : 1);
+      const vx = blizzard ? vy * rnd(1.15, 2.05) : rnd(-8, 16);
+      P('flake', rnd(0, w), rnd(0, h), vx, vy, 0.8 + z * z * 3.7, {
+        alpha: rnd(0.58, 0.9) * (0.74 + z * 0.36), rgb: snowRgb,
         sway: rnd(8, 26) * (blizzard ? 0.45 : 1), freq: rnd(0.5, 1.35), rot: rnd(0, TAU), rotV: rnd(-1.1, 1.1), tw: rnd(0.05, 0.22), wrapY: true, wrapX: true
       });
     }
@@ -289,7 +301,7 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
   } else if (family === 'fog') {
     const count = Math.max(4, n());
     for (let i = 0; i < count; i++) {
-      P('blob', rnd(-w * 0.2, w * 1.05), rnd(h * 0.12, h * 0.95), rnd(-11, 11), rnd(-2.5, 2.5), rnd(0.3, 0.48) * w, {
+      P('blob', rnd(0, w), rnd(h * 0.55, h), rnd(-11, 11), 0, rnd(0.26, 0.41) * w, {
         alpha: rnd(0.045, 0.085), rgb: mix(ink, tint, 0.3), sway: rnd(8, 24), freq: rnd(0.12, 0.3), wrapX: true
       });
     }
@@ -307,7 +319,7 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
   } else if (family === 'cloud') {
     const count = Math.max(3, n());
     for (let i = 0; i < count; i++) {
-      P('blob', rnd(-w * 0.15, w * 1.05), rnd(h * 0.02, h * 0.62), rnd(5, 17), rnd(-1, 1), rnd(0.15, 0.28) * w, {
+      P('blob', rnd(0, w), rnd(0, h * 0.22), rnd(5, 17), 0, rnd(0.15, 0.28) * w, {
         alpha: rnd(0.075, 0.14) * (palette.mode === 'light' ? 0.85 : 1), rgb: mix(ink, tint, 0.22), sway: rnd(6, 16), freq: rnd(0.1, 0.24), wrapX: true
       });
     }
@@ -458,18 +470,115 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
 
 /* ───────────────────────── 更新与绘制 ───────────────────────── */
 
+/** 每个要素单独生成图层，在同一画布上合成。旧版只生成原效果。 */
+function composeAtmosphere(sig: SceneWeatherSignal, level: WeatherLevel, w: number, h: number, palette: Palette, coarse: boolean): SceneState[] {
+  const wx=sig.atmosphere;
+  if (!wx) return [buildScene(sig.kind,level,w,h,palette,coarse)];
+  const layers: SceneState[]=[];
+  const flags=wx.特殊;
+  const wind=wx.风力+(flags.includes('阵风')?2:0);
+  const inside=sig.environment==='室内';
+  const weatherScale=inside?0.45:sig.environment==='半室外'?0.75:1;
+  const intensity=['微','小','中','大','暴'].indexOf(wx.强度);
+  const add=(kind:SceneWeatherKind, scale=1, color?:string):SceneState=>{
+    const tint=hexToRgb(color || WEATHER_TINT[kind]) || palette.tint;
+    const scene=buildScene(kind,level,w,h,{...palette,tint},coarse);
+    const particles=scene.particles;
+    const count=particles.length ? Math.max(1,Math.round(particles.length*scale)) : 0;
+    scene.particles=Array.from({length:count},(_,i)=>{
+      const p={...particles[Math.floor(i*particles.length/count)]!};
+      if (count>particles.length){p.x=rnd(0,w);p.y=rnd(0,h);}
+      if (p.shape==='drop'||p.shape==='pellet'){
+        p.vx=p.vy*(wind*0.043+rnd(-0.009,0.009));
+        p.len*=0.7+intensity*0.16;
+      }
+      if (p.shape==='flake') p.vx=p.vy*wind*0.19;
+      if (p.shape==='leaf'||p.shape==='blob') p.vx*=0.38+wind*0.16;
+      if (color) p.rgb=tint;
+      if (inside) p.alpha*=0.63;
+      return p;
+    });
+    layers.push(scene);
+    return scene;
+  };
+  if (['地下','太空','水下'].includes(sig.environment || '')) {
+    add(sig.environment==='太空'?'moon':sig.environment==='水下'?'magic':'indoor',0.7);
+  } else {
+    const sky=add(wx.天空==='晴'?(sig.night?'moon':'sun'):wx.天空==='少云'?'partly':'cloud',
+      weatherScale*(wx.天空==='多云'?0.58:1), flags.includes('血月')?'#e55549':undefined);
+    if (sig.night && sky.kind==='partly') sky.kind='cloud';
+    sky.lightning=flags.some(t=>/雷|闪电/.test(t));
+    if (wx.能见度!=='正常') {
+      add(wx.能见度.includes('雾')?'fog':'haze',weatherScale*(wx.能见度==='薄雾'?0.45:/浓|暴/.test(wx.能见度)?1.6:1));
+    }
+    if (wx.降水!=='无') {
+      const kind=wx.降水==='雨'?(intensity<2?'drizzle':intensity>2?'downpour':'rain'):
+        wx.降水==='雪'?(intensity===4&&wind>=6?'blizzard':'snow'):'sleet';
+      const amount=([0.23,0.52,1,1.43,1.9][intensity] || 1)/WEATHER_FX_SPEC[kind].intensity;
+      const color=flags.includes('血雨')?'#ff6668':flags.includes('酸雨')?'#aeed6a':flags.includes('黑雪')?'#384455':undefined;
+      const wet=add(kind,amount*weatherScale*(wx.降水==='冰雹'?2:1),color);
+      wet.sky=null;
+      wet.windowRain=inside && wx.降水!=='雪' && wx.降水!=='冰雹';
+      if (wx.降水==='冰雹'||wx.降水==='冻雨') {
+        wet.particles=wet.particles.filter(p=>p.shape===(wx.降水==='冰雹'?'pellet':'drop'));
+      }
+    } else if (wind>=2 && !inside && sig.season!=='冬' && !/沙|尘/.test(wx.能见度)) {
+      add(wind>=6?'gale':'breeze',0.8,sig.season==='春'?'#ffc6d6':sig.season==='秋'?'#e8a354':'#77b990');
+    }
+    if (flags.includes('霜冻')||wx.降水==='冻雨') add('frost');
+    else if (wx.气温!=='' && wx.气温<=-7) add('cold',0.6);
+    else if (wx.气温!=='' && wx.气温>=35 && !inside) add('heat',0.45);
+  }
+  if (flags.some(t=>/灵|魔|圣光/.test(t))) add('magic',0.8);
+  if (flags.some(t=>/毒|孢子|辐射/.test(t))) add('toxic',0.7);
+  if (flags.some(t=>/裂隙|诡|阴煞/.test(t))) add('weird',0.65);
+  return layers;
+}
+
 function wrapResetX(s: SceneState): number { return Math.random() * s.w * 1.16 - s.w * 0.08; }
 function wrapResetY(s: SceneState): number { return Math.random() * s.h * 1.1 - s.h * 0.05; }
 
 function updateScene(s: SceneState, dt: number): void {
   s.t += dt;
-  if (s.kind === 'thunder') {
+  s.gust = 0.68 * Math.sin(0.84 * s.t) + 0.32 * Math.sin(1.93 * s.t);
+  if (s.kind === 'thunder' || s.lightning) {
     if (s.t >= s.nextFlash) { s.flash = 1; s.nextFlash = s.t + rnd(4.5, 10); }
     if (s.flash > 0) { s.flash = Math.max(0, s.flash - dt * 2.8); }
   }
   const list = s.particles;
   for (let i = list.length - 1; i >= 0; i--) {
     const p = list[i]!;
+    if (p.shape === 'drop') {
+      if (p.age > 0) {
+        p.age += dt;
+        if (p.age < p.life) { continue; }
+        p.age = 0;
+        p.y = -p.len;
+        p.x = rnd(0, s.w);
+        p.impactY = s.h - rnd(3, Math.min(105, s.h * 0.13));
+      }
+      const vx = p.vx * (1 + 0.36 * s.gust);
+      const dy = p.vy * dt;
+      const floor = p.impactY ?? Infinity;
+      const hit = p.y + dy >= floor;
+      p.x += vx * (hit ? Math.max(0, (floor - p.y) / p.vy) : dt);
+      if (p.x > s.w + p.len * 0.4) { p.x -= s.w + p.len * 0.4; }
+      p.y += dy;
+      if (hit) { p.y = floor; p.age = 0.001; }
+      else if (p.y > s.h + p.len) { p.y -= s.h + p.len; p.x = rnd(0, s.w); }
+      continue;
+    }
+    if (p.shape === 'flake') {
+      p.phase += p.freq * dt;
+      p.rot += p.rotV * dt;
+      p.x += (p.vx + s.gust * p.vy * (s.kind === 'blizzard' ? 0.85 : 0.52)) * dt;
+      p.y += p.vy * (1 + 0.15 * Math.cos(p.phase)) * dt;
+      const pad = p.sway + 3 * p.size;
+      if (p.x > s.w + pad) { p.x -= s.w + 2 * pad; }
+      if (p.x < -pad) { p.x += s.w + 2 * pad; }
+      if (p.y > s.h + 14) { p.y = -14; p.x = rnd(0, s.w); }
+      continue;
+    }
     if (p.shape === 'ring') {
       p.age += dt;
       if (p.age >= p.life) { p.age = 0; p.x = rnd(0, s.w); p.y = rnd(0.12 * s.h, 0.9 * s.h); p.size = rnd(9, 24); p.len = rnd(18, 42); p.life = rnd(2.8, 5.2); }
@@ -904,14 +1013,71 @@ function renderFrostSheet(doc: Document, s: SceneState): HTMLCanvasElement | nul
   return cvs;
 }
 
+/** 用低分辨率、左右相接的噪声做云底。只在换天气或尺寸时生成，逐帧平移两层。 */
+function skyTexture(doc: Document, s: SceneState): HTMLCanvasElement | null {
+  const tile = doc.createElement('canvas');
+  const width = s.w < 720 ? 160 : 320;
+  tile.width = 2 * width;
+  tile.height = 88;
+  const g = tile.getContext('2d');
+  if (!g) { return null; }
+  const height = tile.height;
+  const pixels = g.createImageData(width, height);
+  const dark = s.palette.mode === 'dark';
+  const bright = dark ? { r: 192, g: 216, b: 237 } : { r: 225, g: 237, b: 249 };
+  const dim = dark ? { r: 49, g: 78, b: 109 } : { r: 45, g: 72, b: 106 };
+  const fog = s.family === 'fog';
+  const span = width / 54;
+  for (let y = 0; y < height; y++) {
+    const v = y / height;
+    for (let x = 0; x < width; x++) {
+      const u = x / width;
+      const a = frostFbm(u * span, v * 3, 187, 5);
+      const b = frostFbm((u - 1) * span, v * 3, 187, 5);
+      const n = a + (b - a) * u * u * (3 - 2 * u);
+      const depth = Math.max(0, Math.min(1, (n - 0.29) * 2.4));
+      const col = mix(dim, bright, dark ? depth : 1 - depth);
+      const edge = Math.max(0, Math.min(1, (1 - v) * (0.6 + depth) + n - 0.52));
+      const offset = 4 * (y * width + x);
+      pixels.data[offset] = col.r;
+      pixels.data[offset + 1] = col.g;
+      pixels.data[offset + 2] = col.b;
+      pixels.data[offset + 3] = 255 * edge * (1 - v) * (fog ? 0.86 : 1);
+    }
+  }
+  g.putImageData(pixels, 0, 0);
+  g.putImageData(pixels, width, 0);
+  return tile;
+}
+
+function drawSky(ctx: CanvasRenderingContext2D, s: SceneState, doc: Document): void {
+  if (!['cloud', 'fog', 'rain', 'snow', 'sleet'].includes(s.family)) { return; }
+  if (s.sky === undefined) { s.sky = skyTexture(doc, s); }
+  if (!s.sky) { return; }
+  const { w, h, t, kind } = s;
+  const fog = kind === 'fog';
+  const storm = kind === 'downpour' || kind === 'thunder' || kind === 'blizzard';
+  const strength = (storm ? 0.43 : kind === 'cloud' || fog ? 0.34 : 0.2) * Math.sqrt(WEATHER_LEVEL_SCALE[s.level]);
+  ctx.save();
+  if (fog) { ctx.translate(0, h); ctx.scale(1, -1); }
+  for (let i = 0; i < 2; i++) {
+    const width = w * (i ? 1.33 : 1);
+    const height = h * (fog ? 0.76 : storm ? 0.54 : 0.4) * (i ? 0.66 : 1);
+    const x = ((i ? width * 0.57 : 0) + t * (i ? 13 : 5) * (storm ? 2.1 : 1)) % width;
+    ctx.globalAlpha = strength * (i ? 0.7 : 1) * Math.min(1, t / 0.8);
+    ctx.drawImage(s.sky, x - width, 0, width * 2, height);
+  }
+  ctx.restore();
+}
+
 function drawBackdrop(ctx: CanvasRenderingContext2D, s: SceneState): void {
   const { w, h, palette, t } = s;
   if (s.family === 'sun' || (s.family === 'cloud' && s.kind === 'partly')) {
     /* 晴日 / 少云：柔和的右上角暖光晕；把最亮的部分留在角落，阅读区只留一点暖调 */
-    const c = mix(palette.tint, { r: 255, g: 244, b: 214 }, 0.6);
+    const c = mix({ r: 255, g: 180, b: 67 }, { r: 255, g: 244, b: 214 }, palette.mode === 'dark' ? 0.6 : 0.12);
     const sun = s.family === 'sun';
     const gx = w * 0.92, gy = -h * 0.02, rad = Math.max(w, h) * (sun ? 0.66 : 0.48);
-    const topA = sun ? 0.15 : 0.075;
+    const topA = (sun ? 0.31 : 0.18) * Math.sqrt(WEATHER_LEVEL_SCALE[s.level]);
     const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
     grad.addColorStop(0, rgba(c, topA));
     grad.addColorStop(0.3, rgba(c, topA * 0.36));
@@ -919,6 +1085,22 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, s: SceneState): void {
     grad.addColorStop(1, rgba(c, 0));
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
+    ctx.save();
+    ctx.translate(gx, gy);
+    for (let i = 0; i < 5; i++) {
+      ctx.save();
+      ctx.rotate(0.19 + i * 0.24 + 0.028 * Math.sin(t * 0.23 + i));
+      const len = rad * (i % 2 ? 0.53 : 0.76);
+      const spread = len * (i % 2 ? 0.15 : 0.067);
+      ctx.scale(spread, len);
+      const beam = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      beam.addColorStop(0, rgba(c, topA * 0.54));
+      beam.addColorStop(1, rgba(c, 0));
+      ctx.fillStyle = beam;
+      ctx.fillRect(-1, -1, 2, 2);
+      ctx.restore();
+    }
+    ctx.restore();
   } else if (s.family === 'moon') {
     /* 月夜：小一圈的右上角月晕 + 小月盘；不再铺出一大片亮雾 */
     const gx = w * 0.86, gy = h * 0.11, rad = Math.max(w, h) * 0.42;
@@ -940,15 +1122,28 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, s: SceneState): void {
 }
 
 function drawAfter(ctx: CanvasRenderingContext2D, s: SceneState): void {
-  if (s.family !== 'rain' || s.kind !== 'thunder' || s.flash <= 0) { return; }
+  if (s.windowRain) {
+    for (let i=1;i<64;i++) {
+      const x=(i*0.61803%1)*s.w;
+      if (x>s.w*0.23 && x<s.w*0.77) continue;
+      const r=1.2+2.6*Math.abs(Math.cos(i*31));
+      const y=((i*0.317%1)*s.h+s.t*r*(i%4===1?6:0.65))%(s.h+12)-6;
+      ctx.beginPath();ctx.ellipse(x,y,r,r*1.42,0,0,TAU);ctx.fillStyle='#08243438';ctx.fill();
+      ctx.strokeStyle='#c9eaff9a';ctx.lineWidth=0.85;ctx.beginPath();ctx.arc(x,y,r,0.2,2.25);ctx.stroke();
+    }
+  }
+  if ((!s.lightning && s.kind !== 'thunder') || s.flash <= 0) { return; }
   const a = Math.pow(s.flash, 2.2) * 0.13;
-  ctx.fillStyle = rgba(mix(s.palette.tint, { r: 235, g: 242, b: 255 }, 0.75), a);
+  const glow = ctx.createRadialGradient(s.w * 0.26, 0, 0, s.w * 0.26, 0, Math.max(s.w, s.h) * 0.76);
+  glow.addColorStop(0, rgba({ r: 219, g: 233, b: 255 }, a * 1.7));
+  glow.addColorStop(1, rgba(s.palette.tint, 0));
+  ctx.fillStyle = glow;
   ctx.fillRect(0, 0, s.w, s.h);
 }
 
-function drawScene(ctx: CanvasRenderingContext2D, s: SceneState, doc: Document, sprites: Map<string, HTMLCanvasElement>): void {
+function drawScene(ctx: CanvasRenderingContext2D, s: SceneState, doc: Document, sprites: Map<string, HTMLCanvasElement>, clear=true): void {
   const { w, h } = s;
-  ctx.clearRect(0, 0, w, h);
+  if (clear) ctx.clearRect(0, 0, w, h);
   ctx.save();
   ctx.globalCompositeOperation = 'source-over';
   ctx.globalAlpha = 1;
@@ -956,6 +1151,7 @@ function drawScene(ctx: CanvasRenderingContext2D, s: SceneState, doc: Document, 
     s.frostSheet = renderFrostSheet(doc, s);
   }
   drawBackdrop(ctx, s);
+  drawSky(ctx, s, doc);
   if ((s.family === 'frost' || s.family === 'cold') && s.frostSheet) {
     ctx.save();
     ctx.globalAlpha = Math.min(1, s.t / 1.1) * (0.9 + 0.06 * Math.sin(s.t * 0.42));
@@ -974,7 +1170,9 @@ function drawScene(ctx: CanvasRenderingContext2D, s: SceneState, doc: Document, 
       continue;
     }
     const tw = 1 - p.tw * (0.5 - 0.5 * Math.sin(p.phase));
-    const a = Math.max(0, Math.min(1, p.alpha * fade * tw));
+    const precipitation = p.shape === 'drop' || p.shape === 'flake' || p.shape === 'pellet';
+    const edge = precipitation ? Math.min(1, Math.abs(2 * p.x / w - 1) * 1.18 + Math.pow(p.y / h, 8)) : 1;
+    const a = Math.max(0, Math.min(1, p.alpha * fade * tw * (0.52 + 0.48 * edge)));
     if (a <= 0.004) { continue; }
     const x = p.x + Math.sin(p.phase) * p.sway;
     const y = p.y;
@@ -999,39 +1197,66 @@ function drawScene(ctx: CanvasRenderingContext2D, s: SceneState, doc: Document, 
     }
     ctx.globalAlpha = a;
     if (p.shape === 'drop') {
-      const m = Math.hypot(p.vx, p.vy) || 1;
-      const ux = p.vx / m, uy = p.vy / m;
-      ctx.strokeStyle = rgba(p.rgb, 1);
-      ctx.lineCap = 'round';
-      ctx.lineWidth = Math.max(0.7, p.size * 0.8);
-      ctx.globalAlpha = a * 0.4;
-      ctx.beginPath(); ctx.moveTo(x - ux * p.len, y - uy * p.len); ctx.lineTo(x, y); ctx.stroke();
-      ctx.globalAlpha = a;
-      ctx.lineWidth = p.size;
-      ctx.beginPath(); ctx.moveTo(x - ux * p.len * 0.42, y - uy * p.len * 0.42); ctx.lineTo(x, y); ctx.stroke();
+      if (p.age > 0) {
+        // 落点涟漪与两侧飞沫同步，飞沫高度按抛物线衰减。
+        const k = p.age / p.life;
+        const r = p.size * (1 + 9 * Math.sqrt(k));
+        ctx.globalAlpha = a * (1 - k);
+        ctx.strokeStyle = rgba(p.rgb, 0.78);
+        ctx.lineWidth = 0.85;
+        ctx.beginPath(); ctx.ellipse(x, y, r, r * 0.19, 0, 0, TAU); ctx.stroke();
+        ctx.fillStyle = rgba(p.rgb, 1);
+        for (let j = -1; j <= 1; j++) {
+          const flight = k * (j ? 1.18 : 1.55);
+          if (flight >= 1) { continue; }
+          const dx = (j * 8 + 2) * flight * p.size;
+          const dy = (j ? 17 : 24) * p.size * flight * (1 - flight);
+          ctx.beginPath(); ctx.arc(x + dx, y - dy, p.size * 0.66, 0, TAU); ctx.fill();
+        }
+        continue;
+      }
+      const dx = p.len * p.vx / p.vy * (1 + 0.36 * s.gust);
+      // 共用单位长度渐变，避免强档每帧构造数百个渐变。
+      if (!s.trail) {
+        s.trail = ctx.createLinearGradient(0, -1, 0, 0);
+        s.trail.addColorStop(0, rgba(p.rgb, 0));
+        s.trail.addColorStop(0.8, rgba(p.rgb, 0.66));
+        s.trail.addColorStop(1, rgba(p.rgb, 1));
+      }
+      ctx.save();
+      ctx.transform(p.size, 0, dx, p.len, x, y);
+      ctx.fillStyle = s.trail;
+      ctx.fillRect(-0.5, -1, 1, 1);
+      ctx.restore();
     } else if (p.shape === 'pellet') {
       ctx.strokeStyle = rgba(p.rgb, 1);
       ctx.lineCap = 'round';
       ctx.lineWidth = Math.max(1, p.size);
       ctx.beginPath(); ctx.moveTo(x - p.len * 0.4, y - p.len); ctx.lineTo(x, y); ctx.stroke();
     } else if (p.shape === 'flake') {
-      if (p.size >= 1.9) {
-        const spF = glowSprite(doc, sprites, p.rgb);
-        if (spF) { const gr = p.size * 6; ctx.globalAlpha = a * 0.24; ctx.drawImage(spF, x - gr, y - gr, gr * 2, gr * 2); ctx.globalAlpha = a; }
-        const r = p.size * 1.55;
-        ctx.strokeStyle = rgba(p.rgb, 1);
-        ctx.lineWidth = Math.max(0.7, p.size * 0.24);
-        ctx.lineCap = 'round';
-        for (let i = 0; i < 3; i++) {
-          const ang = p.rot + (i * Math.PI) / 3;
-          const dx = Math.cos(ang) * r, dy = Math.sin(ang) * r;
-          ctx.beginPath(); ctx.moveTo(x - dx, y - dy); ctx.lineTo(x + dx, y + dy); ctx.stroke();
-        }
-        ctx.fillStyle = rgba(mix(p.rgb, { r: 255, g: 255, b: 255 }, 0.4), 1);
-        ctx.beginPath(); ctx.arc(x, y, Math.max(0.8, p.size * 0.42), 0, TAU); ctx.fill();
+      // 近景虚焦，中景是不规则翻转的雪团，远景只留细小亮点。
+      const r = p.size;
+      if (s.palette.mode === 'light') {
+        const shadow = glowSprite(doc, sprites, { r: 49, g: 102, b: 152 });
+        const radius = r * 2.6 + 1.5;
+        ctx.globalAlpha = a * 0.72;
+        if (shadow) { ctx.drawImage(shadow, x - radius, y - radius + 0.8, radius * 2, radius * 2); }
+        ctx.globalAlpha = Math.min(1, a * 1.66);
+      }
+      if (r > 3.55) {
+        const sprite = glowSprite(doc, sprites, p.rgb);
+        const radius = r * 2.4;
+        if (sprite) { ctx.drawImage(sprite, x - radius, y - radius, 2 * radius, 2 * radius); }
       } else {
         ctx.fillStyle = rgba(p.rgb, 1);
-        ctx.beginPath(); ctx.arc(x, y, p.size, 0, TAU); ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(x, y, r, r * (0.68 + Math.sin(p.phase) * 0.22), p.rot, 0, TAU);
+        if (r > 1.65) {
+          const dx = Math.cos(p.rot + 1.3) * r * 0.48, dy = Math.sin(p.rot + 1.3) * r * 0.48;
+          ctx.moveTo(x + dx + r * 0.56, y + dy);
+          ctx.arc(x + dx, y + dy, r * 0.56, 0, TAU);
+        }
+        ctx.fill();
       }
     } else if (p.shape === 'crystal') {
       const r = p.size * 2.1;
@@ -1124,7 +1349,7 @@ export class WeatherFx {
   private readonly shadow: ShadowRoot;
   private ctx: CanvasRenderingContext2D | null = null;
   private readonly sprites = new Map<string, HTMLCanvasElement>();
-  private scene: SceneState | null = null;
+  private scenes: SceneState[] = [];
   private key = '';
   private raf = 0;
   private lastTs = 0;
@@ -1194,12 +1419,13 @@ export class WeatherFx {
   }
 
   private releaseScene(): void {
-    if (this.scene && this.scene.frostSheet) {
-      this.scene.frostSheet.width = 0;
-      this.scene.frostSheet.height = 0;
-      this.scene.frostSheet = null;
+    for (const scene of this.scenes) {
+      for (const sheet of [scene.sky,scene.frostSheet]) {
+        if (sheet) sheet.width=sheet.height=0;
+      }
     }
-    this.scene = null;
+    this.scenes = [];
+    this.box.removeAttribute('data-kami-weather-layers');
   }
 
   private clearSprites(): void {
@@ -1294,7 +1520,7 @@ export class WeatherFx {
     const h = Math.min(4096, Math.max(1, host.clientHeight || this.win.innerHeight || 1));
     const coarse = !!(this.win.matchMedia && this.win.matchMedia('(pointer: coarse)').matches);
     const mobile = this.isMobile(w, coarse);
-    const frosty = !mobile && (sig.kind === 'frost' || sig.kind === 'cold');
+    const frosty = !mobile && !['地下','太空','水下'].includes(sig.environment || '') && (sig.kind === 'frost' || sig.kind === 'cold');
     if (frosty) {
       const blur = sig.kind === 'frost' ? 3.2 : 1.8;
       const bf = 'blur(' + blur + 'px) saturate(.94)';
@@ -1311,9 +1537,10 @@ export class WeatherFx {
     this.box.style.display = 'block';
     const palette = this.readPalette(sig);
     const dpr = mobile ? 1 : Math.min(1.5, Math.max(1, this.win.devicePixelRatio || 1));
-    const key = [sig.kind, level, w, h, dpr, palette.mode, palette.ink.r, palette.ink.g, palette.ink.b, palette.accent.r, palette.accent.g, palette.accent.b, palette.tint.r, palette.tint.g, palette.tint.b].join('|');
+    const key = JSON.stringify([sig.kind,sig.atmosphere,sig.environment,sig.night,sig.season,level,w,h,dpr,palette]);
     if (key !== this.key) {
       this.releaseScene();
+      this.clearSprites();
       this.key = key;
       this.w = w; this.h = h;
       this.canvas.width = Math.max(1, Math.round(w * dpr));
@@ -1322,10 +1549,11 @@ export class WeatherFx {
         this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
         this.ctx.clearRect(0, 0, w, h);
       }
-      this.scene = buildScene(sig.kind, level, w, h, palette, coarse);
-      this.box.setAttribute('data-kami-weather-particles', String(this.scene.particles.length));
+      this.scenes = composeAtmosphere(sig,level,w,h,palette,coarse);
+      this.box.setAttribute('data-kami-weather-layers',this.scenes.map(s=>s.kind).join(' '));
+      this.box.setAttribute('data-kami-weather-particles', String(this.scenes.reduce((sum,s)=>sum+s.particles.length,0)));
     }
-    if (!this.ctx || !this.scene) { return; }
+    if (!this.ctx || !this.scenes.length) { return; }
     if (!this.raf) { this.startLoop(); }
   }
 
@@ -1334,11 +1562,13 @@ export class WeatherFx {
     this.lastTs = 0;
     const tick = (ts: number): void => {
       this.raf = 0;
-      if (this.disposed || this.state !== 'playing' || !this.scene || !this.ctx) { return; }
+      if (this.disposed || this.state !== 'playing' || !this.scenes.length || !this.ctx) { return; }
       const dt = this.lastTs ? Math.min(0.05, Math.max(0, (ts - this.lastTs) / 1000)) : 0.016;
       this.lastTs = ts;
-      updateScene(this.scene, dt);
-      drawScene(this.ctx, this.scene, this.doc, this.sprites);
+      for (const scene of this.scenes) {
+        updateScene(scene,dt);
+        drawScene(this.ctx,scene,this.doc,this.sprites,scene===this.scenes[0]);
+      }
       this.raf = this.win.requestAnimationFrame(tick);
     };
     this.raf = this.win.requestAnimationFrame(tick);

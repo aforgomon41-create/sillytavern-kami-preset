@@ -28,12 +28,26 @@ export interface GestureConfig {
   step: () => ((dir: 1 | -1) => void) | null;
 }
 
+type Step = (dir:1|-1)=>void;
+const regions = new WeakMap<Element,Step>();
+export function registerSwipeRegion(element:Element,step:Step):()=>void {
+  regions.set(element,step);
+  return ()=>{ if(regions.get(element)===step)regions.delete(element); };
+}
+function nearestRegion(el:Element,root:Element) {
+  for(let node:Element|null=el;node&&node!==root;node=node.parentElement) {
+    const step=regions.get(node);
+    if(step)return step;
+  }
+  return null;
+}
+
 const AXIS = 12, SWITCH = 48, RATIO = 1.2, TOP_SLOP = 2;
 const NO_SWIPE = 'input, textarea, select, [role="slider"], [data-k-swipe="off"], [data-k="tabs"] > [data-k-part="list"]';
 
 export function bindPanelGestures(cfg: GestureConfig): () => void {
   const { root } = cfg;
-  let st: { x: number; y: number; t: number; lastY: number; lastT: number; v: number; axis: '' | 'x' | 'y'; dx: number; dy: number; top: boolean; pull: boolean; swipe: boolean } | null = null;
+  let st: { x: number; y: number; t: number; lastY: number; lastT: number; v: number; axis: '' | 'x' | 'y'; dx: number; dy: number; top: boolean; pull: boolean; swipe: boolean; region: Step|null } | null = null;
 
   const onStart = (ev: TouchEvent): void => {
     onCancel();
@@ -49,6 +63,8 @@ export function bindPanelGestures(cfg: GestureConfig): () => void {
       top = true;
     } else if (pane && pane.contains(target)) {
       if (target.closest(NO_SWIPE)) { return; }
+      const segments=target.closest('[data-k="segmented"]');
+      if(segments&&segments.scrollWidth>segments.clientWidth+1)return;
       swipe = true;
       top = cfg.isSheet() && pane.scrollTop <= TOP_SLOP;
       // 内层列表尚可向上滚动时，由它消费下拉。
@@ -57,7 +73,7 @@ export function bindPanelGestures(cfg: GestureConfig): () => void {
       }
     } else { return; }
     const now = performance.now();
-    st = { x: touch.clientX, y: touch.clientY, t: now, lastY: touch.clientY, lastT: now, v: 0, axis: '', dx: 0, dy: 0, top, pull: false, swipe };
+    st = { x: touch.clientX, y: touch.clientY, t: now, lastY: touch.clientY, lastT: now, v: 0, axis: '', dx: 0, dy: 0, top, pull: false, swipe, region:swipe?nearestRegion(target,root):null };
   };
 
   const onMove = (ev: TouchEvent): void => {
@@ -70,7 +86,7 @@ export function bindPanelGestures(cfg: GestureConfig): () => void {
       st.axis = Math.abs(dx) > Math.abs(dy) * RATIO ? 'x' : 'y';
     }
     if (st.axis === 'x') {
-      if (!st.swipe || !cfg.step()) { return; }
+      if (!st.swipe || (!st.region && !cfg.step())) { return; }
       st.dx = dx;
       if (ev.cancelable) { ev.preventDefault(); }
       return;
@@ -94,7 +110,7 @@ export function bindPanelGestures(cfg: GestureConfig): () => void {
       if (sheetShouldClose(s.dy, root.getBoundingClientRect().height, s.v)) { cfg.onClose(); }
       return;
     }
-    const step = cfg.step();
+    const step = s.region || cfg.step();
     if (s.axis === 'x' && step && Math.abs(s.dx) >= SWITCH) { step(s.dx < 0 ? 1 : -1); }
   };
   const onCancel = (): void => { if (st && st.pull) { cfg.onDrag(0); } st = null; };

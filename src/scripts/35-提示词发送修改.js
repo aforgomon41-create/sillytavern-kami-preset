@@ -101,6 +101,7 @@
      在提示词已就绪时把包块**原地接到最后一条 user 消息末尾**。面板在 40 号「🧰 其他功能」。 */
   /* @@KAMI_GODCMD_PURE@@ */
   /* @@KAMI_NAME_WRAP_PURE@@ */
+  /* @@KAMI_SCENE_WEATHER@@ */
   /* @@KAMI_RESUME_PURE@@ */
 
   /* ───────── 全局变量：优先走酒馆自己的通道（st-context.js:204 的 variables.global） ───────── */
@@ -278,6 +279,7 @@
      且紧贴最新对话与规则；自动剥离历史消息中的旧 <char_setting> / <world_threads> 去重。 */
   var KAMI_CHAR_BLOCK_RE = /(?:^|\n)[ \t]*<kami_characters>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_characters>(?=\n|$)/;
   var KAMI_THREAD_BLOCK_RE = /(?:^|\n)[ \t]*<kami_world_threads>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_world_threads>(?=\n|$)/;
+  var KAMI_VISUAL_INDEX_RE = /(?:^|\n)[ \t]*<kami_visual_index\b[^>]*>[ \t]*\n[\s\S]*?\n[ \t]*<\/kami_visual_index>(?=\n|$)/;
   var CHAT_HISTORY_END_RE = /(^|\n)([ \t]*<\/CHAT_HISTORY>[ \t]*)(?=\n|$)/;
   function stripTagBlockText(txt, tag) {
     var re = new RegExp('<' + tag + '\\s*>[\\s\\S]*?<\\/' + tag + '\\s*>', 'gi');
@@ -311,22 +313,70 @@
   function injectNarrativeCharacters(data) {
     try {
       var pp = HOST && HOST.KamiPostProc;
-      if (!pp) { return; }
       var chat = data && data.chat;
       if (!Array.isArray(chat) || !chat.length) { return; }
-      var charBlock = typeof pp.getNarrativeInjection === 'function' ? pp.getNarrativeInjection() : '';
-      var threadBlock = typeof pp.getThreadsInjection === 'function' ? pp.getThreadsInjection() : '';
-      if (charBlock) { stripAssistantTag(chat, 'char_setting'); }
-      if (threadBlock) { stripAssistantTag(chat, 'world_threads'); }
+      var charBlock = pp && typeof pp.getNarrativeInjection === 'function' ? pp.getNarrativeInjection() : '';
+      var threadBlock = pp && typeof pp.getThreadsInjection === 'function' ? pp.getThreadsInjection() : '';
+      if (pp) {
+        stripAssistantTag(chat, 'char_setting');
+        stripAssistantTag(chat, 'world_threads');
+      }
       var toInject = [];
       if (charBlock && !chatHasBlock(chat, KAMI_CHAR_BLOCK_RE)) { toInject.push(charBlock); }
       if (threadBlock && !chatHasBlock(chat, KAMI_THREAD_BLOCK_RE)) { toInject.push(threadBlock); }
+      var imgGen = HOST && HOST.KamiImageGen;
+      if (imgGen && typeof imgGen.getVisualIndexBlock === 'function' && chatHasBlock(chat, /<image_task>/) && !chatHasBlock(chat, KAMI_VISUAL_INDEX_RE)) {
+        var visBlock = imgGen.getVisualIndexBlock();
+        if (visBlock) { toInject.push(visBlock); }
+      }
+      // 只放在真实的历史结束标记后，保留前缀缓存；时钟关闭或缺少标记时不生成。
+      var ctx = stCtx();
+      var toolbox = HOST && HOST.KamiToolbox;
+      var hint = sceneWeatherHint(chat, ctx && ctx.chatId, ctx && ctx.chat, weatherSwipe,
+        toolbox && typeof toolbox.isCompressedFloor === 'function' ? toolbox.isCompressedFloor : null);
+      if (hint) { toInject.push(hint); }
+      var pendingResume = HOST && HOST.__kamiResumePending;
+      var resuming = pendingResume && pendingResume.armedAt && Date.now()-pendingResume.armedAt<=60000;
+      var hasWorld = chatHasBlock(chat, /<world_threads_task>/);
+      if (pp && pp.worldDispatch && hasWorld && !data.dryRun && !/^(?:quiet|impersonate|continue|continueFinalMessage)$/.test(worldGen) &&
+          !resuming && !chatHasBlock(chat, /<world_dispatch>\s*\n/)) {
+        var directive = pp.worldDispatch(worldRun, worldGen);
+        if (directive) {
+          // 只给本次请求的最后一条用户消息追加派发，复制后再写，不改变酒馆原始楼层。
+          var attached = false;
+          for (var wi=chat.length-1; wi>=0; wi--) {
+            var wm=chat[wi];
+            if (!wm || wm.role!=='user') continue;
+            if (typeof wm.content==='string' || Array.isArray(wm.content)) {
+              chat[wi]=Object.assign({},wm,{content:typeof wm.content==='string'
+                ? wm.content+'\n\n'+directive : wm.content.concat([{type:'text',text:directive}])});
+              attached=true;
+            }
+            break;
+          }
+          if (!attached) toInject.push(directive);
+        }
+      }
+      // 独立的核对开关只在对应任务启用时生效，避免停用模块后仍白白占用推理。
+      var charTask = chatHasBlock(chat, /<char_maintenance_task>/);
+      function trimChecks(content) {
+        if (!charTask) content = content.replace(/^### 角色数据维护\r?\n- \*\*仅启用角色存档时\*\*[^\n]*/gm,'');
+        if (!hasWorld || !directive) content = content.replace(/^### 世界推演核对\r?\n- \*\*仅收到世界派发时\*\*[^\n]*/gm,'');
+        return content;
+      }
+      chat.forEach(function (m) {
+        if (!m || m.role==='assistant') return;
+        if (typeof m.content==='string') m.content=trimChecks(m.content);
+        else if (Array.isArray(m.content)) m.content.forEach(function (p) {
+          if (p && p.type==='text' && typeof p.text==='string') p.text=trimChecks(p.text);
+        });
+      });
       if (!toInject.length) { return; }
       var block = toInject.join('\n\n');
       /* 优先紧贴独立的 </CHAT_HISTORY> 行之后原地插入（跳过 assistant 引用与正文内行内提及） */
       for (var k = chat.length - 1; k >= 0; k--) {
         var msg = chat[k];
-        if (!msg || msg.role === 'assistant') { continue; }
+        if (!msg || msg.role === 'assistant' || (hint && msg.role !== 'system')) { continue; }
         if (typeof msg.content === 'string' && CHAT_HISTORY_END_RE.test(msg.content)) {
           msg.content = msg.content.replace(CHAT_HISTORY_END_RE, function (_m, pre, tag) { return pre + tag + '\n\n' + block; });
           return;
@@ -352,7 +402,7 @@
         chat.push({ role: 'system', content: block });
       }
     } catch (e) {
-      warn('注入叙事档案/暗线时钟失败：' + ((e && e.message) || e));
+      warn('注入叙事档案/暗线时钟/天气趋势失败：' + ((e && e.message) || e));
     }
   }
 
@@ -373,6 +423,8 @@
   }
 
   var unsubs = [];
+  var worldGen = '', worldRun = 0;
+  var weatherSwipe = false;
   var disposed = false, retryTimer = null;
   var hideHandler = function (ev) { if (!ev || !ev.persisted) { api.shutdown(); } };
   function subscribe() {
@@ -384,6 +436,16 @@
         var stop = eventOn(tavern_events.CHAT_COMPLETION_PROMPT_READY, onPromptReady);
         if (typeof stop === 'function') { unsubs.push({ stop: stop }); }
         else if (stop && typeof stop.stop === 'function') { unsubs.push(stop); }
+        ['GENERATION_STARTED','GENERATION_STOPPED','GENERATION_ENDED','CHAT_CHANGED'].forEach(function (name) {
+          if (!tavern_events[name]) return;
+          var sub = eventOn(tavern_events[name], function (type) {
+            worldGen = name === 'GENERATION_STARTED' ? (type || 'normal') : '';
+            if (worldGen) worldRun++;
+            weatherSwipe = name === 'GENERATION_STARTED' && type === 'swipe';
+          });
+          if (typeof sub === 'function') unsubs.push({ stop: sub });
+          else if (sub && typeof sub.stop === 'function') unsubs.push(sub);
+        });
         log('已订阅「提示词已就绪」');
       } else {
         warn('拿不到 eventOn / tavern_events.CHAT_COMPLETION_PROMPT_READY：角色名包裹切换不会生效');

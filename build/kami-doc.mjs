@@ -368,6 +368,7 @@ export function expandPanelGestures(root, code) {
     ['TAG_RESPONSE','_tag-response.js'],
     ['COT_STREAM','_cot-stream.js'],
     ['NAME_WRAP_PURE','_name-wrap-pure.js'],
+    ['SCENE_WEATHER','_scene-weather.js'],
     ['SLOP_CLEAN','_slop-clean.js'],
     ['HUB_FIT','_hub-fit.js'],
     ['LOCAL_STORE','_local-store.js'],
@@ -378,6 +379,7 @@ export function expandPanelGestures(root, code) {
     ['IMAGE_DB','_image-db.js'],
     ['SOLVE_KAMI','_solve-kami.js'],
     ['POSTPROC_PURE','_postproc-pure.js'],
+    ['WORLD','_world.js'],
     ['POSTPROC_SERVICE','_postproc-service.js'],
     ['IMAGE_SERVICE','_image-service.js']
   ]) {

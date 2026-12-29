@@ -20,6 +20,100 @@ var KAMI_KERNEL_CACHE_STORE = 'blobs';
 var KAMI_KERNEL_CACHE_KEY = 'kernel-v1';
 
 function svTrim(v) { return String(v === undefined || v === null ? '' : v).trim(); }
+var KAMI_EVENT_SCOPES = ['秘密', '小范围', '地区性', '广泛公开'];
+var KAMI_KNOWLEDGE_TYPES = ['确认', '听闻', '推测', '误信'];
+function svIsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
+function svIsNarrativeId(v) {
+  return typeof v === 'string' && /^[a-zA-Z0-9_\u4e00-\u9fa5-]+$/.test(v) &&
+    v !== '__proto__' && v !== 'constructor' && v !== 'prototype';
+}
+function svIsFloorKey(v) {
+  return typeof v === 'string' && /^[A-Za-z0-9_-]+$/.test(v) &&
+    v !== '__proto__' && v !== 'constructor' && v !== 'prototype';
+}
+/* 上下文投影只输出单行文本，并拆掉会伪造角色/世界资料闭合标记的尖括号。 */
+function svSafeText(v) {
+  return svTrim(v).replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, ' ')
+    .replace(/<\s*(\/?)\s*(kami_characters|kami_world_threads|char_setting|world_threads|offstage|world_dispatch|summary)(?=[\s>\/])/gi, '＜$1$2');
+}
+function svPromptText(v) {
+  if (typeof v !== 'string' && typeof v !== 'number' && typeof v !== 'boolean') { return ''; }
+  return svSafeText(v).replace(/\s+/g, ' ').trim();
+}
+function svNormRelationEntries(raw) {
+  var out = [];
+  if (!svIsObj(raw)) { return out; }
+  var keys = Object.keys(raw);
+  for (var i = 0; i < keys.length; i++) {
+    var target = keys[i];
+    if (!svIsNarrativeId(target) || !svIsObj(raw[target])) { continue; }
+    var relation = svPromptText(raw[target].relation);
+    var attitude = svPromptText(raw[target].attitude);
+    if (!relation && !attitude) { continue; }
+    out.push({ id: target, relation: relation, attitude: attitude });
+  }
+  return out;
+}
+function svNormKnowledgeEntries(raw) {
+  var out = [];
+  if (!Array.isArray(raw)) { return out; }
+  for (var i = 0; i < raw.length; i++) {
+    var item = raw[i], content = '', source = '', type = '推测';
+    if (typeof item === 'string') {
+      content = svPromptText(item);
+    } else if (svIsObj(item)) {
+      content = svPromptText(item.content);
+      source = svPromptText(item.source);
+      var declared = svTrim(item.type);
+      if (KAMI_KNOWLEDGE_TYPES.indexOf(declared) >= 0) { type = declared; }
+    } else {
+      continue;
+    }
+    if (!content) { continue; }
+    out.push({ content: content, source: source, type: type });
+  }
+  return out;
+}
+function svNormSecretList(raw) {
+  var out = [], seen = Object.create(null);
+  if (!Array.isArray(raw)) { return out; }
+  for (var i = 0; i < raw.length; i++) {
+    if (typeof raw[i] !== 'string') { continue; }
+    var s = svPromptText(raw[i]);
+    if (!s || seen[s]) { continue; }
+    seen[s] = 1;
+    out.push(s);
+  }
+  return out;
+}
+function svNormThreadLinks(raw) {
+  var out = [], seen = Object.create(null);
+  if (!Array.isArray(raw)) { return out; }
+  for (var i = 0; i < raw.length; i++) {
+    if (typeof raw[i] !== 'string') { continue; }
+    var s = svTrim(raw[i]);
+    if (!s || seen[s] || !svIsNarrativeId(s)) { continue; }
+    seen[s] = 1;
+    out.push(s);
+  }
+  return out;
+}
+function svNormOffstageItem(raw) {
+  if (!svIsObj(raw)) { return null; }
+  var chars = [], seen = Object.create(null);
+  if (Array.isArray(raw.characters)) {
+    for (var i = 0; i < raw.characters.length; i++) {
+      var cid = typeof raw.characters[i] === 'string' ? svTrim(raw.characters[i]) : '';
+      if (!cid || seen[cid] || !svIsNarrativeId(cid)) { continue; }
+      seen[cid] = 1;
+      chars.push(cid);
+    }
+  }
+  var location = svPromptText(raw.location);
+  var summary = typeof raw.summary === 'string' ? svSafeText(raw.summary).trim() : '';
+  if (!chars.length || !location || !summary) { return null; }
+  return { characters: chars, location: location, summary: summary };
+}
 function svIdbReq(req) {
   return new Promise(function (resolve, reject) {
     req.onsuccess = function () { resolve(req.result); };
@@ -202,6 +296,23 @@ export function buildKamiSolveDefinition(z) {
    *    但保留 .optional()，这样旧聊天平滑迁移时缺少新字段仍能通过 validateStored，新写入时仍自动补全默认值。
    * 2) 后续若仅为既有角色/衣服/暗线对象新增可选属性，依赖 .passthrough() 即可持久化，无需修改 schema 指纹；
    *    若确需变更顶层结构，递增 meta.schemaVersion 以确保 SOLVE controller.adopt() 判定 schemaChanged === true 进入平滑迁移。 */
+  var narrativeRelation = z.object({
+    relation: z.string().optional().default(''),
+    attitude: z.string().optional().default('')
+  }).passthrough();
+  var narrativeKnowledge = z.object({
+    content: z.string().optional().default(''),
+    source: z.string().optional().default(''),
+    type: z.enum(['确认', '听闻', '推测', '误信']).optional().default('推测')
+  }).passthrough();
+  var narrativeOffstageItem = z.object({
+    characters: z.array(z.string()).optional().default([]),
+    location: z.string().optional().default(''),
+    summary: z.string().optional().default('')
+  }).passthrough();
+  var narrativeOffstage = z.record(z.string(), z.object({
+    items: z.array(narrativeOffstageItem).optional().default([])
+  }).passthrough()).optional().default({});
   var narrativeChar = z.object({
     name: z.string().optional().default(''),
     role: z.string().optional().default(''),
@@ -215,7 +326,14 @@ export function buildKamiSolveDefinition(z) {
     speech: z.string().optional().default(''),
     motivation: z.string().optional().default(''),
     nsfwModel: z.string().optional().default(''),
-    nsfwTraits: z.string().optional().default('')
+    nsfwTraits: z.string().optional().default(''),
+    present: z.boolean().optional(),
+    location: z.string().optional().default(''),
+    action: z.string().optional().default(''),
+    plan: z.string().optional().default(''),
+    relations: z.record(z.string(), narrativeRelation).optional().default({}),
+    knowledge: z.array(narrativeKnowledge).optional().default([]),
+    secrets: z.array(z.string()).optional().default([])
   }).passthrough();
   var narrativeThread = z.object({
     title: z.string().optional().default(''),
@@ -225,7 +343,9 @@ export function buildKamiSolveDefinition(z) {
     maxSteps: z.number().optional().default(4),
     stage: z.string().optional().default(''),
     trigger: z.string().optional().default(''),
-    visibility: z.enum(['known', 'hidden']).optional().default('hidden')
+    visibility: z.enum(['known', 'hidden']).optional().default('hidden'),
+    scope: z.enum(['秘密', '小范围', '地区性', '广泛公开']).optional().default('小范围'),
+    links: z.array(z.string()).optional().default([])
   }).passthrough();
   var visualChar = z.object({
     name: z.string().optional().default(''),
@@ -266,8 +386,9 @@ export function buildKamiSolveDefinition(z) {
       }).passthrough().default({ schemaVersion: 2 }),
       narrative: z.object({
         characters: z.record(z.string(), narrativeChar).default({}),
-        threads: z.record(z.string(), narrativeThread).default({})
-      }).passthrough().default({ characters: {}, threads: {} }),
+        threads: z.record(z.string(), narrativeThread).default({}),
+        offstage: narrativeOffstage
+      }).passthrough().default({ characters: {}, threads: {}, offstage: {} }),
       visual: z.object({
         characters: z.record(z.string(), visualChar).default({}),
         outfits: z.record(z.string(), visualOutfit).default({}),
@@ -280,7 +401,7 @@ export function buildKamiSolveDefinition(z) {
     internal: ['meta', 'visual', 'imagetags'],
     initialData: {
       meta: { schemaVersion: 2 },
-      narrative: { characters: {}, threads: {} },
+      narrative: { characters: {}, threads: {}, offstage: {} },
       visual: { characters: {}, outfits: {}, folders: { characters: [], outfits: [] } },
       imagetags: {}
     }
@@ -291,32 +412,81 @@ export function formatKamiNarrativeContext(narrativeChars) {
   if (!narrativeChars || typeof narrativeChars !== 'object') { return ''; }
   var keys = Object.keys(narrativeChars);
   if (!keys.length) { return ''; }
-  var lines = ['<kami_characters>'];
+  var lines = [
+    '<kami_characters>',
+    '【角色档案使用规则】',
+    '- 每个角色的个人认知、秘密、动机、关系均标记「仅本人可用」，只有该角色本人能据其行事；不得泄露给其他角色，也不得自动共享、镜像或转写到任何其他角色档案。',
+    '- 世界资料不共享：角色可用自己的亲历、感知及有来源的情报，不会自动知晓他人档案或环境事件；「确认」只代表本人确信，不等同于客观事实。',
+    '- 玩家不替决策：玩家角色由玩家本人决定言行与选择，不得替玩家决定行动、计划、台词或内心。'
+  ];
+  var charCount = 0;
   for (var i = 0; i < keys.length; i++) {
-    var ch = narrativeChars[keys[i]];
-    if (!ch || typeof ch !== 'object') { continue; }
-    var name = svTrim(ch.name) || keys[i];
+    var key = keys[i];
+    var ch = narrativeChars[key];
+    if (!svIsObj(ch)) { continue; }
+    var name = svPromptText(ch.name) || svPromptText(key);
     var parts = [];
-    if (ch.role) { parts.push('定位：' + ch.role); }
-    if (ch.tier) { parts.push('评级：' + ch.tier); }
-    if (ch.status) { parts.push('状态：' + ch.status); }
-    if (ch.ageGender) { parts.push('特征：' + ch.ageGender); }
-    if (ch.appearanceText) { parts.push('外貌：' + ch.appearanceText); }
-    if (ch.personality) { parts.push('性格：' + ch.personality); }
-    if (ch.motivation) { parts.push('动机：' + ch.motivation); }
-    if (ch.background) { parts.push('背景：' + ch.background); }
-    if (ch.relationships) { parts.push('关系：' + ch.relationships); }
-    if (ch.speech) { parts.push('语言：' + ch.speech); }
-    if (ch.nsfwModel) { parts.push('NSFW建模：' + ch.nsfwModel); }
-    if (ch.nsfwTraits) { parts.push('NSFW设定：' + ch.nsfwTraits); }
-    if (parts.length) {
-      lines.push('- [id: ' + keys[i] + '] ' + name + '｜' + parts.join('；'));
-    } else {
-      lines.push('- [id: ' + keys[i] + '] ' + name);
+    var role = svPromptText(ch.role), tier = svPromptText(ch.tier), status = svPromptText(ch.status);
+    var ageGender = svPromptText(ch.ageGender), appearance = svPromptText(ch.appearanceText);
+    var personality = svPromptText(ch.personality), background = svPromptText(ch.background);
+    var speech = svPromptText(ch.speech), location = svPromptText(ch.location);
+    var nsfwModel = svPromptText(ch.nsfwModel), nsfwTraits = svPromptText(ch.nsfwTraits);
+    if (role) { parts.push('定位：' + role); }
+    if (tier) { parts.push('评级：' + tier); }
+    if (status) { parts.push('状态：' + status); }
+    if (ageGender) { parts.push('特征：' + ageGender); }
+    if (appearance) { parts.push('外貌：' + appearance); }
+    if (personality) { parts.push('性格：' + personality); }
+    if (background) { parts.push('背景：' + background); }
+    if (speech) { parts.push('语言：' + speech); }
+    if (typeof ch.present==='boolean') { parts.push('在场：'+(ch.present?'是':'否')); }
+    if (location) { parts.push('位置：' + location); }
+    if (nsfwModel) { parts.push('NSFW建模：' + nsfwModel); }
+    if (nsfwTraits) { parts.push('NSFW设定：' + nsfwTraits); }
+    var block = ['- [id: ' + svPromptText(key) + '] ' + name + (parts.length ? '｜' + parts.join('；') : '')];
+
+    var motivation = svPromptText(ch.motivation);
+    if (motivation) { block.push('  仅本人可用｜动机：' + motivation); }
+    var moveParts = [];
+    var action = svPromptText(ch.action), plan = svPromptText(ch.plan);
+    if (action) { moveParts.push('行动：' + action); }
+    if (plan) { moveParts.push('计划：' + plan); }
+    if (moveParts.length) { block.push('  仅本人可用｜' + moveParts.join('；')); }
+    var legacyRelations = svPromptText(ch.relationships);
+    if (legacyRelations) { block.push('  仅本人可用｜关系：' + legacyRelations); }
+
+    var relations = svNormRelationEntries(ch.relations);
+    if (relations.length) {
+      var relParts = [];
+      for (var ri = 0; ri < relations.length; ri++) {
+        var rel = relations[ri], relSub = [];
+        if (rel.relation) { relSub.push('关系：' + rel.relation); }
+        if (rel.attitude) { relSub.push('本人态度：' + rel.attitude); }
+        relParts.push(rel.id + '（' + relSub.join('；') + '）');
+      }
+      block.push('  仅本人可用｜单向关系（仅本人视角，不自动共享给对方，也不代表对方真实想法）：' + relParts.join('；'));
     }
+
+    var knowledge = svNormKnowledgeEntries(ch.knowledge);
+    if (knowledge.length) {
+      var kParts = [];
+      for (var ki = 0; ki < knowledge.length; ki++) {
+        var kn = knowledge[ki];
+        kParts.push('[' + kn.type + (kn.source ? '｜来源：' + kn.source : '') + '] ' + kn.content);
+      }
+      block.push('  仅本人可用｜个人认知（仅本人知道或相信，不等同于客观事实）：' + kParts.join('；'));
+    }
+
+    var secrets = svNormSecretList(ch.secrets);
+    if (secrets.length) {
+      block.push('  仅本人可用｜秘密（仅本人所有，他人须有独立获知途径）：' + secrets.join('；'));
+    }
+    lines.push(block.join('\n'));
+    charCount++;
   }
+  if (!charCount) { return ''; }
   lines.push('</kami_characters>');
-  return lines.length > 2 ? lines.join('\n') : '';
+  return lines.join('\n');
 }
 
 function svNormThreadObj(raw, prev) {
@@ -330,6 +500,11 @@ function svNormThreadObj(raw, prev) {
   var status = (stRaw === 'dormant' || stRaw === 'resolved') ? stRaw : 'active';
   var visRaw = src.visibility !== undefined ? svTrim(src.visibility) : svTrim(base.visibility || 'hidden');
   var visibility = visRaw === 'known' ? 'known' : 'hidden';
+  var baseScope = KAMI_EVENT_SCOPES.indexOf(svTrim(base.scope)) >= 0 ? svTrim(base.scope) : '小范围';
+  var scopeRaw = src.scope !== undefined ? svTrim(src.scope) : baseScope;
+  var scope = KAMI_EVENT_SCOPES.indexOf(scopeRaw) >= 0 ? scopeRaw : baseScope;
+  var baseLinks = Array.isArray(base.links) ? svNormThreadLinks(base.links) : [];
+  var links = src.links !== undefined ? (Array.isArray(src.links) ? svNormThreadLinks(src.links) : baseLinks) : baseLinks;
   return {
     title: svTrim(src.title !== undefined ? src.title : (base.title || '')),
     actor: svTrim(src.actor !== undefined ? src.actor : (base.actor || '')),
@@ -338,7 +513,9 @@ function svNormThreadObj(raw, prev) {
     maxSteps: maxSteps,
     stage: svTrim(src.stage !== undefined ? src.stage : (base.stage || '')),
     trigger: svTrim(src.trigger !== undefined ? src.trigger : (base.trigger || '')),
-    visibility: visibility
+    visibility: visibility,
+    scope: scope,
+    links: links
   };
 }
 
@@ -359,25 +536,35 @@ export function formatKamiThreadsContext(narrativeThreads) {
     if (a.data.status !== b.data.status) { return a.data.status === 'active' ? -1 : 1; }
     return b.ratio - a.ratio;
   });
-  var lines = ['<kami_world_threads>'];
+  var lines = [
+    '<kami_world_threads>',
+    '【环境事件使用规则】',
+    '- 传播范围（scope）指事件在故事世界中实际扩散到的人群；主角是否知情（visibility）单独标记，只决定主角能否据此行动，不代表事件公开程度。',
+    '- 主角知情：否（暗线）= 主角不知情，遵循防全知原则，未暴露前主角不可凭空察觉；主角知情：是（明线）= 主角已知，但不代表其他角色知道。',
+    '- 关联角色（links）只是牵涉的角色 ID，不表示其已得知；环境事件不会自动写入任何角色的个人认知或秘密。'
+  ];
   for (var j = 0; j < list.length; j++) {
     var item = list[j];
     var d = item.data;
     var parts = [
-      '主导：' + (d.actor || '未知'),
+      '主导：' + (svPromptText(d.actor) || '未知'),
+      '传播范围：' + d.scope,
+      '主角知情：' + (d.visibility === 'known'
+        ? '是（明线；仅表示主角已知，不表示广为人知）'
+        : '否（暗线；防全知：未暴露前主角不可凭空察觉）'),
       '进度：' + d.progress + '/' + d.maxSteps,
-      '状态：' + (d.status === 'active' ? '进行中' : '休眠'),
-      '明暗：' + (d.visibility === 'known' ? '明线' : '暗线（场外酝酿，遵循防全知原则，未暴露前主角不可凭空察觉）')
+      '状态：' + (d.status === 'active' ? '进行中' : '休眠')
     ];
-    if (d.stage) { parts.push('现状：' + d.stage); }
-    if (d.trigger) { parts.push('满格触发：' + d.trigger); }
+    if (d.links.length) { parts.splice(3, 0, '关联角色：' + d.links.join('、')); }
+    if (d.stage) { parts.push('现状：' + svPromptText(d.stage)); }
+    if (d.trigger) { parts.push('满格触发：' + svPromptText(d.trigger)); }
     if (d.status === 'active' && d.progress >= d.maxSteps) {
       parts.push('【已满格：本轮或近期自然落地/爆发，落地后结案或移除】');
     }
-    lines.push('- [id: ' + item.id + '] ' + (d.title || item.id) + '｜' + parts.join('｜'));
+    lines.push('- [id: ' + svPromptText(item.id) + '] ' + (svPromptText(d.title) || svPromptText(item.id)) + '｜' + parts.join('｜'));
   }
   lines.push('</kami_world_threads>');
-  return lines.length > 2 ? lines.join('\n') : '';
+  return lines.join('\n');
 }
 
 /* 仅识别本楼本候选的整组插图写入。历史中更早的动作已经归档，只看草稿的最后一个动作。 */
@@ -624,6 +811,41 @@ export function createKamiSolveBridge(env) {
   function getNarrativeThreads() {
     var d = getData();
     return (d && d.narrative && d.narrative.threads && typeof d.narrative.threads === 'object') ? d.narrative.threads : {};
+  }
+  function getNarrativeOffstage() {
+    var d = getData();
+    return (d && d.narrative && svIsObj(d.narrative.offstage)) ? d.narrative.offstage : {};
+  }
+  function getFloorOffstage(floorKey) {
+    var key = svTrim(floorKey);
+    if (!svIsFloorKey(key)) { return []; }
+    var raw = getNarrativeOffstage();
+    if (!Object.prototype.hasOwnProperty.call(raw, key)) { return []; }
+    var entry = raw[key];
+    if (Array.isArray(entry)) { return entry.slice(); }
+    return (svIsObj(entry) && Array.isArray(entry.items)) ? entry.items.slice() : [];
+  }
+  async function setFloorOffstage(floorKey, items) {
+    var key = svTrim(floorKey);
+    if (!svIsFloorKey(key)) { throw new Error('场外故事楼层键非法'); }
+    var list = [];
+    if (Array.isArray(items)) {
+      for (var i = 0; i < items.length; i++) {
+        var item = svNormOffstageItem(items[i]);
+        if (item) { list.push(item); }
+      }
+    }
+    var payload = {};
+    payload['narrative.offstage.' + key] = { items: list };
+    await submitOps({ $set: payload });
+    return list;
+  }
+  async function removeFloorOffstage(floorKey) {
+    var key = svTrim(floorKey);
+    if (!svIsFloorKey(key)) { return; }
+    var raw = getNarrativeOffstage();
+    if (!Object.prototype.hasOwnProperty.call(raw, key)) { return; }
+    await submitOps({ $unset: ['narrative.offstage.' + key] });
   }
   function getVisualCharacters() {
     var d = getData();
@@ -935,6 +1157,10 @@ export function createKamiSolveBridge(env) {
     parseOperations: function (text) { return host[KAMI_KERNEL_REG_KEY].engine.parseOperations(text); },
     ready: ready,
     status: status,
+    getWorldState: function () {
+      var st = getData();
+      return st && st.narrative || {};
+    },
     getNarrativeCharacters: getNarrativeCharacters,
     getVisualCharacters: getVisualCharacters,
     getVisualOutfits: getVisualOutfits,
@@ -953,6 +1179,10 @@ export function createKamiSolveBridge(env) {
     recoverPending: recoverPending,
     settleImageSave: settleImageSave,
     getNarrativeThreads: getNarrativeThreads,
+    getNarrativeOffstage: getNarrativeOffstage,
+    getFloorOffstage: getFloorOffstage,
+    setFloorOffstage: setFloorOffstage,
+    removeFloorOffstage: removeFloorOffstage,
     upsertThread: upsertThread,
     stepThread: stepThread,
     removeThread: removeThread,

@@ -168,6 +168,9 @@ try {
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/nai-pure.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/image-db.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/postproc-chat.mjs')], { stdio: 'inherit' });
+  for (const check of ['world-schema', 'world-engine', 'world-prompts']) {
+    execFileSync(process.execPath, [path.join(ROOT, 'test/harness', check + '.mjs')], { stdio: 'inherit' });
+  }
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/cache-usage.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/pending-image.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/postproc-pure.mjs')], { stdio: 'inherit' });
@@ -516,6 +519,7 @@ if (dry) {
   /* 全屏天气：引擎、显示面板开关/强度、显示脚本读写广播、消息前端发布都要在产物里。 */
   try {
     execFileSync(process.execPath, [path.join(__dirname, 'verify-weather-fx.mjs'), outPath], { stdio: 'inherit' });
+    execFileSync(process.execPath, [path.join(ROOT, 'test/harness/scene-weather.mjs'), outPath], { stdio: 'inherit' });
   } catch (e) {
     console.error('  [中止] 全屏天气接线验证未通过，产物已写出但请不要使用，先修。');
     process.exit(1);

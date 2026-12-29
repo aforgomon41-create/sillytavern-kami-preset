@@ -45,6 +45,8 @@ const KNOWN = ['nyaruko_think', 'out_body', 'introduction', 'content', 'appendix
 
 /** 拆一条回复。没有 <content> 的老消息 / 普通消息：去掉已知的结构标签后整段当正文 */
 export function splitReply(raw: string): Reply {
+  // 即使正文或附录缺少闭合标签，也不能把场外故事与存档操作显示给玩家。
+  raw = raw.replace(/<(offstage|world_threads|char_setting)>[\s\S]*?(?:<\/\1>|$)/gi, '');
   const think = takeTag(raw, 'nyaruko_think');
   const body = takeTag(raw, 'content');
   const opt = takeTag(raw, 'options');

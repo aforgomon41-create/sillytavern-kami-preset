@@ -21,6 +21,13 @@
  *     下次大总结先重做这些段（连已隐藏楼层的原文一起读回来），再往前推进。
  *     账本也丢了的极端情况：面板报警 + 一颗按钮，由用户决定要不要重新纳入。
  *
+ * v1.4（2026-12-28，知情边界留存）：压缩块额外保留约 40–80 token 的「知情与传闻」：
+ *   · 默认任务与运行时 OUTPUT_CONTRACT 要求 changes 追加以「知情与传闻：」开头的条目，
+ *     写清谁知道什么、来源与认知状态（确认/听闻/推测/误信）；秘密、谎言和传闻不转成事实；
+ *   · 超长楼层材料不再在尾部硬截断：summary / char_setting / world_threads / offstage
+ *     等完整闭合的后处理块原样保留在材料末尾（clipFloorForSummary）；
+ *   · 摘要 JSON 仍是 timeline / plot / changes 三字段，旧自定义模板与旧测试继续兼容。
+ *
  * v1.2：iOS 上面板打不开的修法（舞台高度下限 + 滚回原点 + 窄屏判定改读 body）。
  * v1.1（2026-09-21，并入主任务线）：摘要提示词支持多模板；四个控件类名迁到
  * 契约 §4.2 新登记的 `.kami-text` / `.kami-select` / `.kami-textarea`
@@ -117,8 +124,8 @@
   var DEF_THRESHOLD = 400000;
   var DEF_KEEP = 20;
   var DEF_CHUNK = 20;
-  var MAX_FLOOR_CHARS = 12000;   // 单楼进入摘要请求的上限（超长截断，防撑爆摘要上下文）
-  var MAX_PIN_CHARS = 4000;      // 例外楼层进入摘要请求的上限
+  var MAX_FLOOR_CHARS = 12000;   // 单楼进入摘要请求的上限（超长截断普通叙述，尾部四类后处理块完整保留）
+  var MAX_PIN_CHARS = 4000;      // 例外楼层进入摘要请求的上限（同样保留尾部后处理块）
   var MAX_PROMPT_ENTRIES = 6;    // 头/尾各自最多几个条目
 
   /* ── 默认任务提示词（「恢复默认」回到这里） ── */
@@ -135,18 +142,25 @@
     '',
     '## 输出格式（严格遵守）',
     '只输出一个 JSON 对象，不要解释、开场白或代码块标记：',
-    '{"timeline":"…","plot":"…","changes":["…"]}',
+    '{"timeline":"…","plot":"…","changes":["…","知情与传闻：…"]}',
     '· timeline：本块覆盖的时间跨度与场景转移，一到两句；',
     '· plot：本块的剧情提要，第三人称叙述，300 到 600 字，须覆盖核心事件及其因果、',
     '  人物关系与情绪的变化、重要对话得出的结论、地点与物品的转移；',
-    '· changes：关键变化逐条，0 到 8 条：人物状态与关系、物品地点与时间线的推进、',
-    '  尚未解决、后续必须回收的伏笔。',
+    '· changes：原有 0 到 8 条关键变化照常逐条写（人物状态与关系、物品地点与时间线的推进、',
+    '  尚未解决、后续必须回收的伏笔）。本块有场外行动或知情变化时，再**另加** 1 到 3 条以「知情与传闻：」开头的条目，',
+    '  合计约 40 到 80 token：写清谁知道了什么、来源与获知途径、认知状态（确认/听闻/推测/误信）。',
+    '  秘密、谎言、未经证实的传闻必须保留原状态，绝不能改写成客观事实；没有场外行动和知情变化时，',
+    '  省略额外条目。原有条目与知情条目合起来是字符串数组。',
     '',
     '## 写作规则',
     '- 与历史压缩块自然衔接：已写过的信息不重复，只写增量与变化；',
     '- 对话概括为转述，但约定、承诺、威胁、转折这类关键台词必须保留原意；',
     '- 人名、称谓、专有名词沿用原文写法，不要改译或简写；',
-    '- 楼层里的 XML 标签（<summary>、<options> 等）是格式残留，一律忽略；',
+    '- 楼层里的 XML 标签（<summary>、<options>、<offstage> 等）只是格式外壳：标签本身忽略，',
+    '  但 <summary> 里的「知情与传闻」与 <offstage> 里的场外经过都属于摘要材料，不能当格式残留丢弃。',
+    '  场外经过是世界背景，不等于主角或所有在场者的已见已知；谁实际知道、如何知道，仍按原文的来源与传播链记录；',
+    '- 已确认的事实、角色的秘密、谎言、听闻与推测分开写；不得把角色误信或尚未证实的传言写成客观事实；',
+    '- 不替代或改写玩家角色的行动与决定；只记录已经发生的经过与知情边界；',
     '- 状态要具体：伤势、持有物、金钱、时间点宁可写细，不要含糊带过；',
     '- 本块结尾悬而未决的情节点，必须在 changes 里单列一条；',
     '- JSON 的字符串里不要出现 markdown 语法（列表、加粗、标题都不要）。',
@@ -162,11 +176,11 @@
     '<output_format>',
     '最后一步：把上面的结果整理成**一个 JSON 对象**输出，不要输出任何其它内容。',
     '',
-    '{"timeline":"…","plot":"…","changes":["…","…"]}',
+    '{"timeline":"…","plot":"…","changes":["…","知情与传闻：…"]}',
     '',
     '· timeline：字符串。本块覆盖的时间跨度与场景转移，一到两句。',
     '· plot：字符串。本块的剧情提要，第三人称叙述，300 到 600 字。',
-    '· changes：字符串数组。关键变化逐条写，0 到 8 条，每条一句话，不要挤成一大段。',
+    '· changes：字符串数组。原有 0 到 8 条关键变化照常写，每条一句话。有场外行动或知情变化时，末尾另加 1 到 3 条以「知情与传闻：」开头的条目，合计约 40 到 80 token，写清谁知道了什么、来源与认知状态（确认/听闻/推测/误信）；秘密、谎言和未经证实的传闻保留原状态，不得写成事实；没有新增则省略额外条目。',
     '',
     '若无法完成总结，同样必须返回此结构的 JSON，并将 plot 替换为实际说明。',
     '只输出这一个 JSON 对象：不要解释、不要开场白、不要代码块标记，也不要 markdown 语法。',
@@ -407,6 +421,7 @@
   /* @@KAMI_IMAGE_DB@@ */
   /* @@KAMI_SOLVE_KAMI@@ */
   /* @@KAMI_POSTPROC_PURE@@ */
+  /* @@KAMI_WORLD@@ */
   /* @@KAMI_POSTPROC_SERVICE@@ */
   /* @@KAMI_IMAGE_SERVICE@@ */
 
@@ -634,7 +649,7 @@
 
   /* 超限压缩进行中（面板标签与页脚都会显示进度） */
   var pipeline = { running: false, done: 0, total: 0 };
-  var chatEpoch = 0, stateLoadSeq = 0, stateReadPromise = null;
+  var chatEpoch = 0, stateLoadSeq = 0, stateReadPromise = null, loadedChatStamp = null;
   function chatStamp() {
     var ctx = stCtx() || {}, lb = null;
     try { lb = getChatLorebook() || null; } catch (e) { }
@@ -655,6 +670,7 @@
     requireChat(stamp);
     if (seq !== stateLoadSeq) { return stateReadPromise; }
     st = value;
+    loadedChatStamp = stamp;
     return value;
   }
 
@@ -1510,6 +1526,9 @@
 
   /* ───────── 超限压缩流水线 ───────── */
 
+  /* 旧的硬截断：保留兼容，其它地方若调用仍按旧行为。
+     大总结的楼层材料改走 clipFloorForSummary（_summarize-pure.js），
+     把 summary/char_setting/world_threads/offstage 四类后处理块完整保留下来。 */
   function clip(s, max) {
     s = String(s === undefined || s === null ? '' : s);
     if (s.length <= max) { return s; }
@@ -1574,7 +1593,7 @@
     if (!pinList.length) { mats.push('（无）'); }
     for (var q = 0; q < pinList.length; q++) {
       var pm = chatMsg(pinList[q]);
-      mats.push('—— 例外楼层 ' + pinList[q] + ' ——\n' + clip(pm ? pm.message : '', MAX_PIN_CHARS));
+      mats.push('—— 例外楼层 ' + pinList[q] + ' ——\n' + clipFloorForSummary(pm ? pm.message : '', MAX_PIN_CHARS));
     }
     mats.push('');
     mats.push('【本块楼层：' + chunk[0] + ' 到 ' + chunk[chunk.length - 1] + '】');
@@ -1582,7 +1601,7 @@
       var m = chatMsg(chunk[c]);
       var who = m ? (m.is_user ? '用户' : '角色') : '?';
       var nm = m && m.name ? m.name : '';
-      mats.push('—— 楼层 ' + chunk[c] + '（' + who + (nm ? '·' + nm : '') + '）——\n' + clip(m ? m.message : '', MAX_FLOOR_CHARS));
+      mats.push('—— 楼层 ' + chunk[c] + '（' + who + (nm ? '·' + nm : '') + '）——\n' + clipFloorForSummary(m ? m.message : '', MAX_FLOOR_CHARS));
     }
     /* 请求组合：头条目 → 任务 → 材料（固定 user）→ 尾条目。空内容的头尾条目跳过。 */
     var msgs = [];
@@ -2521,6 +2540,9 @@
       __instance: INSTANCE_ID,
       open: openPanel, close: closePanel, toggle: togglePanel,
       status: status, inspect: inspect,
+      isCompressedFloor: function (id) {
+        return st.hiddenByUs.indexOf(id) >= 0 && sameChat(loadedChatStamp);
+      },
       runOnce: function () { return runPipeline('manual'); },
       setRolling: async function (on, depth) {
         var r = await writeRollRegex(on, depth);
@@ -2693,6 +2715,8 @@
 
   function open(which, sub) {
     if (disposed || !rt) { return; }
+    if (which === 'world') { openWorld(sub); return; }
+    if (worldOpen) closeWorld();
     if (which) { tab = which; }
     else {
       try {
@@ -2784,10 +2808,62 @@
   }
   function paintButton() { try { if (HOST.__hub && typeof HOST.__hub.paint === 'function') { HOST.__hub.paint(); } } catch (e) { } }
 
+  var WORLD_NAME = '🌍 世界', worldProvider = null, presetProvider = null, worldDef = null, worldApi = null, worldOff = null, worldOpen = false;
+  function closeWorld() {
+    worldOpen = false;
+    if (rt) rt.layer().close('kami-world');
+  }
+  function openWorld(target) {
+    if (disposed || !rt || !worldDef || !worldApi) return;
+    if (isOpen) close();
+    var current = worldApi;
+    rt.layer().open('kami-world', h()(rt.panels.WorldPanel, {
+      api: Object.assign({}, current, {
+        jump: function (floor) { closeWorld(); current.jump(floor); },
+        openImage: function (sub) { closeWorld(); current.openImage(sub); }
+      }),
+      onClose: closeWorld,
+      initialId: target && target.id, initialPage: target && target.page
+    }));
+    worldOpen = true;
+  }
+  function syncWorld() {
+    if (disposed) return;
+    var flags = worldApi && worldApi.flags && worldApi.flags();
+    var visible = !!(flags && (flags.archive || flags.world));
+    if (visible === !!worldDef) return;
+    var defs = HOST.__hubDefs || (HOST.__hubDefs = []);
+    if (visible) {
+      worldDef = {name:WORLD_NAME, __kamiNext:WORLD_NAME, order:35, ping:Date.now(),
+        tip:'世界总览、我的角色、人物图鉴与世界推演',
+        alive:function () { return !disposed && worldDef === this; },
+        ready:function () { return !!rt && !!rt.panels.WorldPanel; },
+        click:function () { if (worldOpen) closeWorld(); else openWorld(); }};
+      defs.push(worldDef);
+    } else {
+      var i = defs.indexOf(worldDef);
+      if (i >= 0) defs.splice(i,1);
+      worldDef = null;
+      if (worldOpen) closeWorld();
+    }
+    HOST.dispatchEvent(new HOST.Event('kami-hub-def'));
+  }
+  function bindWorld() {
+    if (worldDef) worldDef.ping = Date.now();
+    if (worldApi && worldProvider === HOST.KamiToolbox && presetProvider === HOST.KamiPreset) return;
+    worldProvider = HOST.KamiToolbox; presetProvider = HOST.KamiPreset;
+    var next = worldProvider && worldProvider.bridge && worldProvider.bridge()?.world;
+    if (worldApi !== next) {
+      if (worldOff) worldOff();
+      worldApi = next;
+      worldOff = next && next.subscribe(syncWorld);
+    }
+    syncWorld();
+  }
   function registerButton() {
     try {
       var defs = HOST.__hubDefs || (HOST.__hubDefs = []);
-      for (var i = defs.length - 1; i >= 0; i -= 1) { if (defs[i] && defs[i].__kamiNext === HUB_NAME) { defs.splice(i, 1); } }
+      for (var i = defs.length - 1; i >= 0; i -= 1) { if (defs[i] && (defs[i].__kamiNext === HUB_NAME || defs[i].__kamiNext === WORLD_NAME)) { defs.splice(i, 1); } }
       ownDef = {
         name: HUB_NAME,
         __kamiNext: HUB_NAME,
@@ -2810,11 +2886,12 @@
     try { if (HOST.KamiToolboxNext && typeof HOST.KamiToolboxNext.shutdown === 'function') { HOST.KamiToolboxNext.shutdown(); } } catch (e) { }
     rt = r;
     try {
-      HOST.KamiToolboxNext = { version: VERSION, alive: function () { return !disposed; }, open: open, close: close, toggle: toggle, isOpen: function () { return isOpen; }, manualSearch: manualSearch, shutdown: shutdown };
+      HOST.KamiToolboxNext = { version: VERSION, alive: function () { return !disposed; }, open: open, openWorld: openWorld, close: close, toggle: toggle, isOpen: function () { return isOpen; }, manualSearch: manualSearch, shutdown: shutdown };
       HOST.KamiUpdateUi = updateUi;
     } catch (e) { }
     registerButton();
-    pingTimer = setInterval(function () { if (ownDef && !disposed) { ownDef.ping = Date.now(); } }, 2500);
+    bindWorld();
+    pingTimer = setInterval(function () { if (ownDef && !disposed) { ownDef.ping = Date.now(); bindWorld(); } }, 2500);
     log('启动 v' + VERSION);
   }
 
@@ -2833,10 +2910,12 @@
     if (timer) { clearTimeout(timer); timer = null; }
     if (pingTimer) { clearInterval(pingTimer); pingTimer = null; }
     close();
+    if (worldOff) worldOff();
+    if (worldOpen) closeWorld();
     try { if (rt) { ['kami-manual-search', 'kami-update-ask', 'kami-update-progress', 'kami-merge-review'].forEach(function (id) { rt.layer().close(id); }); } } catch (e) { }
     try {
       var defs = HOST.__hubDefs || [];
-      for (var j = defs.length - 1; j >= 0; j -= 1) { if (defs[j] === ownDef) { defs.splice(j, 1); } }
+      for (var j = defs.length - 1; j >= 0; j -= 1) { if (defs[j] === ownDef || defs[j] === worldDef) { defs.splice(j, 1); } }
       var ev = HOST.document.createEvent('Event'); ev.initEvent('kami-hub-def', false, false); HOST.dispatchEvent(ev);
     } catch (e) { }
     ownDef = null;

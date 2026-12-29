@@ -315,6 +315,7 @@ const EXPECTED_BUILTIN_ARTIST_IDS = [
 ok(Array.isArray(naiPure.BUILTIN_ARTIST_PRESETS) && naiPure.BUILTIN_ARTIST_PRESETS.length === 5, '内置 5 套画师串');
 eq(naiPure.BUILTIN_ARTIST_PRESETS.map(p => p.id), EXPECTED_BUILTIN_ARTIST_IDS, '内置画师串声明顺序正确');
 ok(naiPure.BUILTIN_ARTIST_PRESETS[0].positive.includes('artist:shion (mirudakemann)'), '内置默认画师串包含用户指定画师');
+ok(!/\bnude\b|\bpanties\b|\bshiny_skin\b|\bdark areolae\b/i.test(naiPure.BUILTIN_ARTIST_PRESETS[0].negative), '默认画师串负面词不含 NSFW 冲突词');
 const titledSample = '<image>\n<font color="steelblue">图1：雨巷执伞对峙</font>\nimage###size:landscape; Scene Composition: rain, alley;###\n</image>';
 const twb = parseImageWrapperBlocks(titledSample, 'image###', '###');
 eq(twb.blocks.length, 1);
@@ -345,16 +346,25 @@ const pvFetch = async (_u, init) => {
   return { ok: true, status: 200, headers: { get: () => 'image/png' }, arrayBuffer: async () => pngMagic.buffer };
 };
 const pvLs = new Map();
+let artChat='east';
+const artSolve={
+  status:()=>({ready:true}),getAllCharacters:()=>[],
+  ready:()=>true,
+  getWorldState:()=>({characters:{a:{ageGender:'男',appearanceText:'黑色短发',secrets:['不能发送'],knowledge:['听闻内容'],location:'场外地点'},b:{appearanceText:'round glasses'}}}),
+  getVisualCharacters:()=>({a:{traits:{hairColor:['silver hair']},activeOutfitId:'coat'},other:{base:'other character'}}),
+  getVisualOutfits:()=>({coat:{parts:{extra:['blue coat']}}})
+};
 const pvSvc = createKamiImageService({
   host: { localStorage: { getItem: k => pvLs.get(k) || null, setItem: (k, v) => pvLs.set(k, v), removeItem: k => pvLs.delete(k) }, setTimeout, clearTimeout, AbortController, URL: { createObjectURL: () => 'blob:mock', revokeObjectURL: () => {} } },
   localStorage: () => ({ getItem: k => pvLs.get(k) || null, setItem: (k, v) => pvLs.set(k, v), removeItem: k => pvLs.delete(k) }),
   readVariables: () => ({}), writeVariables: () => {},
-  db: fakePvDb, fetcher: pvFetch
+  db: fakePvDb, fetcher: pvFetch, solve: artSolve, context:()=>({chatId:artChat})
 });
 const pvBr = pvSvc.bridge();
 ok(pvBr.get().artistPresets.some(p => p.id === 'builtin-artist-default'), '新服务自动预置默认画师串');
 eq(pvBr.get().artistPresets.map(p => p.id), EXPECTED_BUILTIN_ARTIST_IDS, '新服务按声明顺序注入全部 5 套内置画师串');
 eq(pvBr.get().activeArtistPresetId, 'builtin-artist-default', '默认自动激活内置画师串');
+ok(!/\bcropped\b/i.test(pvBr.get().globalPrompts.negative), '默认全局负面词移除 cropped 避免干扰特写半身构图');
 pvBr.upsertConnection({ id: 'official-nai', name: 'NAI', baseUrl: 'https://image.novelai.net', apiKey: 'sk-test', model: 'nai-diffusion-5-full', useStProxy: false });
 await pvBr.generateArtistPreview('builtin-artist-default');
 eq(sentPayloads.length, 1, '生成画师串预览图发起 1 次请求');
@@ -368,6 +378,64 @@ await pvBr.generateOutfitPreview({ scope: 'global', id: 'o1', outfit: { id: 'o1'
 ok(sentPayloads[3].parameters.characterPrompts[0].prompt.includes('topless'), '衣服预览携带裸露部位标签');
 await pvBr.uploadPreviewImage(pvBr.previewKey('artist', 'builtin-artist-default'), new Blob([pngMagic], { type: 'image/png' }));
 eq(pvSlots.get('preview:artist:builtin-artist-default').history.length, 2, '本地上传封面追加到同一预览槽位');
+const art = pvSvc.archiveArt();
+const artOpts={chatId:artChat,id:'a',frame:'avatar',look:art.subject(artChat,'a').prompt,detail:'dawn'};
+ok(artOpts.look.includes('silver hair')&&artOpts.look.includes('blue coat')&&artOpts.look.includes('1boy'),'图鉴取角色视觉标签与衣柜');
+eq(art.subject('east','b').prompt,'round glasses','缺标签时回退外貌');
+eq(art.subject('west','a'),null,'不读取其他聊天');
+await assert.rejects(art.generate(artOpts),/生图已关闭/);
+pvBr.configure({enabled:true,minIntervalMs:0});
+eq(art.key('east','a','full'),pvBr.previewKey('char','a','chat'),'全身立绘复用已有预览');
+for (const [frame,w,h,keyword] of [['avatar',1024,1024,'portrait'],['bust',832,1216,'upper body'],['full',832,1216,'full body'],['scene',1216,832,'cinematic']]) {
+  const saved=await art.generate({...artOpts,frame});
+  const sent=sentPayloads.at(-1);
+  eq([sent.parameters.width,sent.parameters.height],[w,h],frame+' 比例');
+  ok(sent.input.includes(keyword)&&sent.input.includes('dawn')&&sent.input.includes('artist:'),frame+' 构图、补充和画师');
+  ok(sent.parameters.characterPrompts[0].prompt.includes('silver hair')&&!/不能发送|场外地点|听闻内容|other character/.test(JSON.stringify(sent)),'不携带秘密、认知、场外内容或他人资料');
+  eq(saved.slot.slotKey,art.key('east','a',frame),'独立保存');
+}
+await art.generate({...artOpts,look:'green hair'});
+eq(art.getPreviewState(art.key('east','a','avatar')).history.length,2,'重画保留历史');
+ok(sentPayloads.at(-1).parameters.characterPrompts[0].prompt.includes('green hair'),'采用编辑后的外貌');
+// 图鉴和正文共用取景，图鉴还需要保留恢复前的词串、独立 UC 与临时选项。
+const currentLook={base:'silver hair, 1.3::blue eyes, red shoes::, standing, frown',traits:{hairColor:['silver hair'],eyes:['blue eyes'],body:['dark skin','tall'],extra:['standing','frown']},defaultUc:'wrong eyes',activeOutfitId:'coat',outfits:{linen:'linen blouse, necktie'}};
+artSolve.getVisualCharacters=()=>({a:currentLook});
+artSolve.getVisualOutfits=()=>({coat:{name:'常服',parts:{top:['blue blouse','white collar'],bottom:['brown skirt'],footwear:['black boots']},uc:['unwanted sleeves','pants']},
+  silk:{name:'丝绸',parts:{top:['silk blouse','gold necklace'],legwear:['striped socks']},uc:['wrong color']}});
+const artHead=art.subject('east','a','current','avatar');
+ok(/dark skin/.test(artHead.prompt)&&/white collar/.test(artHead.prompt)&&/blue eyes/.test(artHead.prompt),'头部保留肤色、领口与眼睛');
+ok(!/boots|skirt|blue blouse|standing|tall/.test(artHead.prompt)&&artHead.removed.includes('black boots')&&artHead.original.includes('blue blouse'),'复用正文裁剪并保留被裁掉的来源');
+ok(artHead.shotUc.includes('tiny face')&&!artHead.shotUc.includes('blue blouse')&&!artHead.uc.includes('pants'),'头像 UC 独立于裁掉的正向词');
+ok(art.subject('east','a','own:linen','bust').prompt.includes('linen blouse'),'旧档自带套装');
+ok(!art.subject('east','a','manual','full').prompt.includes('blue blouse'),'手填穿搭不混入当前衣柜');
+eq(art.subject('east','a','chat:deleted','full'),null,'已消失的衣服不可沿用');
+const b=art.subject('east','a','chat:silk','bust');
+ok(b.prompt.includes('silk blouse')&&!b.prompt.includes('striped socks')&&!b.prompt.includes('blue blouse'),'选定衣服替换原服装并按半身取景');
+const custom=art.savePreset('expression','打招呼','smiling, wink');
+eq(art.presets().find(x=>x.id===custom.id),custom,'保存常用表情');
+assert.throws(()=>art.savePreset('expression','打招呼','smile'),/同名/);
+const updated=art.savePreset('expression','打招呼','smile, wink',custom.id);
+const restored=createKamiImageService({localStorage:()=>({getItem:k=>pvLs.get(k) || null})});
+eq(restored.archiveArt().presets(),[updated],'保存的组合可跨会话恢复');
+restored.shutdown();
+const opts={chatId:'east',id:'a',frame:'full',outfit:'chat:silk',expression:updated.tags,pose:'sitting, crossed legs',background:'night street'};
+await art.generate(opts);
+const last=sentPayloads.at(-1), cp=last.parameters.characterPrompts[0];
+ok(cp.prompt.includes('sitting')&&cp.prompt.includes('wink')&&!/frown|standing|blue blouse/.test(cp.prompt),'表情、姿势、穿搭移除冲突的默认词');
+ok(last.input.includes('night street')&&!/standing|simple background|neutral pose/.test(last.input),'选背景与动作后移除冲突默认值');
+ok(last.parameters.negative_prompt.includes('cropped legs')&&cp.uc.includes('wrong color')&&cp.uc.includes('wrong eyes'),'画幅、角色、服装 UC 共存');
+await art.generate({...opts,shotUc:'bad composition'});
+ok(sentPayloads.at(-1).parameters.negative_prompt.includes('bad composition')&&!sentPayloads.at(-1).parameters.negative_prompt.includes('cropped legs'),'单独编辑画幅 UC');
+await art.generate({...opts,shotUc:''});
+ok(!sentPayloads.at(-1).parameters.negative_prompt.includes('cropped legs')&&sentPayloads.at(-1).parameters.negative_prompt.includes('lowres'),'关闭取景 UC 保留全局负面词');
+eq(currentLook.activeOutfitId,'coat','临时选衣不写回剧情');
+await assert.rejects(art.generate({...opts,frame:'expression'}),/不支持/);
+ok(art.key('east','a','expression').includes('archive-expression'),'旧表情图仍可读');
+art.deletePreset(custom.id);
+eq(art.presets(),[],'删除常用组合');
+artChat='west';
+await assert.rejects(art.generate(artOpts),/聊天或人物/);
+eq(art.getPreviewState(art.key('west','a','avatar')).history.length,0,'聊天头像隔离');
 pvBr.deleteArtistPreset('builtin-artist-theatrical-cel');
 ok(pvBr.get().dismissedBuiltins.includes('builtin-artist-theatrical-cel'), '删除中间内置画师串记入 dismissedBuiltins');
 ok(!pvBr.get().artistPresets.some(p => p.id === 'builtin-artist-theatrical-cel'), '删除后列表中不再包含该内置画师串');
@@ -465,6 +533,118 @@ pvSvc.shutdown();
     useWardrobe: true
   });
   ok(fanComp.charCaptions[0].prompt.includes('furina (genshin impact)') && !fanComp.charCaptions[0].prompt.includes('navy school swimsuit'), '__fandom_default__ 隔离后期泳装切换');
+}
+
+/* 四档取景框自动裁剪（head / upper / cowboy / full）+ 管道指令解析 + 视觉索引 */
+{
+  const frameChars = {
+    lin: {
+      name: '林月',
+      traits: {
+        gender: ['girl'],
+        body: ['large breasts', 'wide hips', 'slender legs'],
+        hairColor: ['1.4::silver hair::'],
+        eyes: ['1.3::amber eyes::'],
+        accessories: ['silver hairpin', 'gold necklace']
+      },
+      activeOutfitId: 'o_maid'
+    }
+  };
+  const frameOutfits = {
+    o_maid: {
+      id: 'o_maid',
+      name: '女仆装',
+      parts: {
+        top: ['white blouse', 'black choker', 'ribbon collar'],
+        bottom: ['pleated miniskirt'],
+        legwear: ['black thighhighs'],
+        footwear: ['black heels'],
+        extra: ['white apron']
+      },
+      uc: ['bra', 'pants']
+    }
+  };
+  eq([
+    naiPure.normalizeCharFraming('portrait'),
+    naiPure.normalizeCharFraming('半身'),
+    naiPure.normalizeCharFraming('thigh'),
+    naiPure.normalizeCharFraming('全身'),
+    naiPure.normalizeCharFraming('invalid')
+  ], ['head', 'upper', 'cowboy', 'full', ''], '取景框别名归一化');
+
+  const headComp = composeNaiPrompt({
+    parsed: {
+      scene: '1girl, close-up',
+      negative: '',
+      characters: [{ ref: 'lin', framing: 'head', tempAdd: ['tears', 'panties aside'], prompt: 'blushing, bare breasts' }]
+    },
+    visualChars: frameChars, visualOutfits: frameOutfits, useWardrobe: true
+  });
+  ok(headComp.charCaptions[0].prompt.includes('silver hair') && headComp.charCaptions[0].prompt.includes('black choker'), 'head 保留发色瞳色与头颈领口饰品');
+  ok(!headComp.charCaptions[0].prompt.includes('wide hips') && !headComp.charCaptions[0].prompt.includes('pleated miniskirt') && !headComp.charCaptions[0].prompt.includes('white apron') && !headComp.charCaptions[0].prompt.includes('black heels'), 'head 自动裁剪体态/下装/围裙/鞋袜');
+  ok(headComp.charCaptions[0].prompt.includes('bare breasts') && headComp.charCaptions[0].prompt.includes('tears'), 'head 不裁剪本帧手写 prompt / tempAdd');
+  ok(!/\bbra\b/.test(headComp.charCaptions[0].uc) && !/\bpants\b/.test(headComp.charCaptions[0].uc), 'head 清理 bra 与下装类 UC');
+
+  const upperComp = composeNaiPrompt({
+    parsed: { scene: '1girl', negative: '', characters: [{ ref: 'lin', framing: 'upper', prompt: 'smiling' }] },
+    visualChars: frameChars, visualOutfits: frameOutfits, useWardrobe: true
+  });
+  ok(upperComp.charCaptions[0].prompt.includes('white blouse') && upperComp.charCaptions[0].prompt.includes('large breasts'), 'upper 保留上装与胸肩特征');
+  ok(!upperComp.charCaptions[0].prompt.includes('pleated miniskirt') && !upperComp.charCaptions[0].prompt.includes('black thighhighs') && !upperComp.charCaptions[0].prompt.includes('black heels'), 'upper 裁剪下装/袜类/鞋履');
+
+  const cowboyComp = composeNaiPrompt({
+    parsed: { scene: '1girl', negative: '', characters: [{ ref: 'lin', framing: 'cowboy', prompt: 'standing' }] },
+    visualChars: frameChars, visualOutfits: frameOutfits, useWardrobe: true
+  });
+  ok(cowboyComp.charCaptions[0].prompt.includes('pleated miniskirt') && cowboyComp.charCaptions[0].prompt.includes('black thighhighs') && !cowboyComp.charCaptions[0].prompt.includes('black heels'), 'cowboy 仅裁剪鞋履');
+
+  const fullComp = composeNaiPrompt({
+    parsed: { scene: '1girl', negative: '', characters: [{ ref: 'lin', framing: 'full', prompt: 'standing' }] },
+    visualChars: frameChars, visualOutfits: frameOutfits, useWardrobe: true
+  });
+  ok(fullComp.charCaptions[0].prompt.includes('black heels') && fullComp.charCaptions[0].prompt.includes('pleated miniskirt'), 'full 完整保留全身特征与鞋袜');
+
+  const pipeParsed = parsePromptContent('size:portrait; Scene Composition: 1girl, room; Character 1 Prompt: blushing, smiling |ref:lin |outfit:o_maid |mode:modified |frame:upper |+wet clothes, sweat |-white apron |centers:b3;');
+  eq(pipeParsed.characters[0].ref, 'lin', '管道指令解析 ref');
+  eq(pipeParsed.characters[0].outfit, 'o_maid', '管道指令解析 outfit');
+  eq(pipeParsed.characters[0].clothingMode, 'modified', '管道指令解析 mode');
+  eq(pipeParsed.characters[0].framing, 'upper', '管道指令解析 frame');
+  eq(pipeParsed.characters[0].tempAdd, ['wet clothes', 'sweat'], '管道指令解析 tempAdd');
+  eq(pipeParsed.characters[0].tempRemove, ['white apron'], '管道指令解析 tempRemove');
+  eq(pipeParsed.characters[0].center, { x: 0.3, y: 0.5 }, '管道指令解析 centers');
+  const pipeComp = composeNaiPrompt({ parsed: pipeParsed, visualChars: frameChars, visualOutfits: frameOutfits, useWardrobe: true });
+  ok(pipeComp.charCaptions[0].prompt.includes('silver hair') && pipeComp.charCaptions[0].prompt.includes('wet clothes') && !pipeComp.charCaptions[0].prompt.includes('white apron') && !pipeComp.charCaptions[0].prompt.includes('black heels'), '管道指令组合生效并叠加取景框裁剪');
+
+  const archCap = naiPure.archiveCharacterCaption({ ref: 'lin', clothingMode: 'wardrobe', prompt: 'neutral pose' }, frameChars.lin, frameOutfits);
+  ok(archCap.prompt.includes('black heels') && archCap.prompt.includes('pleated miniskirt'), 'archiveCharacterCaption 无 framing 时保持完整兼容');
+
+  eq(naiPure.formatVisualIndexBlock({ chars: [], outfits: [] }), '', '空视觉库不输出索引块');
+  const idxBlock = naiPure.formatVisualIndexBlock({
+    chars: [{ id: 'lin', name: '林月', aliases: ['月姐'], kind: 'oc', activeOutfitId: 'o_maid' }],
+    outfits: [{ id: 'o_maid', name: '女仆装' }]
+  });
+  ok(idxBlock.startsWith('<kami_visual_index ') && idxBlock.includes('lin(林月/月姐, 当前衣柜:o_maid)') && idxBlock.includes('o_maid(女仆装)') && idxBlock.endsWith('</kami_visual_index>'), 'formatVisualIndexBlock 输出紧凑索引');
+
+  const idxLs = new Map();
+  const idxSvc = createKamiImageService({
+    host: { localStorage: { getItem: k => idxLs.get(k) || null, setItem: (k, v) => idxLs.set(k, v), removeItem: k => idxLs.delete(k) }, setTimeout, clearTimeout },
+    localStorage: () => ({ getItem: k => idxLs.get(k) || null, setItem: (k, v) => idxLs.set(k, v), removeItem: k => idxLs.delete(k) }),
+    readVariables: () => ({}), writeVariables: () => {},
+    solve: {
+      ready: () => true,
+      getAllCharacters: () => [
+        { id: 'c_vis', narrative: { name: '林月' }, visual: { name: '林月', aliases: ['月姐'], traits: { hairColor: ['silver hair'] }, activeOutfitId: 'o1' } },
+        { id: 'c_narr_only', narrative: { name: '路人' }, visual: {} }
+      ],
+      getVisualOutfits: () => ({ o1: { id: 'o1', name: '制服' } })
+    }
+  });
+  const gotIdx = idxSvc.getVisualIndex();
+  ok(gotIdx.chars.some(c => c.id === 'c_vis') && !gotIdx.chars.some(c => c.id === 'c_narr_only'), 'getVisualIndex 过滤纯叙事无视觉标签角色');
+  ok(idxSvc.getVisualIndexBlock().includes('c_vis(林月/月姐, 当前衣柜:o1)') && idxSvc.getVisualIndexBlock().includes('o1(制服)'), 'getVisualIndexBlock 输出合并后的视觉索引');
+  idxSvc.bridge().configure({ useWardrobe: false });
+  eq(idxSvc.getVisualIndexBlock(), '', '关闭 useWardrobe 时不注入视觉索引');
+  idxSvc.shutdown();
 }
 
 console.log('✓ NAI 纯引擎与解析器：' + count + ' 项通过');

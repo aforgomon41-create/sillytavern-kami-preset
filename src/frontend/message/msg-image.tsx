@@ -12,6 +12,7 @@ import type { GalleryItem } from '../panels/toolbox-types';
 export interface ImageSlotCharacter {
   ref?: string;
   name?: string;
+  framing?: 'head' | 'upper' | 'cowboy' | 'full' | '';
   prompt: string;
   uc?: string;
   center?: { x: number; y: number };
@@ -173,6 +174,7 @@ function splitWeightedList(raw: string): string[] {
 interface DraftCharCard {
   ref: string;
   name: string;
+  framing: '' | 'head' | 'upper' | 'cowboy' | 'full';
   clothingMode: 'wardrobe' | 'modified' | 'new';
   outfit: string;
   origOutfit: string;
@@ -184,6 +186,15 @@ interface DraftCharCard {
   prompt: string;
   uc: string;
 }
+const FRAMING_OPTIONS: Array<{ value: 'full' | 'cowboy' | 'upper' | 'head'; label: string }> = [
+  { value: 'full', label: '全身（默认）' },
+  { value: 'cowboy', label: '七分 · 膝上（去鞋）' },
+  { value: 'upper', label: '半身 · 腰上（去下装鞋袜）' },
+  { value: 'head', label: '头像 · 特写（仅头颈领口）' }
+];
+const FRAMING_META_MAP: Record<string, string> = {
+  head: '头像', upper: '半身', cowboy: '七分', full: '全身'
+};
 interface DraftRawChar {
   grid: string;
   prompt: string;
@@ -345,6 +356,7 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
   const toDraftChar = (c: ImageSlotCharacter): DraftCharCard => ({
     ref: c.ref || '',
     name: c.name || '',
+    framing: (c.framing === 'head' || c.framing === 'upper' || c.framing === 'cowboy' || c.framing === 'full') ? c.framing : '',
     clothingMode: c.clothingMode === 'modified' || c.clothingMode === 'new' ? c.clothingMode : 'wardrobe',
     outfit: c.outfit || '',
     origOutfit: c.outfit || '',
@@ -365,6 +377,7 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
     return {
       ref: c.ref.trim(),
       ...(c.name.trim() ? { name: c.name.trim() } : {}),
+      ...(c.framing ? { framing: c.framing } : {}),
       center: gridToCenter(c.grid),
       clothingMode: c.clothingMode,
       outfit: nextOutfit,
@@ -595,7 +608,7 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                     <strong style={{ fontSize: 'var(--k-fs-xs)' }}>角色分栏（{draftChars.length}）</strong>
                     <Button size="sm" variant="ghost" onClick={() => {
-                      setDraftChars((prev) => [...prev, { ref: '', name: '', clothingMode: 'wardrobe', outfit: '', origOutfit: '', clothing: '', tempAdd: '', tempRemove: '', grid: 'auto', prompt: '', uc: '' }]);
+                      setDraftChars((prev) => [...prev, { ref: '', name: '', framing: '', clothingMode: 'wardrobe', outfit: '', origOutfit: '', clothing: '', tempAdd: '', tempRemove: '', grid: 'auto', prompt: '', uc: '' }]);
                       setRawDirty(false);
                     }}>+ 添加角色</Button>
                   </div>
@@ -616,7 +629,7 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
                       : baseOutfitOpts;
                     return (
                       <CollapseCard key={idx} persist={false} defaultOpen={draftChars.length <= 2 || idx === 0}
-                        title={charLabel} meta={ch.clothingMode === 'new' ? '全新穿着' : ch.clothingMode === 'modified' ? '局部微调' : '衣柜默认'}>
+                        title={charLabel} meta={(ch.framing && ch.framing !== 'full' ? (FRAMING_META_MAP[ch.framing] + ' · ') : '') + (ch.clothingMode === 'new' ? '全新穿着' : ch.clothingMode === 'modified' ? '局部微调' : '衣柜默认')}>
                         <div style={{ display: 'grid', gap: 8 }}>
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                             <Field label="角色引用">
@@ -628,6 +641,10 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
                                 onValueChange={(v) => updateCharCard(idx, { grid: v })} />
                             </Field>
                           </div>
+                          <Field label="取景框（自动裁剪角色库与衣柜多余部位）">
+                            <Select size="sm" options={FRAMING_OPTIONS} value={ch.framing || 'full'}
+                              onValueChange={(v) => updateCharCard(idx, { framing: v === 'full' ? '' : (v as DraftCharCard['framing']) })} />
+                          </Field>
                           <div style={{ display: 'grid', gridTemplateColumns: ch.clothingMode === 'new' ? '1fr' : '1fr 1fr', gap: 8 }}>
                             <Field label="服装模式">
                               <Select size="sm" options={[

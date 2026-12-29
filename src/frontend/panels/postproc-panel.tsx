@@ -40,6 +40,10 @@ const DEFAULT_PROMPT_CFG: PostProcPromptConfig = {
   historyPerFloorChars: 1200,
   historyTotalChars: 6000,
   includeCardRef: true,
+  includePersonaRef: true,
+  includeWorldRef: false,
+  worldBook: '',
+  referenceChars: 6000,
   includePrevFloor: true,
   includeGlobalChars: true,
   includeGlobalOutfits: true,
@@ -178,9 +182,10 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
       () => api.disablePresetText2Img(), () => api.setIllustrationLink(true)));
   };
 
-  const openPreview = (): void => {
+  const openPreview = async (): Promise<void> => {
     if (!api.previewPrompt) { notify('当前版本暂不支持预览 Prompt'); return; }
-    setPreview(api.previewPrompt());
+    try { setPreview(await api.previewPrompt()); }
+    catch (e) { notify(e instanceof Error ? e.message : '无法加载参考资料'); }
   };
 
   const roleOpts = [
@@ -436,7 +441,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
           </CollapseCard>
 
           {/* 模块 ④：聊天参考 */}
-          <CollapseCard title="④ 聊天参考" persistKey="postproc:illustration:m-history" meta={pc.historyEnabled ? ('最近 ' + pc.historyCount + ' 楼') : '已关闭'} defaultOpen={false}>
+          <CollapseCard title="④ 上下文参考" persistKey="postproc:illustration:m-history" meta={pc.historyEnabled ? ('历史 ' + pc.historyCount + ' 楼') : '历史关闭'} defaultOpen={false}>
             <div style={{ display: 'grid', gap: 8 }}>
               <SettingRow label="注入聊天历史参考" description="仅作参考，不为历史楼层出图" help="仅帮助副模型理解指代、场景连续性与换装脉络，严禁为历史楼层出图"
                 control={<Switch size="sm" checked={pc.historyEnabled} onCheckedChange={(v) => patchPc({ historyEnabled: v })} />} />
@@ -463,8 +468,24 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
                     } />
                 </>
               ) : null}
-              <SettingRow label="附带角色卡/用户人设外貌" help="解决开局前 1~2 楼正文无外貌描写导致无法建档的问题"
+              <Note>以下资料会发送给插图副模型，独立于聊天历史。可在提示词预览中检查实际内容。</Note>
+              <SettingRow label="用户角色卡" description="当前用户的人设与外貌"
+                control={<Switch size="sm" checked={pc.includePersonaRef} onCheckedChange={(v) => patchPc({ includePersonaRef: v })} />} />
+              <SettingRow label="AI 角色卡" description="角色描述、性格和场景设定"
                 control={<Switch size="sm" checked={pc.includeCardRef} onCheckedChange={(v) => patchPc({ includeCardRef: v })} />} />
+              <SettingRow label="世界书" description="默认只参考该楼生成时触发的条目"
+                control={<Switch size="sm" checked={pc.includeWorldRef} onCheckedChange={(v) => patchPc({ includeWorldRef: v })} />} />
+              {pc.includeWorldRef ? <>
+                <Select size="sm" aria-label="选择世界书来源" value={pc.worldBook ? 'book:' + pc.worldBook : 'active'}
+                  options={[{ value: 'active', label: '本楼触发的条目' },
+                    ...(pc.worldBook && !il.availableWorldBooks?.includes(pc.worldBook) ? [{ value: 'book:' + pc.worldBook, label: '不可用 · ' + pc.worldBook }] : []),
+                    ...(il.availableWorldBooks || []).map(name => ({ value: 'book:' + name, label: '指定 · ' + name }))]}
+                  onValueChange={v => patchPc({ worldBook: v === 'active' ? '' : v.slice(5) })} />
+                <Note>{pc.worldBook ? '指定书仅绑定当前聊天。将按顺序读取启用条目，包含未触发的设定和秘密。' : '仅记录开启后在当前聊天生成的条目。重载或切换聊天后，旧楼可改用指定世界书。'}</Note>
+              </> : null}
+              {pc.includeWorldRef || pc.includePersonaRef || pc.includeCardRef ?
+                <SettingRow label="每份资料字数上限" description="分别裁剪，不占聊天历史配额"
+                  control={<MiniNum width={80} value={pc.referenceChars} label="每份资料字数上限" min={500} max={24000} onCommit={n => patchPc({ referenceChars: n })} />} /> : null}
               <SettingRow label="附带上一楼分镜简表" help="帮助副模型主动错开相邻楼层的景别与构图"
                 control={<Switch size="sm" checked={pc.includePrevFloor} onCheckedChange={(v) => patchPc({ includePrevFloor: v })} />} />
             </div>
@@ -522,6 +543,8 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
             <Button size="sm" variant="primary" onClick={() => setPreview(null)}>关闭</Button>
           </>}>
           <div style={{ display: 'grid', gap: 8, maxHeight: '62dvh', overflowY: 'auto', paddingRight: 2 }}>
+            {preview.stats.references?.length ? <Note>{preview.stats.references.map(r =>
+              r.title + ' · ' + (r.chars ? r.chars + ' 字' + (r.truncated ? '（已裁剪）' : '') : '无可用内容')).join('　')}</Note> : null}
             {preview.messages.map((m, idx) => (
               <div key={idx} style={{ display: 'grid', gap: 4, padding: 8, borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
                 <Row>

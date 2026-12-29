@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="zh-CN" data-start="A">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>世界档案 · 三种交互预览</title>
+<style>body{margin:0}#host{display:block}</style>
+<body><div id="host"></div>
+<template id="view">
+<style>
+@layer k.reset,k.tokens,k.base,k.components,k.skin,k.lock;
+@layer k.components {
+/*LAYOUT*/
+}
+/*PREVIEW*/
+</style>
+<div data-k-surface="archive" id="stage"><div id="bg"></div><div class="bar"><div class="demo" id="demo"></div><div id="picker"></div></div><div id="root"></div>
+<dialog data-k="dialog" data-k-part="content" data-k-level="surface-1" id="sheet" aria-labelledby="caption"></dialog><div id="toast" hidden></div></div></template>
+<!--RUNTIME-->
+<!--CATALOG-->
+<!--SKIN_JS-->
+<script>
+const root=$('root'),sheet=$('sheet')
+const paths={
+book:'M12 6Q7 2 2 4v15q5-2 10 1 5-3 10-1V4q-5-2-10 2v14',
+eye:'M2 12Q12-3 22 12 12 27 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+lock:'M5 10h14v11H5z M8 10V7a4 4 0 1 1 8 0v3m-4 5v2',
+tune:'M3 6h8m4 0h6M3 18h4m4 0h10M11 3v6h4V3zM7 15v6h4v-6z',
+arrow:'m9 5 7 7-7 7',back:'m15 5-7 7 7 7',down:'m5 9 7 7 7-7',up:'m5 15 7-7 7 7',
+close:'m6 6 12 12M18 6 6 18',search:'M18 10a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0m-2 6 5 5',
+location:'M12 22S4 14 4 10a8 8 0 0 1 16 0c0 4-8 12-8 12ZM15 10a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+moon:'M20 15A9 9 0 0 1 9 3a9.2 9.2 0 1 0 11 12Z',
+people:'M2 20q0-7 7-7t7 7M13 7a4 4 0 1 1-8 0 4 4 0 1 1 8 0m3-3q6 3 0 6m1 4q5 1 5 6',
+wave:'M2 7q3-4 7 0t7 0q3-3 6 0M2 12q3-4 7 0t7 0q3-3 6 0M2 17q3-4 7 0t7 0q3-3 6 0',
+star:'M12 2q1 9 10 10-9 1-10 10Q11 13 2 12 11 11 12 2Z',
+pen:'M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4',phone:'M6 2h12v20H6zM11 19h2',desktop:'M2 4h20v13H2zM12 17v3m-5 1h10',
+clock:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M12 6v6l4 2',plus:'M4 12h16M12 4v16',send:'M12 20V4m-7 7 7-7 7 7',refresh:'M3 11a9 9 0 1 1 2 7M3 5v6h6'
+}
+function ic(k,d=17){return '<svg class="ico" width="'+d+'" height="'+d+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+paths[k]+'"/></svg>'}
+function btn(act,icon,title){return '<button class="icon" data-k="icon-button" data-variant="ghost" data-act="'+act+'" title="'+title+'" aria-label="'+title+'">'+ic(icon,19)+'</button>'}
+function esc(s){return String(s).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')}
+let uid=0
+
+function harbor(day=false,scene=false){
+let prefix='g'+uid++,seed=10,rand=()=>((seed=seed*16807%2147483647)/2147483647),many=(n,fn)=>Array.from({length:n},(_,i)=>fn(i)).join('')
+let f=day?['#518bb0','#e2eff0','#ebd7b7','#8ca9b4','#597d96','#3a5b75','#d1e9ef','#709ab6']:['#0b1c37','#366580','#edaf86','#42647b','#24455f','#10283e','#53879a','#0d2039']
+if(scene)f=f.map((c,i)=>'color-mix(in srgb,'+c+' '+(i===0||i===5?85:70)+'%,var(--k-accent))')
+return `<svg viewBox="0 0 1200 310" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+<defs>
+<linearGradient id="${prefix}s" x2="0" y2="1"><stop stop-color="${f[0]}"/><stop offset=".65" stop-color="${f[1]}"/><stop offset="1" stop-color="${f[2]}"/></linearGradient>
+<linearGradient id="${prefix}w" x2="0" y2="1"><stop stop-color="${f[6]}"/><stop offset="1" stop-color="${f[7]}"/></linearGradient>
+<radialGradient id="${prefix}r"><stop stop-color="#ffdda3"/><stop offset="1" stop-color="#ffba6e" stop-opacity="0"/></radialGradient>
+</defs><rect width="1200" height="220" fill="url(#${prefix}s)"/>
+${many(156,i=>`<circle cx="${rand()*1200}" cy="${rand()*161}" r="${rand()*1.25}" fill="#fff" opacity="${rand()*.85}"/>`)}
+<circle cx="707" cy="105" r="138" fill="url(#${prefix}r)" opacity=".36"/><circle cx="707" cy="105" r="32" fill="#fff2cf"/>
+${many(22,()=>`<ellipse cx="${rand()*1250}" cy="${rand()*103+73}" rx="${rand()*150+40}" ry="${rand()*2.6+.5}" fill="#f9e2d8" opacity=".13"/>`)}
+<path fill="${f[3]}" d="M0 130L80 103 183 132 238 98 362 172 400 158 459 170 500 155 530 146 610 184 680 169 729 182 768 159 803 165 893 127 918 136 980 119 1020 129 1110 86 1200 90V220H0Z"/>
+<path fill="${f[4]}" d="M0 90L140 129 192 115 284 168 341 144 410 176 460 168 602 199 621 220H0ZM726 214L814 179 845 182 916 155 949 166 1050 116 1098 140 1200 88V220H726Z"/>
+<rect y="218" width="1200" height="92" fill="url(#${prefix}w)"/>
+${many(200,()=>`<path d="M${rand()*1200} ${219+rand()*90}h${rand()*60}" stroke="#cbdce5" opacity="${rand()*.32}"/>`)}
+${many(65,i=>`<path d="M${697+(rand()-.5)*(29+i*1.8)} ${219+i*1.44}h${rand()*32+2}" stroke="#ffd2a0" opacity="${rand()*.75}" stroke-width="1.8"/>`)}
+<g fill="${f[5]}">
+<path d="M770 221L797 207 838 199 858 182 893 174 901 164 965 155 990 169 1065 146 1160 152 1200 133V242L1100 230 1030 230 969 224Z"/>
+${many(38,i=>{let x=981+i*6,y=168-i*.6,h=12+rand()*48;return `<path d="M${x} ${y}l8 -${h} 9 ${h}Z"/>`})}
+<g transform="${scene?'translate(45 34) scale(.95 .79)':''}"><path d="M882 184L893 75H912L923 184Z"/><path d="M893 84L889 172L901 172L901 84Z" fill="#d6b9a2"/>
+<path d="M883 79V73H922V79ZM890 73V53H915V73ZM884 54L902 40L921 54ZM901 40V28H903V40Z"/>
+<path fill="#ffda8a" d="M893 57H912V69H893Z"/><path d="M899 54v17m7 0V54" stroke="#593d30" stroke-width="2"/>
+<path d="M862 177V147L880 135 895 147V181ZM910 169V145L935 130 960 145V168Z"/>
+<path d="M902 61L386 72 414 142Z" fill="#fff0bc" opacity=".12"/><circle cx="901" cy="63" r="45" fill="url(#${prefix}r)" opacity=".68"/></g>
+<path d="M0 193Q168 136 393 174L517 206L590 223H0Z"/>
+${many(51,i=>{let x=110+i*8,y=164+i*.97-rand()*18;return `<path d="M${x} ${y}l10 -7 11 7v20h-21z"/><rect x="${x+6}" y="${y+4}" width="5" height="3" fill="#ffca79"/>`})}
+${many(48,()=>`<circle cx="${815+rand()*364}" cy="${200+rand()*14}" r="${rand()*2+.8}" fill="#ffcf87"/>`)}
+<path d="M543 245h76l-11 8h-50ZM582 189V245H580ZM578 197 578 239H553Z"/><path d="M574 195L597 239H586Z" fill="#d9c3a5"/>
+<path d="M1040 265H1200V272H1040ZM1050 247h6v46h-6zM1113 244h7v53h-7zM1174 242h6v62h-6z"/>
+</g></svg>`
+}
+const people=[
+['沈舟','旅人','旧码头','玩家角色',true,'从北方来的旅人，随身带着一张缺角的航图。','在候船厅等候末班渡轮。','核对航图上的灯塔编号。','航图背面记着妹妹最后寄信的地址。','船长说，今晚不会再有船靠岸。','听闻','陆远口述'],
+['林月','私家侦探','候船厅','核心',true,'善于辨认字迹，习惯在开口前看一眼手表。','把泛黄的船票递给沈舟，指向背面的日期。','在涨潮前查清最后一班船的乘客名单。','委托她追查沉船的人，正是沈舟的妹妹。','船票上的钢印出自港务署。','确认','亲手比对钢印'],
+['陆远','渡轮船长','北堤','主要配角',false,'在南港跑了二十年航线，认得每一处暗礁。','带着值班表前往北堤。','确认灯塔的备用电源。','停航通知是他提前半小时贴出的。','失联的船可能改道去了西港。','推测','航线记录'],
+['苏雨','电报员','钟楼','主要配角',false,'会修老式收音机，值夜班时总泡一壶浓茶。','守着电台等待回音。','查明异常电文的来源。','她保留着一份没有登记的抄件。','有人在用废弃航道的呼号。','确认','电台监听'],
+['陈叔','修船匠','船坞','次要配角',false,'做事慢条斯理，手背留着修船时的旧伤。','收拢工具，锁好船坞。','明天去灯塔更换灯泡。','总把工具箱的钥匙藏在旧船板下。','灯塔的灯泡烧坏了。','误信','码头传言']
+].map(([name,role,place,tier,here,bio,now,plan,secret,know,kind,source],id)=>({id,name,role,place,tier,here,bio,now,plan,secret,know,kind,source}))
+const ties=[[[1,'同行者','感激她主动提供线索'],[2,'老相识','对停航一事半信半疑']],[[0,'调查对象','愿意合作，尚未交付全部线索'],[3,'旧同事','相信她辨认电文的能力']],[[0,'乘客','尽量让他远离北堤'],[4,'老朋友','愿意托付船只']],[[1,'旧同事','有事仍会先找她商量'],[2,'报信人','对他的说法有所保留']],[[2,'老朋友','信任他的航海判断']]]
+
+function art(id,full=false){
+let [paper,sun,ink,trim]=[['#b4ced4','#f1e4bf','#182f43','#49738c'],['#edc7a7','#c66848','#282632','#874b43'],['#78959b','#e7ce91','#1c2c35','#5c7272'],['#b4b2d0','#efdbce','#323049','#68648a'],['#a2b899','#f7dfb3','#384337','#807052']][id%5]
+// 档案立绘使用皮肤强调色；小头像保留人物的识别色。
+if(full){
+  sun='color-mix(in srgb,var(--k-accent) 65%,'+sun+')'
+  trim='color-mix(in srgb,var(--k-link) 62%,'+trim+')'
+  ink='color-mix(in srgb,'+ink+' 77%,var(--k-on))'
+}
+let long=id===1||id===3
+return `<svg viewBox="${full?'0 0 240 244':'36 35 172 172'}" preserveAspectRatio="xMidYMax meet" aria-hidden="true">
+${full?'':`<rect width="240" height="250" fill="${paper}"/>`}
+<circle cx="121" cy="123" r="92" fill="${sun}" opacity=".88"/>
+<g fill="none" stroke="${ink}" opacity=".4" stroke-width=".8"><circle cx="121" cy="123" r="98"/><circle cx="121" cy="123" r="101" stroke-dasharray="1 5"/>
+<path d="M10 148h207M25 93h77M35 99h45M35 160h130M100 21v-9m-5 4h10M12 138l48-13 20 5 30-16 42 29 56-9 22 11M0 177l44-19 54 11 34-17 71 14 37-7"/>
+</g>
+<path d="M42 70q9-2 14 4 1-8 11-11-9 5-10 15Z M26 87q6-3 10 1 0-4 8-7-5 4-7 11Z M191 46q7-3 12 0 2-6 7-9-6 6-6 13Z" fill="${ink}"/>
+<g fill="${ink}">
+${long?`<path d="M130 66C204 57 159 135 206 140Q196 143 182 134C216 156 234 137 235 130Q230 158 183 149C186 180 224 159 237 201Q218 182 207 188L205 226 94 211 113 103Z"/>`:''}
+${id===3?'<circle cx="171" cy="84" r="29"/>':''}
+<path d="M88 103Q75 47 125 50C169 44 185 83 164 118L149 137Q145 148 155 162L192 181Q211 196 219 247H27L41 206Q47 183 103 165L109 156L107 146Q82 151 83 141L82 133L78 131L81 127L78 124L79 118Q67 117 73 112L85 98Z"/>
+<path d="M80 94Q76 104 69 106L75 87Q67 94 60 91Q80 84 81 69L73 76Q79 52 109 47Q98 44 97 45Q113 38 131 48Q163 39 178 83Q168 73 166 73L177 100 170 95Q169 124 158 134L153 121L128 85Z"/>
+${long?'<path d="M89 71C47 101 117 154 56 173Q104 164 83 116Q73 86 100 75Z"/>':'<path d="M116 74Q98 70 91 100L87 85 69 99 84 66 64 71 76 60 105 50 124 51Z"/>'}
+${id===2||id===4?'<path d="M76 128Q75 160 89 164L117 146 126 127 110 130 95 137Z M63 68Q72 35 135 42L175 57 170 82 72 90 44 89Z"/>':''}
+</g><g fill="none" stroke="${trim}" stroke-width="1.8">
+<path d="M83 84Q123 15 167 81M106 66Q148 42 165 87M119 67Q148 58 154 86M98 90Q104 75 121 73M121 93Q145 86 125 116M114 119Q107 140 92 141M103 148L114 144M77 113L87 101M84 98L98 98M151 144L119 167 97 170 82 196 64 204 74 245M117 181L91 234M114 184L151 157 160 174 143 176 157 181 105 245M158 171Q198 181 203 227"/>
+${long?'<path d="M151 66C186 100 158 132 191 142M153 91Q180 148 113 166M168 121Q168 159 212 166M172 145Q201 185 232 170M97 67Q68 89 94 136Q99 161 78 180M145 88Q167 120 138 144"/>':''}
+</g>
+<path d="M152 154L109 189 98 224 89 244H51L58 210 86 166 111 169Z" fill="${trim}" opacity=".64"/>
+<path d="M101 169L107 194 128 159 108 175Z" fill="${paper}"/>
+<g stroke="${paper}" stroke-width="1.2" fill="none"><path d="M85 95l10-1-10 2m-5 29 8 1M111 140l-7 5M148 158l-31 26-28 59M156 164l12 10 27 15M80 184l4 7-12 5-7 38"/>
+${long?'<path d="M118 112v23m-2 4 2-5 2 5-2 5zM112 153Q100 172 84 162M76 81Q93 49 131 53M170 130Q170 152 213 156"/>':''}</g>
+<g fill="${sun}"><circle cx="118" cy="112" r="2.5"/><circle cx="114" cy="210" r="2.7"/><circle cx="100" cy="231" r="2.7"/></g></svg>`
+}
+const av=id=>`<span class="av">${art(id)}</span>`
+let view=document.documentElement.dataset.start,mode='mask',active=1,tab=0,filter=false,q='',open=true,seen=new Set(),details=false,navStack=[],phone=false
+let sim={limit:2,freq:1,actors:2,words:100},modes={mask:'防剧透',hero:'主角视角',all:'上帝视角'}
+const events=[{name:'渡轮停航',now:'港务署封闭了东航道，末班船还停在岸边。',next:'潮位退到警戒线以下，船长才能重新放行。',who:'港务署',scope:'广泛公开',n:3,of:4,ids:[2,0]},{name:'失踪的电文',now:'钟楼截到一封没有署名的求救电文。',next:'苏雨核实发信人后，将决定是否转交港务署。',who:'钟楼电台',scope:'小范围',n:2,of:5,ids:[3,1]}]
+const story='苏雨在钟楼接通了北堤的电话。陆远认出了那串旧呼号，却只让她把电文收好，没告诉她那艘船早已沉没。'
+const allowed=k=>mode==='all'||(mode==='mask'&&seen.has(k))
+function modePicker(){return (mode==="mask"&&seen.size?'<button class="unpeek" data-act="mask">遮住</button>':"")+`<label class="mode">${ic(mode==='mask'?'lock':'eye',15)}${modes[mode]}${ic('down',14)}<select aria-label="查看视角" id="mode">${Object.entries(modes).map(([k,v])=>`<option value="${k}" ${mode===k?'selected':''}>${v}</option>`).join('')}</select></label>`}
+function head(title,mid='',close=true){return `<header data-k-part="head"><span data-k-ornament="panel-head-start"></span><h1 data-k-part="title">${title}</h1><span data-k-ornament="panel-art"></span><div class="row" data-k-part="actions">${modePicker()}${btn('settings','tune','推演设置')}${close?btn('read','close','收起档案，回到正文'):''}</div></header>${mid}`}
+function tools(){return `<div class="tools"><label class="search">${ic('search',16)}<input type="search" placeholder="姓名、身份或地点" id="q" aria-label="搜索人物" value="${esc(q)}"></label><button class="${filter?'on':''}" aria-pressed="${filter}" data-act="filter">在场</button></div>`}
+function char(p,hero=false){return `<button class="char ${hero?'hero':view==='B'&&p.id===active?'chosen':''}" data-act="p:${p.id}">${av(p.id)}<span class="grow"><span class="row"><b>${esc(p.name)}</b>${hero?'<span class="tag">我的角色</span>':''}</span><small>${esc(p.role)}${p.here||unlocked(p)?" · "+esc(p.place):""}</small></span><span class="status ${p.here?'here':'muted'}"><i class="dot"></i>${p.here?'在场':'离场'}</span>${hero?ic('arrow',15):''}</button>`}
+function roster(){return people.filter(p=>p.id&&(!filter||p.here)&&[p.name,p.role,p.here||unlocked(p)?p.place:''].some(x=>x.includes(q.trim()))).map(p=>char(p)).join('')||'<div class="empty">未找到人物　<button class="link" data-act="clear">清空筛选</button></div>'}
+function meter(e,i){return `<div class="row"><span class="bars">${Array.from({length:e.of},(_,n)=>`<i class="${n<e.n?(i?'hot':'lit'):''}"></i>`).join('')}</span><small>${e.n} / ${e.of}</small></div>`}
+function eventRows(){return events.slice(0,mode==='hero'?1:2).map((e,i)=>i&&!allowed('event')?
+`<button class="event" data-act="see:event"><div class="between"><div class="row">${ic('lock',16)}<h3>主角未知的事件</h3></div><em>揭示 ${icInline()}</em></div><p style="margin-bottom:0">仅查看，不会改变主角认知。</p></button>`:
+`<button class="event" data-act="event:${i}"><div class="between"><span class="row"><b>${e.name}</b><span class="tag">${i?'主角未知':'主角已知'}</span></span><span class="row muted">${e.scope} ${ic('arrow',14)}</span></div><p>${e.now}</p>${meter(e,i)}</button>`).join('')}
+function icInline(){return '<span style="display:inline-block;vertical-align:-2px">'+ic('arrow',13)+'</span>'}
+function storyCard(){return mode==='hero'?'':`<div class="ghost" data-k="card" data-role="container" data-k-level="surface-2"><div class="between"><h3>${ic('moon')}场外故事 <small>第 42 楼</small></h3><button class="link" data-act="${allowed('story')?'story':'see:story'}">${allowed('story')?'查看详情':'揭示 1 则'} ${ic('arrow',14)}</button></div><p>${allowed('story')?story:'人物与经过已隐藏。'}</p></div>`}
+function heading(icon,text,more=''){return `<div class="between cap"><div class="row">${ic(icon,20)}<h2>${text}</h2></div>${more}</div>`}
+function overview(){return `<main data-k="panel" data-k-level="surface-1" data-layout="floating" class="glass">${head('世界档案')}<section class="land">${harbor(false,true)}<div class="kicker">第四章　·　潮声</div><h1>南港旧码头</h1><div class="where">${ic('clock',15)} 4 月 17 日　21:40 <span class="weather">${ic('moon',15)} 薄雾</span></div><button class="pill jump" data-act="archive">${ic("people",15)}${mode==="hero"?"我的角色":"人物图鉴"}</button></section>
+<div class="dock"><section class="left">${heading('wave','环境事件',`<button class="link" data-act="events">管理 ${ic('arrow',14)}</button>`)}${eventRows()}${storyCard()}</section>
+<section class="side">${char(people[0],true)}${mode==='hero'?'<p class="bodytext">主角视角下仅展示本人档案和已知事件。</p>':heading('people','人物图鉴',btn('new','plus','新建人物'))+tools()+'<div class="roster" id="roster">'+roster()+'</div>'}</section></div></main>`}
+
+function line(label,text){return `<div class="line"><label>${label}</label><p>${esc(text)}</p></div>`}
+function unlocked(p){return p.id===0||allowed('p'+p.id)}
+function bio(p){
+let safe=unlocked(p),id=p.id
+const reveal=`<div class="ghost" data-k="card" data-role="container" data-k-level="surface-2"><div class="between"><span class="row">${ic('lock')}仅本人知晓</span><button class="link" data-act="see:p${id}">揭示该人物</button></div><p>查看不会改变人物之间的信息传播。</p></div>`
+let groups=['近况','关系','认知与秘密','经历']
+let body=[!safe&&!p.here?reveal:`<div class="lines">${line('当前位置',p.place)}${line('最近行动',p.now)}${safe?line('下一步',p.plan):''}</div>`+(safe?'':reveal),
+safe?(ties[id]||[]).map(([other,type,why])=>`<button class="entry" data-act="p:${other}">${av(other)}<span class="grow"><b>${esc(p.name)} → ${esc(people[other].name)}</b>　<em>${type}</em><p>${why}</p></span>${ic('arrow')}</button>`).join('')||'<p class="bodytext">还没有关系记录。</p>':reveal,
+safe?`<div class="note">${esc(p.know)}<br><small>${p.kind} · ${esc(p.source)}</small></div><div class="lines">${line('独立秘密',p.secret)}</div>`:reveal,
+!safe&&!p.here?reveal:`<div class="note"><small>第 42 楼 · ${esc(p.place)}</small><br>${esc(p.now)}</div>`+(id===2||id===3?storyCard():id===0||id===1?'<button class="link" data-act="read">回到第 42 楼 '+ic('arrow',15)+'</button>':'')][tab]
+return `<div class="tabs">${groups.map((t,i)=>i===1&&mode==='hero'?'':`<button class="${tab===i?'act':''}" data-act="tab:${i}">${t}</button>`).join('')}</div>${body}`
+}
+function book(){
+let p=people[active]
+return `<main data-k="panel" data-k-level="surface-1" data-layout="floating" class="book">${head('世界档案',`<div class="booknav"><button class="on" data-act="list">人物图鉴</button><button data-act="events">环境事件</button>${mode==='hero'?'':'<button data-act="stories">场外故事</button>'}</div>`)}
+<div class="spread ${details?'':'list'}"><aside class="directory">${char(people[0],true)}${mode==='hero'?'':`<div class="row cap between"><b>人物图鉴 · ${people.length-1}</b>${btn('new','plus','新建人物')}</div>${tools()}<div class="roster" id="roster">${roster()}</div>`}</aside>
+<section class="folio"><div class="crumb"><div class="row"><button data-act="list" class="back">${ic('back',14)}名单</button>${mode==="hero"?"我的角色":`<div class="profileNav">${btn("prev","back","上一位人物")}<span><span class="personLabel">人物 </span>${p.id+1} / ${people.length}</span>${btn("next","arrow","下一位人物")}</div>`}</div><button data-act="edit:${p.id}">${ic('pen',15)} 编辑档案</button></div>
+<div class="portrait">${art(p.id,true)}<div class="basic"><div class="row"><span class="kicker">${p.tier}</span><small class="${p.here?'here':''}"><i class="dot"></i>${p.here?'在场':'离场'}</small></div><h1>${esc(p.name)}</h1><b>${esc(p.role)}</b><p>${esc(p.bio)}</p></div></div>
+${bio(p)}</section></div></main>`}
+function flow(time,icon,title,desc,action,link){return `<button class="flow" data-act="${action}"><span>${time}</span>${icon==='person'?av(1):`<span class="mark">${ic(icon,15)}</span>`}<span class="grow"><b>${title}</b><p>${desc}</p></span><span class="link">${link} ${ic('arrow',13)}</span></button>`}
+let draft=''
+function reader(){
+return `<main data-k="panel" data-k-level="surface-1" data-layout="floating" class="reader">${head('南港夜航','',false)}<article>
+<div class="sky">${ic('moon',16)} 第 42 楼　·　旧码头　21:40</div>
+<div class="prose" data-k="prose"><p>雾从海面漫上来，候船厅的窗子映出两个人的轮廓。最后一班渡轮还拴在岸边，连舷梯都没收。</p><p>“你看日期。”</p><p>林月把一张泛黄的船票推到你面前。钢印被雨水洇开了，只有那一行小字还清楚。那是三年前的今天。</p></div>
+<section class="fold" data-k="msg-threads"><div data-k-part="head" class="between foldhead"><button data-k-part="toggle" class="grow" aria-expanded="${open}" data-act="fold">${ic(open?'down':'arrow',16)}<b>世界推演</b><small>${mode==='hero'?'1 件已知事件':'本楼动态 · 含场外'}</small></button><button class="link" data-act="archive">${ic('book',16)}档案</button></div>
+${open?`<div class="feed">${flow('21:20','wave','渡轮停航','港务署封闭东航道，末班船滞留。','event:0','3 / 4')}
+${mode==='hero'?'':flow('21:35','person',esc(people[1].name)+' · 在场',esc(people[1].now),'p:1','档案')+
+flow('21:40',allowed('story')?'moon':'lock','场外故事',allowed('story')?story:'主角尚未知晓，人物与地点已隐藏。',allowed('story')?'story':'see:story',allowed('story')?'详情':'揭示')}</div>`:''}</section>
+<div class="rail">${people.filter(p=>p.here&&(p.id===0||mode!=='hero')).map(p=>`<button data-act="p:${p.id}">${av(p.id)}${p.id?esc(p.name):'我的角色'}</button>`).join('')}<span class="grow"></span><button class="link" style="border:0" data-act="events">环境事件 ${ic('arrow',14)}</button></div>
+<div class="choices"><button data-act="reply">${ic('star',15)} 问林月，这张票是从哪来的。</button><div class="row"><input id="reply" aria-label="回复草稿" value="${esc(draft)}" placeholder="写下你的行动…" maxlength="100"><button data-act="send" class="solid" data-k="button" data-variant="primary" aria-label="预览回复">${ic('send')}</button></div></div></article></main>`}
+function draw(){
+$('stage').className=view
+
+$('demo').innerHTML=`<nav class="nav">${['动态总览','人物图鉴','楼层阅读'].map((s,i)=>`<button data-act="view:${'ABC'[i]}" class="${'ABC'[i]===view?'active':''}"><i>${'ABC'[i]}</i>${s}</button>`).join('')}</nav>`+btn('size',phone?'desktop':'phone',phone?'桌面宽度':'手机宽度').replace('class="icon"','class="size"')
+root.classList.toggle('phone',phone)
+root.innerHTML=view==='A'?overview():view==='B'?book():reader()
+}
+const chips=ids=>`<div class="rail">${ids.filter(i=>!i||mode!=='hero').map(i=>`<button data-act="p:${i}">${av(i)}${esc(people[i].name)}</button>`).join('')}</div>`
+const footer=label=>`<div class="foot"><button type="button" data-act="back">取消</button><button class="solid" data-k="button" data-variant="primary" type="submit">${label}</button></div>`
+function show(page,push=true){
+if(push)navStack.push(page)
+let [kind,k]=page.split(':'),i=Number(k),p=people[i],e=events[i],title='',content=''
+if(kind==='p'){
+title=i?'人物图鉴':'我的角色';content=`<div class="lead">${av(i)}<div class="grow"><h2>${esc(p.name)}</h2><small>${p.tier} · ${esc(p.role)} · ${p.here?'在场':'离场'}</small></div>${btn('edit:'+i,'pen','编辑档案')}</div><p class="bodytext">${esc(p.bio)}</p>${bio(p)}`
+}else if(kind==='events'){
+title='环境事件';content=eventRows()+'<button class="link" data-act="settings">'+ic('tune')+'设置推演频率与事件上限</button>'
+}else if(kind==='event'){
+title=e.name;content=`<div class="between"><span class="tag">${i?'主角未知':'主角已知'}</span><small>${e.scope} · ${e.who}</small></div><p class="bodytext" style="margin:18px 0">${e.now}</p>${meter(e,i)}<div class="note">${i&&!allowed('event')?'':e.next}</div>${chips(e.ids)}<div class="foot"><button class="pill" data-act="dec:${i}">后退一格</button><button class="solid" data-k="button" data-variant="primary" data-act="inc:${i}">${e.n===e.of?'已完成':'推进一格'}</button></div>`
+}else if(kind==='story'){
+title='场外故事';content=`<div class="row">${ic('moon')}第 42 楼 · 钟楼与北堤</div><p style="line-height:2;margin:16px 0">${story}</p>${chips([3,2])}<p class="note">仅苏雨和陆远听到了这通电话。沈舟不知情。</p><button class="link" data-act="read">回到正文 ${ic('arrow')}</button>`
+}else if(kind==='stories'){title='场外故事';content=storyCard()}
+else if(kind==='archive'){
+title='世界档案';content=char(people[0],true)+`<div class="between"><button class="link" data-act="events">环境事件 ${ic('arrow',15)}</button>${mode==='hero'?'':'<button class="link" data-act="stories">场外故事 '+ic('arrow',15)+'</button>'}</div>`+(mode==='hero'?'':tools()+'<div class="roster" id="roster">'+roster()+'</div>')
+}else if(kind==='settings'){
+title='推演设置';content=`<form id="settings">${[['limit','环境事件上限',0,2,1,' 件'],['freq','冲突频率',0,2,.1,' 倍'],['actors','场外人物',0,3,1,' 人'],['words','场外故事篇幅',30,150,10,' 字']].map(([key,t,min,max,step,unit])=>`<label class="option">${t}<input name="${key}" type="range" min="${min}" max="${max}" step="${step}" value="${sim[key]}" aria-label="${t}"><output>${sim[key]}</output>${unit}</label>`).join('')}<p class="bodytext">数量或频率调到 0 即暂停该项。已有档案仍可查看。</p><small>预览只在本页保留设置，不调用模型。</small>${footer('保存设置')}</form>`
+}else if(kind==='edit'||kind==='new'){
+title=p?'编辑档案':'新建人物'
+content=`<form id="edit" data-id="${p?i:people.length}">${[['name','姓名'],['role','身份'],['place','地点'],['now','最近行动']].map(([key,t])=>`<label class="option">${t}<input name="${key}" maxlength="${key==='now'?48:8}" value="${esc(p?.[key]||'')}" required></label>`).join('')}${i===0?'':`<label class="option">定位<select name="tier">${['核心','主要配角','次要配角','边缘','龙套'].map(t=>`<option ${p?.tier===t?'selected':''}>${t}</option>`).join('')}</select></label><label class="option">在场状态<select name="here"><option value="1">在场</option><option value="0" ${p&&!p.here?'selected':''}>离场</option></select></label>`}${footer('保存档案')}</form>`
+}else if(kind==='send'){title='回复预览';content=`<p class="note">${esc(draft)}</p><small>仅为预览，不会发送给模型。</small>`}
+sheet.innerHTML=`<header data-k-part="head">${navStack.length>1?btn('back','back','上一级'):''}<h2 data-k-part="title" id="caption">${title}</h2>${mode==='mask'&&seen.size&&['events','stories','p'].includes(kind)?'<button class="unpeek" data-act="mask">遮住</button>':''}${btn('dismiss','close','关闭')}</header><div class="inner" data-k-part="body">${content}</div>`
+if(!sheet.open)sheet.showModal()
+sheet.scrollTop=0
+}
+
+let prev='A',timer
+function toast(t){$('toast').textContent=t;$('toast').hidden=false;clearTimeout(timer);timer=setTimeout(()=>$('toast').hidden=true,2000)}
+function dismiss(){sheet.close();navStack=[]}
+function back(){navStack.pop();if(navStack.length)show(navStack.at(-1),false);else dismiss()}
+function redraw(){draw();if(sheet.open)show(navStack.at(-1),false)}
+function go(v){dismiss();$('toast').hidden=true;view=v;active=mode==='hero'?0:1;filter=false;q='';tab=0;details=true;draw();scrollTo(0,0)}
+function search(){let block=(sheet.open?sheet:root).querySelector('.roster');if(block)block.innerHTML=roster()}
+shell.addEventListener('click',ev=>{
+let b=ev.target.closest('[data-act]')
+if(!b){if(ev.target===sheet){let r=sheet.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)dismiss()}return}
+let a=b.dataset.act,[op,key]=a.split(':'),i=Number(key)
+if(op==='view'){prev='';seen.clear();go(key)}
+else if(op==='mask'){seen.clear();redraw()}
+else if(op==='next'||op==='prev'){active=(active+people.length+(op==='next'?1:-1))%people.length;draw()}
+else if(op==='size'){phone=!phone;redraw()}
+else if(op==='dismiss')dismiss()
+else if(op==='back')back()
+else if(op==='read'){prev=view;go('C')}
+else if(op==='archive'&&prev&&prev!=='C'){let dest=prev;prev='';go(dest)}
+else if(op==='list'){details=false;draw();root.querySelector('#q')?.focus()}
+else if(op==='filter'){filter=!filter;redraw()}
+else if(op==='clear'){q='';filter=false;redraw()}
+else if(op==='see'){seen.add(key);redraw()}
+else if(op==='tab'){tab=i;redraw()}
+else if(op==='p'){
+if(mode==='hero'&&i)return
+if(view==='B'&&!sheet.open){if(active!==i&&tab!==1)tab=0;active=i;details=true;draw();if(root.clientWidth<741)scrollTo(0,0)}
+else{if(!sheet.open||!navStack.at(-1)?.startsWith('p:'))tab=0;show(a)}
+}
+else if(op==='fold'){open=!open;draw()}
+else if(op==='reply'){draft='这张票是从哪来的？';$('reply').value=draft;$('reply').focus()}
+else if(op==='send'&&!draft.trim())$('reply').focus()
+else if(op==='inc'||op==='dec'){let e=events[i];e.n=Math.min(e.of,Math.max(0,e.n+(op==='inc'?1:-1)));redraw()}
+else show(a)
+})
+shell.addEventListener('input',e=>{
+let el=e.target
+if(el.id==='q'){q=el.value;search()}
+if(el.type==='range')el.nextElementSibling.textContent=el.value
+if(el.id==='reply')draft=el.value
+})
+shell.addEventListener('change',e=>{
+if(e.target.id==='mode'){mode=e.target.value;seen.clear();tab=0;if(mode==='hero')active=0;details=true;draw()}
+})
+sheet.addEventListener('cancel',e=>{e.preventDefault();back()})
+sheet.addEventListener('submit',ev=>{
+ev.preventDefault();let form=ev.target,data=Object.fromEntries(new FormData(form))
+if(form.id==='settings'){for(let k in sim)sim[k]=Number(data[k]);back();toast('已保存到本页');return}
+let i=Number(form.dataset.id)
+if(!people[i])people.push({id:i,bio:'新加入的人物。',know:'暂无记录',secret:'暂无记录',kind:'未知',source:'待确认',plan:'待确认'})
+data.here=i===0||data.here==='1';Object.assign(people[i],data)
+active=i;details=true;dismiss();draw();toast('档案已更新')
+})
+prev='';startSkins();go(view)
+</script></html>
