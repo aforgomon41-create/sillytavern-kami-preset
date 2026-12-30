@@ -216,7 +216,7 @@ export interface PreviewSlotState {
   activeImageId: string;
   activeUrl: string;
 }
-export type VisualProseZone = 'all' | 'head' | 'upper' | 'lower' | 'back';
+export type VisualProseZone = 'all' | 'head' | 'neck' | 'upper' | 'lower' | 'back';
 export interface VisualProseSegment {
   id?: string;
   label?: string;

@@ -31,8 +31,9 @@ export var OUTFIT_PART_FIELDS = [
 export var PROSE_ZONE_OPTIONS = [
   { value: 'all', label: '通用' },
   { value: 'head', label: '头部/面部' },
-  { value: 'upper', label: '上身/肩胸' },
-  { value: 'lower', label: '下身/鞋袜' },
+  { value: 'neck', label: '颈肩/领口' },
+  { value: 'upper', label: '胸腰/上身' },
+  { value: 'lower', label: '下身/胯腿' },
   { value: 'back', label: '背面' }
 ];
 
@@ -686,7 +687,7 @@ export function normalizeTagList(v) {
   return out;
 }
 
-var PROSE_ZONES = { all: 1, head: 1, upper: 1, lower: 1, back: 1 };
+var PROSE_ZONES = { all: 1, head: 1, neck: 1, upper: 1, lower: 1, back: 1 };
 
 export function normalizeProseSegment(raw, idx) {
   var obj = null, rawText = '', explicitWeight;

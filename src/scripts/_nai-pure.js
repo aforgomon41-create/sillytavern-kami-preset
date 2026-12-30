@@ -730,7 +730,7 @@ function matchVisualChar(charEntry, visualChars) {
 
 var NAI_TRAIT_ORDER = ['gender', 'age', 'body', 'hairColor', 'hairStyle', 'eyes', 'face', 'species', 'accessories', 'extra'];
 var NAI_OUTFIT_ORDER = ['dress', 'top', 'bottom', 'outer', 'legwear', 'footwear', 'accessories', 'extra'];
-var NAI_PROSE_ZONES = { all: 1, head: 1, upper: 1, lower: 1, back: 1 };
+var NAI_PROSE_ZONES = { all: 1, head: 1, neck: 1, upper: 1, lower: 1, back: 1 };
 
 function naiNormProseSegment(raw, idx) {
   var obj = null, rawText = '', explicitWeight;
@@ -880,11 +880,11 @@ function naiFilterProseByViewport(proseList, vp) {
     if (!seg || seg.enabled === false) { return false; }
     var z = seg.zone || 'all';
     if (z === 'all') { return true; }
-    if (vp.crop === 'face_closeup') { return z === 'head' || z === 'upper'; }
-    if (vp.crop === 'portrait_bust') { return z === 'head' || z === 'upper' || (vp.backOnly && z === 'back'); }
-    if (vp.crop === 'upper_body') { return z !== 'lower'; }
+    if (vp.crop === 'face_closeup') { return z === 'head'; }
+    if (vp.crop === 'portrait_bust') { return z === 'head' || z === 'neck' || (vp.backOnly && z === 'back'); }
+    if (vp.crop === 'upper_body') { return z === 'head' || z === 'neck' || z === 'upper' || z === 'back'; }
     if (vp.crop === 'lower_closeup') { return z === 'lower' || (vp.backOnly && z === 'back'); }
-    if (vp.crop === 'hand_closeup') { return z === 'upper' || z === 'all'; }
+    if (vp.crop === 'hand_closeup') { return false; }
     return true;
   });
 }
@@ -960,13 +960,16 @@ var NAI_FEET_CLOTH_BLOCKERS = [
 ];
 var NAI_OFFSCREEN_LOWER_KEYS = {
   'bare legs': 1, 'barefoot': 1, 'bare feet': 1, 'no panties': 1, 'pussy': 1, 'ass': 1,
-  'bare thighs': 1, 'thigh gap': 1, 'bottomless': 1, 'penis': 1
+  'bare thighs': 1, 'thigh gap': 1, 'bottomless': 1, 'penis': 1,
+  'clitoral piercing': 1, 'genital piercing': 1, 'pussy piercing': 1
 };
 var NAI_OFFSCREEN_FACE_CLOSEUP_KEYS = {
-  'navel': 1, 'bare breasts': 1, 'breasts': 1, 'nipples': 1, 'areolae': 1, 'midriff': 1, 'bare midriff': 1, 'stomach': 1
+  'navel': 1, 'bare breasts': 1, 'breasts': 1, 'nipples': 1, 'areolae': 1, 'midriff': 1, 'bare midriff': 1, 'stomach': 1,
+  'nipple piercing': 1, 'nipple piercings': 1, 'nipple ring': 1, 'nipple rings': 1, 'navel piercing': 1
 };
 var NAI_OFFSCREEN_BACK_KEYS = {
-  'cleavage': 1, 'nipples': 1, 'areolae': 1, 'navel': 1, 'bare breasts': 1, 'breasts': 1
+  'cleavage': 1, 'nipples': 1, 'areolae': 1, 'navel': 1, 'bare breasts': 1, 'breasts': 1,
+  'nipple piercing': 1, 'nipple piercings': 1, 'nipple ring': 1, 'nipple rings': 1, 'navel piercing': 1
 };
 var NAI_FEMALE_ONLY_ANATOMY_KEYS = {
   'bare breasts': 1, 'breasts': 1, 'areolae': 1, 'cleavage': 1, 'sideboob': 1, 'underboob': 1,
@@ -1368,8 +1371,8 @@ function pruneOutfitSlotsForViewport(slots, vp, isMale) {
     for (var j = 0; j < arr.length; j++) {
       var tk = naiNormTagKey(arr[j]);
       if (isMale && NAI_FEMALE_ONLY_ANATOMY_KEYS[tk]) { continue; }
-      if (vp && (vp.crop === 'face_closeup' || vp.crop === 'portrait_bust' || vp.crop === 'upper_body') && NAI_OFFSCREEN_LOWER_KEYS[tk]) { continue; }
-      if (vp && vp.crop === 'face_closeup' && NAI_OFFSCREEN_FACE_CLOSEUP_KEYS[tk]) { continue; }
+      if (vp && (vp.crop === 'face_closeup' || vp.crop === 'portrait_bust' || vp.crop === 'upper_body' || vp.crop === 'hand_closeup') && NAI_OFFSCREEN_LOWER_KEYS[tk]) { continue; }
+      if (vp && (vp.crop === 'face_closeup' || vp.crop === 'portrait_bust' || vp.crop === 'hand_closeup') && NAI_OFFSCREEN_FACE_CLOSEUP_KEYS[tk]) { continue; }
       if (vp && vp.backOnly && NAI_OFFSCREEN_BACK_KEYS[tk]) { continue; }
       out.push(arr[j]);
     }

@@ -10,14 +10,16 @@ import type { VisualProseSegment, VisualProseZone } from './toolbox-types';
 const ZONE_OPTIONS: Array<{ value: VisualProseZone; label: string }> = [
   { value: 'all', label: '通用' },
   { value: 'head', label: '头部/面部' },
-  { value: 'upper', label: '上身/肩胸' },
-  { value: 'lower', label: '下身/鞋袜' },
+  { value: 'neck', label: '颈肩/领口' },
+  { value: 'upper', label: '胸腰/上身' },
+  { value: 'lower', label: '下身/胯腿' },
   { value: 'back', label: '背面' }
 ];
 const ZONE_LABEL: Record<VisualProseZone, string> = {
   all: '通用',
   head: '头部',
-  upper: '上身',
+  neck: '颈肩',
+  upper: '胸腰',
   lower: '下身',
   back: '背面'
 };
@@ -38,7 +40,7 @@ function extractOuterWeight(rawText: string): { text: string; weight: number | u
 
 function normZone(z: unknown): VisualProseZone {
   const s = String(z || '').trim().toLowerCase();
-  if (s === 'head' || s === 'upper' || s === 'lower' || s === 'back') { return s; }
+  if (s === 'head' || s === 'neck' || s === 'upper' || s === 'lower' || s === 'back') { return s; }
   return 'all';
 }
 

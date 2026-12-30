@@ -129,7 +129,7 @@ export var DEFAULT_POSTPROC_WARDROBE_PROMPT = [
   '- **自然语言描述段 `prose`（复杂结构、复合装饰与部位连接关系）**：',
   '  - 简单基础特征（发色/瞳色/肤色/单品颜色长度等）继续写结构化 `traits.*` / `parts.*`，便于标签检索、`tempRemove` 局部脱衣与复用；',
   '  - 遇到短 Danbooru Tag 难以精确表达的**复杂结构**（不对称披肩与链扣连接、多层叠穿裁剪与开衩走向、机械义肢/外骨骼关节、异形角翼与光环相对排布）、**复合装饰**（特定部位刺绣纹样、宝石镶嵌、缎带缠绕路径、徽章流苏层次）或特殊材质/战损/纹身走向时，**主动写入** `visual.characters.<id>.prose` 或 `visual.outfits.<id>.prose`；',
-  '  - `prose` 为对象数组：`[{ "label": "简短中文标题", "text": "简洁画面导向的英文自然语言句（禁英文双引号）", "weight": 1.2, "zone": "all|head|upper|lower|back" }]`。建议单个实体 `0~3` 段、每段聚焦单一复杂结构（约 10~35 英文词），按主次设整段 `weight`（默认 `1`，常用 `0.8~1.5`）；`zone` 可选，便于近景裁切时自动隐藏视口外描述（如裙摆刺绣填 `lower`，背翼填 `back`）。',
+  '  - `prose` 为对象数组：`[{ "label": "简短中文标题", "text": "简洁画面导向的英文自然语言句（禁英文双引号）", "weight": 1.2, "zone": "all|head|neck|upper|lower|back" }]`。建议单个实体 `0~3` 段、每段聚焦单一复杂结构（约 10~35 英文词），按主次设整段 `weight`（默认 `1`，常用 `0.8~1.5`）；`zone` 可选，便于近景裁切时自动隐藏视口外描述（如耳饰填 `head`，领口/项链/肩章填 `neck`，胸饰/腰带填 `upper`，裙摆/下身饰品填 `lower`，背翼填 `back`）。',
   '- 无任何新增或永久变更时，`solve_ops` 返回 `[]`。'
 ].join('\n');
 
@@ -375,7 +375,7 @@ var PP_VISUAL_FIELDS = ['kind', 'name', 'folder', 'aliases', 'nameTag', 'copyrig
 var PP_ALLOWED_SOLVE_OPS = ['$set', '$push', '$pull', '$unset'];
 var PP_ALLOWED_NARR_HINT_FIELDS = ['name', 'role', 'appearanceText', 'tier'];
 var PP_TAG_ARRAY_LEAF_KEYS = { aliases: 1, defaultUc: 1, uc: 1 };
-var PP_PROSE_ZONES = { all: 1, head: 1, upper: 1, lower: 1, back: 1 };
+var PP_PROSE_ZONES = { all: 1, head: 1, neck: 1, upper: 1, lower: 1, back: 1 };
 
 function ppNormalizeProseSegment(raw, idx) {
   var obj = null, rawText = '', explicitWeight;

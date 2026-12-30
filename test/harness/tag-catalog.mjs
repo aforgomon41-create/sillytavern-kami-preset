@@ -347,6 +347,8 @@ eq(tc.normalizeProseSegment('1.35::an ornate cloak, fastened with gold chains::'
 eq(tc.normalizeProseSegment({ id: 'p2', label: '引号清洗', text: '1.2::wearing "royal" badge 2::', zone: 'UPPER', enabled: true }, 1), {
   id: 'p2', label: '引号清洗', text: 'wearing royal badge 2', weight: 1.2, zone: 'upper', enabled: true
 }, '对象规范化自动剥离英文双引号、嵌套权重与小写化 zone');
+eq(tc.PROSE_ZONE_OPTIONS.map(o => o.value), ['all', 'head', 'neck', 'upper', 'lower', 'back'], 'PROSE_ZONE_OPTIONS 含 6 档适用区域');
+eq(tc.normalizeProseSegment({ text: 'silver choker', zone: 'NECK' }, 0).zone, 'neck', 'normalizeProseSegment 支持 neck 区域并小写化');
 eq(tc.formatProseSegment({ text: 'silver rune number 3', weight: 1.25, enabled: true }), '1.25::silver rune number 3 ::', 'formatProseSegment 数字结尾补空格防 :: 碰撞');
 eq(tc.formatProseSegment({ text: 'disabled prose', weight: 1.4, enabled: false }), '', '停用 prose 段不输出');
 const normCharProse = tc.normalizeVisualChar({

@@ -732,7 +732,8 @@ pvSvc.shutdown();
       name: '复合礼装',
       parts: { top: ['white blouse'], bottom: ['crimson pleated skirt'], legwear: ['black thighhighs'], footwear: ['leather boots'] },
       prose: [
-        { id: 'p_up', label: '肩甲链扣', text: 'an asymmetrical crimson cloak, fastened at the right shoulder with a brass chain and gold embroidery', weight: 1.3, zone: 'upper', enabled: true },
+        { id: 'p_neck', label: '肩甲链扣', text: 'an asymmetrical crimson cloak, fastened at the right shoulder with a brass chain and gold embroidery', weight: 1.3, zone: 'neck', enabled: true },
+        { id: 'p_up', label: '胸腰束饰', text: 'a laced velvet corset bodice with twin silver brooches at the waist', weight: 1.25, zone: 'upper', enabled: true },
         { id: 'p_low', label: '裙摆纹章', text: 'a double-layered skirt hem stitched with golden compass motifs, tiny bells along the border', weight: 1.2, zone: 'lower', enabled: true },
         { id: 'p_off', label: '停用段', text: 'should never appear when disabled', weight: 1.5, zone: 'all', enabled: false }
       ],
@@ -812,7 +813,7 @@ pvSvc.shutdown();
   });
   ok(!newModeProse.charCaptions[0].prompt.includes('asymmetrical crimson cloak'), 'clothingMode:new 时跳过衣柜 prose');
 
-  /* 2) 近景裁剪对穿衣角色同样生效（下身槽位与 lower prose 自动裁除） */
+  /* 2) 近景裁剪对穿衣角色同样生效（胸肩头像保留 neck，裁除 upper/lower prose 与下身槽位） */
   const bustArmored = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
     parsed: { scene: '1girl, portrait, soft lighting', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_armored', prompt: 'smiling' }] },
@@ -820,8 +821,83 @@ pvSvc.shutdown();
     visualOutfits: complexOutfits,
     useWardrobe: true
   });
-  ok(bustArmored.charCaptions[0].prompt.includes('white blouse') && bustArmored.charCaptions[0].prompt.includes('asymmetrical crimson cloak'), '胸肩头像保留上衣与 upper prose');
+  ok(bustArmored.charCaptions[0].prompt.includes('white blouse') && bustArmored.charCaptions[0].prompt.includes('asymmetrical crimson cloak'), '胸肩头像保留上衣与 neck prose');
+  ok(!bustArmored.charCaptions[0].prompt.includes('velvet corset bodice'), '胸肩头像自动裁掉胸腰 upper prose');
   ok(!bustArmored.charCaptions[0].prompt.includes('crimson pleated skirt') && !bustArmored.charCaptions[0].prompt.includes('black thighhighs') && !bustArmored.charCaptions[0].prompt.includes('double-layered skirt hem'), '胸肩头像自动裁掉视口外裙子/袜子/靴子与 lower prose');
+
+  /* 2b) 6 档 zone 边界 + 穿刺词近景/背影裁切回归 */
+  const piercedOutfits = {
+    o_pierced: {
+      id: 'o_pierced',
+      name: '穿刺裸饰',
+      parts: {
+        top: ['1.15::nipple piercing::'],
+        bottom: ['1.15::clitoral piercing::', 'genital piercing'],
+        dress: ['1.35::completely nude::', '1.25::no clothes::'],
+        extra: ['navel piercing', 'bare breasts', 'nipples']
+      },
+      prose: [
+        { id: 'zp_all', label: '总览', text: 'warm natural bare skin texture', weight: 1.0, zone: 'all', enabled: true },
+        { id: 'zp_head', label: '耳饰', text: 'a tiny pearl stud on her ear', weight: 1.1, zone: 'head', enabled: true },
+        { id: 'zp_neck', label: '颈链', text: 'a slender rose gold choker necklace', weight: 1.1, zone: 'neck', enabled: true },
+        { id: 'zp_up', label: '乳环', text: 'twin rose gold nipple barbell chains', weight: 1.1, zone: 'upper', enabled: true },
+        { id: 'zp_low', label: '阴蒂环', text: 'a heart pink diamond clitoral hoop', weight: 1.1, zone: 'lower', enabled: true },
+        { id: 'zp_back', label: '背纹', text: 'a delicate crescent mark on her upper back', weight: 1.1, zone: 'back', enabled: true }
+      ],
+      uc: ['clothes']
+    }
+  };
+  const piercedFace = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, close-up, face focus, -1.5::full body::', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_pierced', prompt: 'blushing' }] },
+    visualChars: complexChars,
+    visualOutfits: piercedOutfits,
+    useWardrobe: true
+  });
+  ok(piercedFace.charCaptions[0].prompt.includes('warm natural bare skin texture') && piercedFace.charCaptions[0].prompt.includes('tiny pearl stud'), '面部特写保留 all 与 head prose');
+  ok(!piercedFace.charCaptions[0].prompt.includes('slender rose gold choker') && !piercedFace.charCaptions[0].prompt.includes('twin rose gold nipple barbell chains') && !piercedFace.charCaptions[0].prompt.includes('heart pink diamond clitoral hoop'), '面部特写裁除 neck / upper / lower prose');
+  ok(!piercedFace.charCaptions[0].prompt.includes('nipple piercing') && !piercedFace.charCaptions[0].prompt.includes('clitoral piercing') && !piercedFace.charCaptions[0].prompt.includes('navel piercing'), '面部特写裁除乳环/阴蒂环/脐环标签');
+
+  const piercedBust = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, portrait, soft lighting', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_pierced', prompt: 'smiling' }] },
+    visualChars: complexChars,
+    visualOutfits: piercedOutfits,
+    useWardrobe: true
+  });
+  ok(piercedBust.charCaptions[0].prompt.includes('warm natural bare skin texture') && piercedBust.charCaptions[0].prompt.includes('tiny pearl stud') && piercedBust.charCaptions[0].prompt.includes('slender rose gold choker'), '肩上胸像保留 all / head / neck prose');
+  ok(!piercedBust.charCaptions[0].prompt.includes('twin rose gold nipple barbell chains') && !piercedBust.charCaptions[0].prompt.includes('heart pink diamond clitoral hoop'), '肩上胸像裁除 upper / lower prose');
+  ok(!piercedBust.charCaptions[0].prompt.includes('nipple piercing') && !piercedBust.charCaptions[0].prompt.includes('clitoral piercing') && !piercedBust.charCaptions[0].prompt.includes('navel piercing'), '肩上胸像裁除乳环/阴蒂环/脐环标签');
+
+  const piercedUpper = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, upper body, indoor', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_pierced', prompt: 'standing' }] },
+    visualChars: complexChars,
+    visualOutfits: piercedOutfits,
+    useWardrobe: true
+  });
+  ok(piercedUpper.charCaptions[0].prompt.includes('tiny pearl stud') && piercedUpper.charCaptions[0].prompt.includes('slender rose gold choker') && piercedUpper.charCaptions[0].prompt.includes('twin rose gold nipple barbell chains') && piercedUpper.charCaptions[0].prompt.includes('nipple piercing'), '半身视口保留 head / neck / upper prose 与乳环标签');
+  ok(!piercedUpper.charCaptions[0].prompt.includes('heart pink diamond clitoral hoop') && !piercedUpper.charCaptions[0].prompt.includes('clitoral piercing'), '半身视口裁除 lower prose 与阴蒂环标签');
+
+  const piercedHand = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, extreme close-up, hand focus, head out of frame', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_pierced', prompt: 'holding cup' }] },
+    visualChars: complexChars,
+    visualOutfits: piercedOutfits,
+    useWardrobe: true
+  });
+  ok(piercedHand.charCaptions[0].prompt.includes('warm natural bare skin texture'), '手部特写保留 all prose');
+  ok(!piercedHand.charCaptions[0].prompt.includes('tiny pearl stud') && !piercedHand.charCaptions[0].prompt.includes('slender rose gold choker') && !piercedHand.charCaptions[0].prompt.includes('twin rose gold nipple barbell chains') && !piercedHand.charCaptions[0].prompt.includes('heart pink diamond clitoral hoop') && !piercedHand.charCaptions[0].prompt.includes('crescent mark'), '手部特写裁除 head / neck / upper / lower / back prose');
+  ok(!piercedHand.charCaptions[0].prompt.includes('nipple piercing') && !piercedHand.charCaptions[0].prompt.includes('clitoral piercing') && !piercedHand.charCaptions[0].prompt.includes('navel piercing'), '手部特写裁除穿刺标签');
+
+  const piercedBack = naiPure.composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, upper body, from behind', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_pierced', prompt: 'standing' }] },
+    visualChars: complexChars,
+    visualOutfits: piercedOutfits,
+    useWardrobe: true
+  });
+  ok(piercedBack.charCaptions[0].prompt.includes('crescent mark') && !piercedBack.charCaptions[0].prompt.includes('nipple piercing') && !piercedBack.charCaptions[0].prompt.includes('navel piercing'), '纯背影保留 back prose 并裁除正面乳环/脐环标签');
 
   /* 3) 下身特写裁掉头脸发色上装与 head prose */
   const lowerArmored = naiPure.composeNaiPrompt({

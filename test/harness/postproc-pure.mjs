@@ -380,6 +380,19 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   eq(proseOps.ops[1].$set['visual.characters.legacy_c.prose'][0].text, 'a long scar across her left shoulder, faded near the collarbone', '$push 绝不按逗号拆碎 prose');
   eq(proseOps.ops[2].$set['visual.outfits.o_cloak.prose'].length, 2, '已有 prose 的衣服 $push 合并为 2 段并转为 $set');
   eq(proseOps.ops[3].$set['visual.characters.lin_yue.prose'].length, 0, '$pull 支持按 label 精确移除 prose 段');
+  ok(protoStr.includes('all|head|neck|upper|lower|back'), 'SOLVE 协议说明包含 6 档 prose zone');
+  const neckOps = sanitizeIllustrationSolveOps([
+    {
+      $set: {
+        'visual.outfits.o_choker': {
+          name: '银项圈',
+          parts: { accessories: ['silver choker'] },
+          prose: [{ label: '颈链', text: 'a slender silver choker with a small sapphire drop', zone: 'NECK' }]
+        }
+      }
+    }
+  ], {});
+  eq(neckOps.ops[0].$set['visual.outfits.o_choker'].prose[0].zone, 'neck', 'sanitizeIllustrationSolveOps 保留并小写化 neck 区域');
 }
 
 console.log('✓ 二次处理纯逻辑：' + count + ' 项通过');
