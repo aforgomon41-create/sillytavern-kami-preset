@@ -333,7 +333,8 @@
       var ctx = stCtx();
       var toolbox = HOST && HOST.KamiToolbox;
       var hint = sceneWeatherHint(chat, ctx && ctx.chatId, ctx && ctx.chat, weatherSwipe,
-        toolbox && typeof toolbox.isCompressedFloor === 'function' ? toolbox.isCompressedFloor : null);
+        toolbox && typeof toolbox.isCompressedFloor === 'function' ? toolbox.isCompressedFloor : null,
+        pp && typeof pp.getWeatherFrequency === 'function' ? pp.getWeatherFrequency() : 1);
       if (hint) { toInject.push(hint); }
       var pendingResume = HOST && HOST.__kamiResumePending;
       var resuming = pendingResume && pendingResume.armedAt && Date.now()-pendingResume.armedAt<=60000;

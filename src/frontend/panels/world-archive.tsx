@@ -55,7 +55,7 @@ const KNOWLEDGE_TONES: Record<KnowledgeType, 'success' | 'info' | 'warning' | 'd
 };
 
 const DEFAULT_SETTINGS: WorldSettings = {
-  mode: 'mask', display: 'closed', events: 1, actors: 1, length: 1, frequency: 1, affinity: 50, growth: 1, avoid: 0, cooldown: 0,
+  mode: 'mask', display: 'closed', events: 1, actors: 1, length: 1, frequency: 1, weatherFrequency: 1, affinity: 50, growth: 1, avoid: 0, cooldown: 0,
   weights: [], directions: [], intensity: [], debug: false
 };
 
@@ -2610,7 +2610,7 @@ export function WorldArchive({ api, initialId: requestedId, initialPage, setting
     if (mode!=='hero' && data.archive && data.world && (data.settings.actors>0 || data.stories.length)) {
       list.push({ key: 'stories', label: '场外故事' });
     }
-    if (hasSettings && (data.archive || data.world)) { list.push({ key: 'settings', label: '推演设置' }); }
+    if (hasSettings) { list.push({ key: 'settings', label: '推演设置' }); }
     return list;
   }, [data.archive, data.world, data.settings.actors, data.stories.length, hasSettings, mode]);
 

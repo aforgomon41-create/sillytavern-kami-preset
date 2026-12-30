@@ -19,6 +19,7 @@ export function worldSettings(input) {
     actors: Math.round(worldNumber(s.actors, 2, 0, 3)),
     length: Math.round(worldNumber(s.length, 100, 30, 150)),
     frequency: worldNumber(s.frequency, 1, 0, 2),
+    weatherFrequency: worldNumber(s.weatherFrequency, 1, 0, 2),
     growth: worldNumber(s.growth, 1, 0.1, 3),
     affinity: worldNumber(s.affinity, 0.8, 0, 1),
     avoid: Math.round(worldNumber(s.avoid, 3, 0, 10)),

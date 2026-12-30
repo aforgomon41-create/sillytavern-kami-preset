@@ -163,6 +163,54 @@ test('七项气象共用一个画布，主天气不变时也响应能见度、�
   fx.dispose();
 });
 
+test('电脑和手机的云雾底纹、飘动雾团不越界，日光按面积和亮度减弱', () => {
+  for (const [width,height] of [[1440,900],[390,844]] as const) {
+    const { win, doc } = makeDom();
+    const { shadow, host } = mount(win);
+    Object.defineProperties(host,{clientWidth:{value:width},clientHeight:{value:height}});
+    let tick: FrameRequestCallback;
+    win.requestAnimationFrame = cb => { tick=cb; return 1; };
+    win.cancelAnimationFrame = () => {};
+    const draws: {tile:boolean;y:number;h:number;alpha:number}[] = [];
+    const lights: {radius:number;color:string}[] = [];
+    const noop = () => {};
+    win.HTMLCanvasElement.prototype.getContext = function () {
+      return {
+        globalAlpha:1, save:noop, restore:noop, clearRect:noop, fillRect:noop, setTransform:noop,
+        scale:noop, translate:noop, rotate:noop, arc:noop, fill:noop, beginPath:noop,
+        createImageData:(w:number,h:number)=>({data:new Uint8ClampedArray(w*h*4)}), putImageData:noop,
+        createRadialGradient:(_x:number,_y:number,_r:number,_a:number,_b:number,radius:number)=>({
+          addColorStop:(offset:number,color:string)=>{ if (!offset) lights.push({radius,color}); }
+        }),
+        drawImage(this:{globalAlpha:number},img:HTMLCanvasElement,_x:number,y:number,_w:number,h:number) {
+          draws.push({tile:img.height===88,y,h,alpha:this.globalAlpha});
+        }
+      };
+    } as unknown as typeof win.HTMLCanvasElement.prototype.getContext;
+    const fx = new WeatherFx(shadow,{motion:()=>'full',reducedMotion:()=>false,level:()=>'medium'});
+    let opacity = 0;
+    for (const [label,limit] of [['薄雾',0.08],['雾',0.16],['浓雾',0.25],['阴',0.13]] as const) {
+      const fog = label !== '阴';
+      publishSceneWeather(doc,sig(fog?'fog':'cloud',label));
+      for (let i=1;i<=18;i++) {
+        draws.length=0;
+        tick!(i*50);
+      }
+      const tiles = draws.filter(d=>d.tile), blobs=draws.filter(d=>!d.tile);
+      assert.equal(tiles[0]!.h,height*limit);
+      assert.ok(blobs.length>0);
+      assert.ok(blobs.every(d=>fog ? d.y>=height*(1-limit)-0.001 : d.y+d.h<=height*limit+0.001));
+      if (fog) { assert.ok(tiles[0]!.alpha>opacity); opacity=tiles[0]!.alpha; }
+    }
+    lights.length=0;
+    publishSceneWeather(doc,sig('sun','晴'));
+    tick!(20);
+    assert.ok(lights[0]!.radius<=Math.max(width,height)*0.66/Math.sqrt(3)+0.001);
+    assert.ok(lights[0]!.color.endsWith(',0.103)'));
+    fx.dispose();
+  }
+});
+
 test('天气广播：同值不重复发；每个天气类型都能建出粒子，且轻 ≤ 中 ≤ 强、强 > 轻', () => {
   const { win, doc } = makeDom();
   const { shadow } = mount(win);
