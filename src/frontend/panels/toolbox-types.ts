@@ -266,6 +266,7 @@ export interface VisualCharData {
   motivation?: string;
   nsfwModel?: string;
   nsfwTraits?: string;
+  narrativeExtra?: Record<string, unknown>;
 }
 export interface CharTemplate extends VisualCharData {
   id: string; name: string; aliases: string[]; nameTag: string;
@@ -370,6 +371,12 @@ export interface ImageGenBridge {
   deleteOutfitTemplate?(id: string): void;
   restoreBuiltinTemplates?(): { chars: number; outfits: number };
   importTspCharacters(txt: string): number;
+  parseCharactersImport?(txt: string): CharTemplate[];
+  importCharacters?(items: CharTemplate[], scope: 'tpl' | 'chat'): Promise<number>;
+  exportCharactersData?(items: Array<CharTemplate | SolveCharEntry>): unknown;
+  parseOutfitsImport?(txt: string): OutfitRecord[];
+  importOutfits?(items: OutfitRecord[], scope: 'tpl' | 'chat'): Promise<number>;
+  exportOutfitsData?(items: OutfitRecord[]): unknown;
   solveConnect(): Promise<boolean>;
   solveUpsertChar(id: string, narrative: Record<string, unknown> | null, visual: Record<string, unknown> | null): Promise<string>;
   solveRemoveChar(id: string): Promise<void>;

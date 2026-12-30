@@ -1843,7 +1843,161 @@ export function createKamiImageService(env) {
     save(); notifyGlobal();
     return folders;
   }
+  function sanitizeImportId(raw) {
+    return String(raw === undefined || raw === null ? '' : raw).trim().replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
+  }
+  function parseCharactersImportSvc(txt) {
+    if (typeof parseCharactersImport === 'function') { return parseCharactersImport(txt); }
+    throw new Error('当前运行环境缺少角色导入解析器');
+  }
+  function exportCharactersDataSvc(items) {
+    if (typeof exportCharactersData === 'function') { return exportCharactersData(items); }
+    return { format: 'kami-characters-v1', exportedAt: new Date().toISOString(), characters: Array.isArray(items) ? items : [] };
+  }
+  function parseOutfitsImportSvc(txt) {
+    if (typeof parseOutfitsImport === 'function') { return parseOutfitsImport(txt); }
+    throw new Error('当前运行环境缺少衣服导入解析器');
+  }
+  function exportOutfitsDataSvc(items) {
+    if (typeof exportOutfitsData === 'function') { return exportOutfitsData(items); }
+    return { format: 'kami-outfits-v1', exportedAt: new Date().toISOString(), outfits: Array.isArray(items) ? items : [] };
+  }
+  var IMPORT_CHAR_NARR_KEYS = ['role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits'];
+  async function importCharacters(items, scope) {
+    var targetScope = scope === 'chat' ? 'chat' : 'tpl';
+    var list = Array.isArray(items) ? items : [];
+    var added = 0;
+    if (targetScope === 'tpl') {
+      var usedTplIds = new Set();
+      for (var ei = 0; ei < state.charTemplates.length; ei++) {
+        if (state.charTemplates[ei] && state.charTemplates[ei].id) { usedTplIds.add(String(state.charTemplates[ei].id).trim()); }
+      }
+      for (var i = 0; i < list.length; i++) {
+        var raw = list[i];
+        if (!raw || typeof raw !== 'object') { continue; }
+        var candId = sanitizeImportId(raw.id);
+        var id = (candId && candId.indexOf('builtin-') !== 0 && !usedTplIds.has(candId)) ? candId : imUid('tpl');
+        while (usedTplIds.has(id)) { id = imUid('tpl'); }
+        usedTplIds.add(id);
+        var rec = typeof normalizeVisualChar === 'function'
+          ? normalizeVisualChar(Object.assign({}, raw, { id: id, builtin: false, userEdited: false }), id)
+          : Object.assign({ id: id, name: '新角色', aliases: [], nameTag: '', base: '', wardrobe: '', outfits: {}, defaultUc: [] }, raw, { id: id, builtin: false, userEdited: false });
+        if (!rec) { continue; }
+        state.charTemplates.push(rec);
+        if (rec.folder && state.charFolders.indexOf(rec.folder) < 0) { state.charFolders.push(rec.folder); }
+        added++;
+      }
+      save(); notifyGlobal();
+      return added;
+    }
+    if (!solve || !solve.ready()) { throw new Error('当前聊天 SOLVE 变量尚未就绪，无法导入到当前聊天'); }
+    var existingChars = solve.getAllCharacters() || [];
+    var usedChatIds = new Set();
+    for (var ci = 0; ci < existingChars.length; ci++) {
+      if (existingChars[ci] && existingChars[ci].id) { usedChatIds.add(String(existingChars[ci].id).trim()); }
+    }
+    var curFolders = (typeof solve.getVisualFolders === 'function' ? (solve.getVisualFolders() || {}).characters : []) || [];
+    var knownFolders = new Set(Array.isArray(curFolders) ? curFolders.map(function (f) { return String(f || '').trim(); }).filter(Boolean) : []);
+    for (var j = 0; j < list.length; j++) {
+      var craw = list[j];
+      if (!craw || typeof craw !== 'object') { continue; }
+      var ccand = sanitizeImportId(craw.id);
+      var cid = (ccand && ccand.indexOf('builtin-') !== 0 && !usedChatIds.has(ccand)) ? ccand : imUid('ch');
+      while (usedChatIds.has(cid)) { cid = imUid('ch'); }
+      usedChatIds.add(cid);
+      var crec = typeof normalizeVisualChar === 'function'
+        ? normalizeVisualChar(Object.assign({}, craw, { id: cid, builtin: false, userEdited: false }), cid)
+        : Object.assign({ id: cid, name: '新角色', aliases: [], nameTag: '', base: '', wardrobe: '', outfits: {}, defaultUc: [] }, craw, { id: cid, builtin: false, userEdited: false });
+      if (!crec) { continue; }
+      var narr = { name: crec.name || cid };
+      for (var ni = 0; ni < IMPORT_CHAR_NARR_KEYS.length; ni++) {
+        var nk = IMPORT_CHAR_NARR_KEYS[ni];
+        if (typeof crec[nk] === 'string') { narr[nk] = crec[nk]; }
+      }
+      if (!narr.tier) { narr.tier = '配角'; }
+      if (crec.narrativeExtra && typeof crec.narrativeExtra === 'object') {
+        var ek = Object.keys(crec.narrativeExtra);
+        for (var ex = 0; ex < ek.length; ex++) {
+          if (!Object.prototype.hasOwnProperty.call(narr, ek[ex])) {
+            narr[ek[ex]] = crec.narrativeExtra[ek[ex]];
+          }
+        }
+      }
+      var vis = Object.assign({}, crec, { id: cid, builtin: false });
+      delete vis.narrativeExtra;
+      delete vis.userEdited;
+      if (crec.folder && !knownFolders.has(crec.folder) && typeof solve.createVisualFolder === 'function') {
+        await solve.createVisualFolder('characters', crec.folder);
+        knownFolders.add(crec.folder);
+      }
+      await solve.upsertCharacter(cid, narr, vis);
+      added++;
+    }
+    notifyGlobal();
+    return added;
+  }
+  async function importOutfits(items, scope) {
+    var targetScope = scope === 'chat' ? 'chat' : 'tpl';
+    var list = Array.isArray(items) ? items : [];
+    var added = 0;
+    if (targetScope === 'tpl') {
+      var usedTplIds = new Set();
+      for (var ei = 0; ei < state.outfitTemplates.length; ei++) {
+        if (state.outfitTemplates[ei] && state.outfitTemplates[ei].id) { usedTplIds.add(String(state.outfitTemplates[ei].id).trim()); }
+      }
+      for (var i = 0; i < list.length; i++) {
+        var raw = list[i];
+        if (!raw || typeof raw !== 'object') { continue; }
+        var candId = sanitizeImportId(raw.id);
+        var id = (candId && candId.indexOf('builtin-') !== 0 && !usedTplIds.has(candId)) ? candId : imUid('outfit');
+        while (usedTplIds.has(id)) { id = imUid('outfit'); }
+        usedTplIds.add(id);
+        var rec = typeof normalizeOutfitRecord === 'function'
+          ? normalizeOutfitRecord(Object.assign({}, raw, { id: id, builtin: false, userEdited: false }), id)
+          : Object.assign({ id: id, name: '新衣服', parts: {}, uc: [] }, raw, { id: id, builtin: false, userEdited: false });
+        if (!rec) { continue; }
+        state.outfitTemplates.push(rec);
+        if (rec.folder && state.outfitFolders.indexOf(rec.folder) < 0) { state.outfitFolders.push(rec.folder); }
+        added++;
+      }
+      save(); notifyGlobal();
+      return added;
+    }
+    if (!solve || !solve.ready() || typeof solve.upsertOutfit !== 'function') { throw new Error('当前聊天 SOLVE 变量尚未就绪，无法导入到当前聊天'); }
+    var existingOutfits = (typeof solve.getVisualOutfits === 'function' ? solve.getVisualOutfits() : {}) || {};
+    var usedChatIds = new Set(Object.keys(existingOutfits));
+    var curFolders = (typeof solve.getVisualFolders === 'function' ? (solve.getVisualFolders() || {}).outfits : []) || [];
+    var knownFolders = new Set(Array.isArray(curFolders) ? curFolders.map(function (f) { return String(f || '').trim(); }).filter(Boolean) : []);
+    for (var j = 0; j < list.length; j++) {
+      var oraw = list[j];
+      if (!oraw || typeof oraw !== 'object') { continue; }
+      var ocand = sanitizeImportId(oraw.id);
+      var oid = (ocand && ocand.indexOf('builtin-') !== 0 && !usedChatIds.has(ocand)) ? ocand : imUid('outfit');
+      while (usedChatIds.has(oid)) { oid = imUid('outfit'); }
+      usedChatIds.add(oid);
+      var orec = typeof normalizeOutfitRecord === 'function'
+        ? normalizeOutfitRecord(Object.assign({}, oraw, { id: oid, builtin: false, userEdited: false }), oid)
+        : Object.assign({ id: oid, name: '新衣服', parts: {}, uc: [] }, oraw, { id: oid, builtin: false, userEdited: false });
+      if (!orec) { continue; }
+      delete orec.userEdited;
+      if (orec.folder && !knownFolders.has(orec.folder) && typeof solve.createVisualFolder === 'function') {
+        await solve.createVisualFolder('outfits', orec.folder);
+        knownFolders.add(orec.folder);
+      }
+      await solve.upsertOutfit(oid, orec);
+      added++;
+    }
+    notifyGlobal();
+    return added;
+  }
   function importTspCharacters(jsonText) {
+    if (typeof parseCharactersImport === 'function') {
+      var parsedList = parseCharactersImport(jsonText);
+      for (var pi = 0; pi < parsedList.length; pi++) {
+        upsertCharTemplate(Object.assign({}, parsedList[pi], { id: imUid('tsp'), builtin: false, userEdited: false }));
+      }
+      return parsedList.length;
+    }
     var parsed = typeof jsonText === 'string' ? JSON.parse(jsonText) : jsonText;
     var list = Array.isArray(parsed) ? parsed : (parsed && Array.isArray(parsed.characters) ? parsed.characters : [parsed]);
     var count = 0;
@@ -2144,6 +2298,12 @@ export function createKamiImageService(env) {
       deleteOutfitTemplate: deleteOutfitTemplate,
       restoreBuiltinTemplates: restoreBuiltinTemplates,
       importTspCharacters: importTspCharacters,
+      parseCharactersImport: parseCharactersImportSvc,
+      importCharacters: importCharacters,
+      exportCharactersData: exportCharactersDataSvc,
+      parseOutfitsImport: parseOutfitsImportSvc,
+      importOutfits: importOutfits,
+      exportOutfitsData: exportOutfitsDataSvc,
       solveConnect: function () { return solve ? solve.connect() : Promise.resolve(false); },
       solveUpsertChar: function (id, narr, vis) { return solve ? solve.upsertCharacter(id, narr, vis).then(function (r) { notifyGlobal(); return r; }) : Promise.reject(new Error('SOLVE 未挂载')); },
       solveRemoveChar: function (id) {

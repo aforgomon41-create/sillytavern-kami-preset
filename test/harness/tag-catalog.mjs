@@ -357,4 +357,135 @@ eq(normCharProse.prose[0].zone, 'back', '保留 prose zone');
 ok(nude.uc.includes('collar') && nude.uc.includes('sailor collar') && nude.uc.includes('straps') && nude.uc.includes('clothed'), '内置全裸 uc 已补全领口肩带与穿衣词');
 ok(Array.isArray(nude.prose) && nude.prose.length === 1 && nude.prose[0].weight === 1.25, '内置全裸自带一条自然语言锁定段');
 
+/* ⑩ 角色与衣服导入导出：12 维叙事字段保留 + BOM/尾逗号/弯引号/TSP/SOLVE 互通 + 双作用域冲突重分配与持久化 */
+{
+  const fullNarr = {
+    role: '女主角', tier: '核心', status: '活跃', ageGender: '21岁/女',
+    appearanceText: '银发琥珀瞳', personality: '冷静克制', background: '港城侦探',
+    relationships: '与主角合作', speech: '简短直白', motivation: '查清真相',
+    nsfwModel: '纤瘦曲线', nsfwTraits: '耳根敏感'
+  };
+  const norm12 = tc.normalizeVisualChar({
+    id: 'c-12', name: '白露', folder: '主角组', builtin: true,
+    traits: { gender: ['1girl'], hairColor: ['silver hair'] },
+    prose: [{ text: 'wearing a silver compass pendant', weight: 1.2, zone: 'upper', enabled: true }],
+    activeOutfitId: 'o-coat',
+    ...fullNarr
+  }, 'c-12');
+  for (const [k, v] of Object.entries(fullNarr)) {
+    eq(norm12[k], v, 'normalizeVisualChar 保留叙事字段 ' + k);
+  }
+
+  /* 导出→解析往返（全局模板 + SOLVE 聊天包装含 narrativeExtra） */
+  const exportedChars = tc.exportCharactersData([
+    norm12,
+    {
+      id: 'solve-ch-1',
+      narrative: { name: '林月', ...fullNarr, location: '港口码头', secrets: ['藏着钥匙'], knowledge: [{ content: '船已封港', source: '守卫', type: '听闻' }] },
+      visual: { name: '林月', folder: '港城组', builtin: true, kind: 'oc', traits: { eyes: ['amber eyes'] }, activeOutfitId: 'o-coat' }
+    }
+  ]);
+  eq(exportedChars.format, 'kami-characters-v1', '角色导出格式标识正确');
+  eq(exportedChars.characters.length, 2, '角色导出条数正确');
+  ok(exportedChars.characters.every(c => c.builtin === false && !('userEdited' in c)), '角色导出剥离 builtin 与 userEdited');
+  const reparsedChars = tc.parseCharactersImport(JSON.stringify(exportedChars));
+  eq(reparsedChars[0].speech, '简短直白', '往返保留 speech');
+  eq(reparsedChars[0].nsfwTraits, '耳根敏感', '往返保留 nsfwTraits');
+  eq(reparsedChars[0].activeOutfitId, 'o-coat', '往返保留 activeOutfitId');
+  eq(reparsedChars[1].narrativeExtra.location, '港口码头', 'SOLVE 角色往返保留 location');
+  eq(reparsedChars[1].narrativeExtra.secrets, ['藏着钥匙'], 'SOLVE 角色往返保留 secrets');
+  eq(reparsedChars[1].narrativeExtra.knowledge[0].content, '船已封港', 'SOLVE 角色往返保留 knowledge');
+
+  /* 容错：BOM、尾逗号、中文弯引号、单对象、旧 TSP、拒绝衣服文件 */
+  const looseChars = tc.parseCharactersImport('\uFEFF[{\u201cname\u201d:\u201c弯引号角色\u201d,\u201ctraits\u201d:{\u201chairColor\u201d:[\u201cblue hair\u201d],},},]');
+  eq(looseChars[0].name, '弯引号角色', '角色导入兼容 BOM/弯引号/尾逗号');
+  eq(tc.parseCharactersImport({ name: '单对象', traits: { gender: ['1girl'] } }).length, 1, '角色导入支持单对象');
+  const tspParsed = tc.parseCharactersImport({ characters: [{ nameTrigger: 'tsp_alice', fandom: 'oc_world', hair: 'long hair', clothes: 'white shirt' }] });
+  eq([tspParsed[0].name, tspParsed[0].nameTag, tspParsed[0].base], ['tsp_alice', 'tsp_alice', 'oc_world, long hair'], '角色导入兼容旧 TSP 字段');
+  assert.throws(() => tc.parseCharactersImport({ format: 'kami-outfits-v1', outfits: [{ name: '裙子', parts: { bottom: ['skirt'] } }] }), /格式不支持/, '角色导入拒绝衣服 JSON');
+
+  /* 衣服导出→解析往返（数组 + solveOutfits 字典） + 拒绝角色文件 */
+  const expOutfits = tc.exportOutfitsData({
+    'o-coat': { id: 'o-coat', name: '海风风衣', folder: '外套', builtin: true, parts: { outer: ['trench coat'] }, prose: [{ text: 'double-breasted wool coat', weight: 1.15, zone: 'upper' }], uc: ['shorts'] }
+  });
+  eq(expOutfits.format, 'kami-outfits-v1', '衣服导出格式标识正确');
+  eq(expOutfits.outfits[0].builtin, false, '衣服导出剥离 builtin');
+  const reparsedOutfits = tc.parseOutfitsImport(JSON.stringify(expOutfits));
+  eq([reparsedOutfits[0].id, reparsedOutfits[0].folder, reparsedOutfits[0].parts.outer, reparsedOutfits[0].uc], ['o-coat', '外套', ['trench coat'], ['shorts']], '衣服导出解析往返完整');
+  eq(tc.parseOutfitsImport({ 'o-map-1': { name: '礼服', parts: { dress: ['evening gown'] }, uc: [] } })[0].id, 'o-map-1', '衣服导入兼容 solveOutfits 字典格式');
+  assert.throws(() => tc.parseOutfitsImport(exportedChars), /格式不支持/, '衣服导入拒绝角色 JSON');
+
+  /* createKamiImageService 双作用域 importCharacters / importOutfits（tpl 持久化 + 冲突重命名 + activeOutfitId 保留 + chat 写入） */
+  const ieVars = {};
+  const ieLs = new Map();
+  let ieSolveData = {
+    narrative: { characters: { 'c-12': { name: '已有角色' } } },
+    visual: {
+      characters: { 'c-12': { id: 'c-12', name: '已有角色' } },
+      outfits: { 'o-coat': { id: 'o-coat', name: '已有风衣', parts: {}, uc: [] } },
+      folders: { characters: [], outfits: [] }
+    },
+    imagetags: {}
+  };
+  const ieCtrl = {
+    getState: () => ({ data: ieSolveData }),
+    subscribe: () => () => {},
+    submit: async (op) => {
+      for (const [p, v] of Object.entries(op.$set || {})) {
+        const segs = p.split('.');
+        let cur = ieSolveData;
+        for (let i = 0; i < segs.length - 1; i++) { cur = cur[segs[i]] || (cur[segs[i]] = {}); }
+        cur[segs[segs.length - 1]] = v;
+      }
+    }
+  };
+  const ieKernel = {
+    abiVersion: 1, version: '1.0.0-test', isNative: true, engine: { z: fakeZ },
+    openNamespace: () => ({
+      controller: ieCtrl,
+      sessions: { register: async () => {}, settled: async () => {}, subscribe: () => () => {}, getStatus: () => ({ phase: 'ready', chatId: 'ie-chat' }) },
+      dispose: async () => {}
+    })
+  };
+  const ieSolve = createKamiSolveBridge({ host: { __SOLVE_KERNEL__: ieKernel, SillyTavern: { getContext: () => ({ chat: [{}] }) } } });
+  await ieSolve.connect();
+  const makeIeSvc = () => createKamiImageService({
+    host: { setTimeout, clearTimeout, AbortController, CustomEvent: class {} },
+    readVariables: () => ieVars,
+    writeVariables: v => { Object.assign(ieVars, v); },
+    localStorage: () => ({ getItem: k => ieLs.has(k) ? ieLs.get(k) : null, setItem: (k, v) => ieLs.set(k, String(v)), removeItem: k => ieLs.delete(k) }),
+    solve: ieSolve,
+    tagCatalog: cat
+  });
+
+  const ieSvc1 = makeIeSvc();
+  const ieBr1 = ieSvc1.bridge();
+  eq(await ieBr1.importOutfits(reparsedOutfits, 'tpl'), 1, '导入 1 套全局衣服');
+  eq(await ieBr1.importCharacters([reparsedChars[0], { ...reparsedChars[0], id: 'builtin-faceless-male', name: '碰撞内置ID' }], 'tpl'), 2, '导入 2 位全局角色');
+  const tplCharHit = ieBr1.get().charTemplates.find(c => c.id === 'c-12');
+  ok(tplCharHit && tplCharHit.activeOutfitId === 'o-coat' && tplCharHit.speech === '简短直白', '全局导入保留不冲突 ID、activeOutfitId 联动与 12 维叙事');
+  ok(ieBr1.get().charFolders.includes('主角组') && ieBr1.get().outfitFolders.includes('外套'), '全局导入自动建文件夹');
+  const builtinRenamed = ieBr1.get().charTemplates.find(c => c.name === '碰撞内置ID');
+  ok(builtinRenamed && !builtinRenamed.id.startsWith('builtin-'), 'builtin-* 前缀自动重分配新 ID');
+  ieSvc1.shutdown();
+
+  const ieSvc2 = makeIeSvc();
+  ok(ieSvc2.bridge().get().charTemplates.some(c => c.id === 'c-12' && c.nsfwModel === '纤瘦曲线'), '重载后导入角色与 12 维叙事完整持久化');
+  ok(ieSvc2.bridge().get().outfitTemplates.some(o => o.id === 'o-coat' && o.folder === '外套'), '重载后导入衣服与文件夹完整持久化');
+
+  /* 导入到当前聊天（验证冲突改名 + 不冲突保留 + narrativeExtra 写入 + 文件夹创建） */
+  eq(await ieSvc2.bridge().importOutfits([{ ...reparsedOutfits[0], name: '冲突风衣' }, { id: 'o-new-dress', name: '新礼服', folder: '礼服组', parts: { dress: ['dress'] }, uc: [] }], 'chat'), 2, '导入 2 套聊天衣服');
+  eq(ieSolve.getVisualOutfits()['o-coat'].name, '已有风衣', '聊天导入不覆盖同名 ID 现有衣服');
+  ok(ieSolve.getVisualOutfits()['o-new-dress'] && ieSolve.getVisualFolders().outfits.includes('礼服组'), '聊天衣服保留不冲突 ID 并自动创建文件夹');
+  eq(await ieSvc2.bridge().importCharacters([reparsedChars[0], reparsedChars[1]], 'chat'), 2, '导入 2 位聊天角色');
+  eq(ieSolve.getNarrativeCharacters()['c-12'].name, '已有角色', '聊天导入不覆盖已有角色 ID');
+  ok(ieSolve.getAllCharacters().some(c => c.narrative?.name === '白露' && c.id !== 'c-12'), '冲突角色自动分配新 ID 保留双方');
+  eq(ieSolve.getNarrativeCharacters()['solve-ch-1'].location, '港口码头', '聊天角色完整写入 narrativeExtra');
+  eq(ieSolve.getNarrativeCharacters()['solve-ch-1'].secrets, ['藏着钥匙'], '聊天角色完整写入 secrets');
+  ok(ieSolve.getVisualFolders().characters.includes('港城组'), '聊天导入角色自动创建文件夹');
+
+  ieSvc2.shutdown();
+  await ieSolve.dispose();
+}
+
 console.log('✓ 标签超市与结构化角色/衣柜：' + count + ' 项通过');

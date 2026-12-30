@@ -16,7 +16,7 @@ import { FandomCharPickerDialog, TagCapsuleInput, TagChipList } from './tag-pick
 import { ProsePreviewList, ProseSegmentEditor, normProseList } from './prose-editor';
 import type {
   ArtistPreset, CharTemplate, GalleryItem, ImageDbStats, ImageGenBridge, ImageMetaItem, NaiConnection, NaiSampling, NaiVibeItem,
-  OutfitParts, OutfitRecord, PreviewSlotState, VisualCharData, VisualProseSegment, VisualTraits
+  OutfitParts, OutfitRecord, PreviewSlotState, SolveCharEntry, VisualCharData, VisualProseSegment, VisualTraits
 } from './toolbox-types';
 
 const Row = ({ children, nowrap }: { children: React.ReactNode; nowrap?: boolean }): React.JSX.Element => (
@@ -46,6 +46,32 @@ function dlJson(win: Window & typeof globalThis, name: string, data: unknown): v
   const a = win.document.createElement('a');
   a.href = url; a.download = name; win.document.body.appendChild(a); a.click(); a.remove();
   win.setTimeout(() => win.URL.revokeObjectURL(url), 2000);
+}
+async function copyJson(win: Window & typeof globalThis, data: unknown): Promise<boolean> {
+  const text = JSON.stringify(data, null, 2);
+  try {
+    if (win.navigator?.clipboard && typeof win.navigator.clipboard.writeText === 'function') {
+      await win.navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch { /* 退回 execCommand */ }
+  try {
+    const doc = win.document;
+    const ta = doc.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    ta.style.top = '0';
+    doc.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = typeof doc.execCommand === 'function' ? doc.execCommand('copy') : false;
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
 }
 function readFileText(file: File): Promise<string> {
   if (typeof file.text === 'function') { return file.text(); }
@@ -1003,8 +1029,8 @@ function FolderBar({ label, folders, itemFolders, active, disabled, onSelect, on
 
   return (
     <div style={{ display: 'grid', gap: 6, minWidth: 0 }}>
-      <div data-k-compact-row="xs" style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 6, minWidth: 0 }}>
-        <div role="tablist" data-k-swipe="off" aria-label={label + '筛选'} style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 5, flex: 1, minWidth: 0, overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none', touchAction: 'pan-x', WebkitOverflowScrolling: 'touch' }}>
+      <div data-k-compact-row="xs" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, minWidth: 0 }}>
+        <div role="tablist" data-k-swipe="off" aria-label={label + '筛选'} style={{ display: 'flex', flexWrap: 'nowrap', alignItems: 'center', gap: 5, flex: '1 1 160px', minWidth: 0, overflowX: 'auto', overflowY: 'hidden', scrollbarWidth: 'none', touchAction: 'pan-x', WebkitOverflowScrolling: 'touch' }}>
           <button type="button" role="tab" aria-selected={active === FOLDER_ALL} style={chipStyle(active === FOLDER_ALL)} onClick={() => onSelect(FOLDER_ALL)}>
             全部({itemFolders.length})
           </button>
@@ -1020,7 +1046,7 @@ function FolderBar({ label, folders, itemFolders, active, disabled, onSelect, on
             </button>
           ) : null}
         </div>
-        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0, marginLeft: 'auto' }}>
           {isSpecific ? (
             <>
               <IconButton size="sm" variant="ghost" disabled={disabled} label="重命名当前文件夹" onClick={() => { setRenName(active); setRenOpen(true); }}>
@@ -1083,18 +1109,224 @@ function FolderBar({ label, folders, itemFolders, active, disabled, onSelect, on
   );
 }
 
+/* 通用 JSON 导入弹窗（文件选择 + 直接粘贴 + 勾选预览，支持异步写入） */
+function DataImportDialog<T extends { id: string; name: string }>({
+  open, onClose, title, placeholder, unit, parse, describe, onConfirm, notify
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  placeholder: string;
+  unit: string;
+  parse: (txt: string) => T[];
+  describe: (item: T) => string;
+  onConfirm: (items: T[]) => Promise<number>;
+  notify: (m: string) => void;
+}): React.JSX.Element | null {
+  const Upload = ICONS['upload'];
+  const [text, setText] = React.useState('');
+  const [fileName, setFileName] = React.useState('');
+  const [error, setError] = React.useState('');
+  const [items, setItems] = React.useState<T[] | null>(null);
+  const [picked, setPicked] = React.useState<Record<string, boolean>>({});
+  const [busy, setBusy] = React.useState(false);
+  const taRef = React.useRef<HTMLTextAreaElement>(null);
+
+  React.useEffect(() => {
+    if (open) { setText(''); setFileName(''); setError(''); setItems(null); setPicked({}); setBusy(false); }
+  }, [open]);
+
+  if (!open) { return null; }
+
+  const loadText = (raw: string, fn?: string): void => {
+    setError('');
+    if (fn) { setFileName(fn); }
+    try {
+      const list = parse(raw);
+      const init: Record<string, boolean> = {};
+      list.forEach((it) => { init[it.id] = true; });
+      setPicked(init);
+      setItems(list);
+    } catch (err) {
+      const msg = '导入失败：' + (err instanceof Error ? err.message : String(err));
+      setError(msg);
+      notify(msg);
+    }
+  };
+
+  const setAll = (val: boolean): void => {
+    if (!items) { return; }
+    const next: Record<string, boolean> = {};
+    items.forEach((it) => { next[it.id] = val; });
+    setPicked(next);
+  };
+
+  const selectedCount = items ? items.filter((it) => picked[it.id]).length : 0;
+
+  return (
+    <Dialog clean open onOpenChange={(o) => { if (!o && !busy) { onClose(); } }}
+      title={items ? ('选择要导入的' + unit + '（' + items.length + ' 项）') : title} size="md"
+      footer={items ? (
+        <>
+          <Button size="sm" variant="ghost" disabled={busy} onClick={() => { setItems(null); setError(''); }}>返回</Button>
+          <Button size="sm" variant="primary" disabled={busy || !selectedCount} onClick={() => {
+            const chosen = items.filter((it) => picked[it.id]);
+            if (!chosen.length) { setError('请至少选择一项'); return; }
+            setBusy(true); setError('');
+            void onConfirm(chosen)
+              .then((n) => { onClose(); notify('已导入 ' + n + ' ' + unit); })
+              .catch((err) => {
+                const msg = '导入失败：' + (err instanceof Error ? err.message : String(err));
+                setError(msg);
+                notify(msg);
+              })
+              .finally(() => setBusy(false));
+          }}>{busy ? '导入中…' : ('导入选中（' + selectedCount + '）')}</Button>
+        </>
+      ) : (
+        <>
+          <Button size="sm" variant="ghost" onClick={onClose}>取消</Button>
+          <Button size="sm" variant="primary" onClick={() => {
+            const raw = (taRef.current?.value ?? text).trim();
+            if (!raw) { setError('请先选择 JSON 文件或在下方粘贴 JSON 内容'); return; }
+            loadText(raw);
+          }}>解析内容</Button>
+        </>
+      )}>
+      {items ? (
+        <div style={{ display: 'grid', gap: 8 }}>
+          {fileName ? <Note>来源文件：{fileName}</Note> : null}
+          <Row>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAll(true)}>全选</Button>
+            <Button size="sm" variant="ghost" disabled={busy} onClick={() => setAll(false)}>全不选</Button>
+            <Note>已选 {selectedCount} / {items.length}</Note>
+          </Row>
+          {error ? <Note tone="danger">{error}</Note> : null}
+          <div style={{ display: 'grid', gap: 6, maxHeight: '48dvh', overflowY: 'auto' }}>
+            {items.map((it) => (
+              <SettingRow key={it.id} label={it.name} description={describe(it) || undefined}
+                control={<Switch size="sm" disabled={busy} checked={!!picked[it.id]} onCheckedChange={(v) => setPicked((prev) => ({ ...prev, [it.id]: v }))} />} />
+            ))}
+          </div>
+        </div>
+      ) : (
+        <div style={{ display: 'grid', gap: 8 }}>
+          <Row>
+            <FilePickButton variant="primary" onFile={async (f) => {
+              try {
+                const txt = await readFileText(f);
+                setText(txt);
+                loadText(txt, f.name);
+              } catch (err) {
+                const msg = '读取文件失败：' + (err instanceof Error ? err.message : String(err));
+                setError(msg);
+                notify(msg);
+              }
+            }}>{Upload ? <Upload width={13} height={13} aria-hidden="true" /> : null} 选择 JSON 文件</FilePickButton>
+            <Note>支持直接粘贴 JSON 后点「解析内容」</Note>
+          </Row>
+          {error ? <Note tone="danger">{error}</Note> : null}
+          <TextArea ref={taRef} rows={6} placeholder={placeholder} value={text} onChange={(e) => { setText(e.target.value); if (error) { setError(''); } }} />
+        </div>
+      )}
+    </Dialog>
+  );
+}
+
+/* 通用 JSON 导出弹窗（勾选 + 全选/全不选/仅当前筛选 + 复制/下载） */
+function DataExportDialog<T extends { id: string; name: string }>({
+  open, onClose, title, unit, filePrefix, items, filteredIds, describe, buildData, notify
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  unit: string;
+  filePrefix: string;
+  items: T[];
+  filteredIds?: string[];
+  describe: (item: T) => string;
+  buildData: (chosen: T[]) => unknown;
+  notify: (m: string) => void;
+}): React.JSX.Element | null {
+  const win = useHostWindow();
+  const [picked, setPicked] = React.useState<Record<string, boolean>>({});
+  const hasFilter = !!filteredIds && filteredIds.length < items.length;
+
+  React.useEffect(() => {
+    if (!open) { return; }
+    const init: Record<string, boolean> = {};
+    const seedIds = filteredIds && filteredIds.length ? new Set(filteredIds) : null;
+    items.forEach((it) => { init[it.id] = seedIds ? seedIds.has(it.id) : true; });
+    setPicked(init);
+  }, [open, items, filteredIds]);
+
+  if (!open) { return null; }
+
+  const setAll = (val: boolean): void => {
+    const next: Record<string, boolean> = {};
+    items.forEach((it) => { next[it.id] = val; });
+    setPicked(next);
+  };
+  const pickFiltered = (): void => {
+    const fSet = new Set(filteredIds || []);
+    const next: Record<string, boolean> = {};
+    items.forEach((it) => { next[it.id] = fSet.has(it.id); });
+    setPicked(next);
+  };
+  const chosen = items.filter((it) => picked[it.id]);
+
+  return (
+    <Dialog clean open onOpenChange={(o) => { if (!o) { onClose(); } }} title={title} size="md"
+      footer={
+        <>
+          <Button size="sm" variant="ghost" onClick={onClose}>取消</Button>
+          <Button size="sm" disabled={!chosen.length} onClick={() => {
+            void copyJson(win, buildData(chosen)).then((ok) => {
+              if (ok) { onClose(); notify('已复制 ' + chosen.length + ' ' + unit + ' JSON'); }
+              else { notify('复制失败，请改用「下载 JSON」'); }
+            });
+          }}>复制 JSON</Button>
+          <Button size="sm" variant="primary" disabled={!chosen.length} onClick={() => {
+            dlJson(win, filePrefix + '-' + new Date().toISOString().slice(0, 10) + '.json', buildData(chosen));
+            onClose();
+            notify('已导出 ' + chosen.length + ' ' + unit);
+          }}>下载 JSON</Button>
+        </>
+      }>
+      <div style={{ display: 'grid', gap: 8 }}>
+        <Row>
+          <Button size="sm" variant="ghost" onClick={() => setAll(true)}>全选</Button>
+          <Button size="sm" variant="ghost" onClick={() => setAll(false)}>全不选</Button>
+          {hasFilter ? <Button size="sm" variant="ghost" onClick={pickFiltered}>仅当前筛选</Button> : null}
+          <Note>已选 {chosen.length} / {items.length}</Note>
+        </Row>
+        <div style={{ display: 'grid', gap: 6, maxHeight: '48dvh', overflowY: 'auto' }}>
+          {items.map((it) => (
+            <SettingRow key={it.id} label={it.name} description={describe(it) || undefined}
+              control={<Switch size="sm" checked={!!picked[it.id]} onCheckedChange={(v) => setPicked((prev) => ({ ...prev, [it.id]: v }))} />} />
+          ))}
+        </div>
+      </div>
+    </Dialog>
+  );
+}
+
 /* ───────── 子页 3：角色库（原创 / 同人 + 结构化视觉特征 + 绑定共享衣柜 + 文件夹） ───────── */
 function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) => void }): React.JSX.Element {
   const s = api.get();
   const catalog = api.tagCatalog || null;
   const traitFields = catalog?.traitFields || TRAIT_FIELDS_FALLBACK;
   const Plus = ICONS['plus'];
+  const Upload = ICONS['upload'];
+  const Download = ICONS['download'];
   const [view, setView] = React.useState<'chat' | 'tpl'>('chat');
   const [chatFolder, setChatFolder] = React.useState<string>(FOLDER_ALL);
   const [tplFolder, setTplFolder] = React.useState<string>(FOLDER_ALL);
   const [quickFolderOpen, setQuickFolderOpen] = React.useState(false);
   const [quickFolderName, setQuickFolderName] = React.useState('');
   const [fandomOpen, setFandomOpen] = React.useState(false);
+  const [importOpen, setImportOpen] = React.useState(false);
+  const [exportOpen, setExportOpen] = React.useState(false);
   const [charWithOutfit, setCharWithOutfit] = React.useState<Record<string, boolean>>({});
   const [editing, setEditing] = React.useState<{
     mode: 'chat' | 'tpl'; id: string; builtin: boolean;
@@ -1214,17 +1446,19 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
         onCreate={(nm) => runFolderOp(view, 'create', nm)}
         onRename={(from, to) => runFolderOp(view, 'rename', from, to)}
         onDelete={(nm) => runFolderOp(view, 'delete', nm)}
-        extraActions={view === 'tpl' ? (
+        extraActions={
           <>
-            {hasDismissedBuiltin && api.restoreBuiltinTemplates ? (
+            {view === 'tpl' && hasDismissedBuiltin && api.restoreBuiltinTemplates ? (
               <Button size="sm" variant="ghost" onClick={() => { api.restoreBuiltinTemplates?.(); notify('已恢复内置角色与衣服串'); }}>恢复内置</Button>
             ) : null}
-            <FilePickButton onFile={async (f) => {
-              try { notify('已导入 ' + api.importTspCharacters(await readFileText(f)) + ' 位角色模板'); }
-              catch (err) { notify('导入失败：' + (err instanceof Error ? err.message : String(err))); }
-            }}>导入</FilePickButton>
+            <Button size="sm" disabled={view === 'chat' && !sv.ready} onClick={() => setImportOpen(true)}>
+              {Upload ? <Upload width={13} height={13} aria-hidden="true" /> : null} 导入
+            </Button>
+            <Button size="sm" disabled={(view === 'chat' ? s.solveCharacters.length : s.charTemplates.length) === 0} onClick={() => setExportOpen(true)}>
+              {Download ? <Download width={13} height={13} aria-hidden="true" /> : null} 导出
+            </Button>
           </>
-        ) : undefined}
+        }
       />
 
       {view === 'chat' && !sv.ready ? (
@@ -1542,6 +1776,54 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
           });
           notify('已填入同人角色「' + (ch.zh || ch.tag) + '」');
         }} />
+
+      <DataImportDialog<CharTemplate>
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title={view === 'chat' ? '导入角色到当前聊天' : '导入角色到全局模板'}
+        placeholder='{"format":"kami-characters-v1","characters":[{"name":"...","traits":{}}]}'
+        unit="位角色"
+        parse={(txt) => api.parseCharactersImport ? api.parseCharactersImport(txt) : (() => { throw new Error('当前版本暂不支持角色导入解析'); })()}
+        describe={(ch) => {
+          const flat = flattenTraitsArr(normTraits(ch));
+          return [ch.folder, ch.kind === 'fandom' ? '同人' : '原创', flat.length ? (flat.length + ' 词') : '', ch.prose?.length ? (ch.prose.length + ' 段自然语言') : '', ch.activeOutfitId ? ('穿搭:' + outfitNameOf(ch.activeOutfitId)) : ''].filter(Boolean).join(' · ');
+        }}
+        onConfirm={(chosen) => api.importCharacters ? api.importCharacters(chosen, view) : Promise.reject(new Error('当前版本暂不支持角色导入'))}
+        notify={notify}
+      />
+
+      <DataExportDialog<{ id: string; name: string; raw: CharTemplate | SolveCharEntry; desc: string }>
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title={view === 'chat' ? '导出当前聊天角色' : '导出全局角色模板'}
+        unit="位角色"
+        filePrefix={'kami-characters-' + view}
+        items={view === 'chat'
+          ? s.solveCharacters.map((c) => {
+            const v = c.visual || {};
+            const nm = String((c.narrative && c.narrative.name) || v.name || c.id);
+            const flat = flattenTraitsArr(normTraits(v));
+            return {
+              id: c.id,
+              name: nm,
+              raw: c,
+              desc: [v.folder, v.kind === 'fandom' ? '同人' : '原创', flat.length ? (flat.length + ' 词') : '', v.prose?.length ? (v.prose.length + ' 段自然语言') : ''].filter(Boolean).join(' · ')
+            };
+          })
+          : s.charTemplates.map((t) => {
+            const flat = flattenTraitsArr(normTraits(t));
+            return {
+              id: t.id,
+              name: t.name,
+              raw: t,
+              desc: [t.folder, t.kind === 'fandom' ? '同人' : '原创', flat.length ? (flat.length + ' 词') : '', t.prose?.length ? (t.prose.length + ' 段自然语言') : ''].filter(Boolean).join(' · ')
+            };
+          })}
+        filteredIds={view === 'chat' ? visibleChatChars.map((c) => c.id) : visibleTplChars.map((t) => t.id)}
+        describe={(it) => it.desc}
+        buildData={(chosen) => api.exportCharactersData ? api.exportCharactersData(chosen.map((c) => c.raw)) : { format: 'kami-characters-v1', characters: chosen.map((c) => c.raw) }}
+        notify={notify}
+      />
     </Stack>
   );
 }
@@ -1552,11 +1834,15 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
   const catalog = api.tagCatalog || null;
   const outfitFields = catalog?.outfitFields || OUTFIT_FIELDS_FALLBACK;
   const Plus = ICONS['plus'];
+  const Upload = ICONS['upload'];
+  const Download = ICONS['download'];
   const [view, setView] = React.useState<'tpl' | 'chat'>('tpl');
   const [tplFolder, setTplFolder] = React.useState<string>(FOLDER_ALL);
   const [chatFolder, setChatFolder] = React.useState<string>(FOLDER_ALL);
   const [quickFolderOpen, setQuickFolderOpen] = React.useState(false);
   const [quickFolderName, setQuickFolderName] = React.useState('');
+  const [importOpen, setImportOpen] = React.useState(false);
+  const [exportOpen, setExportOpen] = React.useState(false);
   const [tryOnModel, setTryOnModel] = React.useState<string>('__std__');
   const [editing, setEditing] = React.useState<{
     mode: 'tpl' | 'chat'; id: string; builtin: boolean; name: string; folder: string; parts: OutfitParts; prose: VisualProseSegment[]; uc: string[];
@@ -1659,9 +1945,19 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
         onCreate={(nm) => runFolderOp(view, 'create', nm)}
         onRename={(from, to) => runFolderOp(view, 'rename', from, to)}
         onDelete={(nm) => runFolderOp(view, 'delete', nm)}
-        extraActions={view === 'tpl' && hasDismissedBuiltin && api.restoreBuiltinTemplates ? (
-          <Button size="sm" variant="ghost" onClick={() => { api.restoreBuiltinTemplates?.(); notify('已恢复内置衣服串'); }}>恢复内置</Button>
-        ) : undefined}
+        extraActions={
+          <>
+            {view === 'tpl' && hasDismissedBuiltin && api.restoreBuiltinTemplates ? (
+              <Button size="sm" variant="ghost" onClick={() => { api.restoreBuiltinTemplates?.(); notify('已恢复内置衣服串'); }}>恢复内置</Button>
+            ) : null}
+            <Button size="sm" disabled={view === 'chat' && !sv.ready} onClick={() => setImportOpen(true)}>
+              {Upload ? <Upload width={13} height={13} aria-hidden="true" /> : null} 导入
+            </Button>
+            <Button size="sm" disabled={(view === 'tpl' ? globalOutfits.length : chatOutfits.length) === 0} onClick={() => setExportOpen(true)}>
+              {Download ? <Download width={13} height={13} aria-hidden="true" /> : null} 导出
+            </Button>
+          </>
+        }
       />
 
       {view === 'chat' && !sv.ready ? (
@@ -1843,6 +2139,37 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
           <TextField size="sm" aria-label="文件夹名称" placeholder="输入文件夹名称…" value={quickFolderName} onChange={(e) => setQuickFolderName(e.target.value)} />
         </Dialog>
       ) : null}
+
+      <DataImportDialog<OutfitRecord>
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title={view === 'chat' ? '导入衣服到当前聊天' : '导入衣服到全局模板'}
+        placeholder='{"format":"kami-outfits-v1","outfits":[{"name":"...","parts":{},"uc":[]}]}'
+        unit="套衣服"
+        parse={(txt) => api.parseOutfitsImport ? api.parseOutfitsImport(txt) : (() => { throw new Error('当前版本暂不支持衣服导入解析'); })()}
+        describe={(o) => {
+          const flat = flattenPartsArr(normParts(o));
+          return [o.folder, flat.length + ' 词', o.prose?.length ? (o.prose.length + ' 段自然语言') : '', o.uc?.length ? ('排除 ' + o.uc.length + ' 词') : ''].filter(Boolean).join(' · ');
+        }}
+        onConfirm={(chosen) => api.importOutfits ? api.importOutfits(chosen, view) : Promise.reject(new Error('当前版本暂不支持衣服导入'))}
+        notify={notify}
+      />
+
+      <DataExportDialog<OutfitRecord>
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title={view === 'chat' ? '导出当前聊天衣服' : '导出全局衣服模板'}
+        unit="套衣服"
+        filePrefix={'kami-outfits-' + view}
+        items={view === 'tpl' ? globalOutfits : chatOutfits}
+        filteredIds={(view === 'tpl' ? visibleGlobalOutfits : visibleChatOutfits).map((o) => o.id)}
+        describe={(o) => {
+          const flat = flattenPartsArr(normParts(o));
+          return [o.folder, flat.length + ' 词', o.prose?.length ? (o.prose.length + ' 段自然语言') : '', o.uc?.length ? ('排除 ' + o.uc.length + ' 词') : ''].filter(Boolean).join(' · ');
+        }}
+        buildData={(chosen) => api.exportOutfitsData ? api.exportOutfitsData(chosen) : { format: 'kami-outfits-v1', outfits: chosen }}
+        notify={notify}
+      />
     </Stack>
   );
 }

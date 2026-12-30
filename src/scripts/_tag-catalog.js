@@ -802,6 +802,110 @@ export function normalizeOutfitRecord(raw, fallbackId) {
   };
 }
 
+var VISUAL_CHAR_NARR_KEYS = ['role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits'];
+var CHAT_NARR_EXTRA_KEYS = ['location', 'action', 'plan', 'relations', 'knowledge', 'secrets'];
+
+function tcParseJsonLoose(jsonText) {
+  var cleaned = typeof jsonText === 'string' ? jsonText.replace(/^\uFEFF/, '').trim() : jsonText;
+  if (typeof cleaned !== 'string') { return cleaned; }
+  try {
+    return JSON.parse(cleaned);
+  } catch (e1) {
+    var repaired = cleaned
+      .replace(/,\s*([}\]])/g, '$1')
+      .replace(/[\u201C\u201D]/g, '"')
+      .replace(/[\u2018\u2019]/g, "'");
+    return JSON.parse(repaired);
+  }
+}
+
+function tcCloneValue(v) {
+  if (v === null || v === undefined || typeof v !== 'object') { return v; }
+  try { return JSON.parse(JSON.stringify(v)); } catch (e) { return v; }
+}
+
+function tcPickNarrExtra(src) {
+  if (!src || typeof src !== 'object') { return null; }
+  var out = {}, has = false;
+  for (var i = 0; i < CHAT_NARR_EXTRA_KEYS.length; i++) {
+    var k = CHAT_NARR_EXTRA_KEYS[i];
+    if (!Object.prototype.hasOwnProperty.call(src, k)) { continue; }
+    var v = src[k];
+    if (v === undefined || v === null || v === '') { continue; }
+    if (Array.isArray(v) && !v.length) { continue; }
+    if (typeof v === 'object' && !Array.isArray(v) && !Object.keys(v).length) { continue; }
+    out[k] = tcCloneValue(v);
+    has = true;
+  }
+  return has ? out : null;
+}
+
+function tcHasAnyOwn(obj, keys) {
+  if (!obj || typeof obj !== 'object') { return false; }
+  for (var i = 0; i < keys.length; i++) {
+    if (Object.prototype.hasOwnProperty.call(obj, keys[i])) { return true; }
+  }
+  return false;
+}
+
+function tcHasNonEmpty(v) {
+  if (v === undefined || v === null) { return false; }
+  if (typeof v === 'string') { return !!v.trim(); }
+  if (Array.isArray(v)) { return v.length > 0; }
+  if (typeof v === 'object') { return Object.keys(v).length > 0; }
+  return true;
+}
+
+function tcFlattenCharInput(raw, fallbackId) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) { return null; }
+  var isSolveWrap = (raw.visual && typeof raw.visual === 'object' && !Array.isArray(raw.visual))
+    || (raw.narrative && typeof raw.narrative === 'object' && !Array.isArray(raw.narrative));
+  var src = {};
+  var extra = null;
+  if (isSolveWrap) {
+    var v = (raw.visual && typeof raw.visual === 'object' && !Array.isArray(raw.visual)) ? raw.visual : {};
+    var n = (raw.narrative && typeof raw.narrative === 'object' && !Array.isArray(raw.narrative)) ? raw.narrative : {};
+    Object.assign(src, v);
+    if (raw.id !== undefined && raw.id !== null && String(raw.id).trim()) { src.id = raw.id; }
+    else if (v.id !== undefined && v.id !== null && String(v.id).trim()) { src.id = v.id; }
+    if (typeof n.name === 'string' && n.name.trim()) { src.name = n.name; }
+    for (var ni = 0; ni < VISUAL_CHAR_NARR_KEYS.length; ni++) {
+      var nk = VISUAL_CHAR_NARR_KEYS[ni];
+      if (typeof n[nk] === 'string' && (tcTrim(n[nk]) || typeof src[nk] !== 'string')) {
+        src[nk] = n[nk];
+      }
+    }
+    extra = tcPickNarrExtra(n);
+    if (!extra && v.narrativeExtra) { extra = tcPickNarrExtra(v.narrativeExtra); }
+  } else {
+    Object.assign(src, raw);
+    var isLegacyTsp = (typeof raw.nameTrigger === 'string' && raw.nameTrigger.trim())
+      || (!raw.traits && (raw.fandom || raw.hair || raw.clothes || raw.pants));
+    if (isLegacyTsp) {
+      if (!tcTrim(src.name) && tcTrim(raw.nameTrigger)) { src.name = raw.nameTrigger; }
+      if (!tcTrim(src.nameTag) && tcTrim(raw.nameTrigger)) { src.nameTag = raw.nameTrigger; }
+      if (!tcTrim(src.base)) {
+        src.base = [raw.fandom, raw.hair, raw.body].map(tcTrim).filter(Boolean).join(', ');
+      }
+      if (!tcTrim(src.wardrobe)) {
+        src.wardrobe = [raw.clothes, raw.pants].map(tcTrim).filter(Boolean).join(', ');
+      }
+    }
+    extra = tcPickNarrExtra(raw.narrativeExtra) || tcPickNarrExtra(raw);
+  }
+  var meaningful = tcHasNonEmpty(src.name) || tcHasNonEmpty(src.nameTag) || tcHasNonEmpty(src.base)
+    || tcHasNonEmpty(src.traits) || tcHasNonEmpty(src.prose) || tcHasNonEmpty(src.role)
+    || tcHasNonEmpty(src.appearanceText) || tcHasNonEmpty(src.personality)
+    || tcHasNonEmpty(raw.nameTrigger) || isSolveWrap;
+  if (!meaningful) { return null; }
+  if (extra) { src.narrativeExtra = extra; }
+  var norm = normalizeVisualChar(src, src.id || fallbackId);
+  if (!norm) { return null; }
+  norm.builtin = false;
+  norm.userEdited = false;
+  return norm;
+}
+
 export function normalizeVisualChar(raw, fallbackId) {
   if (!raw || typeof raw !== 'object') { return null; }
   var traits = normalizeVisualTraits(raw.traits);
@@ -835,10 +939,160 @@ export function normalizeVisualChar(raw, fallbackId) {
     wardrobe: typeof raw.wardrobe === 'string' ? tcTrim(raw.wardrobe) : '',
     outfits: (raw.outfits && typeof raw.outfits === 'object') ? Object.assign({}, raw.outfits) : {}
   };
-  if (typeof raw.role === 'string') { out.role = tcTrim(raw.role); }
-  if (typeof raw.appearanceText === 'string') { out.appearanceText = tcTrim(raw.appearanceText); }
-  if (typeof raw.personality === 'string') { out.personality = tcTrim(raw.personality); }
+  for (var ni = 0; ni < VISUAL_CHAR_NARR_KEYS.length; ni++) {
+    var nk = VISUAL_CHAR_NARR_KEYS[ni];
+    if (typeof raw[nk] === 'string') { out[nk] = tcTrim(raw[nk]); }
+  }
+  var nExtra = tcPickNarrExtra(raw.narrativeExtra);
+  if (nExtra) { out.narrativeExtra = nExtra; }
   return out;
+}
+
+export function parseCharactersImport(jsonText) {
+  var parsed = tcParseJsonLoose(jsonText);
+  var rawList;
+  var charKeys = ['name', 'nameTrigger', 'nameTag', 'traits', 'prose', 'base', 'role', 'appearanceText', 'personality', 'visual', 'narrative'];
+  if (Array.isArray(parsed)) {
+    rawList = parsed;
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.characters)) {
+    rawList = parsed.characters;
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.charTemplates)) {
+    rawList = parsed.charTemplates;
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
+    rawList = parsed.items;
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.data)) {
+    rawList = parsed.data;
+  } else if (parsed && typeof parsed === 'object'
+    && !(parsed.format === 'kami-outfits-v1' || (Array.isArray(parsed.outfits) && !tcHasAnyOwn(parsed, charKeys)))
+    && tcHasAnyOwn(parsed, charKeys)) {
+    rawList = [parsed];
+  } else {
+    throw new Error('格式不支持：应为角色数组、{ "characters": [...] } 或单个角色对象');
+  }
+  var out = [], usedIds = Object.create(null);
+  for (var i = 0; i < rawList.length; i++) {
+    var rec = tcFlattenCharInput(rawList[i], 'char-imp-' + (i + 1));
+    if (!rec) { continue; }
+    var baseId = tcTrim(rec.id) || ('char-imp-' + (out.length + 1));
+    var uid = baseId, seq = 2;
+    while (usedIds[uid]) { uid = baseId + '-' + (seq++); }
+    usedIds[uid] = 1;
+    rec.id = uid;
+    out.push(rec);
+  }
+  if (!out.length) { throw new Error('文件中没有有效的角色数据'); }
+  return out;
+}
+
+export function exportCharactersData(items) {
+  var list = Array.isArray(items) ? items : [];
+  var out = [];
+  for (var i = 0; i < list.length; i++) {
+    var rec = tcFlattenCharInput(list[i], 'char-' + (i + 1));
+    if (!rec) { continue; }
+    delete rec.userEdited;
+    rec.builtin = false;
+    if (!rec.base) { delete rec.base; }
+    if (!rec.wardrobe) { delete rec.wardrobe; }
+    if (!rec.outfits || !Object.keys(rec.outfits).length) { delete rec.outfits; }
+    out.push(rec);
+  }
+  return {
+    format: 'kami-characters-v1',
+    exportedAt: new Date().toISOString(),
+    characters: out
+  };
+}
+
+function tcIsOutfitLike(obj) {
+  if (!obj || typeof obj !== 'object' || Array.isArray(obj)) { return false; }
+  return tcHasAnyOwn(obj, ['name', 'parts', 'prose', 'uc', 'tags']);
+}
+
+export function parseOutfitsImport(jsonText) {
+  var parsed = tcParseJsonLoose(jsonText);
+  var rawEntries = [];
+  var outfitKeys = ['name', 'parts', 'prose', 'uc', 'tags'];
+  if (Array.isArray(parsed)) {
+    for (var ai = 0; ai < parsed.length; ai++) { rawEntries.push({ row: parsed[ai], fallbackId: 'outfit-imp-' + (ai + 1) }); }
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.outfits)) {
+    for (var oi = 0; oi < parsed.outfits.length; oi++) { rawEntries.push({ row: parsed.outfits[oi], fallbackId: 'outfit-imp-' + (oi + 1) }); }
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.outfitTemplates)) {
+    for (var ti = 0; ti < parsed.outfitTemplates.length; ti++) { rawEntries.push({ row: parsed.outfitTemplates[ti], fallbackId: 'outfit-imp-' + (ti + 1) }); }
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.items)) {
+    for (var ii = 0; ii < parsed.items.length; ii++) { rawEntries.push({ row: parsed.items[ii], fallbackId: 'outfit-imp-' + (ii + 1) }); }
+  } else if (parsed && typeof parsed === 'object' && Array.isArray(parsed.data)) {
+    for (var di = 0; di < parsed.data.length; di++) { rawEntries.push({ row: parsed.data[di], fallbackId: 'outfit-imp-' + (di + 1) }); }
+  } else if (parsed && typeof parsed === 'object'
+    && !(parsed.format === 'kami-characters-v1' || (Array.isArray(parsed.characters) && !tcHasAnyOwn(parsed, ['parts', 'tags'])))) {
+    if (tcHasAnyOwn(parsed, outfitKeys) && !Array.isArray(parsed.characters)) {
+      rawEntries.push({ row: parsed, fallbackId: 'outfit-imp-1' });
+    } else {
+      var mkeys = Object.keys(parsed);
+      var allOutfitMap = mkeys.length > 0 && mkeys.every(function (k) {
+        return k !== 'format' && k !== 'exportedAt' && tcIsOutfitLike(parsed[k]);
+      });
+      if (allOutfitMap) {
+        for (var mi = 0; mi < mkeys.length; mi++) {
+          var mk = mkeys[mi];
+          var mv = parsed[mk];
+          rawEntries.push({ row: Object.assign({ id: mk }, mv), fallbackId: mk });
+        }
+      } else {
+        throw new Error('格式不支持：应为衣服数组、{ "outfits": [...] } 或单个衣服对象');
+      }
+    }
+  } else {
+    throw new Error('格式不支持：应为衣服数组、{ "outfits": [...] } 或单个衣服对象');
+  }
+  var out = [], usedIds = Object.create(null);
+  for (var i = 0; i < rawEntries.length; i++) {
+    var entry = rawEntries[i];
+    var row = entry.row;
+    if (!row || typeof row !== 'object' || Array.isArray(row)) { continue; }
+    var meaningful = tcHasNonEmpty(row.name) || tcHasNonEmpty(row.parts) || tcHasNonEmpty(row.prose) || tcHasNonEmpty(row.uc) || tcHasNonEmpty(row.tags);
+    if (!meaningful) { continue; }
+    var rec = normalizeOutfitRecord(row, entry.fallbackId);
+    if (!rec) { continue; }
+    rec.builtin = false;
+    rec.userEdited = false;
+    var baseId = tcTrim(rec.id) || ('outfit-imp-' + (out.length + 1));
+    var uid = baseId, seq = 2;
+    while (usedIds[uid]) { uid = baseId + '-' + (seq++); }
+    usedIds[uid] = 1;
+    rec.id = uid;
+    out.push(rec);
+  }
+  if (!out.length) { throw new Error('文件中没有有效的衣服数据'); }
+  return out;
+}
+
+export function exportOutfitsData(items) {
+  var list = [];
+  if (Array.isArray(items)) {
+    for (var i = 0; i < items.length; i++) {
+      if (items[i] && typeof items[i] === 'object') { list.push({ row: items[i], fallbackId: 'outfit-' + (i + 1) }); }
+    }
+  } else if (items && typeof items === 'object') {
+    var keys = Object.keys(items);
+    for (var j = 0; j < keys.length; j++) {
+      var k = keys[j];
+      if (items[k] && typeof items[k] === 'object') { list.push({ row: Object.assign({ id: k }, items[k]), fallbackId: k }); }
+    }
+  }
+  var out = [];
+  for (var m = 0; m < list.length; m++) {
+    var rec = normalizeOutfitRecord(list[m].row, list[m].fallbackId);
+    if (!rec) { continue; }
+    delete rec.userEdited;
+    rec.builtin = false;
+    out.push(rec);
+  }
+  return {
+    format: 'kami-outfits-v1',
+    exportedAt: new Date().toISOString(),
+    outfits: out
+  };
 }
 
 /* RFC-4180 安全 CSV 解析（支持 BOM、引号包裹逗号、双引号转义） */
