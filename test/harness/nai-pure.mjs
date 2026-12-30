@@ -316,6 +316,29 @@ ok(Array.isArray(naiPure.BUILTIN_ARTIST_PRESETS) && naiPure.BUILTIN_ARTIST_PRESE
 eq(naiPure.BUILTIN_ARTIST_PRESETS.map(p => p.id), EXPECTED_BUILTIN_ARTIST_IDS, '内置画师串声明顺序正确');
 ok(naiPure.BUILTIN_ARTIST_PRESETS[0].positive.includes('artist:shion (mirudakemann)'), '内置默认画师串包含用户指定画师');
 ok(!/\bnude\b|\bpanties\b|\bshiny_skin\b|\bdark areolae\b/i.test(naiPure.BUILTIN_ARTIST_PRESETS[0].negative), '默认画师串负面词不含 NSFW 冲突词');
+{
+  const def = naiPure.BUILTIN_ARTIST_PRESETS[0];
+  ok(
+    def.positiveSuffix.includes('natural light and shadow across face and skin') &&
+    def.positiveSuffix.includes('oily skin') &&
+    def.positiveSuffix.includes('visible ribs'),
+    '默认画师串后缀包含面部光影与去油去骨锚定'
+  );
+  ok(
+    !/sunbeams|light filtering through leaves|warm sunlight glow/i.test(def.positive + ' ' + def.positiveSuffix),
+    '默认画师串不劫持场景光源'
+  );
+  const sceneMarker = 'quiet sunlit kitchen prose scene';
+  const defComp = composeNaiPrompt({
+    artistPreset: def,
+    parsed: { scene: sceneMarker, negative: '', characters: [] }
+  });
+  ok(
+    defComp.baseCaption.indexOf(sceneMarker) >= 0 &&
+    defComp.baseCaption.indexOf(def.positiveSuffix) > defComp.baseCaption.indexOf(sceneMarker),
+    '默认画师串后缀拼接在剧情描述之后'
+  );
+}
 /* 星彩华美只负责画风，人物、服装、场景与采样继续使用本轮输入。 */
 {
   const gal = naiPure.BUILTIN_ARTIST_PRESETS.find(p => p.id === 'builtin-artist-galgame');
@@ -478,6 +501,7 @@ pvSvc.shutdown();
   const upPresets = upSvc.bridge().get().artistPresets;
   eq(upPresets.map(p => p.id), [...EXPECTED_BUILTIN_ARTIST_IDS, 'custom-user-1'], '老用户升级后内置串按序置前且保留自定义串');
   ok(upPresets[0].positive.includes('artist:shion (mirudakemann)'), '未编辑旧版默认串自动刷新为新版');
+  ok(upPresets[0].positiveSuffix.includes('clean soft porcelain anime skin'), '未编辑旧版默认串升级后同步刷新 positiveSuffix');
   upSvc.shutdown();
 }
 
