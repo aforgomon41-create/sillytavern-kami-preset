@@ -419,6 +419,7 @@
   /* @@KAMI_TAG_CATALOG@@ */
   /* @@KAMI_NAI_PURE@@ */
   /* @@KAMI_IMAGE_DB@@ */
+  /* @@KAMI_NARRATIVE_SCHEMA@@ */
   /* @@KAMI_SOLVE_KAMI@@ */
   /* @@KAMI_POSTPROC_PURE@@ */
   /* @@KAMI_WORLD@@ */

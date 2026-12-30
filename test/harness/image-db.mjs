@@ -156,4 +156,11 @@ const delRes = await db.deleteImages([delTmp.image.id]);
 eq([delRes.deletedCount, delRes.deletedIds], [1, [delTmp.image.id]], 'deleteImages 返回 deletedIds');
 eq(await db.getImage(s2.image.id), undefined);
 
+/* IndexedDB v3：title / charRefs 与 listImages({ charRef }) 过滤 */
+const cr1 = await db.saveGeneratedImage({ slotKey: 'cRef:f1:p:a', blob: new Blob(['r1']), mime: 'image/png', width: 512, height: 512, chatId: 'cRef', mesIndex: 1, source: 'postproc', title: '雨夜回眸', charRefs: ['lin_yue', 'su_yu'] });
+const cr2 = await db.saveGeneratedImage({ slotKey: 'cRef:f2:p:b', blob: new Blob(['r2']), mime: 'image/png', width: 512, height: 512, chatId: 'cRef', mesIndex: 2, source: 'postproc', title: '港口背影', charRefs: ['su_yu'] });
+eq([cr1.image.title, cr1.image.charRefs], ['雨夜回眸', ['lin_yue', 'su_yu']], 'v3 保存 title 与 charRefs');
+eq((await db.listImages({ charRef: 'lin_yue' })).items.map(x => x.id), [cr1.image.id], 'listImages 支持按 charRef 过滤 lin_yue');
+eq((await db.listImages({ charRef: 'su_yu' })).items.map(x => x.id).sort(), [cr1.image.id, cr2.image.id].sort(), 'listImages 支持按 charRef 过滤 su_yu');
+
 console.log('✓ 图片数据库与多相册画廊：' + count + ' 项通过');

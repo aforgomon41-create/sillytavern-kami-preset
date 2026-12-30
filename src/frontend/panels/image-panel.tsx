@@ -942,12 +942,9 @@ function toTagArr(v: unknown): string[] {
 function normTraits(raw?: VisualCharData | null): VisualTraits {
   const out: VisualTraits = {};
   const src = raw?.traits && typeof raw.traits === 'object' ? raw.traits : {};
-  let hasAny = false;
   for (const f of TRAIT_FIELDS_FALLBACK) {
     out[f.key] = toTagArr(src[f.key]);
-    if (out[f.key]!.length) { hasAny = true; }
   }
-  if (!hasAny && raw?.base) { out['extra'] = toTagArr(raw.base); }
   return out;
 }
 function flattenTraitsArr(traits: VisualTraits): string[] {
@@ -1332,8 +1329,10 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
     mode: 'chat' | 'tpl'; id: string; builtin: boolean;
     kind: 'oc' | 'fandom'; name: string; folder: string; aliases: string; nameTag: string; copyright: string; useDefaultOutfit: boolean;
     traits: VisualTraits; prose: VisualProseSegment[]; activeOutfitId: string; addTags: string[]; removeTags: string[];
-    defaultUc: string[]; role: string; tier: string; status: string; ageGender: string; appearanceText: string; personality: string;
-    background: string; relationships: string; speech: string; motivation: string; nsfwModel: string; nsfwTraits: string;
+    defaultUc: string[]; role: string; tier: string; availability: string; faction: string; gender: string; age: string;
+    appearance: string; background: string; publicPersona: string; attire: string; condition: string; mood: string;
+    action: string; motivation: string; plan: string;
+    preserveNarr: Record<string, unknown> | null;
   } | null>(null);
 
   const sv = s.solve;
@@ -1387,8 +1386,9 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
     setEditing({
       mode: view, id: '', builtin: false, kind: 'oc', name: '', folder: presetFolder, aliases: '', nameTag: '', copyright: '', useDefaultOutfit: false,
       traits: normTraits(null), prose: [], activeOutfitId: '', addTags: [], removeTags: [], defaultUc: [],
-      role: '', tier: '配角', status: '', ageGender: '', appearanceText: '', personality: '',
-      background: '', relationships: '', speech: '', motivation: '', nsfwModel: '', nsfwTraits: ''
+      role: '', tier: '次要配角', availability: 'active', faction: '', gender: '', age: '',
+      appearance: '', background: '', publicPersona: '', attire: '', condition: '', mood: '',
+      action: '', motivation: '', plan: '', preserveNarr: null
     });
   };
   const openEdit = (mode: 'chat' | 'tpl', id: string, v: VisualCharData, n?: Record<string, unknown> | null): void => {
@@ -1400,17 +1400,21 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
       addTags: toTagArr(v.outfitOverride?.add), removeTags: toTagArr(v.outfitOverride?.remove),
       defaultUc: toTagArr(v.defaultUc),
       role: String((n && n.role) || v.role || ''),
-      tier: String((n && n.tier) || v.tier || '配角'),
-      status: String((n && n.status) || v.status || ''),
-      ageGender: String((n && n.ageGender) || v.ageGender || ''),
-      appearanceText: String((n && n.appearanceText) || v.appearanceText || ''),
-      personality: String((n && n.personality) || v.personality || ''),
+      tier: String((n && n.tier) || v.tier || '次要配角'),
+      availability: String((n && n.availability) || v.availability || 'active'),
+      faction: String((n && n.faction) || v.faction || ''),
+      gender: String((n && n.gender) || v.gender || ''),
+      age: String((n && n.age) || v.age || ''),
+      appearance: String((n && n.appearance) || v.appearance || ''),
       background: String((n && n.background) || v.background || ''),
-      relationships: String((n && n.relationships) || v.relationships || ''),
-      speech: String((n && n.speech) || v.speech || ''),
+      publicPersona: String((n && n.publicPersona) || v.publicPersona || ''),
+      attire: String((n && n.attire) || v.attire || ''),
+      condition: String((n && n.condition) || v.condition || ''),
+      mood: String((n && n.mood) || v.mood || ''),
+      action: String((n && n.action) || v.action || ''),
       motivation: String((n && n.motivation) || v.motivation || ''),
-      nsfwModel: String((n && n.nsfwModel) || v.nsfwModel || ''),
-      nsfwTraits: String((n && n.nsfwTraits) || v.nsfwTraits || '')
+      plan: String((n && n.plan) || v.plan || ''),
+      preserveNarr: n ? { ...n } : null
     });
   };
   const runFolderOp = (scope: 'chat' | 'tpl', action: 'create' | 'rename' | 'delete', name: string, nextName?: string): Promise<unknown> => {
@@ -1479,7 +1483,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
               <div style={{ display: 'grid', gap: 8 }}>
                 <Row>
                   <Badge tone={v.kind === 'fandom' ? 'info' : 'neutral'}>{v.kind === 'fandom' ? '同人角色' : '原创角色'}</Badge>
-                  {n.status ? <Badge tone="neutral">{String(n.status)}</Badge> : null}
+                  {n.availability ? <Badge tone="neutral">{String(n.availability)}</Badge> : null}
                   {v.copyright ? <Badge>{v.copyright}</Badge> : null}
                   {v.nameTag ? <Badge tone="accent">{v.nameTag}</Badge> : null}
                 </Row>
@@ -1518,17 +1522,18 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                       }} />
                   </span>
                 </Row>
-                {n.appearanceText || n.role ? <Note>叙事设定：{String(n.appearanceText || n.role)}</Note> : null}
+                {n.appearance || n.role ? <Note>叙事设定：{String(n.appearance || n.role)}</Note> : null}
                 <Row>
                   <Button size="sm" onClick={() => openEdit('chat', c.id, v, n)}>编辑</Button>
                   <Button size="sm" variant="ghost" onClick={() => {
                     api.upsertCharTemplate({
                       ...v, name: nm,
-                      role: String(n.role || ''), tier: String(n.tier || ''), status: String(n.status || ''), ageGender: String(n.ageGender || ''),
-                      appearanceText: String(n.appearanceText || ''), personality: String(n.personality || ''),
-                      background: String(n.background || ''), relationships: String(n.relationships || ''),
-                      speech: String(n.speech || ''), motivation: String(n.motivation || ''),
-                      nsfwModel: String(n.nsfwModel || ''), nsfwTraits: String(n.nsfwTraits || '')
+                      role: String(n.role || ''), tier: String(n.tier || ''), availability: String(n.availability || 'active'),
+                      faction: String(n.faction || ''), gender: String(n.gender || ''), age: String(n.age || ''),
+                      appearance: String(n.appearance || ''), background: String(n.background || ''),
+                      publicPersona: String(n.publicPersona || ''), attire: String(n.attire || ''),
+                      condition: String(n.condition || ''), mood: String(n.mood || ''),
+                      action: String(n.action || ''), motivation: String(n.motivation || ''), plan: String(n.plan || '')
                     });
                     notify('已存为全局角色');
                   }}>存为全局</Button>
@@ -1586,15 +1591,15 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                       }} />
                   </span>
                 </Row>
-                {t.appearanceText ? <Note>{t.appearanceText}</Note> : null}
+                {t.appearance ? <Note>{t.appearance}</Note> : null}
                 <Row>
                   <Button size="sm" variant="primary" disabled={!sv.ready} onClick={() => {
                     void api.solveUpsertChar(t.id, {
-                      name: t.name, role: t.role || '', tier: t.tier || '', status: t.status || '', ageGender: t.ageGender || '',
-                      appearanceText: t.appearanceText || '', personality: t.personality || '',
-                      background: t.background || '', relationships: t.relationships || '',
-                      speech: t.speech || '', motivation: t.motivation || '',
-                      nsfwModel: t.nsfwModel || '', nsfwTraits: t.nsfwTraits || ''
+                      name: t.name, aliases: t.aliases || [], role: t.role || '', tier: t.tier || '次要配角',
+                      availability: t.availability || 'active', faction: t.faction || '', gender: t.gender || '', age: t.age || '',
+                      appearance: t.appearance || '', background: t.background || '', publicPersona: t.publicPersona || '',
+                      attire: t.attire || '', condition: t.condition || '', mood: t.mood || '',
+                      action: t.action || '', motivation: t.motivation || '', plan: t.plan || ''
                     }, { ...t })
                       .then(() => notify('已带入当前聊天'))
                       .catch((err) => notify('保存失败：' + (err instanceof Error ? err.message : String(err))));
@@ -1622,27 +1627,32 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                 useDefaultOutfit: editing.useDefaultOutfit,
                 traits: editing.traits, prose: normProseList(editing.prose), activeOutfitId: editing.activeOutfitId,
                 outfitOverride: { add: editing.addTags, remove: editing.removeTags },
-                defaultUc: editing.defaultUc, base: '', wardrobe: '', outfits: {}
+                defaultUc: editing.defaultUc
               };
-              const narr = {
+              const narr: Record<string, unknown> = {
+                ...(editing.preserveNarr || {}),
                 name: nm,
+                aliases,
                 role: editing.role.trim(),
-                tier: editing.tier.trim() || '配角',
-                status: editing.status.trim(),
-                ageGender: editing.ageGender.trim(),
-                appearanceText: editing.appearanceText.trim(),
-                personality: editing.personality.trim(),
+                tier: editing.tier.trim() || '次要配角',
+                availability: editing.availability || 'active',
+                faction: editing.faction.trim(),
+                gender: editing.gender.trim(),
+                age: editing.age.trim(),
+                appearance: editing.appearance.trim(),
                 background: editing.background.trim(),
-                relationships: editing.relationships.trim(),
-                speech: editing.speech.trim(),
+                publicPersona: editing.publicPersona.trim(),
+                attire: editing.attire.trim(),
+                condition: editing.condition.trim(),
+                mood: editing.mood.trim(),
+                action: editing.action.trim(),
                 motivation: editing.motivation.trim(),
-                nsfwModel: editing.nsfwModel.trim(),
-                nsfwTraits: editing.nsfwTraits.trim()
+                plan: editing.plan.trim()
               };
               if (editing.mode === 'chat') {
                 void api.solveUpsertChar(editing.id || nm, narr, vis as Record<string, unknown>).then(() => { setEditing(null); notify('已保存角色'); }).catch((e) => notify(String(e)));
               } else {
-                api.upsertCharTemplate({ ...(editing.id ? { id: editing.id } : {}), ...vis, ...narr });
+                api.upsertCharTemplate({ ...(editing.id ? { id: editing.id } : {}), ...vis, ...(narr as Partial<VisualCharData>) });
                 setEditing(null); notify('已保存全局角色');
               }
             }}>保存</Button>
@@ -1717,28 +1727,41 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
               </Field>
             </div>
 
-            {/* 叙事档案（主模型可见 · 13 维中文人设） */}
-            <CollapseCard persist={false} defaultOpen={false} title="叙事档案（主模型可见 · 仅中文人设）" meta={(editing.tier || '配角') + (editing.status ? (' · ' + editing.status) : '')}>
+            {/* 叙事档案（主模型可见 · v0.95 扁平中文人设） */}
+            <CollapseCard persist={false} defaultOpen={false} title="叙事档案（主模型可见 · 完整性格与字典请在「世界」面板编辑）" meta={(editing.tier || '次要配角') + (editing.availability ? (' · ' + editing.availability) : '')}>
               <div style={{ display: 'grid', gap: 8 }}>
-                <Note>此区内容以 &lt;kami_characters&gt; 注入主模型（零英文生图标签），支持主模型通过 SOLVE 算子完成全生命周期维护。</Note>
+                <Note>此区内容以 &lt;kami_characters&gt; 注入主模型（零英文生图标签）；保存时保留原有性格雷达、亲密域与关系/认知/秘密/记忆字典。</Note>
                 <Grid2>
                   <Field label="评级">
-                    <Select size="sm" aria-label="角色评级" value={editing.tier || '配角'}
-                      disabled={editing.tier === '玩家角色'} options={['玩家角色','核心','主要配角','次要配角','边缘','龙套','配角'].filter(t => t !== '玩家角色' || t === editing.tier).map(value=>({value,label:value}))}
+                    <Select size="sm" aria-label="角色评级" value={editing.tier || '次要配角'}
+                      disabled={editing.tier === '玩家角色'} options={['玩家角色','核心','主要配角','次要配角','边缘','龙套'].filter(t => t !== '玩家角色' || t === editing.tier).map(value=>({value,label:value}))}
                       onValueChange={(v) => setEditing({ ...editing, tier: v })} />
                   </Field>
-                  <Field label="当前状态"><TextField size="sm" value={editing.status} placeholder="如 活跃 / 暂离 / 失联 / 已故" onChange={(e) => setEditing({ ...editing, status: e.target.value })} /></Field>
-                  <Field label="年龄 / 性别"><TextField size="sm" value={editing.ageGender} placeholder="如 22岁/女" onChange={(e) => setEditing({ ...editing, ageGender: e.target.value })} /></Field>
+                  <Field label="可用状态">
+                    <Select size="sm" aria-label="可用状态" value={editing.availability || 'active'}
+                      options={[
+                        { value: 'active', label: '活跃 (active)' },
+                        { value: 'busy', label: '忙碌 (busy)' },
+                        { value: 'incapacitated', label: '失能 (incapacitated)' },
+                        { value: 'away', label: '远离 (away)' },
+                        { value: 'exited', label: '退场 (exited)' },
+                        { value: 'deceased', label: '已故 (deceased)' }
+                      ]} onValueChange={(v) => setEditing({ ...editing, availability: v })} />
+                  </Field>
+                  <Field label="阵营"><TextField size="sm" value={editing.faction} onChange={(e) => setEditing({ ...editing, faction: e.target.value })} /></Field>
                   <Field label="剧情定位"><TextField size="sm" value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value })} /></Field>
-                  <Field label="说话方式"><TextField size="sm" value={editing.speech} onChange={(e) => setEditing({ ...editing, speech: e.target.value })} /></Field>
+                  <Field label="性别"><TextField size="sm" value={editing.gender} placeholder="如 女" onChange={(e) => setEditing({ ...editing, gender: e.target.value })} /></Field>
+                  <Field label="年龄"><TextField size="sm" value={editing.age} placeholder="如 22岁" onChange={(e) => setEditing({ ...editing, age: e.target.value })} /></Field>
                 </Grid2>
-                <Field label="中文外貌概述"><AreaField rows={2} value={editing.appearanceText} label="中文外貌概述" onCommit={(v) => setEditing({ ...editing, appearanceText: v })} /></Field>
-                <Field label="性格特质"><AreaField rows={2} value={editing.personality} label="性格特质" onCommit={(v) => setEditing({ ...editing, personality: v })} /></Field>
+                <Field label="中文外貌概述"><AreaField rows={2} value={editing.appearance} label="中文外貌概述" onCommit={(v) => setEditing({ ...editing, appearance: v })} /></Field>
+                <Field label="公开人设（防全知）"><AreaField rows={2} value={editing.publicPersona} label="公开人设" onCommit={(v) => setEditing({ ...editing, publicPersona: v })} /></Field>
+                <Field label="当前着装"><AreaField rows={2} value={editing.attire} label="当前着装" onCommit={(v) => setEditing({ ...editing, attire: v })} /></Field>
+                <Grid2>
+                  <Field label="体况 / 伤势"><TextField size="sm" value={editing.condition} onChange={(e) => setEditing({ ...editing, condition: e.target.value })} /></Field>
+                  <Field label="当前情绪"><TextField size="sm" value={editing.mood} onChange={(e) => setEditing({ ...editing, mood: e.target.value })} /></Field>
+                </Grid2>
                 <Field label="当前动机与目标"><AreaField rows={2} value={editing.motivation} label="当前动机与目标" onCommit={(v) => setEditing({ ...editing, motivation: v })} /></Field>
                 <Field label="背景故事"><AreaField rows={2} value={editing.background} label="背景故事" onCommit={(v) => setEditing({ ...editing, background: v })} /></Field>
-                <Field label="人际关系"><AreaField rows={2} value={editing.relationships} label="人际关系" onCommit={(v) => setEditing({ ...editing, relationships: v })} /></Field>
-                <Field label="NSFW 建模（按需）"><AreaField rows={2} value={editing.nsfwModel} label="NSFW 建模" onCommit={(v) => setEditing({ ...editing, nsfwModel: v })} /></Field>
-                <Field label="NSFW 设定（按需）"><AreaField rows={2} value={editing.nsfwTraits} label="NSFW 设定" onCommit={(v) => setEditing({ ...editing, nsfwTraits: v })} /></Field>
               </div>
             </CollapseCard>
           </div>
@@ -1772,7 +1795,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
             aliases: ch.aliases.length ? ch.aliases.join(', ') : editing.aliases,
             nameTag: ch.tag,
             copyright: ch.copyright || editing.copyright,
-            appearanceText: editing.appearanceText || ch.notes || ''
+            appearance: editing.appearance || ch.notes || ''
           });
           notify('已填入同人角色「' + (ch.zh || ch.tag) + '」');
         }} />
@@ -2188,13 +2211,14 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
   const [selectMode, setSelectMode] = React.useState(false);
   const [selected, setSelected] = React.useState<Record<string, boolean>>({});
   const [onlyChat, setOnlyChat] = React.useState(false);
+  const [charFilter, setCharFilter] = React.useState('');
   const [newAlbOpen, setNewAlbOpen] = React.useState(false);
   const [newAlbName, setNewAlbName] = React.useState('');
   const [previewId, setPreviewId] = React.useState('');
   const [failedId, setFailedId] = React.useState('');
   const [retry, setRetry] = React.useState(0);
   const request = React.useRef(0);
-  const scope = React.useMemo(() => ({ active: false }), [db, onlyChat, view, api]);
+  const scope = React.useMemo(() => ({ active: false }), [db, onlyChat, charFilter, view, api]);
   const [armedClear, setArmedClear] = React.useState(false);
   const [pickAlbumOpen, setPickAlbumOpen] = React.useState(false);
   const [pendingIds, setPickIds] = React.useState<string[]>([]);
@@ -2211,7 +2235,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
       db.stats(),
       view === 'albums'
         ? db.listImages({ limit: 0 })
-        : db.listImages({ ...(onlyChat ? { chatId: api.currentChatId() } : {}), limit: 300 }),
+        : db.listImages({ ...(onlyChat ? { chatId: api.currentChatId() } : {}), ...(charFilter ? { charRef: charFilter } : {}), limit: 300 }),
       db.listGalleries()
     ]).catch(() => null);
     if (!scope.active || request.current !== seq) { return; }
@@ -2225,14 +2249,14 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
     if (pruned) { setUrls({ ...urlsRef.current }); }
     setSelected((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => liveIds.has(id))));
     setStats(st); setItems(list.items); setAlbums(gals);
-  }, [db, onlyChat, view, api, scope]);
+  }, [db, onlyChat, charFilter, view, api, scope]);
 
   React.useEffect(() => {
     scope.active = true;
     void reload();
     return () => { scope.active = false; };
   }, [reload, scope]);
-  React.useEffect(() => { setPageLimit(24); }, [view, activeAlbumId, onlyChat]);
+  React.useEffect(() => { setPageLimit(24); }, [view, activeAlbumId, onlyChat, charFilter]);
   React.useEffect(() => { if (!armedClear) { return; } const t = setTimeout(() => setArmedClear(false), 3500); return () => clearTimeout(t); }, [armedClear]);
 
   const activeAlbum = albums.find((g) => g.id === activeAlbumId) || null;
@@ -2316,7 +2340,17 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
       <div data-k-compact-row="" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
         <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }}>
           {view === 'history' ? (
-            <Button size="sm" variant={onlyChat ? 'primary' : 'default'} onClick={() => { setOnlyChat(!onlyChat); setItems([]); setSelected({}); setPreviewId(''); setArmedClear(false); }}>仅当前聊天</Button>
+            <>
+              <Button size="sm" variant={onlyChat ? 'primary' : 'default'} onClick={() => { setOnlyChat(!onlyChat); setItems([]); setSelected({}); setPreviewId(''); setArmedClear(false); }}>仅当前聊天</Button>
+              <span style={{ minWidth: 120 }}>
+                <Select size="sm" aria-label="按角色筛选" value={charFilter || '__all__'}
+                  options={[
+                    { value: '__all__', label: '全部角色' },
+                    ...api.get().solveCharacters.map((c) => ({ value: c.id, label: String((c.narrative && c.narrative.name) || (c.visual && c.visual.name) || c.id) }))
+                  ]}
+                  onValueChange={(v) => { setCharFilter(v === '__all__' ? '' : v); setItems([]); setSelected({}); setPreviewId(''); }} />
+              </span>
+            </>
           ) : (
             <>
               <Button size="sm" variant="ghost" onClick={() => { setNewAlbName(''); setNewAlbOpen(true); }}>
@@ -2525,7 +2559,19 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
               delete urlsRef.current[previewImg.id]; setUrls({ ...urlsRef.current }); setFailedId(''); setRetry((x) => x + 1);
             }}>图片加载失败，点击重试</Button> : urls[previewImg.id] ? <img key={previewImg.id} src={urls[previewImg.id]} onError={() => setFailedId(previewImg.id)} alt={'预览第 ' + (previewIdx + 1) + ' 张'} style={{ width: '100%', maxHeight: '64dvh', objectFit: 'contain', borderRadius: 'var(--k-r-md)' }} /> : <span role="status">正在加载图片…</span>}
             {previewImg.promptSnapshot ? (
-              <Note>{String(previewImg.promptSnapshot.model || '')} · Seed {String(previewImg.promptSnapshot.seed ?? '')} · Steps {String(previewImg.promptSnapshot.steps ?? '')} · CFG {String(previewImg.promptSnapshot.scale ?? '')}</Note>
+              <Note>
+                {[
+                  previewImg.title ? ('「' + previewImg.title + '」') : '',
+                  String(previewImg.promptSnapshot.model || ''),
+                  'Seed ' + String(previewImg.promptSnapshot.seed ?? ''),
+                  'Steps ' + String(previewImg.promptSnapshot.steps ?? ''),
+                  'CFG ' + String(previewImg.promptSnapshot.scale ?? ''),
+                  previewImg.promptSnapshot.cfgRescale !== undefined ? ('Rescale ' + String(previewImg.promptSnapshot.cfgRescale)) : '',
+                  previewImg.promptSnapshot.noiseSchedule ? String(previewImg.promptSnapshot.noiseSchedule) : '',
+                  previewImg.promptSnapshot.varietyBoost ? 'Variety+' : '',
+                  Number(previewImg.promptSnapshot.vibeCount) > 0 ? ('Vibe×' + String(previewImg.promptSnapshot.vibeCount)) : ''
+                ].filter(Boolean).join(' · ')}
+              </Note>
             ) : null}
           </div>
         </Dialog>

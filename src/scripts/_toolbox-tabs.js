@@ -144,6 +144,7 @@ export function openToolbox(key, sub) {
     var PRESET_TEXT2IMG_ID = 'prompt_1789310982400_v7fihu3';
     var PRESET_CHAR_ARCHIVE_ID = '3ef16a01-56ce-4c5a-ba6c-4310361bbdda';
     var PRESET_WORLD_THREADS_ID = 'prompt_kami_world_threads_task';
+    var PRESET_NSFW_BASE_ID = 'prompt_1789211733662_xia9ii1';
     var presetSubOff = null;
     var getPresetBridge = function () {
       try {
@@ -230,6 +231,12 @@ export function openToolbox(key, sub) {
         var v = pb.view();
         if (!v || !v.ok || !v.state || !v.state.on) { return true; }
         return v.state.on[PRESET_WORLD_THREADS_ID] !== false;
+      },
+      isNsfwEnabled: function () {
+        var pb = getPresetBridge();
+        if (!pb) { return false; }
+        var v = pb.view();
+        return !!(v && v.ok && v.state && v.state.on && v.state.on[PRESET_NSFW_BASE_ID]);
       }
     };
     var TAG_CATALOG = null;

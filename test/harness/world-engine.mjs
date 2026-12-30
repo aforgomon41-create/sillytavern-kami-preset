@@ -3,20 +3,25 @@ import fs from 'node:fs';
 import {worldRoll, worldSettings, worldPrompt, worldStories, worldCommit} from '../../src/scripts/_world.js';
 import {createKamiLlmBridge,createKamiLlmSettingsController} from '../../src/scripts/_llm-settings.js';
 const settings=worldSettings();
+assert.equal(settings.allowHeroModelWrite,false);
+assert.equal(settings.intimacyInject,'auto');
+assert.equal(settings.recentActiveWindow,10);
 const chars={
   me:{name:'主角',tier:'玩家角色',present:false},
-  gone:{name:'已故',tier:'核心',present:false,status:'已故'},
+  gone:{name:'已故',tier:'核心',present:false,availability:'deceased'},
+  exited:{name:'退场',tier:'核心',present:false,availability:'exited'},
+  incap:{name:'昏迷',tier:'主要配角',present:false,availability:'incapacitated'},
   old:{name:'旧档',tier:'核心'},here:{name:'在场',present:true},
-  lin:{name:'林月',tier:'核心',present:false,relations:{su:{relation:'同事'}}},
-  other:{name:'路人',tier:'龙套',present:false},
-  su:{name:'苏雨',tier:'配角',present:false}
+  lin:{name:'林月',tier:'核心',present:false,availability:'active',relations:{su:{role:'同事',attitude:'',bond:'',intimacy:''}}},
+  other:{name:'路人',tier:'龙套',present:false,availability:'active'},
+  su:{name:'苏雨',tier:'次要配角',present:false,availability:'active'}
 };
 const n={characters:chars,boredom:100,threads:{}};
 let roll=worldRoll(n,settings,true,1.5,()=>0);
 assert.deepEqual(roll.ids,['lin','su']);
 assert.equal(roll.intensity,'中等');
 assert.equal(new Set(roll.directions).size,4);
-assert.doesNotMatch(worldPrompt(roll,settings),/主角.*已故|narrative.boredom":100/);
+assert.doesNotMatch(worldPrompt(roll,settings),/主角|已故|退场|昏迷|narrative.boredom":100/);
 assert.ok(!worldRoll(n,settings,false,1).ids.length);
 assert.ok(!worldRoll(n,{actors:0,frequency:0},true,1).intensity);
 assert.equal(worldPrompt(worldRoll(n,{actors:0,frequency:0},true,1),{events:0}),'');
@@ -34,13 +39,28 @@ const story='<offstage>[lin,su] 南门\n苏雨转述消息，林月仍存疑。<
 assert.deepEqual(worldStories('<think>'+story+'</think>'+story+'<offstage>未闭合',7),[
   {floor:7,ids:['lin','su'],place:'南门',text:'苏雨转述消息，林月仍存疑。'}
 ]);
-const source=['_postproc-pure','_world','_postproc-service','_nai-pure','_image-service'].map(file=>fs.readFileSync(new URL('../../src/scripts/'+file+'.js',import.meta.url),'utf8').replace(/^export /gm,'')).join('\n');
-const {make,createKamiImageService}=new Function('createKamiLlmBridge','createKamiLlmSettingsController',source+';return {make:createKamiPostProcService,createKamiImageService};')(createKamiLlmBridge,createKamiLlmSettingsController);
+const source=['_narrative-schema','_postproc-pure','_world','_postproc-service','_nai-pure','_image-service'].map(file=>fs.readFileSync(new URL('../../src/scripts/'+file+'.js',import.meta.url),'utf8').replace(/^export /gm,'')).join('\n');
+const {make,createKamiImageService,createWorldEngine}=new Function('createKamiLlmBridge','createKamiLlmSettingsController',source+';return {make:createKamiPostProcService,createImageService:createKamiImageService,createWorldEngine};'.replace('createImageService:createKamiImageService','createKamiImageService'))(createKamiLlmBridge,createKamiLlmSettingsController);
+// 验证 protectHero 在 allowHeroModelWrite 关闭/开启下的硬锁边界
+{
+  const engine=createWorldEngine({solve:{ready:()=>true,getWorldState:()=>({})},settings:()=>worldSettings(),context:()=>({chat:[]}),notify(){},configure(){},api:()=>({solveStatus:()=>({ready:true}),list:()=>[]})});
+  const baseChars={hero:{name:'沈舟',tier:'玩家角色',present:true,attire:'旧外套'}};
+  const incoming=[
+    {$set:{'narrative.characters.hero.attire':'湿风衣','narrative.characters.hero.tier':'核心','narrative.characters.hero.name':'假名','narrative.characters.hero.present':false,'narrative.characters.hero._sys':{createdFloor:99}}},
+    {$unset:['narrative.characters.hero.mood','narrative.characters.hero.tier','narrative.characters.hero.name','narrative.characters.hero.present','narrative.characters.hero._sys']}
+  ];
+  assert.deepEqual(engine.protectHero(incoming,baseChars,{allowHeroModelWrite:false}),[],'默认关闭玩家写入时拦截全部玩家字段');
+  const allowed=engine.protectHero(incoming,baseChars,{allowHeroModelWrite:true});
+  assert.deepEqual(allowed,[
+    {$set:{'narrative.characters.hero.attire':'湿风衣'}},
+    {$unset:['narrative.characters.hero.mood']}
+  ],'开启玩家写入后仅放行非硬锁字段，tier/name/present/_sys 始终锁定');
+}
 const ctx={chatId:'one',chat:[{mes:'出发',is_user:true}]};
 let world=true,archive=true,writes=0,vars={};
 let live={...n,boredom:10};
 const solve={
-  getVisualCharacters:()=>({lin:{base:"silver hair"}}),getWorldState:()=>live,ready:()=>true,status:()=>({ready:true}),subscribe:()=>()=>{},
+  getVisualCharacters:()=>({lin:{traits:{hairColor:['silver hair']}}}),getWorldState:()=>live,ready:()=>true,status:()=>({ready:true}),subscribe:()=>()=>{},
   getNarrativeCharacters:()=>live.characters,getNarrativeThreads:()=>live.threads,
   formatThreadsContext:()=>'<kami_world_threads>',formatNarrativeContext:()=>'<kami_characters>',
   submitOps:async ops=>{
@@ -72,6 +92,14 @@ assert.equal(live.boredom,25);
 assert.equal(live.threads.rain.title,'洪水');
 assert.equal(writes,1);
 assert.equal(api.snapshot().stories.length,1);
+// saveCharacter 写入 v0.95 字段并忽略 _sys
+await api.saveCharacter('lin',{availability:'busy',mood:'警觉',personality:{H:5,E:2,X:null,A:3,C:4,O:4,attachment:'安全型',surface:'沉稳',values:'诚实',defense:'理性化',speech:'简洁'},intimacy:{attitude:'克制'},knowledge:{k1:{content:'线索',source:'亲眼',type:'确认'}},secrets:{s1:{content:'身世',exposed:false,knownBy:[]}},memories:{m1:{summary:'初次见面',impact:'建立信任',floor:1}},_sys:{createdFloor:999}});
+assert.equal(live.characters.lin.availability,'busy');
+assert.equal(live.characters.lin.personality.H,5);
+assert.equal(live.characters.lin.intimacy.attitude,'克制');
+assert.equal(live.characters.lin.knowledge.k1.type,'确认');
+assert.equal(live.characters.lin.memories.m1.floor,1);
+assert.notEqual(live.characters.lin._sys.createdFloor,999);
 api.configure({mode:'hero',debug:true});
 assert.equal(api.snapshot().stories.length,0);
 assert.deepEqual(api.snapshot().debug,{});

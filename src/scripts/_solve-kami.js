@@ -20,8 +20,18 @@ var KAMI_KERNEL_CACHE_STORE = 'blobs';
 var KAMI_KERNEL_CACHE_KEY = 'kernel-v1';
 
 function svTrim(v) { return String(v === undefined || v === null ? '' : v).trim(); }
+export var KAMI_SOLVE_DEF_ID = 'kami-state-v2';
+export var KAMI_SOLVE_VERSION = '2.0.0';
+export var KAMI_SOLVE_SCHEMA_VERSION = 3;
+
 var KAMI_EVENT_SCOPES = ['秘密', '小范围', '地区性', '广泛公开'];
 var KAMI_KNOWLEDGE_TYPES = ['确认', '听闻', '推测', '误信'];
+var KAMI_TIERS = ['玩家角色', '核心', '主要配角', '次要配角', '边缘', '龙套'];
+var KAMI_AVAIL = ['active', 'busy', 'incapacitated', 'away', 'exited', 'deceased'];
+var KAMI_AVAIL_LABELS = { active: '活跃', busy: '忙碌', incapacitated: '失能', away: '远离', exited: '退场', deceased: '已故' };
+var KAMI_ATTACHMENTS = ['安全型', '焦虑型', '回避型', '恐惧矛盾型'];
+var KAMI_HEXACO_KEYS = ['H', 'E', 'X', 'A', 'C', 'O'];
+var KAMI_HEXACO_SHORT = { H: '诚实', E: '情绪', X: '外向', A: '宜人', C: '尽责', O: '开放' };
 function svIsObj(v) { return !!v && typeof v === 'object' && !Array.isArray(v); }
 function svIsNarrativeId(v) {
   return typeof v === 'string' && /^[a-zA-Z0-9_\u4e00-\u9fa5-]+$/.test(v) &&
@@ -47,43 +57,62 @@ function svNormRelationEntries(raw) {
   for (var i = 0; i < keys.length; i++) {
     var target = keys[i];
     if (!svIsNarrativeId(target) || !svIsObj(raw[target])) { continue; }
-    var relation = svPromptText(raw[target].relation);
-    var attitude = svPromptText(raw[target].attitude);
-    if (!relation && !attitude) { continue; }
-    out.push({ id: target, relation: relation, attitude: attitude });
+    var r = raw[target];
+    var role = svPromptText(r.role);
+    var attitude = svPromptText(r.attitude);
+    var bond = svPromptText(r.bond);
+    var intimacy = svPromptText(r.intimacy);
+    if (!role && !attitude && !bond && !intimacy) { continue; }
+    out.push({ id: target, role: role, attitude: attitude, bond: bond, intimacy: intimacy });
   }
   return out;
 }
 function svNormKnowledgeEntries(raw) {
   var out = [];
-  if (!Array.isArray(raw)) { return out; }
-  for (var i = 0; i < raw.length; i++) {
-    var item = raw[i], content = '', source = '', type = '推测';
-    if (typeof item === 'string') {
-      content = svPromptText(item);
-    } else if (svIsObj(item)) {
-      content = svPromptText(item.content);
-      source = svPromptText(item.source);
-      var declared = svTrim(item.type);
-      if (KAMI_KNOWLEDGE_TYPES.indexOf(declared) >= 0) { type = declared; }
-    } else {
-      continue;
-    }
+  if (!svIsObj(raw)) { return out; }
+  var keys = Object.keys(raw);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    var item = raw[k];
+    if (!svIsObj(item)) { continue; }
+    var content = svPromptText(item.content);
+    var source = svPromptText(item.source);
+    var type = KAMI_KNOWLEDGE_TYPES.indexOf(svTrim(item.type)) >= 0 ? svTrim(item.type) : '确认';
     if (!content) { continue; }
-    out.push({ content: content, source: source, type: type });
+    out.push({ key: k, content: content, source: source, type: type });
   }
   return out;
 }
-function svNormSecretList(raw) {
-  var out = [], seen = Object.create(null);
-  if (!Array.isArray(raw)) { return out; }
-  for (var i = 0; i < raw.length; i++) {
-    if (typeof raw[i] !== 'string') { continue; }
-    var s = svPromptText(raw[i]);
-    if (!s || seen[s]) { continue; }
-    seen[s] = 1;
-    out.push(s);
+function svNormSecretEntries(raw) {
+  var out = [];
+  if (!svIsObj(raw)) { return out; }
+  var keys = Object.keys(raw);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    var item = raw[k];
+    if (!svIsObj(item)) { continue; }
+    var content = svPromptText(item.content);
+    if (!content) { continue; }
+    var knownBy = Array.isArray(item.knownBy) ? item.knownBy.map(svPromptText).filter(Boolean) : [];
+    out.push({ key: k, content: content, exposed: !!item.exposed, knownBy: knownBy });
   }
+  return out;
+}
+function svNormMemoryEntries(raw) {
+  var out = [];
+  if (!svIsObj(raw)) { return out; }
+  var keys = Object.keys(raw);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    var item = raw[k];
+    if (!svIsObj(item)) { continue; }
+    var summary = svPromptText(item.summary);
+    if (!summary) { continue; }
+    var impact = svPromptText(item.impact);
+    var floor = Number.isFinite(Number(item.floor)) ? Math.floor(Number(item.floor)) : 0;
+    out.push({ key: k, summary: summary, impact: impact, floor: floor });
+  }
+  out.sort(function (a, b) { return a.floor - b.floor; });
   return out;
 }
 function svNormThreadLinks(raw) {
@@ -291,20 +320,61 @@ async function svExecModule(scope, code) {
 }
 
 export function buildKamiSolveDefinition(z) {
-  /* SOLVE schema 演化契约：
-   * 1) z.record(...) 内部对象字段必须使用 .optional().default(...)：SOLVE storedProjection 会剥离外层 .default(...)
-   *    但保留 .optional()，这样旧聊天平滑迁移时缺少新字段仍能通过 validateStored，新写入时仍自动补全默认值。
-   * 2) 后续若仅为既有角色/衣服/暗线对象新增可选属性，依赖 .passthrough() 即可持久化，无需修改 schema 指纹；
-   *    若确需变更顶层结构，递增 meta.schemaVersion 以确保 SOLVE controller.adopt() 判定 schemaChanged === true 进入平滑迁移。 */
+  /* SOLVE schema v2 (v0.95 clean-break, meta.schemaVersion = 3).
+   * z.record(...) 内部字段保持 .optional().default(...)，便于后续增量演进。 */
+  var hexScore = z.number().int().min(1).max(5).nullable().optional().default(null);
+  var personalitySchema = z.object({
+    H: hexScore,
+    E: hexScore,
+    X: hexScore,
+    A: hexScore,
+    C: hexScore,
+    O: hexScore,
+    attachment: z.enum(['', '安全型', '焦虑型', '回避型', '恐惧矛盾型']).optional().default(''),
+    surface: z.string().optional().default(''),
+    values: z.string().optional().default(''),
+    defense: z.string().optional().default(''),
+    speech: z.string().optional().default('')
+  }).passthrough().optional().default({
+    H: null, E: null, X: null, A: null, C: null, O: null,
+    attachment: '', surface: '', values: '', defense: '', speech: ''
+  });
+  var intimacySchema = z.object({
+    attitude: z.string().optional().default(''),
+    anatomy: z.string().optional().default(''),
+    style: z.string().optional().default(''),
+    kinks: z.string().optional().default(''),
+    boundaries: z.string().optional().default(''),
+    progression: z.string().optional().default('')
+  }).passthrough().optional().default({
+    attitude: '', anatomy: '', style: '', kinks: '', boundaries: '', progression: ''
+  });
   var narrativeRelation = z.object({
-    relation: z.string().optional().default(''),
-    attitude: z.string().optional().default('')
+    role: z.string().optional().default(''),
+    attitude: z.string().optional().default(''),
+    bond: z.string().optional().default(''),
+    intimacy: z.string().optional().default('')
   }).passthrough();
   var narrativeKnowledge = z.object({
     content: z.string().optional().default(''),
     source: z.string().optional().default(''),
-    type: z.enum(['确认', '听闻', '推测', '误信']).optional().default('推测')
+    type: z.enum(['确认', '听闻', '推测', '误信']).optional().default('确认')
   }).passthrough();
+  var narrativeSecret = z.object({
+    content: z.string().optional().default(''),
+    exposed: z.boolean().optional().default(false),
+    knownBy: z.array(z.string()).optional().default([])
+  }).passthrough();
+  var narrativeMemory = z.object({
+    summary: z.string().optional().default(''),
+    impact: z.string().optional().default(''),
+    floor: z.number().int().min(0).optional().default(0)
+  }).passthrough();
+  var charSys = z.object({
+    createdFloor: z.number().int().min(0).optional().default(0),
+    lastSeenFloor: z.number().int().min(0).optional().default(0),
+    updatedFloor: z.number().int().min(0).optional().default(0)
+  }).passthrough().optional().default({ createdFloor: 0, lastSeenFloor: 0, updatedFloor: 0 });
   var narrativeOffstageItem = z.object({
     characters: z.array(z.string()).optional().default([]),
     location: z.string().optional().default(''),
@@ -315,25 +385,31 @@ export function buildKamiSolveDefinition(z) {
   }).passthrough()).optional().default({});
   var narrativeChar = z.object({
     name: z.string().optional().default(''),
+    aliases: z.array(z.string()).optional().default([]),
+    tier: z.enum(['玩家角色', '核心', '主要配角', '次要配角', '边缘', '龙套']).optional().default('次要配角'),
     role: z.string().optional().default(''),
-    tier: z.string().optional().default('配角'),
-    status: z.string().optional().default(''),
-    ageGender: z.string().optional().default(''),
-    appearanceText: z.string().optional().default(''),
-    personality: z.string().optional().default(''),
+    faction: z.string().optional().default(''),
+    gender: z.string().optional().default(''),
+    age: z.string().optional().default(''),
+    appearance: z.string().optional().default(''),
     background: z.string().optional().default(''),
-    relationships: z.string().optional().default(''),
-    speech: z.string().optional().default(''),
-    motivation: z.string().optional().default(''),
-    nsfwModel: z.string().optional().default(''),
-    nsfwTraits: z.string().optional().default(''),
-    present: z.boolean().optional(),
+    publicPersona: z.string().optional().default(''),
+    present: z.boolean().optional().default(false),
+    availability: z.enum(['active', 'busy', 'incapacitated', 'away', 'exited', 'deceased']).optional().default('active'),
     location: z.string().optional().default(''),
+    attire: z.string().optional().default(''),
+    condition: z.string().optional().default(''),
+    mood: z.string().optional().default(''),
     action: z.string().optional().default(''),
+    motivation: z.string().optional().default(''),
     plan: z.string().optional().default(''),
+    personality: personalitySchema,
+    intimacy: intimacySchema,
     relations: z.record(z.string(), narrativeRelation).optional().default({}),
-    knowledge: z.array(narrativeKnowledge).optional().default([]),
-    secrets: z.array(z.string()).optional().default([])
+    knowledge: z.record(z.string(), narrativeKnowledge).optional().default({}),
+    secrets: z.record(z.string(), narrativeSecret).optional().default({}),
+    memories: z.record(z.string(), narrativeMemory).optional().default({}),
+    _sys: charSys
   }).passthrough();
   var narrativeThread = z.object({
     title: z.string().optional().default(''),
@@ -347,6 +423,14 @@ export function buildKamiSolveDefinition(z) {
     scope: z.enum(['秘密', '小范围', '地区性', '广泛公开']).optional().default('小范围'),
     links: z.array(z.string()).optional().default([])
   }).passthrough();
+  var proseSegment = z.object({
+    id: z.string().optional().default(''),
+    label: z.string().optional().default(''),
+    text: z.string().optional().default(''),
+    weight: z.number().optional().default(1),
+    zone: z.string().optional().default('body'),
+    enabled: z.boolean().optional().default(true)
+  }).passthrough();
   var visualChar = z.object({
     name: z.string().optional().default(''),
     folder: z.string().optional().default(''),
@@ -356,115 +440,232 @@ export function buildKamiSolveDefinition(z) {
     copyright: z.string().optional().default(''),
     useDefaultOutfit: z.boolean().optional().default(false),
     traits: z.record(z.string(), z.array(z.string())).optional().default({}),
+    prose: z.array(proseSegment).optional().default([]),
     activeOutfitId: z.string().optional().default(''),
     outfitOverride: z.object({
       add: z.array(z.string()).optional().default([]),
       remove: z.array(z.string()).optional().default([])
     }).passthrough().optional().default({ add: [], remove: [] }),
-    base: z.string().optional().default(''),
-    wardrobe: z.string().optional().default(''),
-    outfits: z.record(z.string(), z.string()).optional().default({}),
-    defaultUc: z.union([z.string(), z.array(z.string())]).optional().default([])
+    defaultUc: z.array(z.string()).optional().default([])
   }).passthrough();
   var visualOutfit = z.object({
     id: z.string().optional().default(''),
     name: z.string().optional().default(''),
     folder: z.string().optional().default(''),
     parts: z.record(z.string(), z.array(z.string())).optional().default({}),
+    prose: z.array(proseSegment).optional().default([]),
     uc: z.array(z.string()).optional().default([])
   }).passthrough();
   var visualFolders = z.object({
     characters: z.array(z.string()).optional().default([]),
     outfits: z.array(z.string()).optional().default([])
   }).passthrough().default({ characters: [], outfits: [] });
+  var shotChar = z.object({
+    ref: z.string().optional().default(''),
+    name: z.string().optional().default(''),
+    framing: z.string().optional().default(''),
+    center: z.object({
+      x: z.number().optional().default(0.5),
+      y: z.number().optional().default(0.5)
+    }).passthrough().optional().default({ x: 0.5, y: 0.5 }),
+    outfit: z.string().optional().default(''),
+    add: z.array(z.string()).optional().default([]),
+    remove: z.array(z.string()).optional().default([]),
+    prompt: z.string().optional().default(''),
+    uc: z.string().optional().default(''),
+    _frozenOverride: z.object({
+      add: z.array(z.string()).optional().default([]),
+      remove: z.array(z.string()).optional().default([])
+    }).passthrough().optional()
+  }).passthrough();
+  var shotSpec = z.object({
+    id: z.string().optional().default(''),
+    title: z.string().optional().default(''),
+    size: z.string().optional().default(''),
+    preset: z.string().optional().default(''),
+    anchor: z.object({
+      p: z.number().int().min(0).optional().default(0),
+      quote: z.string().optional().default('')
+    }).passthrough().optional().default({ p: 0, quote: '' }),
+    scene: z.string().optional().default(''),
+    background: z.string().optional().default(''),
+    lighting: z.string().optional().default(''),
+    composition: z.string().optional().default(''),
+    negative: z.string().optional().default(''),
+    characters: z.array(shotChar).optional().default([])
+  }).passthrough();
   return {
-    id: 'kami-state-v1',
-    version: '1.0.0',
+    id: KAMI_SOLVE_DEF_ID,
+    version: KAMI_SOLVE_VERSION,
     schema: z.object({
       meta: z.object({
-        schemaVersion: z.number().default(2)
-      }).passthrough().default({ schemaVersion: 2 }),
+        schemaVersion: z.number().int().default(KAMI_SOLVE_SCHEMA_VERSION),
+        updatedAt: z.number().optional().default(0)
+      }).passthrough().default({ schemaVersion: KAMI_SOLVE_SCHEMA_VERSION, updatedAt: 0 }),
       narrative: z.object({
         characters: z.record(z.string(), narrativeChar).default({}),
         threads: z.record(z.string(), narrativeThread).default({}),
-        offstage: narrativeOffstage
-      }).passthrough().default({ characters: {}, threads: {}, offstage: {} }),
+        offstage: narrativeOffstage,
+        boredom: z.number().optional().default(0),
+        worldMemory: z.record(z.string(), z.any()).optional().default({})
+      }).passthrough().default({ characters: {}, threads: {}, offstage: {}, boredom: 0, worldMemory: {} }),
       visual: z.object({
         characters: z.record(z.string(), visualChar).default({}),
         outfits: z.record(z.string(), visualOutfit).default({}),
         folders: visualFolders
       }).passthrough().default({ characters: {}, outfits: {}, folders: { characters: [], outfits: [] } }),
       imagetags: z.record(z.string(), z.object({
-        items: z.array(z.any()).optional().default([])
+        floor: z.number().int().min(0).optional().default(0),
+        swipeId: z.number().int().min(0).optional().default(0),
+        updatedAt: z.number().optional().default(0),
+        items: z.array(shotSpec).optional().default([])
       }).passthrough()).default({})
     }),
     internal: ['meta', 'visual', 'imagetags'],
     initialData: {
-      meta: { schemaVersion: 2 },
-      narrative: { characters: {}, threads: {}, offstage: {} },
+      meta: { schemaVersion: KAMI_SOLVE_SCHEMA_VERSION, updatedAt: 0 },
+      narrative: { characters: {}, threads: {}, offstage: {}, boredom: 0, worldMemory: {} },
       visual: { characters: {}, outfits: {}, folders: { characters: [], outfits: [] } },
       imagetags: {}
     }
   };
 }
 
-export function formatKamiNarrativeContext(narrativeChars) {
+export function formatKamiNarrativeContext(narrativeChars, opts) {
   if (!narrativeChars || typeof narrativeChars !== 'object') { return ''; }
   var keys = Object.keys(narrativeChars);
   if (!keys.length) { return ''; }
+  var cfg = opts && typeof opts === 'object' ? opts : {};
+  var curFloor = Number.isFinite(Number(cfg.currentFloor)) ? Math.max(0, Math.floor(Number(cfg.currentFloor))) : 0;
+  var recentWindow = Number.isFinite(Number(cfg.recentWindow)) ? Math.max(1, Math.min(200, Math.round(Number(cfg.recentWindow)))) : 10;
+  var dispatchedSet = Object.create(null);
+  if (Array.isArray(cfg.dispatchedIds)) {
+    cfg.dispatchedIds.forEach(function (id) { if (id) { dispatchedSet[String(id)] = 1; } });
+  }
+  var threadLinkSet = Object.create(null);
+  if (Array.isArray(cfg.activeThreadLinks)) {
+    cfg.activeThreadLinks.forEach(function (id) { if (id) { threadLinkSet[String(id)] = 1; } });
+  }
+  var includeIntimacy = !!cfg.includeIntimacy;
+
+  var fullIds = [], summaryIds = [];
+  var importantSet = Object.create(null);
+  for (var idx = 0; idx < keys.length; idx++) {
+    var cid = keys[idx];
+    var c = narrativeChars[cid];
+    if (!svIsObj(c)) { continue; }
+    var t = svTrim(c.tier);
+    var avail = KAMI_AVAIL.indexOf(svTrim(c.availability)) >= 0 ? svTrim(c.availability) : 'active';
+    var isPresent = c.present === true;
+    if (t === '玩家角色' || t === '核心' || t === '主要配角') { importantSet[cid] = 1; }
+    var retired = (avail === 'deceased' || avail === 'exited') && !isPresent;
+    var alwaysFull = !retired && (t === '玩家角色' || t === '核心' || t === '主要配角');
+    var lastSeen = (svIsObj(c._sys) && Number.isFinite(Number(c._sys.lastSeenFloor))) ? Math.floor(Number(c._sys.lastSeenFloor)) : 0;
+    var inWindow = curFloor > 0 && lastSeen > 0 && (curFloor - lastSeen) <= recentWindow;
+    if (alwaysFull || (!retired && (isPresent || dispatchedSet[cid] || threadLinkSet[cid] || inWindow))) {
+      fullIds.push(cid);
+    } else {
+      summaryIds.push(cid);
+    }
+  }
+  if (!fullIds.length && !summaryIds.length) { return ''; }
+
   var lines = [
     '<kami_characters>',
     '【角色档案使用规则】',
-    '- 每个角色的个人认知、秘密、动机、关系均标记「仅本人可用」，只有该角色本人能据其行事；不得泄露给其他角色，也不得自动共享、镜像或转写到任何其他角色档案。',
-    '- 世界资料不共享：角色可用自己的亲历、感知及有来源的情报，不会自动知晓他人档案或环境事件；「确认」只代表本人确信，不等同于客观事实。',
-    '- 玩家不替决策：玩家角色由玩家本人决定言行与选择，不得替玩家决定行动、计划、台词或内心。'
+    '- 每个角色的个人认知、秘密、动机、记忆、关系均标记「仅本人可用」，只有该角色本人能据其行事；不得泄露给其他角色，也不得自动共享或转写。',
+    '- 世界资料不共享：publicPersona 才是他人可见的公开人设；「确认」只代表本人确信，不等同客观事实；严禁输出或修改 _sys 字段。',
+    '- 玩家不替决策：玩家角色由玩家本人决定言行与选择。'
   ];
-  var charCount = 0;
-  for (var i = 0; i < keys.length; i++) {
-    var key = keys[i];
-    var ch = narrativeChars[key];
-    if (!svIsObj(ch)) { continue; }
-    var name = svPromptText(ch.name) || svPromptText(key);
-    var parts = [];
-    var role = svPromptText(ch.role), tier = svPromptText(ch.tier), status = svPromptText(ch.status);
-    var ageGender = svPromptText(ch.ageGender), appearance = svPromptText(ch.appearanceText);
-    var personality = svPromptText(ch.personality), background = svPromptText(ch.background);
-    var speech = svPromptText(ch.speech), location = svPromptText(ch.location);
-    var nsfwModel = svPromptText(ch.nsfwModel), nsfwTraits = svPromptText(ch.nsfwTraits);
-    if (role) { parts.push('定位：' + role); }
-    if (tier) { parts.push('评级：' + tier); }
-    if (status) { parts.push('状态：' + status); }
-    if (ageGender) { parts.push('特征：' + ageGender); }
-    if (appearance) { parts.push('外貌：' + appearance); }
-    if (personality) { parts.push('性格：' + personality); }
-    if (background) { parts.push('背景：' + background); }
-    if (speech) { parts.push('语言：' + speech); }
-    if (typeof ch.present==='boolean') { parts.push('在场：'+(ch.present?'是':'否')); }
-    if (location) { parts.push('位置：' + location); }
-    if (nsfwModel) { parts.push('NSFW建模：' + nsfwModel); }
-    if (nsfwTraits) { parts.push('NSFW设定：' + nsfwTraits); }
-    var block = ['- [id: ' + svPromptText(key) + '] ' + name + (parts.length ? '｜' + parts.join('；') : '')];
 
-    var motivation = svPromptText(ch.motivation);
-    if (motivation) { block.push('  仅本人可用｜动机：' + motivation); }
+  for (var fi = 0; fi < fullIds.length; fi++) {
+    var key = fullIds[fi];
+    var ch = narrativeChars[key];
+    var name = svPromptText(ch.name) || svPromptText(key);
+    var tier = svPromptText(ch.tier) || '次要配角';
+    var availKey = KAMI_AVAIL.indexOf(svTrim(ch.availability)) >= 0 ? svTrim(ch.availability) : 'active';
+    var availLabel = KAMI_AVAIL_LABELS[availKey] || availKey;
+    var aliases = Array.isArray(ch.aliases) ? ch.aliases.map(svPromptText).filter(Boolean) : [];
+    var metaParts = ['分级：' + tier, '状态：' + availLabel + '(' + availKey + ')'];
+    var role = svPromptText(ch.role), faction = svPromptText(ch.faction);
+    var gender = svPromptText(ch.gender), age = svPromptText(ch.age);
+    var appearance = svPromptText(ch.appearance), background = svPromptText(ch.background);
+    var publicPersona = svPromptText(ch.publicPersona);
+    var location = svPromptText(ch.location), attire = svPromptText(ch.attire);
+    var condition = svPromptText(ch.condition), mood = svPromptText(ch.mood);
+    if (aliases.length) { metaParts.push('别名：' + aliases.join('/')); }
+    if (role) { metaParts.push('定位：' + role); }
+    if (faction) { metaParts.push('阵营：' + faction); }
+    if (gender) { metaParts.push('性别：' + gender); }
+    if (age) { metaParts.push('年龄：' + age); }
+    metaParts.push('在场：' + (ch.present === true ? '是' : '否'));
+    if (location) { metaParts.push('位置：' + location); }
+    if (attire) { metaParts.push('着装：' + attire); }
+    if (condition) { metaParts.push('体况：' + condition); }
+    if (mood) { metaParts.push('情绪：' + mood); }
+    if (appearance) { metaParts.push('外貌：' + appearance); }
+    if (publicPersona) { metaParts.push('公开人设：' + publicPersona); }
+    if (background) { metaParts.push('背景：' + background); }
+
+    var block = ['- [id: ' + svPromptText(key) + '] ' + name + '｜' + metaParts.join('；')];
+
+    /* 性格域（HEXACO + 依恋类型 + 4 行为锚点） */
+    if (svIsObj(ch.personality)) {
+      var pObj = ch.personality;
+      var hexParts = [];
+      for (var hi = 0; hi < KAMI_HEXACO_KEYS.length; hi++) {
+        var hk = KAMI_HEXACO_KEYS[hi];
+        var hv = pObj[hk];
+        if (typeof hv === 'number' && Number.isFinite(hv)) {
+          hexParts.push(hk + '(' + KAMI_HEXACO_SHORT[hk] + '):' + Math.round(hv));
+        }
+      }
+      var attach = KAMI_ATTACHMENTS.indexOf(svTrim(pObj.attachment)) >= 0 ? svTrim(pObj.attachment) : '';
+      var pParts = [];
+      if (hexParts.length) { pParts.push('HEXACO[' + hexParts.join(' ') + ']'); }
+      if (attach) { pParts.push('依恋：' + attach); }
+      var pSurface = svPromptText(pObj.surface), pValues = svPromptText(pObj.values);
+      var pDefense = svPromptText(pObj.defense), pSpeech = svPromptText(pObj.speech);
+      if (pSurface) { pParts.push('表象：' + pSurface); }
+      if (pValues) { pParts.push('底线/价值：' + pValues); }
+      if (pDefense) { pParts.push('应激防御：' + pDefense); }
+      if (pSpeech) { pParts.push('语言习惯：' + pSpeech); }
+      if (pParts.length) { block.push('  性格｜' + pParts.join('；')); }
+    }
+
+    /* 仅本人可用：动机 / 行动 / 计划 */
     var moveParts = [];
+    var motivation = svPromptText(ch.motivation);
     var action = svPromptText(ch.action), plan = svPromptText(ch.plan);
+    if (motivation) { moveParts.push('动机：' + motivation); }
     if (action) { moveParts.push('行动：' + action); }
     if (plan) { moveParts.push('计划：' + plan); }
     if (moveParts.length) { block.push('  仅本人可用｜' + moveParts.join('；')); }
-    var legacyRelations = svPromptText(ch.relationships);
-    if (legacyRelations) { block.push('  仅本人可用｜关系：' + legacyRelations); }
 
+    /* 条件注入亲密域 */
+    if (includeIntimacy && svIsObj(ch.intimacy)) {
+      var im = ch.intimacy, imParts = [];
+      var imLabels = [['attitude', '态度与防线'], ['anatomy', '身体细节'], ['style', '情态风格'], ['kinks', '偏好'], ['boundaries', '红线/软化'], ['progression', '进展印记']];
+      for (var ii = 0; ii < imLabels.length; ii++) {
+        var iv = svPromptText(im[imLabels[ii][0]]);
+        if (iv) { imParts.push(imLabels[ii][1] + '：' + iv); }
+      }
+      if (imParts.length) { block.push('  亲密域｜' + imParts.join('；')); }
+    }
+
+    /* 4 张按键字典（保留键名供主模型单条 $set / $unset） */
     var relations = svNormRelationEntries(ch.relations);
     if (relations.length) {
       var relParts = [];
       for (var ri = 0; ri < relations.length; ri++) {
         var rel = relations[ri], relSub = [];
-        if (rel.relation) { relSub.push('关系：' + rel.relation); }
-        if (rel.attitude) { relSub.push('本人态度：' + rel.attitude); }
-        relParts.push(rel.id + '（' + relSub.join('；') + '）');
+        if (rel.role) { relSub.push('关系：' + rel.role); }
+        if (rel.attitude) { relSub.push('态度：' + rel.attitude); }
+        if (rel.bond) { relSub.push('羁绊：' + rel.bond); }
+        if (includeIntimacy && rel.intimacy) { relSub.push('亲密：' + rel.intimacy); }
+        if (relSub.length) { relParts.push(rel.id + '（' + relSub.join('；') + '）'); }
       }
-      block.push('  仅本人可用｜单向关系（仅本人视角，不自动共享给对方，也不代表对方真实想法）：' + relParts.join('；'));
+      if (relParts.length) { block.push('  仅本人可用｜关系：' + relParts.join('；')); }
     }
 
     var knowledge = svNormKnowledgeEntries(ch.knowledge);
@@ -472,19 +673,59 @@ export function formatKamiNarrativeContext(narrativeChars) {
       var kParts = [];
       for (var ki = 0; ki < knowledge.length; ki++) {
         var kn = knowledge[ki];
-        kParts.push('[' + kn.type + (kn.source ? '｜来源：' + kn.source : '') + '] ' + kn.content);
+        kParts.push(svPromptText(kn.key) + ':[' + kn.type + (kn.source ? '｜来源：' + kn.source : '') + '] ' + kn.content);
       }
-      block.push('  仅本人可用｜个人认知（仅本人知道或相信，不等同于客观事实）：' + kParts.join('；'));
+      block.push('  仅本人可用｜认知：' + kParts.join('；'));
     }
 
-    var secrets = svNormSecretList(ch.secrets);
+    var secrets = svNormSecretEntries(ch.secrets);
     if (secrets.length) {
-      block.push('  仅本人可用｜秘密（仅本人所有，他人须有独立获知途径）：' + secrets.join('；'));
+      var sParts = [];
+      for (var si = 0; si < secrets.length; si++) {
+        var sc = secrets[si];
+        var scMeta = sc.exposed ? '已暴露' : ('保密' + (sc.knownBy.length ? '｜知情：' + sc.knownBy.join('/') : ''));
+        sParts.push(svPromptText(sc.key) + ':[' + scMeta + '] ' + sc.content);
+      }
+      block.push('  仅本人可用｜秘密：' + sParts.join('；'));
     }
+
+    var memories = svNormMemoryEntries(ch.memories);
+    if (memories.length) {
+      var mParts = [];
+      for (var mi = 0; mi < memories.length; mi++) {
+        var mm = memories[mi];
+        mParts.push(svPromptText(mm.key) + ':[F' + mm.floor + '] ' + mm.summary + (mm.impact ? '（影响：' + mm.impact + '）' : ''));
+      }
+      block.push('  仅本人可用｜记忆：' + mParts.join('；'));
+    }
+
     lines.push(block.join('\n'));
-    charCount++;
   }
-  if (!charCount) { return ''; }
+
+  if (summaryIds.length) {
+    lines.push('【非活跃/已退场/已故角色摘要（如需调用细节请先通过 <char_setting> 拉回活跃）】');
+    for (var sm = 0; sm < summaryIds.length; sm++) {
+      var sid = summaryIds[sm];
+      var scChar = narrativeChars[sid];
+      var sName = svPromptText(scChar.name) || svPromptText(sid);
+      var sAliases = Array.isArray(scChar.aliases) ? scChar.aliases.map(svPromptText).filter(Boolean) : [];
+      var sTier = svPromptText(scChar.tier) || '龙套';
+      var sAvailKey = KAMI_AVAIL.indexOf(svTrim(scChar.availability)) >= 0 ? svTrim(scChar.availability) : 'active';
+      var sAvailLabel = KAMI_AVAIL_LABELS[sAvailKey] || sAvailKey;
+      var sBits = [];
+      var sRole = svPromptText(scChar.role), sFaction = svPromptText(scChar.faction);
+      var sLoc = svPromptText(scChar.location);
+      var sSurf = svIsObj(scChar.personality) ? svPromptText(scChar.personality.surface) : '';
+      if (sRole || sFaction) { sBits.push([sRole, sFaction].filter(Boolean).join('/')); }
+      if (sLoc) { sBits.push('位置：' + sLoc); }
+      if (sSurf) { sBits.push(sSurf.slice(0, 60)); }
+      var coreRels = svNormRelationEntries(scChar.relations).filter(function (r) { return !!importantSet[r.id]; });
+      if (coreRels.length) {
+        sBits.push('关系：' + coreRels.map(function (r) { return r.id + '(' + (r.role || r.attitude) + ')'; }).join('、'));
+      }
+      lines.push('- [id: ' + svPromptText(sid) + '] ' + sName + (sAliases.length ? '(' + sAliases.join('/') + ')' : '') + ' [' + sTier + '｜' + sAvailLabel + ']' + (sBits.length ? '｜' + sBits.join('｜') : ''));
+    }
+  }
   lines.push('</kami_characters>');
   return lines.join('\n');
 }
@@ -1071,9 +1312,9 @@ export function createKamiSolveBridge(env) {
     if (!unsets.length) { return; }
     await submitOps({ $unset: unsets });
   }
-  function formatNarrativeContext() {
+  function formatNarrativeContext(opts) {
     if (!ready()) { return ''; }
-    return formatKamiNarrativeContext(getNarrativeCharacters());
+    return formatKamiNarrativeContext(getNarrativeCharacters(), opts);
   }
   async function upsertThread(threadId, patch) {
     var id = svTrim(threadId).replace(/[^a-zA-Z0-9_\u4e00-\u9fa5-]/g, '_');
@@ -1139,21 +1380,37 @@ export function createKamiSolveBridge(env) {
     subs.push(fn);
     return function () { subs = subs.filter(function (x) { return x !== fn; }); };
   }
-  async function dispose() {
-    if (disposed) { return; }
-    disposed = true;
+  async function disposeLease() {
     if (unwatchCtrl) { try { unwatchCtrl(); } catch (e) { } unwatchCtrl = null; }
     if (unwatchSess) { try { unwatchSess(); } catch (e) { } unwatchSess = null; }
     boundCtrl = null;
+    connectTask = null;
     if (lease) {
       var old = lease; lease = null;
       try { await old.dispose(); } catch (e) { }
     }
+    state.phase = 'idle';
+    state.error = '';
+    notify();
+  }
+  async function reconnect() {
+    if (disposed) { return null; }
+    await disposeLease();
+    await connect();
+    return api;
+  }
+  async function dispose() {
+    if (disposed) { return; }
+    disposed = true;
+    await disposeLease();
     subs = [];
   }
 
-  return {
+  var api = {
     connect: connect,
+    reconnect: reconnect,
+    disposeLease: disposeLease,
+    submit: function (ops, opts) { return submitOps(ops, opts); },
     parseOperations: function (text) { return host[KAMI_KERNEL_REG_KEY].engine.parseOperations(text); },
     ready: ready,
     status: status,
@@ -1191,4 +1448,5 @@ export function createKamiSolveBridge(env) {
     subscribe: subscribe,
     dispose: dispose
   };
+  return api;
 }

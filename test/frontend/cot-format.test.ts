@@ -389,6 +389,6 @@ test('活世界推进、世界推演、陈述式收尾与占卜升级结构完�
 
   const charArchive = byId.get('3ef16a01-56ce-4c5a-ba6c-4310361bbdda')?.content || '';
   assert.ok(!charArchive.includes('{{getvar::genesis_char_task}}'), '角色存档不应保留失效的前向宏引用');
-  assert.ok(charArchive.includes('<char_maintenance_task>') && charArchive.includes('status'), '角色存档应自包含 <char_maintenance_task> 与 status 字段');
+  assert.ok(charArchive.includes('<char_maintenance_task>') && charArchive.includes('availability') && charArchive.includes('personality'), '角色存档应自包含 <char_maintenance_task> 与 v0.95 availability / personality 字段');
   assert.ok(!clear.includes('genesis_char_task'), '清空变量不应残留废弃的 genesis_char_task');
 });

@@ -561,6 +561,9 @@ export function parsePromptContent(inner) {
   var text = naiTrim(inner);
   var out = {
     scene: '',
+    background: '',
+    lighting: '',
+    composition: '',
     negative: '',
     sizeHint: '',
     presetHint: '',
@@ -580,7 +583,7 @@ export function parsePromptContent(inner) {
     text = text.replace(presetM[0], presetM[0].charAt(0) === ';' ? ';' : ' ');
   }
 
-  var hasMulti = /(?:Scene Composition|Character\s+\d+\s+(?:Prompt|UC))\s*:/i.test(text);
+  var hasMulti = /(?:Scene Composition|Background|Lighting|Composition|Character\s+\d+\s+(?:Prompt|UC))\s*:/i.test(text);
   if (!hasMulti) {
     var negSplit = /(?:^|\n|;)\s*Negative\s*prompt\s*:\s*([\s\S]*)$/i.exec(text);
     if (negSplit) {
@@ -592,10 +595,16 @@ export function parsePromptContent(inner) {
     return out;
   }
 
-  out.isMultiChar = true;
-  var sceneM = /Scene Composition\s*:\s*([^;]+)/i.exec(text);
+  out.isMultiChar = /Character\s+\d+\s+(?:Prompt|UC)\s*:/i.test(text);
+  var sceneM = /(?:^|[;\n])\s*Scene Composition\s*:\s*([^;]+)/i.exec(text);
   if (sceneM) { out.scene = naiTrim(sceneM[1]); }
-  var negM = /Negative\s*prompt\s*:\s*([^;]+)/i.exec(text);
+  var bgM = /(?:^|[;\n])\s*Background\s*:\s*([^;]+)/i.exec(text);
+  if (bgM) { out.background = naiTrim(bgM[1]); }
+  var lightM = /(?:^|[;\n])\s*Lighting\s*:\s*([^;]+)/i.exec(text);
+  if (lightM) { out.lighting = naiTrim(lightM[1]); }
+  var compM = /(?:^|[;\n])\s*Composition\s*:\s*([^;]+)/i.exec(text);
+  if (compM) { out.composition = naiTrim(compM[1]); }
+  var negM = /(?:^|[;\n])\s*Negative\s*prompt\s*:\s*([^;]+)/i.exec(text);
   if (negM) { out.negative = naiTrim(negM[1]); }
 
   var charMap = {};
@@ -606,8 +615,8 @@ export function parsePromptContent(inner) {
     var segs = body.split('|');
     var promptParts = [];
     var center = { x: 0.5, y: 0.5 };
-    var ref = '', outfit = '', mode = '', framing = '';
-    var tempAdd = [], tempRemove = [];
+    var ref = '', outfit = '', framing = '';
+    var addTags = [], removeTags = [];
     for (var si = 0; si < segs.length; si++) {
       var seg = naiTrim(segs[si]);
       if (!seg) { continue; }
@@ -618,28 +627,24 @@ export function parsePromptContent(inner) {
         ref = naiTrim(dm[1]);
       } else if ((dm = /^outfit\s*:\s*(.+)$/i.exec(seg))) {
         outfit = naiTrim(dm[1]);
-      } else if ((dm = /^mode\s*:\s*(wardrobe|modified|new)$/i.exec(seg))) {
-        mode = dm[1].toLowerCase();
       } else if ((dm = /^(?:frame|framing|crop)\s*:\s*(.+)$/i.exec(seg))) {
         framing = normalizeCharFraming(dm[1]);
       } else if ((dm = /^(?:\+|add\s*:)\s*(.+)$/i.exec(seg))) {
-        tempAdd = tempAdd.concat(naiSplitTags(dm[1]));
+        addTags = addTags.concat(naiSplitTags(dm[1]));
       } else if ((dm = /^(?:-|remove\s*:)\s*(.+)$/i.exec(seg))) {
-        tempRemove = tempRemove.concat(naiSplitTags(dm[1]));
+        removeTags = removeTags.concat(naiSplitTags(dm[1]));
       } else {
         promptParts.push(seg);
       }
     }
-    var item = charMap[idx] || (charMap[idx] = { id: 'char' + idx, prompt: '', uc: '', center: { x: 0.5, y: 0.5 } });
+    var item = charMap[idx] || (charMap[idx] = { id: 'char' + idx, prompt: '', uc: '', center: { x: 0.5, y: 0.5 }, outfit: '', add: [], remove: [] });
     item.prompt = promptParts.join(', ');
     item.center = center;
     if (ref) { item.ref = ref; }
-    if (outfit) { item.outfit = outfit; }
+    item.outfit = outfit || '';
     if (framing) { item.framing = framing; }
-    if (mode) { item.clothingMode = mode; }
-    else if (tempAdd.length || tempRemove.length) { item.clothingMode = 'modified'; }
-    if (tempAdd.length) { item.tempAdd = tempAdd; }
-    if (tempRemove.length) { item.tempRemove = tempRemove; }
+    item.add = addTags;
+    item.remove = removeTags;
   }
   var reUc = /Character\s+(\d+)\s+UC\s*:\s*([^;]+)/gi, um;
   while ((um = reUc.exec(text))) {
@@ -1331,8 +1336,8 @@ function stripOverriddenUc(ucStr, addedSources) {
 }
 
 function resolveEffectiveOverride(entry, matched, explicitOutfit) {
-  if (entry && entry.outfitOverride && typeof entry.outfitOverride === 'object') {
-    return entry.outfitOverride;
+  if (entry && entry._frozenOverride && typeof entry._frozenOverride === 'object') {
+    return entry._frozenOverride;
   }
   if (explicitOutfit) {
     if (explicitOutfit === '__fandom_default__' || explicitOutfit === '__none__') { return null; }
@@ -1383,8 +1388,8 @@ function pruneOutfitSlotsForViewport(slots, vp, isMale) {
 function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardrobe, sceneText, family) {
   var dynPrompt = naiTrim(entry.prompt || entry.pose || '');
   var dynUc = naiTrim(entry.uc || entry.negative || '');
-  var tempAdd = entry.tempAdd || entry.temp_states || [];
-  var tempRemove = entry.tempRemove || entry.temp_removed || [];
+  var addTags = Array.isArray(entry.add) ? entry.add : naiTagsToArray(entry.add);
+  var removeTags = Array.isArray(entry.remove) ? entry.remove : naiTagsToArray(entry.remove);
   var framing = normalizeCharFraming(entry.framing || entry.frame || entry.crop);
   var vp = resolveViewportProfile(sceneText || '', dynPrompt, framing);
   var allowNegWeights = family !== 'v3';
@@ -1392,7 +1397,7 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
   if (!matched) {
     var soloExp = detectCharExposureState({
       effectiveOutfitId: entry.outfit || '',
-      fullClothingPos: [entry.clothing || '', naiTagsToArray(tempAdd).join(', '), dynPrompt].join(', '),
+      fullClothingPos: [naiTagsToArray(addTags).join(', '), dynPrompt].join(', '),
       genderHay: (sceneText || '') + ' ' + dynPrompt
     });
     var soloPosParts = [dynPrompt];
@@ -1407,7 +1412,7 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
             ? '1.35::completely naked from the shoulders up with bare neck, bare shoulders, collarbone, and bare upper chest, wearing no collar, straps, or clothes::'
             : '1.3::topless with bare neck, bare shoulders, collarbone, and bare upper chest, wearing no top, collar, or straps::');
         }
-        soloSuppress = filterSuppressionAgainstPositive(NAI_UPPER_SUPPRESS_LIST, [dynPrompt, entry.clothing || '', naiTagsToArray(tempAdd).join(', '), sceneText || '']);
+        soloSuppress = filterSuppressionAgainstPositive(NAI_UPPER_SUPPRESS_LIST, [dynPrompt, naiTagsToArray(addTags).join(', '), sceneText || '']);
       }
     } else if (vp.crop === 'upper_body' && soloExp.upperBare) {
       soloPosParts.push(soloExp.fullNude ? '1.5::completely nude::, 1.4::no clothes::' : '1.45::topless::');
@@ -1415,7 +1420,7 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
       soloPosParts.push(soloExp.fullNude
         ? '1.3::completely naked upper body with bare shoulders, collarbone, and unobstructed bare skin, wearing no clothes, shirt, collar, or straps::'
         : '1.3::topless upper body with bare shoulders, collarbone, and unobstructed bare skin, wearing no top, shirt, collar, or straps::');
-      soloSuppress = filterSuppressionAgainstPositive(NAI_UPPER_SUPPRESS_LIST, [dynPrompt, entry.clothing || '', naiTagsToArray(tempAdd).join(', '), sceneText || '']);
+      soloSuppress = filterSuppressionAgainstPositive(NAI_UPPER_SUPPRESS_LIST, [dynPrompt, naiTagsToArray(addTags).join(', '), sceneText || '']);
     }
     if (soloSuppress.length) {
       soloUcParts.push(soloSuppress.join(', '));
@@ -1425,7 +1430,7 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
       prompt: sanitizeNaiWeightSyntax(naiJoinAtoms(soloPosParts)),
       uc: sanitizeNaiWeightSyntax(naiDedupeJoin(soloUcParts)),
       center: entry.center && typeof entry.center.x === 'number' ? entry.center : { x: 0.5, y: 0.5 },
-      _meta: { vp: vp, exp: soloExp, suppress: soloSuppress, positiveText: [dynPrompt, entry.clothing || '', naiTagsToArray(tempAdd).join(', ')].join(', ') }
+      _meta: { vp: vp, exp: soloExp, suppress: soloSuppress, positiveText: [dynPrompt, naiTagsToArray(addTags).join(', ')].join(', ') }
     };
   }
   var outfitPos = '';
@@ -1433,7 +1438,6 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
   var outfitProse = [];
   var fullClothingPosForExp = '';
   var effectiveOutfitId = '';
-  var mode = entry.clothingMode || 'wardrobe';
   var isFandom = matched.kind === 'fandom';
   var explicitOutfit = naiTrim(entry.outfit);
   var effOv = resolveEffectiveOverride(entry, matched, explicitOutfit);
@@ -1450,64 +1454,31 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
   var genderHay = [naiTagsToArray(traitStruct.slots.gender).join(', '), headTag, dynPrompt, sceneText || ''].join(', ');
   var isMaleChar = naiDetectIsMale(genderHay);
 
-  if (mode === 'new') {
-    outfitPos = applyOutfitOverride(entry.clothing || '', null, tempRemove, tempAdd);
-    fullClothingPosForExp = outfitPos;
-  } else if (explicitOutfit === '__fandom_default__') {
-    outfitPos = applyOutfitOverride(mode === 'modified' ? (entry.clothing || '') : '', null, tempRemove, tempAdd);
+  if (explicitOutfit === '__fandom_default__') {
+    outfitPos = applyOutfitOverride('', null, removeTags, addTags);
     fullClothingPosForExp = outfitPos;
     outfitUc = '';
     effectiveOutfitId = '__fandom_default__';
-  } else if (mode === 'wardrobe') {
-    if (explicitOutfit) {
-      var exp = resolveSharedOutfit(explicitOutfit, visualOutfits, matched, framing);
-      if (exp) {
-        effectiveOutfitId = exp.resolvedId || explicitOutfit;
-        fullClothingPosForExp = applyOutfitOverride(exp.pos, effOv, tempRemove, tempAdd);
-        var prunedExpPos = pruneOutfitSlotsForViewport(exp.slots, vp, isMaleChar);
-        outfitPos = applyOutfitOverride(prunedExpPos, effOv, tempRemove, tempAdd);
-        outfitProse = naiFilterProseByRemove(exp.prose, effOv, tempRemove);
-        outfitUc = stripOverriddenUc(exp.uc, [tempAdd, effOv && effOv.add]);
-      } else if (/[,\s]/.test(explicitOutfit) && explicitOutfit.indexOf('builtin-') !== 0) {
-        outfitPos = applyOutfitOverride(filterTagsForFraming(explicitOutfit, framing, 'outfit'), null, tempRemove, tempAdd);
-        fullClothingPosForExp = outfitPos;
-      }
-    } else if (!(isFandom && matched.useDefaultOutfit)) {
-      var active = matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched, framing) : null;
-      if (active) {
-        effectiveOutfitId = active.resolvedId || matched.activeOutfitId;
-        fullClothingPosForExp = applyOutfitOverride(active.pos, effOv, tempRemove, tempAdd);
-        var prunedActPos = pruneOutfitSlotsForViewport(active.slots, vp, isMaleChar);
-        outfitPos = applyOutfitOverride(prunedActPos, effOv, tempRemove, tempAdd);
-        outfitProse = naiFilterProseByRemove(active.prose, effOv, tempRemove);
-        outfitUc = stripOverriddenUc(active.uc, [tempAdd, effOv && effOv.add]);
-      } else {
-        outfitPos = applyOutfitOverride(filterTagsForFraming(matched.wardrobe || '', framing, 'outfit'), effOv, tempRemove, tempAdd);
-        fullClothingPosForExp = outfitPos;
-      }
-    } else if (naiTagsToArray(tempAdd).length) {
-      outfitPos = applyOutfitOverride('', null, tempRemove, tempAdd);
-      fullClothingPosForExp = outfitPos;
-    }
-  } else if (mode === 'modified') {
-    var baseO = explicitOutfit
-      ? resolveSharedOutfit(explicitOutfit, visualOutfits, matched, framing)
-      : (matched.activeOutfitId ? resolveSharedOutfit(matched.activeOutfitId, visualOutfits, matched, framing) : null);
-    if (baseO) {
-      effectiveOutfitId = baseO.resolvedId || explicitOutfit || matched.activeOutfitId || '';
-      var fullBasePos = applyOutfitOverride(baseO.pos, effOv, tempRemove, null);
-      fullClothingPosForExp = naiDedupeJoin(fullBasePos, entry.clothing || '', tempAdd);
-      var prunedBasePos = applyOutfitOverride(pruneOutfitSlotsForViewport(baseO.slots, vp, isMaleChar), effOv, tempRemove, null);
-      outfitPos = naiDedupeJoin(prunedBasePos, entry.clothing || '', tempAdd);
-      outfitProse = naiFilterProseByRemove(baseO.prose, effOv, tempRemove);
-      outfitUc = stripOverriddenUc(baseO.uc, [entry.clothing || '', tempAdd, effOv && effOv.add]);
+  } else if (explicitOutfit === '__none__' || (explicitOutfit === '' && addTags.length > 0)) {
+    /* 3 键简化约定：explicitOutfit === '__none__' 或 (outfit === '' 且给出了 add) 表示不继承衣柜，纯用 add 临时服装 */
+    outfitPos = applyOutfitOverride('', null, removeTags, addTags);
+    fullClothingPosForExp = outfitPos;
+    outfitUc = '';
+  } else {
+    var targetOutfitId = explicitOutfit || (!(isFandom && matched.useDefaultOutfit) ? matched.activeOutfitId : '');
+    var resolved = targetOutfitId ? resolveSharedOutfit(targetOutfitId, visualOutfits, matched, framing) : null;
+    if (resolved) {
+      effectiveOutfitId = resolved.resolvedId || targetOutfitId;
+      fullClothingPosForExp = applyOutfitOverride(resolved.pos, effOv, removeTags, addTags);
+      var prunedPos = pruneOutfitSlotsForViewport(resolved.slots, vp, isMaleChar);
+      outfitPos = applyOutfitOverride(prunedPos, effOv, removeTags, addTags);
+      outfitProse = naiFilterProseByRemove(resolved.prose, effOv, removeTags);
+      outfitUc = stripOverriddenUc(resolved.uc, [addTags, effOv && effOv.add]);
     } else if (explicitOutfit && /[,\s]/.test(explicitOutfit) && explicitOutfit.indexOf('builtin-') !== 0) {
-      var inlinePos = applyOutfitOverride(filterTagsForFraming(explicitOutfit, framing, 'outfit'), null, tempRemove, null);
-      outfitPos = naiDedupeJoin(inlinePos, entry.clothing || '', tempAdd);
+      outfitPos = applyOutfitOverride(filterTagsForFraming(explicitOutfit, framing, 'outfit'), null, removeTags, addTags);
       fullClothingPosForExp = outfitPos;
-    } else {
-      var fallbackPos = applyOutfitOverride(filterTagsForFraming(matched.wardrobe || '', framing, 'outfit'), effOv, tempRemove, null);
-      outfitPos = naiDedupeJoin(fallbackPos, entry.clothing || '', tempAdd);
+    } else if (addTags.length > 0) {
+      outfitPos = applyOutfitOverride('', null, removeTags, addTags);
       fullClothingPosForExp = outfitPos;
     }
   }
@@ -1668,10 +1639,13 @@ export function composeNaiPrompt(opts) {
     }
   }
 
-  var baseCaption = sanitizeNaiWeightSyntax(naiCombine(
+  var baseCaption = sanitizeNaiWeightSyntax(naiJoinAtoms(
     gp.prefix || '',
     ap.positive || '',
     sceneWithAnchor,
+    parsed.background || '',
+    parsed.lighting || '',
+    parsed.composition || '',
     ap.positiveSuffix || '',
     gp.suffix || ''
   ));

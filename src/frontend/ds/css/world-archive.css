@@ -889,3 +889,34 @@
 @container kwa (max-width:360px){
  .kwa-bio-nav>[data-k=segmented] [data-k-part=item]{padding-inline:2px;font-size:min(var(--k-fs-sm),4.1cqw)}
 }
+
+/* ───────── v0.95 HEXACO 雷达图与性格域 ───────── */
+.kwa-hexaco-wrap {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  gap: 12px 18px;
+  align-items: center;
+  min-width: 0;
+}
+@container kwa (max-width:520px) {
+  .kwa-hexaco-wrap { grid-template-columns: minmax(0, 1fr); justify-items: center; }
+}
+.kwa-hexaco-svg { width: 100%; max-width: 240px; height: auto; display: block; overflow: visible; }
+.kwa-hexaco-grid { fill: none; stroke: var(--k-divider); stroke-width: 1; }
+.kwa-hexaco-axis { stroke: var(--k-divider); stroke-width: 1; }
+.kwa-hexaco-poly {
+  fill: color-mix(in srgb, var(--k-accent) 22%, transparent);
+  stroke: var(--k-accent);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+.kwa-hexaco-dot { fill: var(--k-accent); stroke: var(--k-surface-1); stroke-width: 1.5; }
+.kwa-hexaco-label { fill: var(--k-on-muted); font-size: 11px; font-weight: 500; text-anchor: middle; dominant-baseline: middle; }
+.kwa-hexaco-val { fill: var(--k-on); font-size: 10px; font-weight: 600; text-anchor: middle; }
+.kwa-hexaco-meta { display: grid; gap: 8px; width: 100%; min-width: 0; }
+.kwa-hexaco-edit {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+  min-width: 0;
+}

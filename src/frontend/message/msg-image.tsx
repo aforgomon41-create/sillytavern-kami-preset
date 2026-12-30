@@ -16,12 +16,10 @@ export interface ImageSlotCharacter {
   prompt: string;
   uc?: string;
   center?: { x: number; y: number };
-  clothingMode?: string;
-  clothing?: string;
   outfit?: string;
-  outfitOverride?: { add?: string[]; remove?: string[] };
-  tempAdd?: string[];
-  tempRemove?: string[];
+  add?: string[];
+  remove?: string[];
+  _frozenOverride?: { add?: string[]; remove?: string[] };
 }
 
 export interface RawPromptOverride {
@@ -39,6 +37,9 @@ export interface ImageSlotContext {
   title?: string;
   parsed: {
     scene: string;
+    background?: string;
+    lighting?: string;
+    composition?: string;
     negative: string;
     sizeHint?: string;
     presetHint?: string;
@@ -175,13 +176,11 @@ interface DraftCharCard {
   ref: string;
   name: string;
   framing: '' | 'head' | 'upper' | 'cowboy' | 'full';
-  clothingMode: 'wardrobe' | 'modified' | 'new';
   outfit: string;
   origOutfit: string;
-  outfitOverride?: { add?: string[]; remove?: string[] };
-  clothing: string;
-  tempAdd: string;
-  tempRemove: string;
+  _frozenOverride?: { add?: string[]; remove?: string[] };
+  add: string;
+  remove: string;
   grid: string;
   prompt: string;
   uc: string;
@@ -280,6 +279,9 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
   const [savedTip, setSavedTip] = React.useState('');
   const [meta, setMeta] = React.useState<{ width?: number; height?: number; promptSnapshot?: Record<string, unknown> | null } | null>(null);
   const [draftScene, setDraftScene] = React.useState('');
+  const [draftBg, setDraftBg] = React.useState('');
+  const [draftLighting, setDraftLighting] = React.useState('');
+  const [draftComposition, setDraftComposition] = React.useState('');
   const [draftNeg, setDraftNeg] = React.useState('');
   const [draftChars, setDraftChars] = React.useState<DraftCharCard[]>([]);
   const [draftMode, setDraftMode] = React.useState<'structured' | 'raw'>('structured');
@@ -357,36 +359,32 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
     ref: c.ref || '',
     name: c.name || '',
     framing: (c.framing === 'head' || c.framing === 'upper' || c.framing === 'cowboy' || c.framing === 'full') ? c.framing : '',
-    clothingMode: c.clothingMode === 'modified' || c.clothingMode === 'new' ? c.clothingMode : 'wardrobe',
     outfit: c.outfit || '',
     origOutfit: c.outfit || '',
-    ...(c.outfitOverride ? { outfitOverride: { add: [...(c.outfitOverride.add || [])], remove: [...(c.outfitOverride.remove || [])] } } : {}),
-    clothing: c.clothing || '',
-    tempAdd: Array.isArray(c.tempAdd) ? c.tempAdd.join(', ') : '',
-    tempRemove: Array.isArray(c.tempRemove) ? c.tempRemove.join(', ') : '',
+    ...(c._frozenOverride ? { _frozenOverride: { add: [...(c._frozenOverride.add || [])], remove: [...(c._frozenOverride.remove || [])] } } : {}),
+    add: Array.isArray(c.add) ? c.add.join(', ') : '',
+    remove: Array.isArray(c.remove) ? c.remove.join(', ') : '',
     grid: centerToGrid(c.center),
     prompt: c.prompt || '',
     uc: c.uc || ''
   });
 
   const buildStructuredChars = (cards: DraftCharCard[]): ImageSlotCharacter[] => cards.map((c) => {
-    const tAdd = splitWeightedList(c.tempAdd);
-    const tRem = splitWeightedList(c.tempRemove);
+    const addTags = splitWeightedList(c.add);
+    const remTags = splitWeightedList(c.remove);
     const nextOutfit = c.outfit.trim();
-    const keepOv = c.clothingMode !== 'new' && nextOutfit === c.origOutfit && c.outfitOverride;
+    const keepOv = nextOutfit === c.origOutfit && c._frozenOverride;
     return {
       ref: c.ref.trim(),
       ...(c.name.trim() ? { name: c.name.trim() } : {}),
       ...(c.framing ? { framing: c.framing } : {}),
       center: gridToCenter(c.grid),
-      clothingMode: c.clothingMode,
       outfit: nextOutfit,
-      ...(keepOv ? { outfitOverride: { add: [...(c.outfitOverride!.add || [])], remove: [...(c.outfitOverride!.remove || [])] } } : {}),
-      clothing: c.clothing.trim(),
+      ...(keepOv ? { _frozenOverride: { add: [...(c._frozenOverride!.add || [])], remove: [...(c._frozenOverride!.remove || [])] } } : {}),
+      add: addTags,
+      remove: remTags,
       prompt: c.prompt.trim(),
-      uc: c.uc.trim(),
-      ...(tAdd.length ? { tempAdd: tAdd } : {}),
-      ...(tRem.length ? { tempRemove: tRem } : {})
+      uc: c.uc.trim()
     };
   });
 
@@ -404,6 +402,9 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
       parsed: {
         ...(st.override?.parsed || slot.parsed),
         scene: draftScene,
+        background: draftBg,
+        lighting: draftLighting,
+        composition: draftComposition,
         negative: draftNeg,
         sizeHint,
         characters: chars,
@@ -432,6 +433,9 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
   const openEditor = (): void => {
     const p = st.override?.parsed || slot.parsed;
     setDraftScene(p.scene || '');
+    setDraftBg(p.background || '');
+    setDraftLighting(p.lighting || '');
+    setDraftComposition(p.composition || '');
     setDraftNeg(p.negative || '');
     setDraftChars((Array.isArray(p.characters) ? p.characters : []).map(toDraftChar));
     setDraftPreset(st.override?.artistPresetId || '');
@@ -601,14 +605,17 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
 
             {draftMode === 'structured' ? (
               <>
-                <Field label="场景与画面 (scene)"><TextArea rows={3} value={draftScene} onChange={(e) => { setDraftScene(e.target.value); setRawDirty(false); }} /></Field>
+                <Field label="主体与镜头 (scene)"><TextArea rows={2} value={draftScene} onChange={(e) => { setDraftScene(e.target.value); setRawDirty(false); }} /></Field>
+                <Field label="背景与景深 (background)"><TextArea rows={2} value={draftBg} placeholder="地点、道具、环境粒子、虚化景深" onChange={(e) => { setDraftBg(e.target.value); setRawDirty(false); }} /></Field>
+                <Field label="光影与色调 (lighting)"><TextArea rows={2} value={draftLighting} placeholder="主光源方向/色温、阴影反差、高光" onChange={(e) => { setDraftLighting(e.target.value); setRawDirty(false); }} /></Field>
+                <Field label="空间构图句 (composition · 选填)"><TextArea rows={2} value={draftComposition} placeholder="1 句简洁英文自然语言钉死多人空间方位与接触关系" onChange={(e) => { setDraftComposition(e.target.value); setRawDirty(false); }} /></Field>
                 <Field label="全局负面 (negative)"><TextArea rows={2} value={draftNeg} onChange={(e) => { setDraftNeg(e.target.value); setRawDirty(false); }} /></Field>
 
                 <div style={{ display: 'grid', gap: 8 }}>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 6 }}>
                     <strong style={{ fontSize: 'var(--k-fs-xs)' }}>角色分栏（{draftChars.length}）</strong>
                     <Button size="sm" variant="ghost" onClick={() => {
-                      setDraftChars((prev) => [...prev, { ref: '', name: '', framing: '', clothingMode: 'wardrobe', outfit: '', origOutfit: '', clothing: '', tempAdd: '', tempRemove: '', grid: 'auto', prompt: '', uc: '' }]);
+                      setDraftChars((prev) => [...prev, { ref: '', name: '', framing: '', outfit: '', origOutfit: '', add: '', remove: '', grid: 'auto', prompt: '', uc: '' }]);
                       setRawDirty(false);
                     }}>+ 添加角色</Button>
                   </div>
@@ -629,7 +636,7 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
                       : baseOutfitOpts;
                     return (
                       <CollapseCard key={idx} persist={false} defaultOpen={draftChars.length <= 2 || idx === 0}
-                        title={charLabel} meta={(ch.framing && ch.framing !== 'full' ? (FRAMING_META_MAP[ch.framing] + ' · ') : '') + (ch.clothingMode === 'new' ? '全新穿着' : ch.clothingMode === 'modified' ? '局部微调' : '衣柜默认')}>
+                        title={charLabel} meta={(ch.framing && ch.framing !== 'full' ? (FRAMING_META_MAP[ch.framing] + ' · ') : '') + (ch.outfit ? '指定衣柜' : (ch.add.trim() ? '自定义服装' : '跟随角色默认'))}>
                         <div style={{ display: 'grid', gap: 8 }}>
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
                             <Field label="角色引用">
@@ -645,31 +652,14 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
                             <Select size="sm" options={FRAMING_OPTIONS} value={ch.framing || 'full'}
                               onValueChange={(v) => updateCharCard(idx, { framing: v === 'full' ? '' : (v as DraftCharCard['framing']) })} />
                           </Field>
-                          <div style={{ display: 'grid', gridTemplateColumns: ch.clothingMode === 'new' ? '1fr' : '1fr 1fr', gap: 8 }}>
-                            <Field label="服装模式">
-                              <Select size="sm" options={[
-                                { value: 'wardrobe', label: '衣柜默认' },
-                                { value: 'modified', label: '局部微调' },
-                                { value: 'new', label: '全新穿着' }
-                              ]} value={ch.clothingMode}
-                                onValueChange={(v) => updateCharCard(idx, { clothingMode: v as DraftCharCard['clothingMode'] })} />
-                            </Field>
-                            {ch.clothingMode !== 'new' ? (
-                              <Field label="指定衣服串">
-                                <Select size="sm" options={outfitOpts} value={ch.outfit || '__default__'}
-                                  onValueChange={(v) => updateCharCard(idx, { outfit: v === '__default__' ? '' : v })} />
-                              </Field>
-                            ) : null}
+                          <Field label="指定衣服串（留空则无衣柜，以「增补/服装」为准）">
+                            <Select size="sm" options={outfitOpts} value={ch.outfit || '__default__'}
+                              onValueChange={(v) => updateCharCard(idx, { outfit: v === '__default__' ? '' : v })} />
+                          </Field>
+                          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                            <Field label={ch.outfit ? '临时增补 / 暴露 (add)' : '自定义服装 / 暴露 (add)'}><TextField size="sm" value={ch.add} placeholder="逗号分隔" onChange={(e) => updateCharCard(idx, { add: e.target.value })} /></Field>
+                            <Field label="临时移除遮挡 (remove)"><TextField size="sm" value={ch.remove} placeholder="逗号分隔" onChange={(e) => updateCharCard(idx, { remove: e.target.value })} /></Field>
                           </div>
-                          {ch.clothingMode === 'modified' || ch.clothingMode === 'new' ? (
-                            <Field label="服装词 (clothing)"><TextField size="sm" value={ch.clothing} placeholder="如 topless, bare breasts, nipples" onChange={(e) => updateCharCard(idx, { clothing: e.target.value })} /></Field>
-                          ) : null}
-                          {ch.clothingMode !== 'new' ? (
-                            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                              <Field label="临时增补 (tempAdd)"><TextField size="sm" value={ch.tempAdd} placeholder="湿衣/暴露词，逗号分隔" onChange={(e) => updateCharCard(idx, { tempAdd: e.target.value })} /></Field>
-                              <Field label="临时移除 (tempRemove)"><TextField size="sm" value={ch.tempRemove} placeholder="移除遮挡衣物，逗号分隔" onChange={(e) => updateCharCard(idx, { tempRemove: e.target.value })} /></Field>
-                            </div>
-                          ) : null}
                           <Field label="角色动作与表情 (prompt)"><TextArea rows={2} value={ch.prompt} onChange={(e) => updateCharCard(idx, { prompt: e.target.value })} /></Field>
                           <div style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
                             <span style={{ flex: 1, minWidth: 0 }}>

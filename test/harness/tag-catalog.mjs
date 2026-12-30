@@ -97,7 +97,7 @@ const chars = {
     id: 'fandom_miku', kind: 'fandom', name: '初音未来', nameTag: 'hatsune miku', copyright: 'vocaloid',
     useDefaultOutfit: true, activeOutfitId: 'builtin-outfit-maid', traits: {}
   }),
-  legacy_bob: { name: '鲍勃', aliases: ['Bob'], nameTag: '', base: 'short hair, red eyes', wardrobe: 'black suit', outfits: {}, defaultUc: 'lowres' }
+  clean_bob: { name: '鲍勃', aliases: ['Bob'], nameTag: '', traits: { hairStyle: ['short hair'], eyes: ['red eyes'] }, defaultUc: ['lowres'] }
 };
 const cOc = composeNaiPrompt({
   parsed: { scene: 'classroom', negative: '', characters: [{ ref: 'oc_alice', prompt: 'smiling' }] },
@@ -114,16 +114,20 @@ const cFanDefault = composeNaiPrompt({
 ok(cFanDefault.charCaptions[0].prompt.includes('hatsune miku, vocaloid') && !cFanDefault.charCaptions[0].prompt.includes('maid'), '同人角色开启原作常服时不强塞衣柜');
 
 const cFanSwap = composeNaiPrompt({
-  parsed: { scene: 'cafe', negative: '', characters: [{ ref: 'fandom_miku', clothingMode: 'wardrobe', outfit: 'builtin-outfit-maid', prompt: 'serving tea' }] },
+  parsed: { scene: 'cafe', negative: '', characters: [{ ref: 'fandom_miku', outfit: 'builtin-outfit-maid', prompt: 'serving tea' }] },
   visualChars: chars, visualOutfits: outfits, useWardrobe: true
 });
 ok(cFanSwap.charCaptions[0].prompt.includes('maid headdress'), '同人角色显式换装时套用共享衣柜');
 
-const cLegacy = composeNaiPrompt({
-  parsed: { scene: 'alley', negative: '', characters: [{ ref: 'legacy_bob', prompt: 'standing' }] },
+const cClean = composeNaiPrompt({
+  parsed: { scene: 'alley', negative: '', characters: [{ ref: 'clean_bob', prompt: 'standing' }] },
   visualChars: chars, visualOutfits: outfits, useWardrobe: true
 });
-ok(cLegacy.charCaptions[0].prompt.includes('short hair, red eyes, black suit'), '100% 兼容旧版平铺 base/wardrobe');
+ok(cClean.charCaptions[0].prompt.includes('short hair, red eyes'), 'v0.95 clean traits 结构正确拼装');
+const normClean = tc.normalizeVisualChar({ id: 'b', name: '鲍勃', base: 'old', wardrobe: 'old', outfits: { x: 1 }, defaultUc: 'lowres, bad hands', prose: [{ label: '伤痕', text: 'a scar on cheek', weight: 1.2, zone: 'head' }] });
+ok(!('base' in normClean) && !('wardrobe' in normClean) && !('outfits' in normClean), 'normalizeVisualChar 已丢弃旧 base/wardrobe/outfits');
+eq(normClean.defaultUc, ['lowres', 'bad hands'], 'defaultUc 规整为 string[]');
+eq(normClean.prose[0].label, '伤痕', 'prose 数组正式保留');
 
 /* ⑤ 二次处理增量合并 traits（改发型不丢发色/瞳色） */
 const ops = buildSolveOpsFromPostProc({
@@ -144,16 +148,25 @@ eq(tc.normalizeVisualChar({ id: 'c1', name: '测试', folder: ' 主角组 ' }).f
 eq(tc.normalizeOutfitRecord({ id: 'o1', name: '测试装', folder: ' 礼服 ' }).folder, '礼服', 'normalizeOutfitRecord 规整并保留 folder');
 
 /* 验证 SOLVE schema 包含 visual.folders */
+const fakeNode = (extra) => Object.assign({
+  optional: function () { return this; },
+  nullable: function () { return this; },
+  int: function () { return this; },
+  min: function () { return this; },
+  max: function () { return this; },
+  default: function (v) { this._def = v; return this; },
+  passthrough: function () { return this; }
+}, extra || {});
 const fakeZ = {
-  object: (shape) => ({ _shape: shape, optional: function () { return this; }, default: function (v) { this._def = v; return this; }, passthrough: function () { return this; } }),
-  string: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  number: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  boolean: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  array: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  record: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  enum: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  union: () => ({ optional: function () { return this; }, default: function () { return this; } }),
-  any: () => ({ optional: function () { return this; } })
+  object: (shape) => fakeNode({ _shape: shape }),
+  string: () => fakeNode(),
+  number: () => fakeNode(),
+  boolean: () => fakeNode(),
+  array: () => fakeNode(),
+  record: () => fakeNode(),
+  enum: () => fakeNode(),
+  union: () => fakeNode(),
+  any: () => fakeNode()
 };
 const svDef = buildKamiSolveDefinition(fakeZ);
 ok(svDef.initialData.visual && svDef.initialData.visual.folders && Array.isArray(svDef.initialData.visual.folders.characters) && Array.isArray(svDef.initialData.visual.folders.outfits), 'SOLVE 初始结构含 visual.folders');
@@ -326,10 +339,10 @@ ok(sa.listCharacters().some(c => c.id === 'builtin-faceless-male'), 'slotApi.lis
 ok(sa.listOutfits().some(o => o.id === 'builtin-outfit-topless'), 'slotApi.listOutfits 返回新增内置衣服串');
 const testSlot = {
   slotKey: 's-test-raw', mesId: 0, swipeId: 0, source: 'postproc', index: 0,
-  parsed: { scene: 'bedroom', negative: '', characters: [{ ref: 'builtin-faceless-male', clothingMode: 'wardrobe', outfit: 'builtin-outfit-topless', tempAdd: ['1.2::sweat::'], tempRemove: [], prompt: 'standing' }] }
+  parsed: { scene: 'bedroom', negative: '', characters: [{ ref: 'builtin-faceless-male', outfit: 'builtin-outfit-topless', add: ['1.2::sweat::'], remove: [], prompt: 'standing' }] }
 };
 const compiled = sa.compileSlot(testSlot);
-ok(compiled.baseCaption.includes('bedroom') && compiled.charCaptions[0].prompt.includes('topless') && compiled.charCaptions[0].prompt.includes('sweat'), 'compileSlot 按结构与 tempAdd 拼装完整提示词');
+ok(compiled.baseCaption.includes('bedroom') && compiled.charCaptions[0].prompt.includes('topless') && compiled.charCaptions[0].prompt.includes('sweat'), 'compileSlot 按结构与 add 拼装完整提示词');
 const rawPrev = sa.previewPrompt({
   ...testSlot,
   override: {
@@ -359,13 +372,13 @@ eq(normCharProse.prose[0].zone, 'back', '保留 prose zone');
 ok(nude.uc.includes('collar') && nude.uc.includes('sailor collar') && nude.uc.includes('straps') && nude.uc.includes('clothed'), '内置全裸 uc 已补全领口肩带与穿衣词');
 ok(Array.isArray(nude.prose) && nude.prose.length === 1 && nude.prose[0].weight === 1.25, '内置全裸自带一条自然语言锁定段');
 
-/* ⑩ 角色与衣服导入导出：12 维叙事字段保留 + BOM/尾逗号/弯引号/TSP/SOLVE 互通 + 双作用域冲突重分配与持久化 */
+/* ⑩ 角色与衣服导入导出：v0.95 扁平叙事字段保留 + BOM/尾逗号/弯引号/TSP/SOLVE 互通 + 双作用域冲突重分配与持久化 */
 {
   const fullNarr = {
-    role: '女主角', tier: '核心', status: '活跃', ageGender: '21岁/女',
-    appearanceText: '银发琥珀瞳', personality: '冷静克制', background: '港城侦探',
-    relationships: '与主角合作', speech: '简短直白', motivation: '查清真相',
-    nsfwModel: '纤瘦曲线', nsfwTraits: '耳根敏感'
+    role: '女主角', tier: '核心', availability: 'active', faction: '侦探社',
+    gender: '女', age: '21岁', appearance: '银发琥珀瞳', background: '港城侦探',
+    publicPersona: '冷静克制', attire: '风衣', condition: '健康', mood: '警觉',
+    action: '查案', motivation: '查清真相', plan: '夜探码头'
   };
   const norm12 = tc.normalizeVisualChar({
     id: 'c-12', name: '白露', folder: '主角组', builtin: true,
@@ -375,7 +388,7 @@ ok(Array.isArray(nude.prose) && nude.prose.length === 1 && nude.prose[0].weight 
     ...fullNarr
   }, 'c-12');
   for (const [k, v] of Object.entries(fullNarr)) {
-    eq(norm12[k], v, 'normalizeVisualChar 保留叙事字段 ' + k);
+    eq(norm12[k], v, 'normalizeVisualChar 保留 v0.95 叙事字段 ' + k);
   }
 
   /* 导出→解析往返（全局模板 + SOLVE 聊天包装含 narrativeExtra） */
@@ -383,7 +396,11 @@ ok(Array.isArray(nude.prose) && nude.prose.length === 1 && nude.prose[0].weight 
     norm12,
     {
       id: 'solve-ch-1',
-      narrative: { name: '林月', ...fullNarr, location: '港口码头', secrets: ['藏着钥匙'], knowledge: [{ content: '船已封港', source: '守卫', type: '听闻' }] },
+      narrative: {
+        name: '林月', ...fullNarr, location: '港口码头',
+        secrets: { s1: { content: '藏着钥匙', exposed: false, knownBy: [] } },
+        knowledge: { k1: { content: '船已封港', source: '守卫', type: '听闻' } }
+      },
       visual: { name: '林月', folder: '港城组', builtin: true, kind: 'oc', traits: { eyes: ['amber eyes'] }, activeOutfitId: 'o-coat' }
     }
   ]);
@@ -391,19 +408,19 @@ ok(Array.isArray(nude.prose) && nude.prose.length === 1 && nude.prose[0].weight 
   eq(exportedChars.characters.length, 2, '角色导出条数正确');
   ok(exportedChars.characters.every(c => c.builtin === false && !('userEdited' in c)), '角色导出剥离 builtin 与 userEdited');
   const reparsedChars = tc.parseCharactersImport(JSON.stringify(exportedChars));
-  eq(reparsedChars[0].speech, '简短直白', '往返保留 speech');
-  eq(reparsedChars[0].nsfwTraits, '耳根敏感', '往返保留 nsfwTraits');
+  eq(reparsedChars[0].publicPersona, '冷静克制', '往返保留 publicPersona');
+  eq(reparsedChars[0].appearance, '银发琥珀瞳', '往返保留 appearance');
   eq(reparsedChars[0].activeOutfitId, 'o-coat', '往返保留 activeOutfitId');
   eq(reparsedChars[1].narrativeExtra.location, '港口码头', 'SOLVE 角色往返保留 location');
-  eq(reparsedChars[1].narrativeExtra.secrets, ['藏着钥匙'], 'SOLVE 角色往返保留 secrets');
-  eq(reparsedChars[1].narrativeExtra.knowledge[0].content, '船已封港', 'SOLVE 角色往返保留 knowledge');
+  eq(reparsedChars[1].narrativeExtra.secrets.s1.content, '藏着钥匙', 'SOLVE 角色往返保留 secrets');
+  eq(reparsedChars[1].narrativeExtra.knowledge.k1.content, '船已封港', 'SOLVE 角色往返保留 knowledge');
 
   /* 容错：BOM、尾逗号、中文弯引号、单对象、旧 TSP、拒绝衣服文件 */
   const looseChars = tc.parseCharactersImport('\uFEFF[{\u201cname\u201d:\u201c弯引号角色\u201d,\u201ctraits\u201d:{\u201chairColor\u201d:[\u201cblue hair\u201d],},},]');
   eq(looseChars[0].name, '弯引号角色', '角色导入兼容 BOM/弯引号/尾逗号');
   eq(tc.parseCharactersImport({ name: '单对象', traits: { gender: ['1girl'] } }).length, 1, '角色导入支持单对象');
   const tspParsed = tc.parseCharactersImport({ characters: [{ nameTrigger: 'tsp_alice', fandom: 'oc_world', hair: 'long hair', clothes: 'white shirt' }] });
-  eq([tspParsed[0].name, tspParsed[0].nameTag, tspParsed[0].base], ['tsp_alice', 'tsp_alice', 'oc_world, long hair'], '角色导入兼容旧 TSP 字段');
+  eq([tspParsed[0].name, tspParsed[0].nameTag, tspParsed[0].traits.extra], ['tsp_alice', 'tsp_alice', ['oc_world', 'long hair']], '角色导入兼容旧 TSP 字段并迁入 traits.extra');
   assert.throws(() => tc.parseCharactersImport({ format: 'kami-outfits-v1', outfits: [{ name: '裙子', parts: { bottom: ['skirt'] } }] }), /格式不支持/, '角色导入拒绝衣服 JSON');
 
   /* 衣服导出→解析往返（数组 + solveOutfits 字典） + 拒绝角色文件 */
@@ -465,14 +482,14 @@ ok(Array.isArray(nude.prose) && nude.prose.length === 1 && nude.prose[0].weight 
   eq(await ieBr1.importOutfits(reparsedOutfits, 'tpl'), 1, '导入 1 套全局衣服');
   eq(await ieBr1.importCharacters([reparsedChars[0], { ...reparsedChars[0], id: 'builtin-faceless-male', name: '碰撞内置ID' }], 'tpl'), 2, '导入 2 位全局角色');
   const tplCharHit = ieBr1.get().charTemplates.find(c => c.id === 'c-12');
-  ok(tplCharHit && tplCharHit.activeOutfitId === 'o-coat' && tplCharHit.speech === '简短直白', '全局导入保留不冲突 ID、activeOutfitId 联动与 12 维叙事');
+  ok(tplCharHit && tplCharHit.activeOutfitId === 'o-coat' && tplCharHit.publicPersona === '冷静克制', '全局导入保留不冲突 ID、activeOutfitId 联动与 v0.95 叙事');
   ok(ieBr1.get().charFolders.includes('主角组') && ieBr1.get().outfitFolders.includes('外套'), '全局导入自动建文件夹');
   const builtinRenamed = ieBr1.get().charTemplates.find(c => c.name === '碰撞内置ID');
   ok(builtinRenamed && !builtinRenamed.id.startsWith('builtin-'), 'builtin-* 前缀自动重分配新 ID');
   ieSvc1.shutdown();
 
   const ieSvc2 = makeIeSvc();
-  ok(ieSvc2.bridge().get().charTemplates.some(c => c.id === 'c-12' && c.nsfwModel === '纤瘦曲线'), '重载后导入角色与 12 维叙事完整持久化');
+  ok(ieSvc2.bridge().get().charTemplates.some(c => c.id === 'c-12' && c.appearance === '银发琥珀瞳'), '重载后导入角色与 v0.95 叙事完整持久化');
   ok(ieSvc2.bridge().get().outfitTemplates.some(o => o.id === 'o-coat' && o.folder === '外套'), '重载后导入衣服与文件夹完整持久化');
 
   /* 导入到当前聊天（验证冲突改名 + 不冲突保留 + narrativeExtra 写入 + 文件夹创建） */
@@ -483,7 +500,7 @@ ok(Array.isArray(nude.prose) && nude.prose.length === 1 && nude.prose[0].weight 
   eq(ieSolve.getNarrativeCharacters()['c-12'].name, '已有角色', '聊天导入不覆盖已有角色 ID');
   ok(ieSolve.getAllCharacters().some(c => c.narrative?.name === '白露' && c.id !== 'c-12'), '冲突角色自动分配新 ID 保留双方');
   eq(ieSolve.getNarrativeCharacters()['solve-ch-1'].location, '港口码头', '聊天角色完整写入 narrativeExtra');
-  eq(ieSolve.getNarrativeCharacters()['solve-ch-1'].secrets, ['藏着钥匙'], '聊天角色完整写入 secrets');
+  eq(ieSolve.getNarrativeCharacters()['solve-ch-1'].secrets.s1.content, '藏着钥匙', '聊天角色完整写入 secrets');
   ok(ieSolve.getVisualFolders().characters.includes('港城组'), '聊天导入角色自动创建文件夹');
 
   ieSvc2.shutdown();

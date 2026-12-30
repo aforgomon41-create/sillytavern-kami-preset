@@ -102,7 +102,7 @@ function compileRegex(script) {
 
 const char=PROMPT[CHAR_ID].content, world=PROMPT[WORLD_ID].content;
 ok('世界推演复用原入口',PROMPT[WORLD_ID].name==='⏳ 世界推演' && PROMPT[WORLD_THINK_ID].name==='⏳ 世界推演核对');
-ok('玩家唯一与独立状态', ['present','location','action','plan','玩家唯一','升降','旧配角'].every(v=>char.includes(v)));
+ok('玩家唯一与独立状态', ['present','location','action','plan','玩家角色唯一','升降','availability','personality','intimacy','memories'].every(v=>char.includes(v)));
 ok('独立认知与秘密不等于共同知情',['relations','attitude','knowledge','source','听闻','推测','误信','secrets','不自动互写'].every(v=>char.includes(v)));
 ok('环境事件的传播和主角知情单独标记',['scope','visibility','links','广泛公开','环境事件','world_dispatch','offstage'].every(v=>world.includes(v)));
 ok('关闭推理核对不影响任务',!renderPreset({[CHAR_MAINT_ID]:false,[WORLD_THINK_ID]:false}).vars.genesis_char && !renderPreset({[WORLD_THINK_ID]:false}).vars.world_threads_think);

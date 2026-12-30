@@ -1526,11 +1526,54 @@ export function createKamiPostProcService(env) {
     if (ingestedCharSigs.has(sig)) { return { ok: true, dedup: true }; }
     var existingNarr = solve.getNarrativeCharacters ? solve.getNarrativeCharacters() : {};
     var existingVis = solve.getVisualCharacters ? solve.getVisualCharacters() : {};
+    var ws = typeof worldSettings === 'function'
+      ? worldSettings(state.world)
+      : Object.assign({ allowHeroModelWrite: false, intimacyInject: 'auto', recentActiveWindow: 10 }, state.world || {});
     var cleaned = sanitizeMainNarrativeSolveOps(block, { existingNarrative: existingNarr, existingVisual: existingVis });
-    if (world && cleaned.ok) cleaned.ops = world.protectHero(cleaned.ops, existingNarr);
+    if (world && cleaned.ok) {
+      cleaned.ops = world.protectHero(cleaned.ops, existingNarr, { allowHeroModelWrite: !!ws.allowHeroModelWrite });
+    }
     if (!cleaned.ok || !cleaned.ops.length) {
       if (cleaned.ok || cleaned.legacy) { ingestedCharSigs.add(sig); }
       return { ok: cleaned.ok, legacy: !!cleaned.legacy, opsCount: 0, warnings: cleaned.warnings };
+    }
+    /* 在同一次 <char_setting> 提交中顺手更新 _sys.{createdFloor,lastSeenFloor,updatedFloor}（零额外 SOLVE commit） */
+    if (Array.isArray(cleaned.touchedIds) && cleaned.touchedIds.length) {
+      var sysSet = {};
+      var floorNum = Math.max(0, Math.floor(idx));
+      for (var si = 0; si < cleaned.touchedIds.length; si++) {
+        var tid = cleaned.touchedIds[si];
+        var prev = existingNarr[tid] || {};
+        var prevSys = (prev._sys && typeof prev._sys === 'object') ? prev._sys : {};
+        var isRemoved = cleaned.ops.some(function (op) {
+          return Array.isArray(op.$unset) && op.$unset.indexOf('narrative.characters.' + tid) >= 0;
+        });
+        if (isRemoved) { continue; }
+        var nextPresent = prev.present === true;
+        for (var oi = 0; oi < cleaned.ops.length; oi++) {
+          var sop = cleaned.ops[oi].$set;
+          if (!sop) { continue; }
+          if (sop['narrative.characters.' + tid] && typeof sop['narrative.characters.' + tid].present === 'boolean') {
+            nextPresent = sop['narrative.characters.' + tid].present;
+          } else if (typeof sop['narrative.characters.' + tid + '.present'] === 'boolean') {
+            nextPresent = sop['narrative.characters.' + tid + '.present'];
+          }
+        }
+        var created = Number.isFinite(Number(prevSys.createdFloor)) && Number(prevSys.createdFloor) > 0
+          ? Math.floor(Number(prevSys.createdFloor))
+          : floorNum;
+        var lastSeen = nextPresent
+          ? floorNum
+          : (Number.isFinite(Number(prevSys.lastSeenFloor)) ? Math.floor(Number(prevSys.lastSeenFloor)) : 0);
+        sysSet['narrative.characters.' + tid + '._sys'] = {
+          createdFloor: created,
+          lastSeenFloor: lastSeen,
+          updatedFloor: floorNum
+        };
+      }
+      if (Object.keys(sysSet).length) {
+        cleaned.ops.push({ $set: sysSet });
+      }
     }
     if (!stillCurrent()) { return { ok: false, skipped: true }; }
     if (ingestedCharSigs.has(sig)) { return { ok: true, dedup: true }; }
@@ -1548,13 +1591,45 @@ export function createKamiPostProcService(env) {
     return { ok: true, opsCount: cleaned.ops.length, touchedIds: cleaned.touchedIds, warnings: cleaned.warnings };
   }
 
+  function buildNarrativeFormatOpts() {
+    var ws = typeof worldSettings === 'function'
+      ? worldSettings(state.world)
+      : Object.assign({ allowHeroModelWrite: false, intimacyInject: 'auto', recentActiveWindow: 10 }, state.world || {});
+    var ctx = contextFn();
+    var curFloor = (ctx && Array.isArray(ctx.chat)) ? ctx.chat.length : 0;
+    var activeLinks = [];
+    if (solve && typeof solve.getNarrativeThreads === 'function') {
+      var threads = solve.getNarrativeThreads() || {};
+      Object.keys(threads).forEach(function (tk) {
+        var t = threads[tk];
+        if (t && (!t.status || t.status === 'active') && Array.isArray(t.links)) {
+          t.links.forEach(function (id) { if (id) { activeLinks.push(id); } });
+        }
+      });
+    }
+    var nsfwOn = !!(presetSync && typeof presetSync.isNsfwEnabled === 'function' && presetSync.isNsfwEnabled());
+    var includeIntimacy = ws.intimacyInject === 'always' ? true : ws.intimacyInject === 'off' ? false : nsfwOn;
+    var dispatchedIds = [];
+    var wsData = (solve && typeof solve.getWorldState === 'function') ? solve.getWorldState() : {};
+    if (wsData && wsData.worldMemory && wsData.worldMemory.last && Array.isArray(wsData.worldMemory.last.ids)) {
+      dispatchedIds = wsData.worldMemory.last.ids;
+    }
+    return {
+      currentFloor: curFloor,
+      recentWindow: ws.recentActiveWindow,
+      activeThreadLinks: activeLinks,
+      dispatchedIds: dispatchedIds,
+      includeIntimacy: includeIntimacy
+    };
+  }
+
   function getNarrativeInjection() {
     if (!solve || !solve.ready()) { return ''; }
     var archiveOn = presetSync && typeof presetSync.isCharArchiveEnabled === 'function'
       ? !!presetSync.isCharArchiveEnabled()
       : true;
     if (!archiveOn && !state.illustration.injectNarrativeToMain) { return ''; }
-    return solve.formatNarrativeContext();
+    return solve.formatNarrativeContext(buildNarrativeFormatOpts());
   }
 
   function shouldStripHistoryCharSetting() {

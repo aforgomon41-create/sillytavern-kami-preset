@@ -207,6 +207,22 @@
     ]
   },
   {
+    "file": "65-数据迁移.js",
+    "name": "📦 数据迁移 v1.0",
+    "id": "e8d4b2a1-7c35-4f90-a612-3b5d9e0f2c48",
+    "enabled": true,
+    "info": "长期可维护的数据迁移器：检测到旧版 SOLVE 存档（例如 v0.94 kami-state-v1 / schemaVersion < 3）时弹出确认窗，支持先下载迁移前 JSON 备份，经你确认后再程序化迁移至 kami-state-v2（v0.95）。迁移采用声明式步骤表（v1→v2→v3…）并带异常自动回滚。",
+    "button": {
+      "enabled": false,
+      "buttons": []
+    },
+    "data": {},
+    "export_with": {
+      "data": true,
+      "button": true
+    }
+  },
+  {
     "file": "70-远程更新.js",
     "name": "🔄 远程更新 v1.6",
     "id": "c070a7fb-0023-4a47-8bce-64f33d1b2bfa",

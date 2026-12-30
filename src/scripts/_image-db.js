@@ -4,7 +4,7 @@
  * - galleries: 多个自定义相册（名称 / 简介 / 封面 / imageIds），清理缓存严格跳过所有相册图片！
  * 零外部依赖，行首 export；支持传入自定义 indexedDB 工厂以便 Node 离线单测。 */
 var IMAGE_DB_NAME = 'kami-image-db-v1';
-var IMAGE_DB_VER = 2;
+var IMAGE_DB_VER = 3;
 
 function imgDbUid(prefix) {
   return (prefix || 'img') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
@@ -36,10 +36,17 @@ export function createKamiImageDb(env) {
       var req = dbFactory.open(dbName, IMAGE_DB_VER);
       req.onupgradeneeded = function () {
         var db = req.result;
+        var tx = req.transaction;
+        var imgs;
         if (!db.objectStoreNames.contains('images')) {
-          var imgs = db.createObjectStore('images', { keyPath: 'id' });
+          imgs = db.createObjectStore('images', { keyPath: 'id' });
           imgs.createIndex('chatId', 'chatId', { unique: false });
           imgs.createIndex('createdAt', 'createdAt', { unique: false });
+        } else {
+          imgs = tx.objectStore('images');
+        }
+        if (imgs && typeof imgs.createIndex === 'function' && (!imgs.indexNames || !imgs.indexNames.contains('charRefs'))) {
+          imgs.createIndex('charRefs', 'charRefs', { unique: false, multiEntry: true });
         }
         if (!db.objectStoreNames.contains('slots')) {
           db.createObjectStore('slots', { keyPath: 'slotKey' });
@@ -108,6 +115,8 @@ export function createKamiImageDb(env) {
       mesIndex: typeof rec.mesIndex === 'number' ? rec.mesIndex : -1,
       swipeId: typeof rec.swipeId === 'number' ? rec.swipeId : 0,
       source: rec.source || 'wrapper',
+      title: rec.title || '',
+      charRefs: Array.isArray(rec.charRefs) ? rec.charRefs.slice() : [],
       promptSnapshot: rec.promptSnapshot || null,
       createdAt: rec.createdAt || 0
     };
@@ -117,6 +126,9 @@ export function createKamiImageDb(env) {
     var imageId = entry.id || imgDbUid('img');
     var slotKey = String(entry.slotKey || '');
     var now = Date.now();
+    var refs = Array.isArray(entry.charRefs)
+      ? Array.from(new Set(entry.charRefs.map(function (r) { return String(r || '').trim(); }).filter(Boolean)))
+      : [];
     var rec = {
       id: imageId,
       blob: entry.blob,
@@ -129,6 +141,8 @@ export function createKamiImageDb(env) {
       mesIndex: typeof entry.mesIndex === 'number' ? entry.mesIndex : -1,
       swipeId: typeof entry.swipeId === 'number' ? entry.swipeId : 0,
       source: entry.source || 'wrapper',
+      title: String(entry.title || ''),
+      charRefs: refs,
       promptSnapshot: entry.promptSnapshot || null,
       createdAt: now
     };
@@ -226,8 +240,15 @@ export function createKamiImageDb(env) {
 
   function listImages(opts) {
     opts = opts || {};
+    var wantChar = opts.charRef ? String(opts.charRef).trim() : '';
     return withTx(['images', 'galleries'], 'readonly', async function (tx) {
-      var rows = await idbWrap(tx.objectStore('images').getAll());
+      var imgStore = tx.objectStore('images');
+      var rows;
+      if (wantChar && imgStore.indexNames && imgStore.indexNames.contains('charRefs') && typeof imgStore.index === 'function') {
+        rows = await idbWrap(imgStore.index('charRefs').getAll(wantChar));
+      } else {
+        rows = await idbWrap(imgStore.getAll());
+      }
       var galleries = await idbWrap(tx.objectStore('galleries').getAll());
       var prot = collectProtected(galleries);
       var filtered = [];
@@ -236,6 +257,7 @@ export function createKamiImageDb(env) {
         if (!r) { continue; }
         if (opts.includePreviews !== true && r.source === 'preview') { continue; }
         if (opts.chatId && r.chatId !== opts.chatId) { continue; }
+        if (wantChar && (!Array.isArray(r.charRefs) || r.charRefs.indexOf(wantChar) < 0)) { continue; }
         if (opts.ungroupedOnly && prot.has(r.id)) { continue; }
         filtered.push(r);
       }

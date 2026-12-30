@@ -933,13 +933,21 @@ export class ChatFrontend {
       }
     }
 
-    /* 2) 二次处理 SOLVE imagetags：按 anchor.quote -> anchor.p -> 文末挂接（不改原文） */
+    /* 2) 二次处理 SOLVE imagetags：按精确 anchor.quote -> 去标点空白归一化模糊匹配 -> anchor.p -> 文末挂接（不改原文） */
     const cleanParas = paras.filter((el) => !el.hasAttribute('data-kami-img-src-hidden'));
+    const normQuote = (s: string): string => s.replace(/[\s\p{P}\p{S}]+/gu, '').toLowerCase();
     for (const sl of slots.postprocItems) {
       keepKeys.add(sl.slotKey);
       let target: Element | null = null;
       if (sl.anchor?.quote) {
-        target = cleanParas.find((el) => (el.textContent || '').includes(sl.anchor!.quote!)) || null;
+        const q = sl.anchor.quote;
+        target = cleanParas.find((el) => (el.textContent || '').includes(q)) || null;
+        if (!target) {
+          const nq = normQuote(q);
+          if (nq.length >= 4) {
+            target = cleanParas.find((el) => normQuote(el.textContent || '').includes(nq)) || null;
+          }
+        }
       }
       if (!target && sl.anchor?.p && sl.anchor.p >= 1 && cleanParas.length) {
         target = cleanParas[Math.min(cleanParas.length - 1, sl.anchor.p - 1)] || null;

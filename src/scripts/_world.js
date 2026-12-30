@@ -30,7 +30,10 @@ export function worldSettings(input) {
       var next = row.map(function (v,j) { return worldNumber(vals[j], v, 0, 100); });
       return next.some(Boolean) ? next : row;
     }),
-    debug: !!s.debug
+    debug: !!s.debug,
+    allowHeroModelWrite: s.allowHeroModelWrite === true,
+    intimacyInject: ['auto', 'always', 'off'].includes(s.intimacyInject) ? s.intimacyInject : 'auto',
+    recentActiveWindow: Math.round(worldNumber(s.recentActiveWindow, 10, 1, 200))
   };
 }
 
@@ -75,8 +78,9 @@ export function worldRoll(narr, settings, archive, pace, random) {
   var characters = narr.characters || {};
   var candidates = Object.keys(characters).filter(function (id) {
     var c = characters[id];
+    var avail = c && typeof c.availability === 'string' ? c.availability : 'active';
     return worldId(id) && c && c.present === false && c.tier !== '玩家角色' &&
-      !/^(?:用户角色|主角|玩家)$/.test(c.role) && !/死亡|已故|退场|昏迷|在场中/.test(c.status || '') &&
+      avail === 'active' &&
       !history.slice(0,s.cooldown).some(function (h) {return (h.ids || []).includes(id);});
   });
   function weight(id) {
@@ -225,19 +229,65 @@ export function createWorldEngine(env) {
     if (!solve || !solve.ready() || !worldId(id)) throw new Error('请检查当前聊天或角色 ID');
     var chars = state().characters || {}, old = chars[id] || {}, updates = {}, unsets = [];
     var path = 'narrative.characters.'+id;
-    var allowed = ['tier','name','status','role','location','action','plan','motivation','relationships','appearanceText','ageGender','personality','speech','background','nsfwModel','nsfwTraits'];
+    var scalarKeys = ['tier','name','role','faction','gender','age','appearance','background','publicPersona','availability','location','attire','condition','mood','action','motivation','plan'];
+    var validTiers = ['玩家角色','核心','主要配角','次要配角','边缘','龙套'];
+    var validAvail = ['active','busy','incapacitated','away','exited','deceased'];
     var data = {};
     Object.keys(patch).forEach(function (k) {
-      if (allowed.includes(k) && typeof patch[k]==='string') data[k] = patch[k].trim();
-      if (k==='present' && typeof patch[k]==='boolean') data[k] = patch[k];
-      if ((k==='knowledge'||k==='secrets') && Array.isArray(patch[k])) data[k] = patch[k];
-      if (k==='relations' && patch[k] && typeof patch[k]==='object') {
+      if (k === '_sys') { return; }
+      if (scalarKeys.includes(k) && typeof patch[k]==='string') {
+        var val = patch[k].trim();
+        if (k === 'tier') { val = validTiers.includes(val) ? val : '次要配角'; }
+        if (k === 'availability') { val = validAvail.includes(val) ? val : 'active'; }
+        data[k] = val;
+      }
+      if (k === 'aliases' && Array.isArray(patch[k])) {
+        data.aliases = Array.from(new Set(patch[k].map(function (s) { return String(s || '').trim(); }).filter(Boolean)));
+      }
+      if (k === 'present' && typeof patch[k]==='boolean') data[k] = patch[k];
+      if (k === 'personality' && patch[k] && typeof patch[k] === 'object' && !Array.isArray(patch[k])) {
+        var p = patch[k];
+        var nextP = { H: null, E: null, X: null, A: null, C: null, O: null, attachment: '', surface: '', values: '', defense: '', speech: '' };
+        ['H','E','X','A','C','O'].forEach(function (hk) {
+          var v = p[hk];
+          if (v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v))) {
+            nextP[hk] = Math.max(1, Math.min(5, Math.round(Number(v))));
+          }
+        });
+        nextP.attachment = ['安全型','焦虑型','回避型','恐惧矛盾型'].includes(String(p.attachment || '').trim()) ? String(p.attachment).trim() : '';
+        ['surface','values','defense','speech'].forEach(function (tk) { nextP[tk] = String(p[tk] || '').trim(); });
+        data.personality = nextP;
+      }
+      if (k === 'intimacy' && patch[k] && typeof patch[k] === 'object' && !Array.isArray(patch[k])) {
+        var im = patch[k], nextIm = {};
+        ['attitude','anatomy','style','kinks','boundaries','progression'].forEach(function (ik) { nextIm[ik] = String(im[ik] || '').trim(); });
+        data.intimacy = nextIm;
+      }
+      if (k === 'relations' && patch[k] && typeof patch[k]==='object' && !Array.isArray(patch[k])) {
         if (Object.keys(patch[k]).some(function (other) {return !worldId(other) || other===id || !chars[other];})) throw new Error('关联角色不存在或指向自己');
         Object.keys(old.relations || {}).forEach(function (other) {
           if (worldId(other) && !Object.hasOwn(patch[k],other)) unsets.push(path+'.relations.'+other);
         });
-        data[k] = patch[k];
+        var relMap = {};
+        Object.keys(patch[k]).forEach(function (other) {
+          var r = patch[k][other] || {};
+          relMap[other] = {
+            role: String(r.role || '').trim(),
+            attitude: String(r.attitude || '').trim(),
+            bond: String(r.bond || '').trim(),
+            intimacy: String(r.intimacy || '').trim()
+          };
+        });
+        data.relations = relMap;
       }
+      ['knowledge','secrets','memories'].forEach(function (dk) {
+        if (k === dk && patch[dk] && typeof patch[dk] === 'object' && !Array.isArray(patch[dk])) {
+          Object.keys(old[dk] || {}).forEach(function (ek) {
+            if (!Object.hasOwn(patch[dk], ek)) unsets.push(path + '.' + dk + '.' + ek);
+          });
+          data[dk] = patch[dk];
+        }
+      });
     });
     if (data.tier==='玩家角色') {
       Object.keys(chars).forEach(function (other) {
@@ -246,6 +296,13 @@ export function createWorldEngine(env) {
       data.present = true;
     }
     if (!(Object.hasOwn(data,'name') ? data.name : old.name)) throw new Error('请填写姓名');
+    var curFloor = Array.isArray((env.context() || {}).chat) ? env.context().chat.length : 0;
+    var prevSys = (old._sys && typeof old._sys === 'object') ? old._sys : {};
+    data._sys = {
+      createdFloor: Number.isFinite(Number(prevSys.createdFloor)) ? Number(prevSys.createdFloor) : curFloor,
+      lastSeenFloor: (data.present !== undefined ? data.present : old.present) ? curFloor : (Number.isFinite(Number(prevSys.lastSeenFloor)) ? Number(prevSys.lastSeenFloor) : 0),
+      updatedFloor: curFloor
+    };
     updates[path] = data;
     var ops = [{$set:updates}];
     if (unsets.length) ops.push({$unset:unsets});
@@ -274,33 +331,47 @@ export function createWorldEngine(env) {
     if (el) el.scrollIntoView({block:'center'});
     else if (typeof ctx.executeSlashCommandsWithOptions==='function') ctx.executeSlashCommandsWithOptions('/chat-jump '+floor);
   }
-  // 玩家身份固定，模型只能选定尚未建档的首位玩家，不能再降级、覆盖或删除。
-  function protectHero(ops, chars) {
-    var owner = Object.keys(chars).find(function (id) {return chars[id].tier==='玩家角色';});
+  // 玩家身份固定；当 opts.allowHeroModelWrite === true 时允许模型修改除 tier/name/present/_sys 外的玩家档案字段。
+  function protectHero(ops, chars, opts) {
+    var allowHeroWrite = !!(opts && opts.allowHeroModelWrite === true);
+    var owner = Object.keys(chars).find(function (id) {return chars[id] && chars[id].tier==='玩家角色';});
+    var hardLocked = ['tier','name','present','_sys'];
     var valid = [];
     ops.forEach(function (op) {
       if (op.$unset) {
         var keep = op.$unset.filter(function (path) {
-          var parts=path.split('.');
-          return parts[2]!==owner || (parts.length>3 && !['tier','name','present'].includes(parts[3]));
+          var parts=path.split('.'), id=parts[2], field=parts[3];
+          if (field === '_sys') return false;
+          if (id !== owner) return true;
+          if (parts.length <= 3) return false;
+          return allowHeroWrite && !hardLocked.includes(field);
         });
         if (keep.length) valid.push({$unset:keep});
       }
       if (op.$set) {
         var out={};
         Object.entries(op.$set).forEach(function (entry) {
-          var path=entry[0], parts=path.split('.'), id=parts[2], val=entry[1];
+          var path=entry[0], parts=path.split('.'), id=parts[2], field=parts[3], val=entry[1];
+          if (field === '_sys') return;
           if (parts.length===3) {
             val=Object.assign({},val);
+            delete val._sys;
             if (val.tier==='玩家角色') {
               if (!owner) owner=id;
               if (id!==owner) delete val.tier;
             }
-            if (id===owner) { val.tier='玩家角色'; val.present=true; }
-          } else if (parts[3]==='tier') {
+            if (id===owner) {
+              if (!allowHeroWrite && chars[owner]) { return; }
+              val.tier='玩家角色'; val.present=true;
+            }
+          } else if (field==='tier') {
             if (val==='玩家角色' && !owner) owner=id;
             if ((id===owner)!==(val==='玩家角色')) return;
-          } else if (id===owner && parts[3]==='present' && !val) return;
+          } else if (id===owner) {
+            if (field==='present' && !val) return;
+            if (field==='name' && chars[owner] && chars[owner].name) return;
+            if (!allowHeroWrite) return;
+          }
           out[path]=val;
         });
         if (Object.keys(out).length) valid.push({$set:out});

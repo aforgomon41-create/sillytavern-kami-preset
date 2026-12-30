@@ -81,7 +81,7 @@ export function detectPostProcModelAdapter(modelName) {
   return 'none';
 }
 
-export var POSTPROC_DEFAULT_PROMPT_REV = 5;
+export var POSTPROC_DEFAULT_PROMPT_REV = 6;
 
 export var DEFAULT_POSTPROC_PROMPT_CONFIG = {
   modelAdapter: 'auto', // 'auto' | 'gemini' | 'ds_glm' | 'claude' | 'none'
@@ -113,8 +113,8 @@ export var DEFAULT_POSTPROC_WARDROBE_PROMPT = [
   '- **分层铁律**：',
   '  - **永久外貌变更**（剪发/染发/新伤疤等）→ `$set` 改 `visual.characters.<id>.traits.<维度>` 或 `$push/$pull`；',
   '  - **正式换装 / 持续脱衣或全脱**（延续到后续楼层）→ `$set` 改 `visual.characters.<id>.activeOutfitId`（**设为本楼正文结束时**角色的最终穿着；切换 `activeOutfitId` 时引擎会自动清空旧衣服的 `outfitOverride`，无需手动重置，除非新衣服本身也要永久增减部件）；',
-  '  - **【硬规则】单楼多次换装 / 逐帧穿搭独立绑定**：`imagetags[].characters[]` 中**每一帧都必须按该帧对应段落（`anchor.p`）那一刻的实际穿着显式填写 `outfit` 字段**，严禁省略 `outfit` 依赖楼尾最终 `activeOutfitId`！若同一回复内 P1 穿旧衣 `o_uniform` → P3 换 `o_swimsuit` → P5 全脱 `builtin-outfit-nude`，必须先把中途出现的新衣服用 `solve_ops` 建档（或在该帧用 `clothingMode: "new"` + `clothing`），然后 P1 填 `outfit: "o_uniform"`、P3 填 `outfit: "o_swimsuit"`、P5 填 `outfit: "builtin-outfit-nude"`，而 `solve_ops` 只把 `activeOutfitId` 更新为 P5 结束时的 `builtin-outfit-nude`。同人角色某帧穿原作常服时填 `outfit: "__fandom_default__"`。',
-  '  - **单帧临时状态**（掀裙、湿衣、解扣、半脱、拨开内裤、乳头滑出等）→ 不调 `solve_ops`，只在 `imagetags[].characters[]` 用 `clothingMode: "modified"` + 显式 `outfit` + `tempRemove`（**必须移除冲突的遮挡衣物词**）+ `tempAdd`（**必须写全暴露出的身体部位与状态词**）；',
+  '  - **【硬规则】单楼多次换装 / 逐帧穿搭独立绑定**：`imagetags[].characters[]` 中**每一帧都必须按该帧对应段落（`anchor.p`）那一刻的实际穿着显式填写 `outfit` 字段**（仅 3 个服装键：`outfit` / `add` / `remove`）。若同一回复内 P1 穿旧衣 `o_uniform` → P3 换 `o_swimsuit` → P5 全脱 `builtin-outfit-nude`，必须先把中途出现的新衣服用 `solve_ops` 建档，然后 P1 填 `outfit: "o_uniform"`、P3 填 `outfit: "o_swimsuit"`、P5 填 `outfit: "builtin-outfit-nude"`，而 `solve_ops` 只把 `activeOutfitId` 更新为 P5 结束时的 `builtin-outfit-nude`。若某帧完全不绑定衣柜、自填整套临时服装，则 `outfit: ""` 并把全部服装/裸露词写入 `add`。同人角色某帧穿原作常服时填 `outfit: "__fandom_default__"`。',
+  '  - **单帧临时状态**（掀裙、湿衣、解扣、半脱、拨开内裤、乳头滑出等）→ 不调 `solve_ops`，只在 `imagetags[].characters[]` 填显式 `outfit` + `remove`（**必须移除冲突的遮挡衣物词**）+ `add`（**必须写全暴露出的身体部位与状态词**）；',
   '  - **优先复用全局库**：全局角色（如 `builtin-faceless-male`）和全局衣柜（如 `builtin-outfit-nude` / `builtin-outfit-topless` / `builtin-outfit-naked-apron` / `builtin-outfit-naked-shirt` / `builtin-outfit-sailor`）可直接被 `ref` / `activeOutfitId` 引用，无需用 `solve_ops` 重复抄入当前聊天。',
   '- **【硬规则】衣服串 = 服装 + 裸露状态与暴露部位串**：',
   '  - 衣服串不只是布料/衣物件！凡某套衣服使身体某部分裸露、真空、敞开、撕裂或半透明，**必须在 `parts.extra`（或对应部位）写全对应的裸露状态与暴露出的具体身体部位英文标签，并在 `uc` 排除未穿衣物防止生图模型脑补加衣**。',
@@ -153,7 +153,7 @@ export var DEFAULT_POSTPROC_TASK = [
   '- **视觉状态与情欲递进双重延续**：',
   '  - 同楼连续分镜之间，红晕、汗水、泪痕、湿衣、发丝凌乱度、衣衫敞开/撕裂程度与体液残留必须顺着剧情层层升级，禁止凭空复原；**只要正文未明确写脱下丝袜、过膝袜、吊带袜、项圈、手套、高跟鞋或发饰，切换半裸/全裸场景时务必保留这些贴身饰物**，拉满织物与肌肤的反差色气。',
   '  - **单楼多次换装逐帧绑定**：若同一楼层内角色发生多次换装/脱衣，每张分镜的 `characters[].outfit` 必须严格绑定该帧对应段落（`anchor.p`）那一刻的实际穿着，严禁把楼尾最终穿搭串回前面的分镜。',
-  '  - 环境光影延续：即使是近景或特写，`scene` 也须继承当前场景的时间、主光源色调与环境底色（搭配 `blurred background, bokeh` 柔化背景），避免变成脱离剧情的纯白棚拍光。',
+  '  - 环境光影延续：即使是近景或特写，`background` 也须继承当前场景背景（搭配 `blurred background, bokeh` 柔化虚化），`lighting` 也须继承当前时间、主光源方向与色温，避免变成脱离剧情的纯白棚拍光。',
   '',
   '#### 构图节奏与轻小说画集色气语法',
   '- **多档取景框与机位呼吸感**：严禁连续两帧机械复用相同的「取景框 + 机位」组合。只要本轮规划 ≥ 2 帧，主动在 `head`（情绪/微表情特写）、`upper`（半身互动与神态）、`cowboy`（七分展姿、裙袜腿臀曲线）与 `full`（全身构图/床榻全景体位）之间拉开节奏变化。',
@@ -169,18 +169,22 @@ export var DEFAULT_POSTPROC_TASK = [
   '',
   '#### 纯 NovelAI V5 语法与视口自洽规范',
   '- **职责边界**：画风词、画师名与质量词（masterpiece / best quality / absurdres 等）由生图引擎自动拼接，禁止在此重复输出。',
-  '- **Tag 为骨 + 自然语言定体位与空间**：以高密度英文 Danbooru Tag 为主；遇到多人亲密体位、肢体交缠、前后遮挡或复杂手部接触时，在 `scene` 末尾补 **1 句简洁客观、不带委婉语的英文自然语言短句**钉死空间方位、谁压着谁、手放位置与接触因果（严禁把单人外貌或服装写进 `scene`，防多人串色）。',
+  '- **强制拆分 4 个画面字段（背景与光影必填）**：',
+  '  - `scene`（必填）：总人数（如 `1girl, 1boy`；纯场景用 `no humans` 且 `characters: []`）、景别/构图与机位镜头标签（如 `1.3::upper body::, 1.3::from above::`）。',
+  '  - `background`（必填）：具体场景地点、前/中/背景道具与环境氛围、粒子与景深虚化（如 `narrow wet alley, brick walls, puddle reflections, falling rain, shallow depth of field, bokeh`）；特写同样必须填写虚化后的剧情环境，不得留空或只写 `simple background`。',
+  '  - `lighting`（必填）：主光源方向与色温、明暗反差、肌肤/发丝高光与整体色调（如 `warm neon rim light, cool blue shadows, wet skin specular highlights, high contrast`）。',
+  '  - `composition`（选填）：遇到多人亲密体位、肢体交缠、前后遮挡或复杂手部接触时，用 **1 句简洁客观、不带委婉语的英文自然语言短句**钉死空间方位、谁压着谁、手放位置与接触因果（严禁把单人外貌或服装写进 `composition`，防多人串色）。',
   '- **大胆且有层次地使用 V5 数值权重**：',
   '  - 对核心视觉焦点、关键体位与暴露状态、决定性微表情与眼神、易被忽略的景别/机位词（如 `1.4::close-up::`、`1.3::from above::`、`1.3::pov::`、`1.4::skin indentation::`）与主光源大胆使用 `1.2~1.7::tag::`；弱化次要背景用 `0.6~0.9::tag::`；防止特写拉远或定向抹除冲突元素用 `-1.5~-3.0::tag::`（如拍特写时可用 `-1.5::full body::` 或 `-1.3::upper body::` 锁死近景）。',
   '  - 拉开权重梯度：最高权重只留给本帧最核心的魅力/色气支点与镜头词，避免所有次要标签同等高权互相抵消。',
   '  - 数值范围：正权重 0.5~1.8、负权重 -3.0~-0.5；若标签以数字结尾，在闭合 `::` 前留一个空格（如 `1.3::20 denier ::`）。严禁 SD 括号权重 `(tag:1.2)`。',
   '- **零双引号铁律**：V5 会把英文双引号 `""` 内文字真实渲染到图上。除剧情明确要画招牌/信纸文字（此时放 `scene` 最末尾写 `Text: ...`）外，严禁在 tags 或自然语言短句中出现英文双引号。',
-  '- **裸露与衣物自洽铁律**：在亲密、脱衣、半裸、湿衣或衣物凌乱场景下，凡在当前视口内可见的暴露身体部位**必须**写出具体解剖与裸露英文标签——无上衣必含 `topless, bare breasts, nipples, areolae`，无下装必含 `bottomless, no panties` 及可见部位（`pussy / ass / anus / penis`），半脱/掀衣/拨开/透视必含具体暴露状态并配合 `tempRemove` 移除冲突遮挡衣物、必要时在角色 `uc` 排除未穿衣物，防止生图模型自动补衣。',
+  '- **裸露与衣物自洽铁律**：在亲密、脱衣、半裸、湿衣或衣物凌乱场景下，凡在当前视口内可见的暴露身体部位**必须**写出具体解剖与裸露英文标签——无上衣必含 `topless, bare breasts, nipples, areolae`，无下装必含 `bottomless, no panties` 及可见部位（`pussy / ass / anus / penis`），半脱/掀衣/拨开/透视必含具体暴露状态并配合 `remove` 移除冲突遮挡衣物、`add` 补全裸露状态词，必要时在角色 `uc` 排除未穿衣物，防止生图模型自动补衣。',
   '- **多人角色隔离与 `framing` 视口严格自洽**：',
-  '  - `scene` 只写总人数（如 `1girl, 1boy`；仅纯场景氛围图时用 `no humans` 且 `characters: []`）、体位与人物关系、景别机位、光影氛围、衬托人物的具象环境道具与空间关系短句。',
+  '  - `scene` 只写总人数、景别机位与镜头语言；`background` 写环境道具与景深；`lighting` 写光影色温与高光；`composition` 写多人空间方位短句。',
   '  - 入画角色独立放入 `characters[]`；已有角色填 `ref` 后，固定外貌与常服由引擎自动拼装，禁止重复抄写固定发色瞳色，**并按本帧景别显式填写 `framing`（`"head"` / `"upper"` / `"cowboy"` / `"full"`）**由程序自动裁剪视口外特征与衣物部件。',
-  '  - 动态 `prompt` 与 `tempAdd` 必须严格匹配所选 `framing`：`head` 只写面部微表情、眼神光/瞳孔变化、视线、唇舌/喘息、汗泪红晕与颈肩；`upper` 只写上半身动作、胸肩衣衫与神态；`cowboy` 写膝上身姿、腿臀与衣袜互动；`full` 写全身姿态与体位。',
-  '  - **无脸局部特写的 `ref` 防拉远处理**：当拍纯手部、足部、衣角等**不包含面部**的极近局部特写时，为防止 `ref` 自动拼装的发色瞳色与全身常服把镜头强行拉远，优先使用 `tempRemove` 移除视口外的全身服饰，或在无需角色面容识别时省略 `ref`，仅在描述中精准写出可见的局部特征（如袖口款式、配饰、肤色、指甲、袜边与具体动作）。',
+  '  - 动态 `prompt` 与 `add` 必须严格匹配所选 `framing`：`head` 只写面部微表情、眼神光/瞳孔变化、视线、唇舌/喘息、汗泪红晕与颈肩；`upper` 只写上半身动作、胸肩衣衫与神态；`cowboy` 写膝上身姿、腿臀与衣袜互动；`full` 写全身姿态与体位。',
+  '  - **无脸局部特写的 `ref` 防拉远处理**：当拍纯手部、足部、衣角等**不包含面部**的极近局部特写时，为防止 `ref` 自动拼装的发色瞳色与全身常服把镜头强行拉远，优先使用 `remove` 移除视口外的全身服饰，或在无需角色面容识别时省略 `ref`，仅在描述中精准写出可见的局部特征（如袖口款式、配饰、肤色、指甲、袜边与具体动作）。',
   '    - **视口外不省略 `outfit` 绑定**：无论采用半身（`upper body` / `bust`）、头像/面部特写（`portrait` / `close-up` / `face focus`）、下身局部特写还是纯背影，**严禁因局部画幅省略角色 `outfit`**（如角色全裸拍头像/半身仍必须显式填 `outfit: "builtin-outfit-nude"`），并须在 `prompt` 与 `scene` 补写当前视口内**真正可见**的边缘状态锚点（如全裸半身/头像必写 `bare shoulders, collarbone, bare upper chest`，下身真空腿部特写写可见的下身裸露锚点，纯背影不写瞳色与正面特征）；',
   '    - 局部肢体特写：**只写**该入画部位的动作、肌理、接触状态与局部衣物边缘，**严禁**写面部表情或视线。',
   '  - **互动前缀精确配对**：`source#`（主动）与 `target#`（被动）必须在不同角色间**成对出现**，`mutual#`（相互）用于对等互动；且**仅限用于真实的双人物理、亲密或视线交互动词**（如 `hugging`, `kissing`, `french kiss`, `grabbing breasts`, `groping`, `licking`, `straddling`, `pinning down`, `holding hands`, `looking at another`），严禁套在单人表情或状态词上。',
@@ -300,50 +304,53 @@ function ppNormFraming(v) {
 function ppNormImagetag(it, idx) {
   if (!it || typeof it !== 'object') { return null; }
   var scene = ppTrim(it.scene || it.positive || it.tags || '');
+  var background = ppTrim(it.background || '');
+  var lighting = ppTrim(it.lighting || '');
+  var composition = ppTrim(it.composition || '');
   var rawChars = Array.isArray(it.characters) ? it.characters : [];
   var chars = [];
   for (var i = 0; i < rawChars.length; i++) {
     var c = rawChars[i];
     if (!c || typeof c !== 'object') { continue; }
-    var cm = c.clothingMode === 'modified' || c.clothingMode === 'new' ? c.clothingMode : 'wardrobe';
     var framing = ppNormFraming(c.framing !== undefined ? c.framing : (c.frame !== undefined ? c.frame : c.crop));
-    var tempAdd = c.tempAdd !== undefined ? ppSplitWeightedTags(c.tempAdd) : (c.temp_states !== undefined ? ppSplitWeightedTags(c.temp_states) : []);
-    var tempRemove = c.tempRemove !== undefined ? ppSplitWeightedTags(c.tempRemove) : (c.temp_removed !== undefined ? ppSplitWeightedTags(c.temp_removed) : []);
+    var addTags = c.add !== undefined ? ppSplitWeightedTags(c.add) : [];
+    var removeTags = c.remove !== undefined ? ppSplitWeightedTags(c.remove) : [];
     var entry = {
       ref: ppTrim(c.ref || c.id || ''),
       name: ppTrim(c.name || ''),
+      framing: framing || '',
       center: ppNormCoord(c.center || c.centers || c.coord),
-      clothingMode: cm,
       outfit: ppTrim(c.outfit || c.outfitId || c.outfit_id || ''),
-      clothing: ppTrim(c.clothing || ''),
+      add: addTags,
+      remove: removeTags,
       prompt: ppTrim(c.prompt || c.pose || c.tags || ''),
       uc: ppTrim(c.uc || c.negative || '')
     };
-    if (framing) { entry.framing = framing; }
-    if (c.outfitOverride && typeof c.outfitOverride === 'object' && !Array.isArray(c.outfitOverride)) {
-      entry.outfitOverride = {
-        add: ppSplitWeightedTags(c.outfitOverride.add),
-        remove: ppSplitWeightedTags(c.outfitOverride.remove)
+    if (c._frozenOverride && typeof c._frozenOverride === 'object' && !Array.isArray(c._frozenOverride)) {
+      entry._frozenOverride = {
+        add: ppSplitWeightedTags(c._frozenOverride.add),
+        remove: ppSplitWeightedTags(c._frozenOverride.remove)
       };
     }
-    if (tempAdd.length) { entry.tempAdd = tempAdd; }
-    if (tempRemove.length) { entry.tempRemove = tempRemove; }
     chars.push(entry);
   }
-  if (!scene && !chars.length) { return null; }
+  if (!scene && !background && !lighting && !chars.length) { return null; }
   var anch = it.anchor && typeof it.anchor === 'object' ? it.anchor : {};
   var pNum = Number(anch.p);
   return {
     id: ppTrim(it.id) || ('img' + (idx + 1)),
     title: ppTrim(it.title || it.caption || it.name || ''),
+    size: ppTrim(it.size || it.aspect || ''),
+    preset: ppTrim(it.preset || ''),
     anchor: {
       p: Number.isFinite(pNum) && pNum >= 1 ? Math.floor(pNum) : (idx + 1),
       quote: ppTrim(anch.quote || anch.text || '')
     },
     scene: scene,
+    background: background,
+    lighting: lighting,
+    composition: composition,
     negative: ppTrim(it.negative || it.uc || ''),
-    size: ppTrim(it.size || it.aspect || ''),
-    preset: ppTrim(it.preset || ''),
     characters: chars
   };
 }
@@ -362,18 +369,30 @@ function ppPickFields(src, allowed) {
   return has ? out : null;
 }
 
-var PP_NARRATIVE_FIELDS = ['name', 'role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits', 'present', 'location', 'action', 'plan', 'relations', 'knowledge', 'secrets'];
+var PP_NARRATIVE_FIELDS = [
+  'name', 'aliases', 'tier', 'role', 'faction', 'gender', 'age', 'appearance', 'background', 'publicPersona',
+  'present', 'availability', 'location', 'attire', 'condition', 'mood', 'action', 'motivation', 'plan',
+  'personality', 'intimacy', 'relations', 'knowledge', 'secrets', 'memories'
+];
 var PP_NARRATIVE_STRING_FIELDS = {
-  name: 1, role: 1, status: 1, ageGender: 1, appearanceText: 1, personality: 1, background: 1,
-  relationships: 1, speech: 1, motivation: 1, nsfwModel: 1, nsfwTraits: 1, location: 1, action: 1, plan: 1
+  name: 1, role: 1, faction: 1, gender: 1, age: 1, appearance: 1, background: 1, publicPersona: 1,
+  location: 1, attire: 1, condition: 1, mood: 1, action: 1, motivation: 1, plan: 1
 };
-var PP_NARRATIVE_CHAR_TIERS = ['玩家角色', '核心', '主要配角', '次要配角', '边缘', '龙套', '配角'];
+var PP_NARRATIVE_CHAR_TIERS = ['玩家角色', '核心', '主要配角', '次要配角', '边缘', '龙套'];
+var PP_NARRATIVE_AVAIL = ['active', 'busy', 'incapacitated', 'away', 'exited', 'deceased'];
+var PP_NARRATIVE_ATTACHMENTS = ['', '安全型', '焦虑型', '回避型', '恐惧矛盾型'];
+var PP_HEXACO_KEYS = ['H', 'E', 'X', 'A', 'C', 'O'];
+var PP_PERSONALITY_TEXT_KEYS = ['surface', 'values', 'defense', 'speech'];
+var PP_INTIMACY_KEYS = ['attitude', 'anatomy', 'style', 'kinks', 'boundaries', 'progression'];
 var PP_NARRATIVE_KNOWLEDGE_TYPES = ['确认', '听闻', '推测', '误信'];
-var PP_RELATION_FIELDS = ['relation', 'attitude'];
+var PP_RELATION_FIELDS = ['role', 'attitude', 'bond', 'intimacy'];
+var PP_KNOWLEDGE_FIELDS = ['content', 'source', 'type'];
+var PP_SECRET_FIELDS = ['content', 'exposed', 'knownBy'];
+var PP_MEMORY_FIELDS = ['summary', 'impact', 'floor'];
 var PP_THREAD_SCOPES = ['秘密', '小范围', '地区性', '广泛公开'];
-var PP_VISUAL_FIELDS = ['kind', 'name', 'folder', 'aliases', 'nameTag', 'copyright', 'useDefaultOutfit', 'traits', 'prose', 'activeOutfitId', 'outfitOverride', 'base', 'wardrobe', 'outfits', 'defaultUc'];
+var PP_VISUAL_FIELDS = ['kind', 'name', 'folder', 'aliases', 'nameTag', 'copyright', 'useDefaultOutfit', 'traits', 'prose', 'activeOutfitId', 'outfitOverride', 'defaultUc'];
 var PP_ALLOWED_SOLVE_OPS = ['$set', '$push', '$pull', '$unset'];
-var PP_ALLOWED_NARR_HINT_FIELDS = ['name', 'role', 'appearanceText', 'tier'];
+var PP_ALLOWED_NARR_HINT_FIELDS = ['name', 'role', 'appearance', 'tier'];
 var PP_TAG_ARRAY_LEAF_KEYS = { aliases: 1, defaultUc: 1, uc: 1 };
 var PP_PROSE_ZONES = { all: 1, head: 1, neck: 1, upper: 1, lower: 1, back: 1 };
 
@@ -480,44 +499,109 @@ function ppNormNarrativePresent(raw, warnings, label) {
 function ppNormNarrativeTier(raw, warnings, label) {
   var s = ppNarrativeText(raw);
   if (s !== null && PP_NARRATIVE_CHAR_TIERS.indexOf(s) >= 0) { return { ok: true, value: s }; }
-  warnings.push('已拦截非法角色评级（仅允许 玩家角色/核心/主要配角/次要配角/边缘/龙套，兼容旧 配角）：' + label);
+  warnings.push('已拦截非法角色评级（仅允许 玩家角色/核心/主要配角/次要配角/边缘/龙套）：' + label);
   return { ok: false };
+}
+
+function ppNormNarrativeAvailability(raw, warnings, label) {
+  var s = ppNarrativeText(raw);
+  if (s !== null && PP_NARRATIVE_AVAIL.indexOf(s) >= 0) { return { ok: true, value: s }; }
+  warnings.push('已拦截非法角色可用状态（仅允许 active/busy/incapacitated/away/exited/deceased）：' + label);
+  return { ok: false };
+}
+
+function ppNormStrArray(raw) {
+  if (Array.isArray(raw)) {
+    var out = [], seen = Object.create(null);
+    for (var i = 0; i < raw.length; i++) {
+      var s = ppNarrativeText(raw[i]);
+      if (s && !seen[s]) { seen[s] = 1; out.push(s); }
+    }
+    return { ok: true, value: out };
+  }
+  if (typeof raw === 'string') {
+    var arr = raw.split(/[,，、;\n]+/).map(function (x) { return x.trim(); }).filter(Boolean);
+    return { ok: true, value: Array.from(new Set(arr)) };
+  }
+  return { ok: false };
+}
+
+function ppNormHexacoScore(raw, warnings, label) {
+  if (raw === null || raw === '') { return { ok: true, value: null }; }
+  var n = Number(raw);
+  if (!Number.isFinite(n)) {
+    warnings.push('已拦截非法 HEXACO 分值（须为 1~5 整数或 null）：' + label);
+    return { ok: false };
+  }
+  return { ok: true, value: Math.max(1, Math.min(5, Math.round(n))) };
+}
+
+function ppNormPersonalityObj(raw, warnings, label) {
+  if (!ppIsPlainObject(raw)) {
+    warnings.push('已拦截非法 personality（须为对象）：' + label);
+    return { ok: false };
+  }
+  var out = {}, has = false;
+  for (var i = 0; i < PP_HEXACO_KEYS.length; i++) {
+    var hk = PP_HEXACO_KEYS[i];
+    if (Object.prototype.hasOwnProperty.call(raw, hk) && raw[hk] !== undefined) {
+      var sc = ppNormHexacoScore(raw[hk], warnings, label + '.' + hk);
+      if (sc.ok) { out[hk] = sc.value; has = true; }
+    }
+  }
+  if (Object.prototype.hasOwnProperty.call(raw, 'attachment') && raw.attachment !== undefined && raw.attachment !== null) {
+    var att = ppNarrativeText(raw.attachment);
+    if (att !== null && PP_NARRATIVE_ATTACHMENTS.indexOf(att) >= 0) { out.attachment = att; has = true; }
+    else { warnings.push('已拦截非法依恋类型：' + label + '.attachment'); }
+  }
+  for (var j = 0; j < PP_PERSONALITY_TEXT_KEYS.length; j++) {
+    var tk = PP_PERSONALITY_TEXT_KEYS[j];
+    if (Object.prototype.hasOwnProperty.call(raw, tk) && raw[tk] !== undefined && raw[tk] !== null) {
+      var tv = ppNarrativeText(raw[tk]);
+      if (tv !== null) { out[tk] = tv; has = true; }
+    }
+  }
+  return has ? { ok: true, value: out } : { ok: false };
+}
+
+function ppNormIntimacyObj(raw, warnings, label) {
+  if (!ppIsPlainObject(raw)) {
+    warnings.push('已拦截非法 intimacy（须为对象）：' + label);
+    return { ok: false };
+  }
+  var out = {}, has = false;
+  for (var i = 0; i < PP_INTIMACY_KEYS.length; i++) {
+    var ik = PP_INTIMACY_KEYS[i];
+    if (Object.prototype.hasOwnProperty.call(raw, ik) && raw[ik] !== undefined && raw[ik] !== null) {
+      var iv = ppNarrativeText(raw[ik]);
+      if (iv !== null) { out[ik] = iv; has = true; }
+    }
+  }
+  return has ? { ok: true, value: out } : { ok: false };
 }
 
 /* relations 每项都是主人物的单向视角：只保存并返回本人物名下的条目，绝不生成反向条目。 */
 function ppNormRelationEntry(raw, warnings, label) {
   if (!ppIsPlainObject(raw)) {
-    warnings.push('已拦截非法关系条目（须为含 relation / attitude 的对象）：' + label);
+    warnings.push('已拦截非法关系条目（须为含 role/attitude/bond/intimacy 的对象）：' + label);
     return { ok: false };
-  }
-  var keys = Object.keys(raw);
-  for (var i = 0; i < keys.length; i++) {
-    if (PP_RELATION_FIELDS.indexOf(keys[i]) < 0) {
-      warnings.push('已忽略关系条目中的非白名单字段：' + label + '.' + keys[i]);
-    }
   }
   var out = {}, has = false;
   for (var j = 0; j < PP_RELATION_FIELDS.length; j++) {
     var field = PP_RELATION_FIELDS[j];
     if (!Object.prototype.hasOwnProperty.call(raw, field) || raw[field] === undefined || raw[field] === null) { continue; }
     var s = ppNarrativeText(raw[field]);
-    if (s === null) {
-      warnings.push('已忽略非文本关系字段：' + label + '.' + field);
-      continue;
-    }
+    if (s === null) { warnings.push('已忽略非文本关系字段：' + label + '.' + field); continue; }
     out[field] = s;
     has = true;
   }
-  if (!has) {
-    warnings.push('已忽略空关系条目：' + label);
-    return { ok: false };
-  }
+  if (!has) { warnings.push('已忽略空关系条目：' + label); return { ok: false }; }
   return { ok: true, value: out };
 }
 
 function ppNormRelations(raw, warnings, label) {
   if (!ppIsPlainObject(raw)) {
-    warnings.push('已拦截非法关系表（须为 角色ID → {relation, attitude} 对象）：' + label);
+    warnings.push('已拦截非法关系表（须为 角色ID → {role, attitude, bond, intimacy} 对象）：' + label);
     return { ok: false };
   }
   var out = {}, count = 0;
@@ -531,86 +615,105 @@ function ppNormRelations(raw, warnings, label) {
     var entry = ppNormRelationEntry(raw[target], warnings, label + '.' + target);
     if (entry.ok) { out[target] = entry.value; count++; }
   }
-  if (!count) {
-    if (!keys.length) { warnings.push('已忽略空关系表：' + label); }
-    return { ok: false };
-  }
+  if (!count) { return { ok: false }; }
   return { ok: true, value: out };
 }
 
-/* knowledge 的 type 表示本人对这条认知的确信方式，不是世界真相；类型缺失或非法时整条丢弃，避免误标成“确认”。 */
-function ppNormKnowledge(raw, warnings, label) {
-  if (!Array.isArray(raw)) {
-    warnings.push('已拦截非法个人认知（须为数组）：' + label);
+function ppNormKnowledgeEntry(raw, warnings, label) {
+  if (!ppIsPlainObject(raw)) { warnings.push('已忽略非对象认知条目：' + label); return { ok: false }; }
+  var content = raw.content === undefined || raw.content === null ? '' : ppNarrativeText(raw.content);
+  if (!content) { warnings.push('已忽略缺少内容的认知条目：' + label); return { ok: false }; }
+  var source = raw.source === undefined || raw.source === null ? '' : (ppNarrativeText(raw.source) || '');
+  var type = raw.type === undefined || raw.type === null ? '确认' : ppNarrativeText(raw.type);
+  if (PP_NARRATIVE_KNOWLEDGE_TYPES.indexOf(type) < 0) {
+    warnings.push('已忽略类型非法的认知条目（仅允许 确认/听闻/推测/误信）：' + label);
     return { ok: false };
   }
-  var out = [];
-  for (var i = 0; i < raw.length; i++) {
-    var item = raw[i], at = label + '[' + i + ']';
-    if (!ppIsPlainObject(item)) {
-      warnings.push('已忽略非对象个人认知条目：' + at);
-      continue;
-    }
-    var extra = Object.keys(item).filter(function (k) { return k !== 'content' && k !== 'source' && k !== 'type'; });
-    if (extra.length) { warnings.push('已忽略个人认知条目中的非白名单字段：' + at + '.' + extra.join('/')); }
-    var content = item.content === undefined || item.content === null ? '' : ppNarrativeText(item.content);
-    if (content === null) { content = ''; }
-    if (!content) {
-      warnings.push('已忽略缺少内容的个人认知条目：' + at);
-      continue;
-    }
-    var source = item.source === undefined || item.source === null ? '' : ppNarrativeText(item.source);
-    if (source === null) {
-      warnings.push('已忽略非文本认知来源：' + at + '.source');
-      source = '';
-    }
-    var type = item.type === undefined || item.type === null ? '' : ppNarrativeText(item.type);
-    if (PP_NARRATIVE_KNOWLEDGE_TYPES.indexOf(type) < 0) {
-      warnings.push('已忽略类型非法的个人认知条目（仅允许 确认/听闻/推测/误信）：' + at);
-      continue;
-    }
-    out.push({ content: content, source: source, type: type });
+  return { ok: true, value: { content: content, source: source, type: type } };
+}
+
+function ppNormKnowledge(raw, warnings, label) {
+  if (!ppIsPlainObject(raw)) {
+    warnings.push('已拦截非法个人认知（须为按键字典 {k1: {content, source, type}}）：' + label);
+    return { ok: false };
   }
-  if (!out.length && raw.length) { return { ok: false }; }
-  return { ok: true, value: out };
+  var out = {}, count = 0, keys = Object.keys(raw);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    if (!ppIsNarrativeId(k)) { warnings.push('已拦截非法认知键：' + label + '.' + k); continue; }
+    var ent = ppNormKnowledgeEntry(raw[k], warnings, label + '.' + k);
+    if (ent.ok) { out[k] = ent.value; count++; }
+  }
+  return count || !keys.length ? { ok: true, value: out } : { ok: false };
+}
+
+function ppNormSecretEntry(raw, warnings, label) {
+  if (!ppIsPlainObject(raw)) { warnings.push('已忽略非对象秘密条目：' + label); return { ok: false }; }
+  var content = raw.content === undefined || raw.content === null ? '' : ppNarrativeText(raw.content);
+  if (!content) { warnings.push('已忽略缺少内容的秘密条目：' + label); return { ok: false }; }
+  var known = raw.knownBy !== undefined ? ppNormStrArray(raw.knownBy) : { ok: true, value: [] };
+  return { ok: true, value: { content: content, exposed: !!raw.exposed, knownBy: known.ok ? known.value : [] } };
 }
 
 function ppNormSecrets(raw, warnings, label) {
-  if (!Array.isArray(raw)) {
-    warnings.push('已拦截非法秘密列表（须为字符串数组）：' + label);
+  if (!ppIsPlainObject(raw)) {
+    warnings.push('已拦截非法秘密字典（须为按键字典 {s1: {content, exposed, knownBy}}）：' + label);
     return { ok: false };
   }
-  var out = [], seen = Object.create(null), dropped = 0;
-  for (var i = 0; i < raw.length; i++) {
-    if (typeof raw[i] !== 'string') {
-      dropped++;
-      warnings.push('已忽略非文本秘密条目：' + label + '[' + i + ']');
-      continue;
-    }
-    var s = raw[i].trim();
-    if (!s || seen[s]) { continue; }
-    seen[s] = 1;
-    out.push(s);
+  var out = {}, count = 0, keys = Object.keys(raw);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    if (!ppIsNarrativeId(k)) { warnings.push('已拦截非法秘密键：' + label + '.' + k); continue; }
+    var ent = ppNormSecretEntry(raw[k], warnings, label + '.' + k);
+    if (ent.ok) { out[k] = ent.value; count++; }
   }
-  /* 全是非法条目的写入整条拦截，避免把已有秘密清空；显式空数组或空字符串仍可用来清空。 */
-  if (dropped && !out.length) { return { ok: false }; }
-  return { ok: true, value: out };
+  return count || !keys.length ? { ok: true, value: out } : { ok: false };
+}
+
+function ppNormMemoryEntry(raw, warnings, label) {
+  if (!ppIsPlainObject(raw)) { warnings.push('已忽略非对象记忆条目：' + label); return { ok: false }; }
+  var summary = raw.summary === undefined || raw.summary === null ? '' : ppNarrativeText(raw.summary);
+  if (!summary) { warnings.push('已忽略缺少摘要的记忆条目：' + label); return { ok: false }; }
+  var impact = raw.impact === undefined || raw.impact === null ? '' : (ppNarrativeText(raw.impact) || '');
+  var floorNum = Number(raw.floor);
+  return { ok: true, value: { summary: summary, impact: impact, floor: Number.isFinite(floorNum) && floorNum >= 0 ? Math.floor(floorNum) : 0 } };
+}
+
+function ppNormMemories(raw, warnings, label) {
+  if (!ppIsPlainObject(raw)) {
+    warnings.push('已拦截非法记忆字典（须为按键字典 {m1: {summary, impact, floor}}）：' + label);
+    return { ok: false };
+  }
+  var out = {}, count = 0, keys = Object.keys(raw);
+  for (var i = 0; i < keys.length; i++) {
+    var k = keys[i];
+    if (!ppIsNarrativeId(k)) { warnings.push('已拦截非法记忆键：' + label + '.' + k); continue; }
+    var ent = ppNormMemoryEntry(raw[k], warnings, label + '.' + k);
+    if (ent.ok) { out[k] = ent.value; count++; }
+  }
+  return count || !keys.length ? { ok: true, value: out } : { ok: false };
 }
 
 function ppNormNarrativeField(field, raw, warnings, label) {
   if (PP_NARRATIVE_STRING_FIELDS[field]) {
     var s = ppNarrativeText(raw);
-    if (s === null) {
-      warnings.push('已忽略非文本叙事字段：' + label);
-      return { ok: false };
-    }
+    if (s === null) { warnings.push('已忽略非文本叙事字段：' + label); return { ok: false }; }
     return { ok: true, value: s };
   }
+  if (field === 'aliases') {
+    var ar = ppNormStrArray(raw);
+    if (!ar.ok) { warnings.push('已拦截非法别名数组：' + label); }
+    return ar;
+  }
   if (field === 'tier') { return ppNormNarrativeTier(raw, warnings, label); }
+  if (field === 'availability') { return ppNormNarrativeAvailability(raw, warnings, label); }
   if (field === 'present') { return ppNormNarrativePresent(raw, warnings, label); }
+  if (field === 'personality') { return ppNormPersonalityObj(raw, warnings, label); }
+  if (field === 'intimacy') { return ppNormIntimacyObj(raw, warnings, label); }
   if (field === 'relations') { return ppNormRelations(raw, warnings, label); }
   if (field === 'knowledge') { return ppNormKnowledge(raw, warnings, label); }
   if (field === 'secrets') { return ppNormSecrets(raw, warnings, label); }
+  if (field === 'memories') { return ppNormMemories(raw, warnings, label); }
   warnings.push('已拦截非白名单叙事字段：' + label);
   return { ok: false };
 }
@@ -824,7 +927,7 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
               setC['narrative.characters.' + cls.id] = {
                 name: ppTrim(normV.name) || cls.id,
                 role: '',
-                appearanceText: hint
+                appearance: hint
               };
             }
             ops.push({ $set: setC });
@@ -1003,7 +1106,7 @@ function ppCloneOverride(ov) {
   };
 }
 
-/* 在写入 imagetags 前冻结每一帧角色的穿搭与 outfitOverride 快照，
+/* 在写入 imagetags 前冻结每一帧角色的穿搭与 _frozenOverride 快照，
    隔离同楼多次换装与后续楼层改衣对历史分镜的回溯污染。 */
 export function freezeImagetagOutfits(imagetags, opts) {
   if (!Array.isArray(imagetags) || !imagetags.length) { return Array.isArray(imagetags) ? imagetags : []; }
@@ -1023,10 +1126,6 @@ export function freezeImagetagOutfits(imagetags, opts) {
         var rawCh = item.characters[j];
         if (!rawCh || typeof rawCh !== 'object') { continue; }
         var ch = Object.assign({}, rawCh);
-        if (ch.clothingMode === 'new') {
-          nextChars.push(ch);
-          continue;
-        }
         var preChar = ppResolveVisualChar(ch, preChars);
         var postChar = ppResolveVisualChar(ch, postChars);
         var preActiveId = ppTrim(preChar && preChar.activeOutfitId);
@@ -1034,51 +1133,56 @@ export function freezeImagetagOutfits(imagetags, opts) {
         var preFandomDef = !!(preChar && preChar.kind === 'fandom' && preChar.useDefaultOutfit);
         var postFandomDef = !!(postChar && postChar.kind === 'fandom' && postChar.useDefaultOutfit);
         var rawOutfit = ppTrim(ch.outfit);
+        var hasCustomNoWardrobe = !rawOutfit && Array.isArray(ch.add) && ch.add.length > 0 && !(Array.isArray(ch.remove) && ch.remove.length > 0);
 
+        if (hasCustomNoWardrobe) {
+          nextChars.push(ch);
+          continue;
+        }
         if (rawOutfit) {
           ch.outfit = ppCanonicalOutfitId(rawOutfit, outfits, postChar || preChar);
-          if (ch.outfitOverride === undefined) {
+          if (ch._frozenOverride === undefined) {
             if (ch.outfit === '__fandom_default__') {
-              ch.outfitOverride = { add: [], remove: [] };
+              ch._frozenOverride = { add: [], remove: [] };
             } else if (preActiveId && ch.outfit === preActiveId && ch.outfit !== postActiveId) {
-              ch.outfitOverride = ppCloneOverride(preChar.outfitOverride);
+              ch._frozenOverride = ppCloneOverride(preChar.outfitOverride);
             } else if (postActiveId && ch.outfit === postActiveId) {
-              ch.outfitOverride = ppCloneOverride(postChar.outfitOverride);
+              ch._frozenOverride = ppCloneOverride(postChar.outfitOverride);
             } else {
-              ch.outfitOverride = { add: [], remove: [] };
+              ch._frozenOverride = { add: [], remove: [] };
             }
           }
         } else {
           var rescuedPre = false;
-          if (preActiveId && preActiveId !== postActiveId && Array.isArray(ch.tempRemove) && ch.tempRemove.length) {
+          if (preActiveId && preActiveId !== postActiveId && Array.isArray(ch.remove) && ch.remove.length) {
             var preKeys = ppCollectOutfitTagKeys(preActiveId, outfits, preChar);
             var postKeys = ppCollectOutfitTagKeys(postActiveId, outfits, postChar);
             var preHits = 0, postHits = 0;
-            for (var rk = 0; rk < ch.tempRemove.length; rk++) {
-              var nKey = ppNormTagKey(ch.tempRemove[rk]);
+            for (var rk = 0; rk < ch.remove.length; rk++) {
+              var nKey = ppNormTagKey(ch.remove[rk]);
               if (!nKey) { continue; }
               if (preKeys[nKey]) { preHits++; }
               if (postKeys[nKey]) { postHits++; }
             }
             if (preHits > 0 && postHits === 0) {
               ch.outfit = preActiveId;
-              if (ch.outfitOverride === undefined) { ch.outfitOverride = ppCloneOverride(preChar.outfitOverride); }
+              if (ch._frozenOverride === undefined) { ch._frozenOverride = ppCloneOverride(preChar.outfitOverride); }
               rescuedPre = true;
             }
           }
           if (!rescuedPre) {
             if (postActiveId) {
               ch.outfit = postActiveId;
-              if (ch.outfitOverride === undefined) { ch.outfitOverride = ppCloneOverride(postChar.outfitOverride); }
+              if (ch._frozenOverride === undefined) { ch._frozenOverride = ppCloneOverride(postChar.outfitOverride); }
             } else if (postFandomDef) {
               ch.outfit = '__fandom_default__';
-              if (ch.outfitOverride === undefined) { ch.outfitOverride = { add: [], remove: [] }; }
+              if (ch._frozenOverride === undefined) { ch._frozenOverride = { add: [], remove: [] }; }
             } else if (preActiveId && !postChar) {
               ch.outfit = preActiveId;
-              if (ch.outfitOverride === undefined) { ch.outfitOverride = ppCloneOverride(preChar.outfitOverride); }
+              if (ch._frozenOverride === undefined) { ch._frozenOverride = ppCloneOverride(preChar.outfitOverride); }
             } else if (preFandomDef && !postChar) {
               ch.outfit = '__fandom_default__';
-              if (ch.outfitOverride === undefined) { ch.outfitOverride = { add: [], remove: [] }; }
+              if (ch._frozenOverride === undefined) { ch._frozenOverride = { add: [], remove: [] }; }
             }
           }
         }
@@ -1213,10 +1317,9 @@ function ppBuildDynamicProtocolText(opts) {
   var sampleChar = {
     ref: 'lin_yue',
     framing: 'upper',
-    clothingMode: 'modified',
     outfit: 'o_trench',
-    tempAdd: ['1.3::wet coat::'],
-    tempRemove: [],
+    add: ['1.3::wet coat::'],
+    remove: [],
     prompt: '1.4::source#wall slam::, leaning forward, looking at another, 1.3::narrowed eyes::',
     center: '',
     uc: ''
@@ -1227,7 +1330,10 @@ function ppBuildDynamicProtocolText(opts) {
     anchor: { p: 2, quote: '该段逐字原文10到25字' }
   };
   if (allowSize) { sampleImg.size = 'landscape'; }
-  sampleImg.scene = '1girl, 1boy, 1.3::medium shot::, wet narrow alley, 1.4::neon reflections::, a woman pins a man against a wet brick wall while closing an umbrella';
+  sampleImg.scene = '1girl, 1boy, 1.3::medium shot::, from side';
+  sampleImg.background = 'wet narrow alley, brick walls, puddle reflections, falling rain, shallow depth of field, bokeh';
+  sampleImg.lighting = '1.4::warm neon rim light::, cool blue shadows, wet skin specular highlights';
+  sampleImg.composition = 'a woman pins a man against a wet brick wall while closing an umbrella';
   sampleImg.negative = '';
   sampleImg.characters = [sampleChar];
 
@@ -1322,7 +1428,14 @@ export function buildIllustrationPromptMessages(opts) {
         activeOutfitId: v.activeOutfitId || '',
         folder: v.folder || '',
         traits: ppCompactTraitsSummary(v.traits),
-        role: n.role || ''
+        role: n.role || '',
+        gender: n.gender || '',
+        age: n.age || '',
+        appearance: n.appearance || '',
+        attire: n.attire || '',
+        location: n.location || '',
+        mood: n.mood || '',
+        condition: n.condition || ''
       };
       if (v.outfitOverride && typeof v.outfitOverride === 'object') {
         var ovAdd = Array.isArray(v.outfitOverride.add) ? v.outfitOverride.add : [];
@@ -1562,13 +1675,17 @@ export function buildSolveOpsFromPostProc(opts) {
       if (op.narrative) {
         var curN = existingNarr[op.id] || {};
         setMap['narrative.characters.' + op.id] = Object.assign({
-          name: op.id, role: '', tier: '配角', status: '', ageGender: '', appearanceText: '',
-          personality: '', background: '', relationships: '', speech: '', motivation: '', nsfwModel: '', nsfwTraits: ''
+          name: op.id, aliases: [], tier: '次要配角', role: '', faction: '', gender: '', age: '',
+          appearance: '', background: '', publicPersona: '', present: false, availability: 'active',
+          location: '', attire: '', condition: '', mood: '', action: '', motivation: '', plan: '',
+          personality: { H: null, E: null, X: null, A: null, C: null, O: null, attachment: '', surface: '', values: '', defense: '', speech: '' },
+          intimacy: { attitude: '', anatomy: '', style: '', kinks: '', boundaries: '', progression: '' },
+          relations: {}, knowledge: {}, secrets: {}, memories: {},
+          _sys: { createdFloor: 0, lastSeenFloor: 0, updatedFloor: 0 }
         }, curN, op.narrative);
       }
       if (op.visual) {
         var curV = existingVis[op.id] || {};
-        var mergedOutfits = Object.assign({}, curV.outfits || {}, op.visual.outfits || {});
         var mergedTraits = Object.assign({}, curV.traits || {});
         if (op.visual.traits && typeof op.visual.traits === 'object') {
           var tKeys = Object.keys(op.visual.traits);
@@ -1579,10 +1696,8 @@ export function buildSolveOpsFromPostProc(opts) {
         }
         var merged = Object.assign({
           name: op.id, aliases: [], kind: 'oc', nameTag: '', copyright: '', useDefaultOutfit: false,
-          traits: {}, prose: [], activeOutfitId: '', outfitOverride: { add: [], remove: [] },
-          base: '', wardrobe: '', outfits: {}, defaultUc: []
+          traits: {}, prose: [], activeOutfitId: '', outfitOverride: { add: [], remove: [] }, defaultUc: []
         }, curV, op.visual);
-        merged.outfits = mergedOutfits;
         if (op.visual.prose !== undefined) { merged.prose = ppNormalizeProseList(op.visual.prose); }
         else if (curV.prose !== undefined) { merged.prose = ppNormalizeProseList(curV.prose); }
         if (Object.keys(mergedTraits).length) { merged.traits = mergedTraits; }
@@ -1622,8 +1737,10 @@ export function formatImagetagBlock(item, openDelim, closeDelim) {
   if (item.size) { parts.push('size: ' + item.size); }
   if (item.preset) { parts.push('preset: ' + item.preset); }
   if (Array.isArray(item.characters) && item.characters.length) {
-    var sceneLine = 'Scene Composition: ' + (item.scene || '');
-    parts.push(sceneLine);
+    parts.push('Scene Composition: ' + (item.scene || ''));
+    if (item.background) { parts.push('Background: ' + item.background); }
+    if (item.lighting) { parts.push('Lighting: ' + item.lighting); }
+    if (item.composition) { parts.push('Composition: ' + item.composition); }
     for (var i = 0; i < item.characters.length; i++) {
       var ch = item.characters[i];
       var grid = ppCoordToGrid(ch.center);
@@ -1631,15 +1748,14 @@ export function formatImagetagBlock(item, openDelim, closeDelim) {
       var pipes = [];
       var cParts;
       if (ch.ref) {
-        cParts = [ch.clothingMode === 'new' ? (ch.clothing || '') : '', ch.prompt || ''].filter(Boolean).join(', ');
+        cParts = ppTrim(ch.prompt || '');
         pipes.push('|ref:' + ch.ref);
         if (ch.outfit) { pipes.push('|outfit:' + ch.outfit); }
-        if (ch.clothingMode === 'new') { pipes.push('|mode:new'); }
         if (framing && framing !== 'full') { pipes.push('|frame:' + framing); }
-        if (Array.isArray(ch.tempAdd) && ch.tempAdd.length) { pipes.push('|+' + ch.tempAdd.join(', ')); }
-        if (Array.isArray(ch.tempRemove) && ch.tempRemove.length) { pipes.push('|-' + ch.tempRemove.join(', ')); }
+        if (Array.isArray(ch.add) && ch.add.length) { pipes.push('|+' + ch.add.join(', ')); }
+        if (Array.isArray(ch.remove) && ch.remove.length) { pipes.push('|-' + ch.remove.join(', ')); }
       } else {
-        cParts = [ch.name || '', ch.clothing || '', Array.isArray(ch.tempAdd) ? ch.tempAdd.join(', ') : '', ch.prompt || ''].filter(Boolean).join(', ');
+        cParts = [ch.name || '', Array.isArray(ch.add) ? ch.add.join(', ') : '', ch.prompt || ''].filter(Boolean).join(', ');
         if (framing && framing !== 'full') { pipes.push('|frame:' + framing); }
       }
       if (grid) { pipes.push('|centers:' + grid); }
@@ -1649,9 +1765,15 @@ export function formatImagetagBlock(item, openDelim, closeDelim) {
     if (item.negative) { parts.push('Negative prompt: ' + item.negative); }
     return open + parts.join('; ') + ';' + close;
   }
-  var single = [item.size ? 'size: ' + item.size : '', item.scene || ''].filter(Boolean).join(', ');
-  if (item.negative) { single += '\nNegative prompt: ' + item.negative; }
-  return open + single + close;
+  var soloParts = [];
+  if (item.size) { soloParts.push('size: ' + item.size); }
+  if (item.preset) { soloParts.push('preset: ' + item.preset); }
+  soloParts.push('Scene Composition: ' + (item.scene || ''));
+  if (item.background) { soloParts.push('Background: ' + item.background); }
+  if (item.lighting) { soloParts.push('Lighting: ' + item.lighting); }
+  if (item.composition) { soloParts.push('Composition: ' + item.composition); }
+  if (item.negative) { soloParts.push('Negative prompt: ' + item.negative); }
+  return open + soloParts.join('; ') + ';' + close;
 }
 
 /* 兜底模式：把 imagetags 按 anchor.quote / anchor.p 直接插回消息原文 */
@@ -1752,27 +1874,35 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
   var ops = [], warnings = [], touched = Object.create(null);
   var pendingNarr = Object.assign({}, existingNarr);
 
-  function pendingSetRelation(id, target, patch) {
+  function pendingSetDict(id, dictKey, key, patch) {
     var cur = pendingNarr[id];
-    var relations = ppIsPlainObject(cur && cur.relations) ? Object.assign({}, cur.relations) : {};
-    var prevEntry = ppIsPlainObject(relations[target]) ? relations[target] : {};
-    relations[target] = Object.assign({}, prevEntry, patch);
-    pendingNarr[id] = Object.assign({}, cur || {}, { relations: relations });
-  }
-  function pendingUnsetRelation(id, target, field) {
-    var cur = pendingNarr[id];
-    if (!ppIsPlainObject(cur) || !ppIsPlainObject(cur.relations)) { return; }
-    var relations = Object.assign({}, cur.relations);
-    if (field) {
-      if (!ppIsPlainObject(relations[target])) { return; }
-      var entry = Object.assign({}, relations[target]);
-      delete entry[field];
-      if (Object.keys(entry).length) { relations[target] = entry; } else { delete relations[target]; }
+    var dict = ppIsPlainObject(cur && cur[dictKey]) ? Object.assign({}, cur[dictKey]) : {};
+    if (ppIsPlainObject(patch)) {
+      var prevEntry = ppIsPlainObject(dict[key]) ? dict[key] : {};
+      dict[key] = Object.assign({}, prevEntry, patch);
     } else {
-      delete relations[target];
+      dict[key] = patch;
     }
-    pendingNarr[id] = Object.assign({}, cur, { relations: relations });
+    var upd = {}; upd[dictKey] = dict;
+    pendingNarr[id] = Object.assign({}, cur || {}, upd);
   }
+  function pendingUnsetDict(id, dictKey, key, field) {
+    var cur = pendingNarr[id];
+    if (!ppIsPlainObject(cur) || !ppIsPlainObject(cur[dictKey])) { return; }
+    var dict = Object.assign({}, cur[dictKey]);
+    if (field) {
+      if (!ppIsPlainObject(dict[key])) { return; }
+      var entry = Object.assign({}, dict[key]);
+      delete entry[field];
+      if (Object.keys(entry).length) { dict[key] = entry; } else { delete dict[key]; }
+    } else {
+      delete dict[key];
+    }
+    var upd = {}; upd[dictKey] = dict;
+    pendingNarr[id] = Object.assign({}, cur, upd);
+  }
+  function pendingSetRelation(id, target, patch) { pendingSetDict(id, 'relations', target, patch); }
+  function pendingUnsetRelation(id, target, field) { pendingUnsetDict(id, 'relations', target, field); }
   function pendingUnsetField(id, field) {
     var cur = pendingNarr[id];
     if (!ppIsPlainObject(cur)) { return; }
@@ -1805,16 +1935,25 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
             delete pendingNarr[clsU.id];
             ops.push({ $unset: ['narrative.characters.' + clsU.id] });
             touched[clsU.id] = 1;
+          } else if (uSegs.length === 4 && uSegs[3] === '_sys') {
+            warnings.push('严禁模型删除 _sys 系统元数据：' + clsU.path);
           } else if (uSegs.length === 4 && PP_NARRATIVE_FIELDS.indexOf(uSegs[3]) >= 0) {
             if (!Object.prototype.hasOwnProperty.call(pendingNarr, clsU.id)) { continue; }
             pendingUnsetField(clsU.id, uSegs[3]);
             ops.push({ $unset: ['narrative.characters.' + clsU.id + '.' + uSegs[3]] });
             touched[clsU.id] = 1;
-          } else if ((uSegs.length === 5 || uSegs.length === 6) && uSegs[3] === 'relations' && ppIsNarrativeId(uSegs[4]) &&
-              (uSegs.length === 5 || PP_RELATION_FIELDS.indexOf(uSegs[5]) >= 0)) {
+          } else if ((uSegs.length === 5 || uSegs.length === 6) &&
+              ['relations', 'knowledge', 'secrets', 'memories'].indexOf(uSegs[3]) >= 0 &&
+              ppIsNarrativeId(uSegs[4])) {
+            var dkU = uSegs[3];
+            var subFieldsU = dkU === 'relations' ? PP_RELATION_FIELDS : dkU === 'knowledge' ? PP_KNOWLEDGE_FIELDS : dkU === 'secrets' ? PP_SECRET_FIELDS : PP_MEMORY_FIELDS;
+            if (uSegs.length === 6 && subFieldsU.indexOf(uSegs[5]) < 0) {
+              warnings.push('已拦截非白名单叙事删除路径：' + clsU.path);
+              continue;
+            }
             if (!Object.prototype.hasOwnProperty.call(pendingNarr, clsU.id)) { continue; }
-            pendingUnsetRelation(clsU.id, uSegs[4], uSegs.length === 6 ? uSegs[5] : '');
-            ops.push({ $unset: ['narrative.characters.' + clsU.id + '.relations.' + uSegs[4] + (uSegs.length === 6 ? '.' + uSegs[5] : '')] });
+            pendingUnsetDict(clsU.id, dkU, uSegs[4], uSegs.length === 6 ? uSegs[5] : '');
+            ops.push({ $unset: ['narrative.characters.' + clsU.id + '.' + dkU + '.' + uSegs[4] + (uSegs.length === 6 ? '.' + uSegs[5] : '')] });
             touched[clsU.id] = 1;
           } else {
             warnings.push('已拦截非白名单叙事删除路径：' + clsU.path);
@@ -1860,22 +1999,57 @@ export function sanitizeMainNarrativeSolveOps(rawTextOrOps, opts) {
           else { setLeaf['narrative.characters.' + cls.id] = leafPatch; }
           ops.push({ $set: setLeaf });
           touched[cls.id] = 1;
-        } else if (segs[3] === 'relations' && segs.length === 5 && ppIsNarrativeId(segs[4])) {
+        } else if (segs[3] === '_sys') {
+          warnings.push('严禁模型写入 _sys 系统元数据：' + cls.path);
+        } else if (segs[3] === 'personality' && segs.length === 5) {
+          var pKey = segs[4];
+          var pNorm;
+          if (PP_HEXACO_KEYS.indexOf(pKey) >= 0) { pNorm = ppNormHexacoScore(val, warnings, cls.path); }
+          else if (pKey === 'attachment') {
+            var att = ppNarrativeText(val);
+            pNorm = (att !== null && PP_NARRATIVE_ATTACHMENTS.indexOf(att) >= 0) ? { ok: true, value: att } : { ok: false };
+            if (!pNorm.ok) { warnings.push('已拦截非法依恋类型：' + cls.path); }
+          } else if (PP_PERSONALITY_TEXT_KEYS.indexOf(pKey) >= 0) {
+            var pTxt = ppNarrativeText(val);
+            pNorm = pTxt !== null ? { ok: true, value: pTxt } : { ok: false };
+          } else { warnings.push('已拦截非白名单 personality 字段：' + cls.path); continue; }
+          if (!pNorm.ok) { continue; }
+          var havePChar = Object.prototype.hasOwnProperty.call(pendingNarr, cls.id);
+          pendingSetDict(cls.id, 'personality', pKey, pNorm.value);
+          var setP = {};
+          if (havePChar) { setP['narrative.characters.' + cls.id + '.personality.' + pKey] = pNorm.value; }
+          else { var pm = {}; pm[pKey] = pNorm.value; setP['narrative.characters.' + cls.id] = { personality: pm }; }
+          ops.push({ $set: setP });
+          touched[cls.id] = 1;
+        } else if (segs[3] === 'intimacy' && segs.length === 5 && PP_INTIMACY_KEYS.indexOf(segs[4]) >= 0) {
+          var imKey = segs[4], imTxt = ppNarrativeText(val);
+          if (imTxt === null) { warnings.push('已忽略非文本亲密域字段：' + cls.path); continue; }
+          var haveImChar = Object.prototype.hasOwnProperty.call(pendingNarr, cls.id);
+          pendingSetDict(cls.id, 'intimacy', imKey, imTxt);
+          var setIm = {};
+          if (haveImChar) { setIm['narrative.characters.' + cls.id + '.intimacy.' + imKey] = imTxt; }
+          else { var imm = {}; imm[imKey] = imTxt; setIm['narrative.characters.' + cls.id] = { intimacy: imm }; }
+          ops.push({ $set: setIm });
+          touched[cls.id] = 1;
+        } else if (['relations', 'knowledge', 'secrets', 'memories'].indexOf(segs[3]) >= 0 && segs.length === 5 && ppIsNarrativeId(segs[4])) {
           if (val === undefined || val === null) { continue; }
-          var targetId = segs[4];
-          var normEntry = ppNormRelationEntry(val, warnings, cls.path);
-          if (!normEntry.ok) { continue; }
-          var haveRelChar = Object.prototype.hasOwnProperty.call(pendingNarr, cls.id);
-          pendingSetRelation(cls.id, targetId, normEntry.value);
-          var setRel = {};
-          if (haveRelChar) {
-            setRel['narrative.characters.' + cls.id + '.relations.' + targetId] = normEntry.value;
+          var dictK = segs[3], entryK = segs[4];
+          var normDict = dictK === 'relations' ? ppNormRelationEntry(val, warnings, cls.path)
+            : dictK === 'knowledge' ? ppNormKnowledgeEntry(val, warnings, cls.path)
+            : dictK === 'secrets' ? ppNormSecretEntry(val, warnings, cls.path)
+            : ppNormMemoryEntry(val, warnings, cls.path);
+          if (!normDict.ok) { continue; }
+          var haveDictChar = Object.prototype.hasOwnProperty.call(pendingNarr, cls.id);
+          pendingSetDict(cls.id, dictK, entryK, normDict.value);
+          var setD = {};
+          if (haveDictChar) {
+            setD['narrative.characters.' + cls.id + '.' + dictK + '.' + entryK] = normDict.value;
           } else {
-            var relMap = {};
-            relMap[targetId] = normEntry.value;
-            setRel['narrative.characters.' + cls.id] = { relations: relMap };
+            var dMap = {}; dMap[entryK] = normDict.value;
+            var dWrap = {}; dWrap[dictK] = dMap;
+            setD['narrative.characters.' + cls.id] = dWrap;
           }
-          ops.push({ $set: setRel });
+          ops.push({ $set: setD });
           touched[cls.id] = 1;
         } else if (segs[3] === 'relations' && segs.length === 6 && ppIsNarrativeId(segs[4]) && PP_RELATION_FIELDS.indexOf(segs[5]) >= 0) {
           if (val === undefined || val === null) { continue; }

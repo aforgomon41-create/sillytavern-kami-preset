@@ -378,6 +378,8 @@ export function expandPanelGestures(root, code) {
     ['TAG_CATALOG','_tag-catalog.js'],
     ['NAI_PURE','_nai-pure.js'],
     ['IMAGE_DB','_image-db.js'],
+    ['NARRATIVE_SCHEMA','_narrative-schema.js'],
+    ['DATA_MIGRATE','_data-migrate.js'],
     ['SOLVE_KAMI','_solve-kami.js'],
     ['POSTPROC_PURE','_postproc-pure.js'],
     ['WORLD','_world.js'],

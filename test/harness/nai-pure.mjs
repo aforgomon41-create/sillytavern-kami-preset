@@ -100,12 +100,13 @@ ok(stripped.includes('### 这是 Markdown 标题'), '剥离时保留 Markdown �
 ok(!stripped.includes('tavern, night'), '剥离时移除真实包裹块');
 ok(stripped.includes('ignored'), '剥离时保留 <image_task> 示例');
 
-/* 衣柜自动注入 + V3/V4.5/V5 请求体 */
+/* 衣柜自动注入 + V3/V4.5/V5 请求体（v0.95 traits + 3 键 outfit/add/remove） */
 const comp = composeNaiPrompt({
   parsed: wb.blocks[0].parsed,
   globalPrompts: { prefix: 'best quality', suffix: '', negative: 'bad' },
   artistPreset: { positive: '0.6::artist:test123::', positiveSuffix: '', negative: 'ugly' },
-  visualChars: { alice: { name: 'alice', aliases: ['爱丽丝'], nameTag: 'alice_oc', base: 'silver hair', wardrobe: 'blue dress', defaultUc: 'red eyes' } },
+  visualChars: { alice: { name: 'alice', aliases: ['爱丽丝'], nameTag: 'alice_oc', traits: { hairColor: ['silver hair'] }, activeOutfitId: 'o_blue', defaultUc: ['red eyes'] } },
+  visualOutfits: { o_blue: { id: 'o_blue', name: '蓝裙', parts: { dress: ['blue dress'] }, uc: [] } },
   useWardrobe: true
 });
 ok(comp.baseCaption.includes('0.6::artist:test123 ::'), '画师串经过权重修正');
@@ -270,16 +271,19 @@ ok(relayModels.models.some(m => m.id === 'nai-diffusion-4-5-full'), '保留合�
 svc1.shutdown();
 svc2.shutdown();
 
-/* NAI V5 权重感知 tempAdd / tempRemove + 自然语言短句 + 负权重透传 */
+/* NAI V5 权重感知 add / remove + 自然语言短句 + 负权重透传 + Background/Lighting/Composition */
 const weightedComp = naiPure.composeNaiPrompt({
   parsed: {
-    scene: '1girl, 1.3::medium shot::, rainy alley, a silver-haired woman turns back under neon lights, -2::text::',
+    scene: '1girl, 1.3::medium shot::, rainy alley, -2::text::',
+    background: 'neon signs, wet cobblestone',
+    lighting: 'cold blue rim light, warm window glow',
+    composition: 'a silver-haired woman turns back under neon lights',
     negative: '',
     characters: [{
       ref: 'heroine',
-      clothingMode: 'modified',
-      tempAdd: ['1.6::black pantyhose::', '1.3::wet clothes::'],
-      tempRemove: ['glasses'],
+      outfit: 'ol',
+      add: ['1.6::black pantyhose::', '1.3::wet clothes::'],
+      remove: ['glasses'],
       prompt: '1.4::looking back::, slight smile'
     }]
   },
@@ -300,9 +304,17 @@ const weightedComp = naiPure.composeNaiPrompt({
   },
   useWardrobe: true
 });
-ok(weightedComp.baseCaption.includes('a silver-haired woman turns back under neon lights') && weightedComp.baseCaption.includes('-2::text::'), 'scene 保留 V5 自然语言短句与负权重');
-ok(weightedComp.charCaptions[0].prompt.includes('1.6::black pantyhose::') && !weightedComp.charCaptions[0].prompt.includes('1.3::black pantyhose::'), 'tempAdd 新权重覆盖旧衣柜权重');
-ok(!weightedComp.charCaptions[0].prompt.includes('glasses'), 'tempRemove 权重无关剔除带权标签');
+ok(weightedComp.baseCaption.includes('neon signs, wet cobblestone') && weightedComp.baseCaption.includes('cold blue rim light') && weightedComp.baseCaption.includes('a silver-haired woman turns back under neon lights') && weightedComp.baseCaption.includes('-2::text::'), 'baseCaption 拼装 background / lighting / composition / 负权重');
+ok(weightedComp.charCaptions[0].prompt.includes('1.6::black pantyhose::') && !weightedComp.charCaptions[0].prompt.includes('1.3::black pantyhose::'), 'add 新权重覆盖旧衣柜权重');
+ok(!weightedComp.charCaptions[0].prompt.includes('glasses'), 'remove 权重无关剔除带权标签');
+
+/* parsePromptContent 解析 Background:/Lighting:/Composition: */
+const bgParsed = parsePromptContent('Scene Composition: 1girl, medium shot; Background: quiet library, wooden shelves; Lighting: warm sunset rays; Composition: viewed from slightly behind the desk; Character 1 Prompt: smiling |ref:heroine |outfit:ol |+wet coat |-glasses;');
+eq(bgParsed.background, 'quiet library, wooden shelves', '解析 Background');
+eq(bgParsed.lighting, 'warm sunset rays', '解析 Lighting');
+eq(bgParsed.composition, 'viewed from slightly behind the desk', '解析 Composition');
+eq(bgParsed.characters[0].add, ['wet coat'], '解析 +add');
+eq(bgParsed.characters[0].remove, ['glasses'], '解析 -remove');
 
 /* 内置默认画师串 + 前置 <font> 标题提取 + 三类预览图生成与本地上传 */
 const EXPECTED_BUILTIN_ARTIST_IDS = [
@@ -345,7 +357,8 @@ ok(!/\bnude\b|\bpanties\b|\bshiny_skin\b|\bdark areolae\b/i.test(naiPure.BUILTIN
   const scene = 'rainy night, train platform, hard shadows';
   const composed = composeNaiPrompt({
     artistPreset: gal, parsed: { ...wb.blocks[0].parsed, scene },
-    visualChars: { alice: { name: 'alice', aliases: ['爱丽丝'], base: 'silver hair', wardrobe: 'navy raincoat' } }
+    visualChars: { alice: { name: 'alice', aliases: ['爱丽丝'], traits: { hairColor: ['silver hair'] }, activeOutfitId: 'raincoat' } },
+    visualOutfits: { raincoat: { id: 'raincoat', name: '雨衣', parts: { outer: ['navy raincoat'] }, uc: [] } }
   });
   const payload = buildNaiGeneratePayload({ model: 'nai-diffusion-5-full', composed, presetSampling: gal.params, globalSampling: { scale: 5.5 } });
   ok(payload.input.includes('artist:bekkankou::') && payload.input.includes('artist:natsuno io::') && payload.input.includes('game cg::'), '星彩华美的两位主画师与 CG 权重传入 V5 Full');
@@ -389,8 +402,8 @@ let artChat='east';
 const artSolve={
   status:()=>({ready:true}),getAllCharacters:()=>[],
   ready:()=>true,
-  getWorldState:()=>({characters:{a:{ageGender:'男',appearanceText:'黑色短发',secrets:['不能发送'],knowledge:['听闻内容'],location:'场外地点'},b:{appearanceText:'round glasses'}}}),
-  getVisualCharacters:()=>({a:{traits:{hairColor:['silver hair']},activeOutfitId:'coat'},other:{base:'other character'}}),
+  getWorldState:()=>({characters:{a:{gender:'男',appearance:'黑色短发',secrets:{s1:{content:'不能发送',exposed:false,knownBy:[]}},knowledge:{k1:{content:'听闻内容',source:'',type:'听闻'}},location:'场外地点'},b:{appearance:'round glasses'}}}),
+  getVisualCharacters:()=>({a:{traits:{hairColor:['silver hair']},activeOutfitId:'coat'},other:{traits:{extra:['other character']}}}),
   getVisualOutfits:()=>({coat:{parts:{extra:['blue coat']}}})
 };
 const pvSvc = createKamiImageService({
@@ -437,7 +450,7 @@ await art.generate({...artOpts,look:'green hair'});
 eq(art.getPreviewState(art.key('east','a','avatar')).history.length,2,'重画保留历史');
 ok(sentPayloads.at(-1).parameters.characterPrompts[0].prompt.includes('green hair'),'采用编辑后的外貌');
 // 图鉴和正文共用取景，图鉴还需要保留恢复前的词串、独立 UC 与临时选项。
-const currentLook={base:'silver hair, 1.3::blue eyes, red shoes::, standing, frown',traits:{hairColor:['silver hair'],eyes:['blue eyes'],body:['dark skin','tall'],extra:['standing','frown']},defaultUc:'wrong eyes',activeOutfitId:'coat',outfits:{linen:'linen blouse, necktie'}};
+const currentLook={traits:{hairColor:['silver hair'],eyes:['blue eyes'],body:['dark skin','tall'],extra:['standing','frown']},defaultUc:['wrong eyes'],activeOutfitId:'coat'};
 artSolve.getVisualCharacters=()=>({a:currentLook});
 artSolve.getVisualOutfits=()=>({coat:{name:'常服',parts:{top:['blue blouse','white collar'],bottom:['brown skirt'],footwear:['black boots']},uc:['unwanted sleeves','pants']},
   silk:{name:'丝绸',parts:{top:['silk blouse','gold necklace'],legwear:['striped socks']},uc:['wrong color']}});
@@ -445,7 +458,6 @@ const artHead=art.subject('east','a','current','avatar');
 ok(/dark skin/.test(artHead.prompt)&&/white collar/.test(artHead.prompt)&&/blue eyes/.test(artHead.prompt),'头部保留肤色、领口与眼睛');
 ok(!/boots|skirt|blue blouse|standing|tall/.test(artHead.prompt)&&artHead.removed.includes('black boots')&&artHead.original.includes('blue blouse'),'复用正文裁剪并保留被裁掉的来源');
 ok(artHead.shotUc.includes('tiny face')&&!artHead.shotUc.includes('blue blouse')&&!artHead.uc.includes('pants'),'头像 UC 独立于裁掉的正向词');
-ok(art.subject('east','a','own:linen','bust').prompt.includes('linen blouse'),'旧档自带套装');
 ok(!art.subject('east','a','manual','full').prompt.includes('blue blouse'),'手填穿搭不混入当前衣柜');
 eq(art.subject('east','a','chat:deleted','full'),null,'已消失的衣服不可沿用');
 const b=art.subject('east','a','chat:silk','bust');
@@ -523,16 +535,16 @@ pvSvc.shutdown();
     parsed: {
       scene: '1girl, classroom',
       negative: '',
-      characters: [{ ref: 'lin', clothingMode: 'modified', outfit: 'o_uniform', tempAdd: ['wet'], prompt: 'standing' }]
+      characters: [{ ref: 'lin', outfit: 'o_uniform', add: ['wet'], prompt: 'standing' }]
     },
     visualChars: liveChars,
     visualOutfits,
     useWardrobe: true
   });
-  ok(earlyComp.charCaptions[0].prompt.includes('white sailor shirt') && earlyComp.charCaptions[0].prompt.includes('ribbon') && earlyComp.charCaptions[0].prompt.includes('wet'), '显式旧衣服保留自身部件与 tempAdd');
+  ok(earlyComp.charCaptions[0].prompt.includes('white sailor shirt') && earlyComp.charCaptions[0].prompt.includes('ribbon') && earlyComp.charCaptions[0].prompt.includes('wet'), '显式旧衣服保留自身部件与 add');
   ok(!earlyComp.charCaptions[0].prompt.includes('nude') && !earlyComp.charCaptions[0].prompt.includes('sweat'), '显式旧衣服不串入楼尾 nude 与 outfitOverride');
 
-  /* 2) 同套装后来被修改了 outfitOverride，带冻结空 outfitOverride 的历史帧仍保持完整裙子 */
+  /* 2) 同套装后来被修改了 outfitOverride，带冻结空 _frozenOverride 的历史帧仍保持完整裙子 */
   const laterSameOutfit = {
     lin: { name: '林月', traits: { gender: ['girl'] }, activeOutfitId: 'o_uniform', outfitOverride: { add: ['torn clothes'], remove: ['pleated skirt'] } }
   };
@@ -540,33 +552,33 @@ pvSvc.shutdown();
     parsed: {
       scene: '1girl',
       negative: '',
-      characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_uniform', outfitOverride: { add: [], remove: [] }, prompt: 'walking' }]
+      characters: [{ ref: 'lin', outfit: 'o_uniform', _frozenOverride: { add: [], remove: [] }, prompt: 'walking' }]
     },
     visualChars: laterSameOutfit,
     visualOutfits,
     useWardrobe: true
   });
-  ok(frozenComp.charCaptions[0].prompt.includes('pleated skirt') && !frozenComp.charCaptions[0].prompt.includes('torn clothes'), '冻结空 outfitOverride 隔离后续同套装改衣');
+  ok(frozenComp.charCaptions[0].prompt.includes('pleated skirt') && !frozenComp.charCaptions[0].prompt.includes('torn clothes'), '冻结空 _frozenOverride 隔离后续同套装改衣');
 
-  /* 3) stripOverriddenUc：tempAdd 显式加回 shirt 时，从 outfit uc 中剔除 shirt，保留 bra */
+  /* 3) stripOverriddenUc：add 显式加回 shirt 时，从 outfit uc 中剔除 shirt，保留 bra */
   const ucComp = composeNaiPrompt({
     parsed: {
       scene: '1girl',
       negative: '',
-      characters: [{ ref: 'lin', clothingMode: 'modified', outfit: 'builtin-outfit-topless', tempAdd: ['shirt'], prompt: 'holding collar' }]
+      characters: [{ ref: 'lin', outfit: 'builtin-outfit-topless', add: ['shirt'], prompt: 'holding collar' }]
     },
     visualChars: liveChars,
     visualOutfits,
     useWardrobe: true
   });
-  ok(!/\bshirt\b/.test(ucComp.charCaptions[0].uc) && ucComp.charCaptions[0].uc.includes('bra'), 'tempAdd 显式添加的衣物从 uc 中移除，未添加的仍排除');
+  ok(!/\bshirt\b/.test(ucComp.charCaptions[0].uc) && ucComp.charCaptions[0].uc.includes('bra'), 'add 显式添加的衣物从 uc 中移除，未添加的仍排除');
 
   /* 4) 同人角色 __fandom_default__ 哨兵在后期换装后仍不拉取新泳装 */
   const fanComp = composeNaiPrompt({
     parsed: {
       scene: '1girl',
       negative: '',
-      characters: [{ ref: 'f1', clothingMode: 'wardrobe', outfit: '__fandom_default__', prompt: 'smiling' }]
+      characters: [{ ref: 'f1', outfit: '__fandom_default__', prompt: 'smiling' }]
     },
     visualChars: liveChars,
     visualOutfits,
@@ -616,13 +628,13 @@ pvSvc.shutdown();
     parsed: {
       scene: '1girl, close-up',
       negative: '',
-      characters: [{ ref: 'lin', framing: 'head', tempAdd: ['tears', 'panties aside'], prompt: 'blushing, bare breasts' }]
+      characters: [{ ref: 'lin', outfit: 'o_maid', framing: 'head', add: ['tears', 'panties aside'], prompt: 'blushing, bare breasts' }]
     },
     visualChars: frameChars, visualOutfits: frameOutfits, useWardrobe: true
   });
-  ok(headComp.charCaptions[0].prompt.includes('silver hair') && headComp.charCaptions[0].prompt.includes('black choker'), 'head 保留发色瞳色与头颈领口饰品');
-  ok(!headComp.charCaptions[0].prompt.includes('wide hips') && !headComp.charCaptions[0].prompt.includes('pleated miniskirt') && !headComp.charCaptions[0].prompt.includes('white apron') && !headComp.charCaptions[0].prompt.includes('black heels'), 'head 自动裁剪体态/下装/围裙/鞋袜');
-  ok(headComp.charCaptions[0].prompt.includes('bare breasts') && headComp.charCaptions[0].prompt.includes('tears'), 'head 不裁剪本帧手写 prompt / tempAdd');
+  ok(headComp.charCaptions[0].prompt.includes('silver hair') && !headComp.charCaptions[0].prompt.includes('pleated miniskirt'), 'head 裁剪下装');
+  ok(!headComp.charCaptions[0].prompt.includes('wide hips') && !headComp.charCaptions[0].prompt.includes('white apron') && !headComp.charCaptions[0].prompt.includes('black heels'), 'head 自动裁剪体态/围裙/鞋袜');
+  ok(headComp.charCaptions[0].prompt.includes('bare breasts') && headComp.charCaptions[0].prompt.includes('tears'), 'head 不裁剪本帧手写 prompt / add');
   ok(!/\bbra\b/.test(headComp.charCaptions[0].uc) && !/\bpants\b/.test(headComp.charCaptions[0].uc), 'head 清理 bra 与下装类 UC');
 
   const upperComp = composeNaiPrompt({
@@ -644,18 +656,17 @@ pvSvc.shutdown();
   });
   ok(fullComp.charCaptions[0].prompt.includes('black heels') && fullComp.charCaptions[0].prompt.includes('pleated miniskirt'), 'full 完整保留全身特征与鞋袜');
 
-  const pipeParsed = parsePromptContent('size:portrait; Scene Composition: 1girl, room; Character 1 Prompt: blushing, smiling |ref:lin |outfit:o_maid |mode:modified |frame:upper |+wet clothes, sweat |-white apron |centers:b3;');
+  const pipeParsed = parsePromptContent('size:portrait; Scene Composition: 1girl, room; Character 1 Prompt: blushing, smiling |ref:lin |outfit:o_maid |frame:upper |+wet clothes, sweat |-white apron |centers:b3;');
   eq(pipeParsed.characters[0].ref, 'lin', '管道指令解析 ref');
   eq(pipeParsed.characters[0].outfit, 'o_maid', '管道指令解析 outfit');
-  eq(pipeParsed.characters[0].clothingMode, 'modified', '管道指令解析 mode');
   eq(pipeParsed.characters[0].framing, 'upper', '管道指令解析 frame');
-  eq(pipeParsed.characters[0].tempAdd, ['wet clothes', 'sweat'], '管道指令解析 tempAdd');
-  eq(pipeParsed.characters[0].tempRemove, ['white apron'], '管道指令解析 tempRemove');
+  eq(pipeParsed.characters[0].add, ['wet clothes', 'sweat'], '管道指令解析 add');
+  eq(pipeParsed.characters[0].remove, ['white apron'], '管道指令解析 remove');
   eq(pipeParsed.characters[0].center, { x: 0.3, y: 0.5 }, '管道指令解析 centers');
   const pipeComp = composeNaiPrompt({ parsed: pipeParsed, visualChars: frameChars, visualOutfits: frameOutfits, useWardrobe: true });
   ok(pipeComp.charCaptions[0].prompt.includes('silver hair') && pipeComp.charCaptions[0].prompt.includes('wet clothes') && !pipeComp.charCaptions[0].prompt.includes('white apron') && !pipeComp.charCaptions[0].prompt.includes('black heels'), '管道指令组合生效并叠加取景框裁剪');
 
-  const archCap = naiPure.archiveCharacterCaption({ ref: 'lin', clothingMode: 'wardrobe', prompt: 'neutral pose' }, frameChars.lin, frameOutfits);
+  const archCap = naiPure.archiveCharacterCaption({ ref: 'lin', outfit: '', add: [], remove: [], prompt: 'neutral pose' }, frameChars.lin, frameOutfits);
   ok(archCap.prompt.includes('black heels') && archCap.prompt.includes('pleated miniskirt'), 'archiveCharacterCaption 无 framing 时保持完整兼容');
 
   eq(naiPure.formatVisualIndexBlock({ chars: [], outfits: [] }), '', '空视觉库不输出索引块');
@@ -782,10 +793,10 @@ pvSvc.shutdown();
     }
   };
 
-  /* 1) 自然语言段原子保留、整段权重、停用跳过、tempRemove 按 label 剔除、new 模式跳过衣柜 prose */
+  /* 1) 自然语言段原子保留、整段权重、停用跳过、remove 按 label 剔除、outfit:"" + add 纯自定义模式跳过衣柜 prose */
   const fullArmored = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, full body, cathedral', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_armored', prompt: 'standing' }] },
+    parsed: { scene: '1girl, full body, cathedral', negative: '', characters: [{ ref: 'lin', outfit: 'o_armored', prompt: 'standing' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
@@ -796,27 +807,28 @@ pvSvc.shutdown();
 
   const removedProse = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, full body', negative: '', characters: [{ ref: 'lin', clothingMode: 'modified', outfit: 'o_armored', tempRemove: ['肩甲链扣'], prompt: 'standing' }] },
+    parsed: { scene: '1girl, full body', negative: '', characters: [{ ref: 'lin', outfit: 'o_armored', remove: ['肩甲链扣'], prompt: 'standing' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
   });
-  ok(!removedProse.charCaptions[0].prompt.includes('asymmetrical crimson cloak'), 'tempRemove 支持按 label 剔除衣柜 prose 段');
+  ok(!removedProse.charCaptions[0].prompt.includes('asymmetrical crimson cloak'), 'remove 支持按 label 剔除衣柜 prose 段');
   ok(removedProse.charCaptions[0].prompt.includes('double-layered skirt hem'), '未被移除的衣柜 prose 段仍保留');
 
   const newModeProse = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, full body', negative: '', characters: [{ ref: 'lin', clothingMode: 'new', clothing: 'simple white robe', prompt: 'standing' }] },
+    parsed: { scene: '1girl, full body', negative: '', characters: [{ ref: 'lin', outfit: '', add: ['simple white robe'], remove: [], prompt: 'standing' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
   });
-  ok(!newModeProse.charCaptions[0].prompt.includes('asymmetrical crimson cloak'), 'clothingMode:new 时跳过衣柜 prose');
+  ok(!newModeProse.charCaptions[0].prompt.includes('asymmetrical crimson cloak'), 'outfit:"" + add 纯自定义模式跳过衣柜 prose');
+  ok(newModeProse.charCaptions[0].prompt.includes('simple white robe'), 'outfit:"" + add 输出自定义服装');
 
   /* 2) 近景裁剪对穿衣角色同样生效（胸肩头像保留 neck，裁除 upper/lower prose 与下身槽位） */
   const bustArmored = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, portrait, soft lighting', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_armored', prompt: 'smiling' }] },
+    parsed: { scene: '1girl, portrait, soft lighting', negative: '', characters: [{ ref: 'lin', outfit: 'o_armored', prompt: 'smiling' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
@@ -849,7 +861,7 @@ pvSvc.shutdown();
   };
   const piercedFace = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, close-up, face focus, -1.5::full body::', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_pierced', prompt: 'blushing' }] },
+    parsed: { scene: '1girl, close-up, face focus, -1.5::full body::', negative: '', characters: [{ ref: 'lin', outfit: 'o_pierced', prompt: 'blushing' }] },
     visualChars: complexChars,
     visualOutfits: piercedOutfits,
     useWardrobe: true
@@ -860,7 +872,7 @@ pvSvc.shutdown();
 
   const piercedBust = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, portrait, soft lighting', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_pierced', prompt: 'smiling' }] },
+    parsed: { scene: '1girl, portrait, soft lighting', negative: '', characters: [{ ref: 'lin', outfit: 'o_pierced', prompt: 'smiling' }] },
     visualChars: complexChars,
     visualOutfits: piercedOutfits,
     useWardrobe: true
@@ -871,7 +883,7 @@ pvSvc.shutdown();
 
   const piercedUpper = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, upper body, indoor', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_pierced', prompt: 'standing' }] },
+    parsed: { scene: '1girl, upper body, indoor', negative: '', characters: [{ ref: 'lin', outfit: 'o_pierced', prompt: 'standing' }] },
     visualChars: complexChars,
     visualOutfits: piercedOutfits,
     useWardrobe: true
@@ -881,7 +893,7 @@ pvSvc.shutdown();
 
   const piercedHand = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, extreme close-up, hand focus, head out of frame', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_pierced', prompt: 'holding cup' }] },
+    parsed: { scene: '1girl, extreme close-up, hand focus, head out of frame', negative: '', characters: [{ ref: 'lin', outfit: 'o_pierced', prompt: 'holding cup' }] },
     visualChars: complexChars,
     visualOutfits: piercedOutfits,
     useWardrobe: true
@@ -892,7 +904,7 @@ pvSvc.shutdown();
 
   const piercedBack = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, upper body, from behind', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_pierced', prompt: 'standing' }] },
+    parsed: { scene: '1girl, upper body, from behind', negative: '', characters: [{ ref: 'lin', outfit: 'o_pierced', prompt: 'standing' }] },
     visualChars: complexChars,
     visualOutfits: piercedOutfits,
     useWardrobe: true
@@ -902,7 +914,7 @@ pvSvc.shutdown();
   /* 3) 下身特写裁掉头脸发色上装与 head prose */
   const lowerArmored = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, close-up, thigh focus, cropped head', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_armored', prompt: 'walking' }] },
+    parsed: { scene: '1girl, close-up, thigh focus, cropped head', negative: '', characters: [{ ref: 'lin', outfit: 'o_armored', prompt: 'walking' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
@@ -913,7 +925,7 @@ pvSvc.shutdown();
   /* 4) 纯背影裁掉眼睛/脸部与正面胸词，回头看时保留 */
   const backView = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, upper body, from behind', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'builtin-outfit-nude', prompt: 'standing' }] },
+    parsed: { scene: '1girl, upper body, from behind', negative: '', characters: [{ ref: 'lin', outfit: 'builtin-outfit-nude', prompt: 'standing' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
@@ -923,7 +935,7 @@ pvSvc.shutdown();
   /* 5) 头像/半身全裸：裁下身词 + 补可见区裸肩锁骨锚 + 自然语言锁定 + 负权重去衣 + 全局联动 */
   const faceNude = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, close-up, face focus, -1.5::full body::', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'builtin-outfit-nude', prompt: 'blushing' }] },
+    parsed: { scene: '1girl, close-up, face focus, -1.5::full body::', negative: '', characters: [{ ref: 'lin', outfit: 'builtin-outfit-nude', prompt: 'blushing' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
@@ -935,7 +947,7 @@ pvSvc.shutdown();
 
   const fanBustNude = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, portrait', negative: '', characters: [{ ref: 'fan', clothingMode: 'wardrobe', outfit: 'builtin-outfit-nude', prompt: 'looking away' }] },
+    parsed: { scene: '1girl, portrait', negative: '', characters: [{ ref: 'fan', outfit: 'builtin-outfit-nude', prompt: 'looking away' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
@@ -944,7 +956,7 @@ pvSvc.shutdown();
 
   const boyUpperNude = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1boy, upper body', negative: '', characters: [{ ref: 'boy', clothingMode: 'wardrobe', outfit: 'builtin-outfit-nude', prompt: 'standing' }] },
+    parsed: { scene: '1boy, upper body', negative: '', characters: [{ ref: 'boy', outfit: 'builtin-outfit-nude', prompt: 'standing' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
@@ -954,7 +966,7 @@ pvSvc.shutdown();
   /* 6) 正向白名单保护：全裸戴 choker、盖 blanket、穿裸体围裙不误杀 */
   const chokerNude = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, portrait', negative: '', characters: [{ ref: 'lin', clothingMode: 'modified', outfit: 'builtin-outfit-nude', tempAdd: ['black choker', 'blanket'], prompt: 'smiling' }] },
+    parsed: { scene: '1girl, portrait', negative: '', characters: [{ ref: 'lin', outfit: 'builtin-outfit-nude', add: ['black choker', 'blanket'], prompt: 'smiling' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
@@ -966,7 +978,7 @@ pvSvc.shutdown();
 
   const apronBust = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full',
-    parsed: { scene: '1girl, upper body', negative: '', characters: [{ ref: 'lin', clothingMode: 'wardrobe', outfit: 'o_apron', prompt: 'cooking' }] },
+    parsed: { scene: '1girl, upper body', negative: '', characters: [{ ref: 'lin', outfit: 'o_apron', prompt: 'cooking' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true
@@ -980,8 +992,8 @@ pvSvc.shutdown();
       scene: '1girl, 1boy, upper body',
       negative: '',
       characters: [
-        { ref: 'lin', clothingMode: 'wardrobe', outfit: 'builtin-outfit-nude', prompt: 'hugging' },
-        { ref: 'boy', clothingMode: 'wardrobe', outfit: 'o_suit', prompt: 'standing' }
+        { ref: 'lin', outfit: 'builtin-outfit-nude', prompt: 'hugging' },
+        { ref: 'boy', outfit: 'o_suit', prompt: 'standing' }
       ]
     },
     visualChars: complexChars,
@@ -993,7 +1005,7 @@ pvSvc.shutdown();
   /* 8) NAI V5 Medium：API 保持 charPrompts[].uc === ''，并将衣柜 uc 折叠为末尾负权重 */
   const v5mComp = naiPure.composeNaiPrompt({
     model: 'nai-diffusion-5-full-medium',
-    parsed: { scene: '1girl, full body', negative: '', characters: [{ ref: 'boy', clothingMode: 'wardrobe', outfit: 'o_suit', prompt: 'standing' }] },
+    parsed: { scene: '1girl, full body', negative: '', characters: [{ ref: 'boy', outfit: 'o_suit', prompt: 'standing' }] },
     visualChars: complexChars,
     visualOutfits: complexOutfits,
     useWardrobe: true

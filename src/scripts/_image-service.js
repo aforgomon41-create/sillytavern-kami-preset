@@ -724,7 +724,13 @@ export function createKamiImageService(env) {
       model: model, composed: composed, globalSampling: state.globalSampling, presetSampling: presetSampling,
       width: dims.width, height: dims.height, vibes: vibes
     });
-    return { conn: conn, preset: preset, composed: composed, dims: dims, model: model, family: family, payload: payload, vibes: vibes };
+    var charRefs = [];
+    if (parsed && Array.isArray(parsed.characters)) {
+      parsed.characters.forEach(function (c) {
+        if (c && c.ref && charRefs.indexOf(c.ref) < 0) { charRefs.push(c.ref); }
+      });
+    }
+    return { conn: conn, preset: preset, composed: composed, dims: dims, model: model, family: family, payload: payload, vibes: vibes, charRefs: charRefs, title: (slotCtx && slotCtx.title) || (parsed && parsed.title) || '' };
   }
 
   async function runGenerateJob(slotCtx, signal) {
@@ -752,14 +758,20 @@ export function createKamiImageService(env) {
     var extracted = await extractImageBytesFromResponse(buf, res.headers && res.headers.get ? res.headers.get('content-type') : '');
     var packed = await maybeConvertToWebp(extracted.bytes, extracted.mime);
     var ctx = contextFn();
+    var paramsNow = (built.payload && built.payload.parameters) || {};
     var snapshot = {
       model: built.model,
       width: packed.width || built.dims.width,
       height: packed.height || built.dims.height,
-      seed: built.payload.parameters && built.payload.parameters.seed,
-      steps: built.payload.parameters && built.payload.parameters.steps,
-      scale: built.payload.parameters && built.payload.parameters.scale,
-      sampler: built.payload.parameters && built.payload.parameters.sampler,
+      seed: paramsNow.seed,
+      steps: paramsNow.steps,
+      scale: paramsNow.scale,
+      sampler: paramsNow.sampler,
+      cfgRescale: paramsNow.cfg_rescale,
+      noiseSchedule: paramsNow.noise_schedule,
+      varietyBoost: !!paramsNow.skip_cfg_above_sigma,
+      vibeCount: Array.isArray(built.vibes) ? built.vibes.length : 0,
+      artistPresetId: built.preset ? (built.preset.id || '') : '',
       artistPresetName: built.preset ? built.preset.name : '',
       baseCaption: built.composed.baseCaption,
       negativeCaption: built.composed.negativeCaption,
@@ -781,6 +793,8 @@ export function createKamiImageService(env) {
       mesIndex: typeof slotCtx.mesId === 'number' ? slotCtx.mesId : -1,
       swipeId: typeof slotCtx.swipeId === 'number' ? slotCtx.swipeId : 0,
       source: slotCtx.source || 'wrapper',
+      title: built.title || '',
+      charRefs: Array.isArray(built.charRefs) ? built.charRefs : [],
       promptSnapshot: snapshot
     });
     slotMetaCache[slotCtx.slotKey] = saved.slot;
@@ -813,7 +827,7 @@ export function createKamiImageService(env) {
       raw += ' ' + charObj.prose.map(function (p) { return (p && p.enabled !== false && p.text) ? p.text : ''; }).join(' ');
     }
     if (charObj && typeof charObj.name === 'string') { raw += ' ' + charObj.name; }
-    if (charObj && typeof charObj.ageGender === 'string') { raw += ' ' + charObj.ageGender; }
+    if (charObj && typeof charObj.gender === 'string') { raw += ' ' + charObj.gender; }
     var lo = raw.toLowerCase();
     if (/\b(?:1boy|boy|male|man|shota|otoko)\b/.test(lo) || /男|少年|大叔|先生/.test(raw)) { return '1boy'; }
     return '1girl';
@@ -944,14 +958,20 @@ export function createKamiImageService(env) {
     var buf = await res.arrayBuffer();
     var extracted = await extractImageBytesFromResponse(buf, res.headers && res.headers.get ? res.headers.get('content-type') : '');
     var packed = await maybeConvertToWebp(extracted.bytes, extracted.mime);
+    var pParams = (built.payload && built.payload.parameters) || {};
     var snapshot = {
       model: built.model,
       width: packed.width || built.dims.width,
       height: packed.height || built.dims.height,
-      seed: built.payload.parameters && built.payload.parameters.seed,
-      steps: built.payload.parameters && built.payload.parameters.steps,
-      scale: built.payload.parameters && built.payload.parameters.scale,
-      sampler: built.payload.parameters && built.payload.parameters.sampler,
+      seed: pParams.seed,
+      steps: pParams.steps,
+      scale: pParams.scale,
+      sampler: pParams.sampler,
+      cfgRescale: pParams.cfg_rescale,
+      noiseSchedule: pParams.noise_schedule,
+      varietyBoost: !!pParams.skip_cfg_above_sigma,
+      vibeCount: Array.isArray(built.vibes) ? built.vibes.length : 0,
+      artistPresetId: built.preset ? (built.preset.id || '') : '',
       artistPresetName: built.preset ? built.preset.name : '',
       baseCaption: built.composed.baseCaption,
       negativeCaption: built.composed.negativeCaption,
@@ -1118,29 +1138,28 @@ export function createKamiImageService(env) {
       if (outfit === value) selected = rec;
     }
     Object.entries(wardrobe).forEach(function (p) { offer('chat','聊天',p[0],p[1]); });
-    Object.entries(v.outfits || {}).forEach(function (p) { offer('own','角色',p[0],p[1]); });
     state.outfitTemplates.forEach(function (o) { offer('tpl','模板',o.id,o); });
     // 同名或同 ID 的套装按来源取值。临时换装不套用原衣服的增删词。
-    var entry = {ref:id,clothingMode:'wardrobe'};
+    var entry = {ref:id,outfit:'',add:[],remove:[]};
     var clothes = getMergedVisualMaps().outfits;
     if (outfit && outfit !== 'current') {
-      if (outfit === 'manual') entry.clothingMode = 'new';
+      if (outfit === 'manual') entry.outfit = '__none__';
       else if (selected) {
         entry.outfit = 'archive-selection';
-        entry.outfitOverride = {add:[],remove:[]};
+        entry._frozenOverride = {add:[],remove:[]};
         clothes = {'archive-selection':selected};
       } else return null;
     }
     var built = archiveCharacterCaption(entry,matched,clothes);
     var ch = chars[id];
-    var gender = [ch.ageGender,v.base,v.traits && v.traits.gender].join(' ');
+    var gender = [ch.gender,ch.age,v.traits && v.traits.gender].join(' ');
     var tag = /男|\b(?:1boy|boy|male|man)\b/i.test(gender) ? '1boy' :
       /女|\b(?:1girl|girl|female|woman)\b/i.test(gender) ? '1girl' : '';
     var traits = v.traits || {};
-    var hasLook = !!(hasVisualProse(v) || v.nameTag || v.base || Object.keys(traits).some(function (k) {
+    var hasLook = !!(hasVisualProse(v) || v.nameTag || Object.keys(traits).some(function (k) {
       return k !== 'gender' && Array.isArray(traits[k]) && traits[k].length;
     }));
-    var prompt = [!(/\b1(?:girl|boy)\b/i.test(built && built.prompt || '')) && tag, !hasLook && ch.appearanceText, built && built.prompt].filter(Boolean).join(', ');
+    var prompt = [!(/\b1(?:girl|boy)\b/i.test(built && built.prompt || '')) && tag, !hasLook && ch.appearance, built && built.prompt].filter(Boolean).join(', ');
     var framing = frame === 'avatar' ? 'head' : frame === 'bust' ? 'upper' : 'full';
     var cropped = framing === 'full' ? built : archiveCharacterCaption(Object.assign({},entry,{framing:framing}),matched,clothes);
     var view = frameArchiveTags(prompt,frame,v,built,cropped,picks);
@@ -1231,8 +1250,9 @@ export function createKamiImageService(env) {
           negative: 'multiple girls, multiple boys, crowd, complex background, cropped, cut off, dark background',
           characters: [{
             ref: cid,
-            clothingMode: withOutfit ? 'wardrobe' : 'new',
-            clothing: withOutfit ? '' : 'plain white sleeveless shirt, simple dark shorts',
+            outfit: withOutfit ? '' : '__none__',
+            add: withOutfit ? [] : ['plain white sleeveless shirt', 'simple dark shorts'],
+            remove: [],
             prompt: 'standing straight, relaxed arms, gentle neutral expression, facing viewer'
           }]
         },
@@ -1274,8 +1294,9 @@ export function createKamiImageService(env) {
         genderTag = inferPreviewGenderTag(modelChar);
         parsedChars = [{
           ref: modelChar.id,
-          clothingMode: 'wardrobe',
           outfit: oid,
+          add: [],
+          remove: [],
           prompt: 'standing straight, arms slightly out, showing outfit clearly, neutral expression, looking at viewer'
         }];
       } else {
@@ -1294,8 +1315,9 @@ export function createKamiImageService(env) {
         };
         parsedChars = [{
           ref: modelId,
-          clothingMode: 'wardrobe',
           outfit: oid,
+          add: [],
+          remove: [],
           prompt: 'standing straight, facing viewer, showing outfit clearly, neutral expression'
         }];
       }
@@ -1722,7 +1744,7 @@ export function createKamiImageService(env) {
     var id = String(tpl.id || imUid('tpl')).trim();
     var rec = typeof normalizeVisualChar === 'function'
       ? normalizeVisualChar(Object.assign({}, tpl, { id: id }), id)
-      : Object.assign({ id: id, name: '新角色', aliases: [], nameTag: '', base: '', wardrobe: '', outfits: {}, defaultUc: [], role: '', appearanceText: '', personality: '' }, tpl, { id: id });
+      : Object.assign({ id: id, name: '新角色', aliases: [], nameTag: '', traits: {}, prose: [], activeOutfitId: '', outfitOverride: { add: [], remove: [] }, defaultUc: [] }, tpl, { id: id });
     if (!rec) { return null; }
     var idx = state.charTemplates.findIndex(function (x) { return x.id === id; });
     if (rec.builtin || id.indexOf('builtin-') === 0) {
@@ -1862,7 +1884,7 @@ export function createKamiImageService(env) {
     if (typeof exportOutfitsData === 'function') { return exportOutfitsData(items); }
     return { format: 'kami-outfits-v1', exportedAt: new Date().toISOString(), outfits: Array.isArray(items) ? items : [] };
   }
-  var IMPORT_CHAR_NARR_KEYS = ['role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits'];
+  var IMPORT_CHAR_NARR_KEYS = ['role', 'tier', 'availability', 'faction', 'gender', 'age', 'appearance', 'background', 'publicPersona', 'attire', 'condition', 'mood', 'action', 'motivation', 'plan'];
   async function importCharacters(items, scope) {
     var targetScope = scope === 'chat' ? 'chat' : 'tpl';
     var list = Array.isArray(items) ? items : [];
@@ -1881,7 +1903,7 @@ export function createKamiImageService(env) {
         usedTplIds.add(id);
         var rec = typeof normalizeVisualChar === 'function'
           ? normalizeVisualChar(Object.assign({}, raw, { id: id, builtin: false, userEdited: false }), id)
-          : Object.assign({ id: id, name: '新角色', aliases: [], nameTag: '', base: '', wardrobe: '', outfits: {}, defaultUc: [] }, raw, { id: id, builtin: false, userEdited: false });
+          : Object.assign({ id: id, name: '新角色', aliases: [], nameTag: '', traits: {}, prose: [], activeOutfitId: '', outfitOverride: { add: [], remove: [] }, defaultUc: [] }, raw, { id: id, builtin: false, userEdited: false });
         if (!rec) { continue; }
         state.charTemplates.push(rec);
         if (rec.folder && state.charFolders.indexOf(rec.folder) < 0) { state.charFolders.push(rec.folder); }
@@ -1907,14 +1929,14 @@ export function createKamiImageService(env) {
       usedChatIds.add(cid);
       var crec = typeof normalizeVisualChar === 'function'
         ? normalizeVisualChar(Object.assign({}, craw, { id: cid, builtin: false, userEdited: false }), cid)
-        : Object.assign({ id: cid, name: '新角色', aliases: [], nameTag: '', base: '', wardrobe: '', outfits: {}, defaultUc: [] }, craw, { id: cid, builtin: false, userEdited: false });
+        : Object.assign({ id: cid, name: '新角色', aliases: [], nameTag: '', traits: {}, prose: [], activeOutfitId: '', outfitOverride: { add: [], remove: [] }, defaultUc: [] }, craw, { id: cid, builtin: false, userEdited: false });
       if (!crec) { continue; }
       var narr = { name: crec.name || cid };
       for (var ni = 0; ni < IMPORT_CHAR_NARR_KEYS.length; ni++) {
         var nk = IMPORT_CHAR_NARR_KEYS[ni];
         if (typeof crec[nk] === 'string') { narr[nk] = crec[nk]; }
       }
-      if (!narr.tier) { narr.tier = '配角'; }
+      if (!narr.tier) { narr.tier = '次要配角'; }
       if (crec.narrativeExtra && typeof crec.narrativeExtra === 'object') {
         var ek = Object.keys(crec.narrativeExtra);
         for (var ex = 0; ex < ek.length; ex++) {

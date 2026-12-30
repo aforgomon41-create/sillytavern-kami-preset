@@ -21,11 +21,34 @@ import * as React from 'react';
 import {
   Badge, Button, Card, NavList, MediaCover, useSwipeRegion, Checkbox, Dialog, Field, IconButton, Segmented, Select, Spinner, Switch, TextArea, TextField, Toast, ICONS
 } from '../ds';
-import type { WorldApi, WorldCharacter, WorldData, WorldEvent, WorldSettings, WorldStory } from './world-types';
+import type {
+  AttachmentStyle, CharacterAvailability, CharacterIntimacy, CharacterKnowledgeEntry, CharacterMemoryEntry,
+  CharacterPersonality, CharacterRelationEntry, CharacterSecretEntry,
+  WorldApi, WorldCharacter, WorldData, WorldEvent, WorldSettings, WorldStory
+} from './world-types';
 
 /* ───────────────────────── 常量与类型 ───────────────────────── */
 
 const TIERS = ['玩家角色', '核心', '主要配角', '次要配角', '边缘', '龙套'] as const;
+const AVAILABILITIES: readonly CharacterAvailability[] = ['active', 'busy', 'incapacitated', 'away', 'exited', 'deceased'];
+const AVAILABILITY_LABELS: Record<CharacterAvailability, string> = {
+  active: '活跃', busy: '忙碌', incapacitated: '失能', away: '远离', exited: '退场', deceased: '已故'
+};
+const AVAILABILITY_TONES: Record<CharacterAvailability, 'success' | 'info' | 'warning' | 'danger' | 'neutral'> = {
+  active: 'success', busy: 'info', incapacitated: 'warning', away: 'neutral', exited: 'neutral', deceased: 'danger'
+};
+const ATTACHMENTS: readonly Exclude<AttachmentStyle, ''>[] = ['安全型', '焦虑型', '回避型', '恐惧矛盾型'];
+const HEXACO_KEYS = ['H', 'E', 'X', 'A', 'C', 'O'] as const;
+const HEXACO_LABELS: Record<(typeof HEXACO_KEYS)[number], string> = {
+  H: '诚实', E: '情绪', X: '外向', A: '宜人', C: '尽责', O: '开放'
+};
+const HEXACO_FULL: Record<(typeof HEXACO_KEYS)[number], string> = {
+  H: 'H 诚实-谦逊', E: 'E 情绪性', X: 'X 外向性', A: 'A 宜人性', C: 'C 尽责性', O: 'O 开放性'
+};
+const INTIMACY_LABELS: Array<[keyof CharacterIntimacy, string]> = [
+  ['attitude', '态度与防线'], ['anatomy', '身体细节'], ['style', '情态风格'],
+  ['kinks', '偏好倾向'], ['boundaries', '红线与软化'], ['progression', '进展与印记']
+];
 const KNOWLEDGE_TYPES = ['确认', '听闻', '推测', '误信'] as const;
 const SCOPES = ['秘密', '小范围', '地区性', '广泛公开'] as const;
 const EVENT_STATUSES = ['active', 'dormant', 'resolved'] as const;
@@ -56,7 +79,8 @@ const KNOWLEDGE_TONES: Record<KnowledgeType, 'success' | 'info' | 'warning' | 'd
 
 const DEFAULT_SETTINGS: WorldSettings = {
   mode: 'mask', display: 'closed', events: 1, actors: 1, length: 1, frequency: 1, affinity: 50, growth: 1, avoid: 0, cooldown: 0,
-  weights: [], directions: [], intensity: [], debug: false
+  weights: [], directions: [], intensity: [], debug: false,
+  allowHeroModelWrite: false, intimacyInject: 'auto', recentActiveWindow: 10
 };
 
 const CSS_COUNT_LIMIT = 240;   /* 列表一次最多渲染的数量，避免异常存档拖慢手机（正常体量远小于此） */
@@ -151,42 +175,113 @@ function sortCharacters(chars: WorldCharacter[]): WorldCharacter[] {
 
 /* ───────────────────────── 快照读取与规整 ───────────────────────── */
 
+function normAvail(v: unknown): CharacterAvailability {
+  const s = asString(v).trim();
+  return (AVAILABILITIES as readonly string[]).includes(s) ? (s as CharacterAvailability) : 'active';
+}
+
+function normAttach(v: unknown): AttachmentStyle {
+  const s = asString(v).trim();
+  return (ATTACHMENTS as readonly string[]).includes(s) ? (s as AttachmentStyle) : '';
+}
+
+function clampHex(v: unknown): number | null {
+  if (v === null || v === undefined || v === '') { return null; }
+  const n = Number(v);
+  if (!Number.isFinite(n)) { return null; }
+  return Math.max(1, Math.min(5, Math.round(n)));
+}
+
 function normalizeCharacter(raw: unknown): WorldCharacter | null {
   if (!isRecord(raw)) { return null; }
   const id = asString(raw.id).trim();
   if (!id) { return null; }
   const out: WorldCharacter = { id, name: asString(raw.name) };
   const textKeys = [
-    'tier', 'role', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships',
-    'speech', 'motivation', 'nsfwModel', 'nsfwTraits', 'location', 'action', 'plan', 'avatar'
+    'tier', 'role', 'faction', 'gender', 'age', 'appearance', 'background', 'publicPersona',
+    'location', 'attire', 'condition', 'mood', 'action', 'motivation', 'plan', 'avatar'
   ] as const;
   const target = out as unknown as Record<string, unknown>;
   for (const key of textKeys) {
     if (raw[key] !== undefined && raw[key] !== null) { target[key] = asString(raw[key]); }
   }
+  out.aliases = Array.isArray(raw.aliases) ? raw.aliases.map(asString).map((s) => s.trim()).filter(Boolean) : [];
+  out.availability = normAvail(raw.availability);
   if (typeof raw.present === 'boolean') { out.present = raw.present; }
+  if (isRecord(raw.personality)) {
+    const p = raw.personality;
+    out.personality = {
+      H: clampHex(p.H), E: clampHex(p.E), X: clampHex(p.X), A: clampHex(p.A), C: clampHex(p.C), O: clampHex(p.O),
+      attachment: normAttach(p.attachment),
+      surface: asString(p.surface), values: asString(p.values), defense: asString(p.defense), speech: asString(p.speech)
+    };
+  }
+  if (isRecord(raw.intimacy)) {
+    const im = raw.intimacy;
+    out.intimacy = {
+      attitude: asString(im.attitude), anatomy: asString(im.anatomy), style: asString(im.style),
+      kinks: asString(im.kinks), boundaries: asString(im.boundaries), progression: asString(im.progression)
+    };
+  }
   if (isRecord(raw.relations)) {
-    const rels: Record<string, { relation: string; attitude: string }> = {};
+    const rels: Record<string, CharacterRelationEntry> = {};
     for (const key of Object.keys(raw.relations)) {
       const k = key.trim();
       const item = raw.relations[key];
       if (!k || !isRecord(item)) { continue; }
-      rels[k] = { relation: asString(item.relation), attitude: asString(item.attitude) };
+      rels[k] = {
+        role: asString(item.role), attitude: asString(item.attitude),
+        bond: asString(item.bond), intimacy: asString(item.intimacy)
+      };
     }
     out.relations = rels;
   }
-  if (Array.isArray(raw.knowledge)) {
-    const list: Array<{ content: string; source: string; type: KnowledgeType }> = [];
-    for (const item of raw.knowledge) {
-      if (!isRecord(item)) { continue; }
+  if (isRecord(raw.knowledge)) {
+    const dict: Record<string, CharacterKnowledgeEntry> = {};
+    for (const key of Object.keys(raw.knowledge)) {
+      const k = key.trim();
+      const item = raw.knowledge[key];
+      if (!k || !isRecord(item)) { continue; }
       const content = asString(item.content).trim();
       if (!content) { continue; }
-      list.push({ content, source: asString(item.source).trim(), type: normalizeKnowledgeType(item.type) });
+      dict[k] = { content, source: asString(item.source).trim(), type: normalizeKnowledgeType(item.type) };
     }
-    out.knowledge = list;
+    out.knowledge = dict;
   }
-  if (Array.isArray(raw.secrets)) {
-    out.secrets = raw.secrets.map(asString).filter((s) => s.trim() !== '');
+  if (isRecord(raw.secrets)) {
+    const dict: Record<string, CharacterSecretEntry> = {};
+    for (const key of Object.keys(raw.secrets)) {
+      const k = key.trim();
+      const item = raw.secrets[key];
+      if (!k || !isRecord(item)) { continue; }
+      const content = asString(item.content).trim();
+      if (!content) { continue; }
+      dict[k] = {
+        content, exposed: !!item.exposed,
+        knownBy: Array.isArray(item.knownBy) ? item.knownBy.map(asString).map((s) => s.trim()).filter(Boolean) : []
+      };
+    }
+    out.secrets = dict;
+  }
+  if (isRecord(raw.memories)) {
+    const dict: Record<string, CharacterMemoryEntry> = {};
+    for (const key of Object.keys(raw.memories)) {
+      const k = key.trim();
+      const item = raw.memories[key];
+      if (!k || !isRecord(item)) { continue; }
+      const summary = asString(item.summary).trim();
+      if (!summary) { continue; }
+      const f = Number(item.floor);
+      dict[k] = { summary, impact: asString(item.impact), floor: Number.isFinite(f) && f >= 0 ? Math.floor(f) : 0 };
+    }
+    out.memories = dict;
+  }
+  if (isRecord(raw._sys)) {
+    out._sys = {
+      createdFloor: Math.max(0, Math.floor(Number(raw._sys.createdFloor) || 0)),
+      lastSeenFloor: Math.max(0, Math.floor(Number(raw._sys.lastSeenFloor) || 0)),
+      updatedFloor: Math.max(0, Math.floor(Number(raw._sys.updatedFloor) || 0))
+    };
   }
   return out;
 }
@@ -305,18 +400,29 @@ function storyOpen(mode: Mode, shown: Record<string, boolean>, key: string): boo
   return mode === 'all' || shown['story:' + key] === true;
 }
 
-/* ───────────────────────── 人物草稿 ───────────────────────── */
+/* ───────────────────────── 人物草稿（v0.95 扁平结构） ───────────────────────── */
 
-interface RelationDraft { key: string; target: string; relation: string; attitude: string }
-interface KnowledgeDraft { key: string; content: string; source: string; type: KnowledgeType }
+interface RelationDraft { key: string; target: string; role: string; attitude: string; bond: string; intimacy: string }
+interface KnowledgeDraft { key: string; dictKey: string; content: string; source: string; type: KnowledgeType }
+interface SecretDraft { key: string; dictKey: string; content: string; exposed: boolean; knownBy: string }
+interface MemoryDraft { key: string; dictKey: string; summary: string; impact: string; floor: string }
 
 interface CharacterDraft {
-  name: string; role: string; tier: string; status: string;
-  present?: boolean;
-  ageGender: string; appearanceText: string; personality: string; background: string;
-  relationships: string; speech: string; motivation: string; nsfwModel: string; nsfwTraits: string;
-  location: string; action: string; plan: string;
-  relations: RelationDraft[]; knowledge: KnowledgeDraft[]; secrets: string[];
+  name: string; aliases: string; tier: string; role: string; faction: string;
+  gender: string; age: string; appearance: string; background: string; publicPersona: string;
+  present?: boolean; availability: CharacterAvailability;
+  location: string; attire: string; condition: string; mood: string; action: string; motivation: string; plan: string;
+  personality: {
+    H: number | null; E: number | null; X: number | null; A: number | null; C: number | null; O: number | null;
+    attachment: AttachmentStyle; surface: string; values: string; defense: string; speech: string;
+  };
+  intimacy: {
+    attitude: string; anatomy: string; style: string; kinks: string; boundaries: string; progression: string;
+  };
+  relations: RelationDraft[];
+  knowledge: KnowledgeDraft[];
+  secrets: SecretDraft[];
+  memories: MemoryDraft[];
 }
 
 let ROW_SEQ = 0;
@@ -325,42 +431,83 @@ function rowKey(prefix: string): string {
   return prefix + '_' + ROW_SEQ.toString(36);
 }
 
+function emptyPersonalityDraft(): CharacterDraft['personality'] {
+  return { H: null, E: null, X: null, A: null, C: null, O: null, attachment: '', surface: '', values: '', defense: '', speech: '' };
+}
+
+function emptyIntimacyDraft(): CharacterDraft['intimacy'] {
+  return { attitude: '', anatomy: '', style: '', kinks: '', boundaries: '', progression: '' };
+}
+
 function draftFromCharacter(ch: WorldCharacter): CharacterDraft {
   const relations: RelationDraft[] = [];
-  if (ch.relations && typeof ch.relations === 'object') {
+  if (ch.relations) {
     for (const target of Object.keys(ch.relations)) {
       const t = target.trim();
       if (!t) { continue; }
       const rel = ch.relations[target];
       relations.push({
         key: rowKey('rel'), target: t,
-        relation: asString(rel && rel.relation), attitude: asString(rel && rel.attitude)
+        role: asString(rel?.role), attitude: asString(rel?.attitude),
+        bond: asString(rel?.bond), intimacy: asString(rel?.intimacy)
       });
     }
   }
-  const knowledge: KnowledgeDraft[] = Array.isArray(ch.knowledge)
-    ? ch.knowledge.map((k) => ({ key: rowKey('kn'), content: asString(k.content), source: asString(k.source), type: normalizeKnowledgeType(k.type) }))
-    : [];
+  const knowledge: KnowledgeDraft[] = [];
+  if (ch.knowledge) {
+    for (const dk of Object.keys(ch.knowledge)) {
+      const k = ch.knowledge[dk];
+      if (!k) { continue; }
+      knowledge.push({ key: rowKey('kn'), dictKey: dk, content: asString(k.content), source: asString(k.source), type: normalizeKnowledgeType(k.type) });
+    }
+  }
+  const secrets: SecretDraft[] = [];
+  if (ch.secrets) {
+    for (const dk of Object.keys(ch.secrets)) {
+      const s = ch.secrets[dk];
+      if (!s) { continue; }
+      secrets.push({ key: rowKey('sec'), dictKey: dk, content: asString(s.content), exposed: !!s.exposed, knownBy: (s.knownBy || []).join(', ') });
+    }
+  }
+  const memories: MemoryDraft[] = [];
+  if (ch.memories) {
+    for (const dk of Object.keys(ch.memories)) {
+      const m = ch.memories[dk];
+      if (!m) { continue; }
+      memories.push({ key: rowKey('mem'), dictKey: dk, summary: asString(m.summary), impact: asString(m.impact), floor: String(m.floor || 0) });
+    }
+  }
+  const p = ch.personality;
+  const im = ch.intimacy;
   const draft: CharacterDraft = {
     name: asString(ch.name),
+    aliases: (ch.aliases || []).join(', '),
+    tier: asString(ch.tier).trim() || '次要配角',
     role: asString(ch.role),
-    tier: asString(ch.tier).trim() || '龙套',
-    status: asString(ch.status),
-    ageGender: asString(ch.ageGender),
-    appearanceText: asString(ch.appearanceText),
-    personality: asString(ch.personality),
+    faction: asString(ch.faction),
+    gender: asString(ch.gender),
+    age: asString(ch.age),
+    appearance: asString(ch.appearance),
     background: asString(ch.background),
-    relationships: asString(ch.relationships),
-    speech: asString(ch.speech),
-    motivation: asString(ch.motivation),
-    nsfwModel: asString(ch.nsfwModel),
-    nsfwTraits: asString(ch.nsfwTraits),
+    publicPersona: asString(ch.publicPersona),
+    availability: normAvail(ch.availability),
     location: asString(ch.location),
+    attire: asString(ch.attire),
+    condition: asString(ch.condition),
+    mood: asString(ch.mood),
     action: asString(ch.action),
+    motivation: asString(ch.motivation),
     plan: asString(ch.plan),
-    relations,
-    knowledge,
-    secrets: Array.isArray(ch.secrets) ? ch.secrets.map(asString).filter((s) => s.trim() !== '') : []
+    personality: p ? {
+      H: clampHex(p.H), E: clampHex(p.E), X: clampHex(p.X), A: clampHex(p.A), C: clampHex(p.C), O: clampHex(p.O),
+      attachment: normAttach(p.attachment),
+      surface: asString(p.surface), values: asString(p.values), defense: asString(p.defense), speech: asString(p.speech)
+    } : emptyPersonalityDraft(),
+    intimacy: im ? {
+      attitude: asString(im.attitude), anatomy: asString(im.anatomy), style: asString(im.style),
+      kinks: asString(im.kinks), boundaries: asString(im.boundaries), progression: asString(im.progression)
+    } : emptyIntimacyDraft(),
+    relations, knowledge, secrets, memories
   };
   if (typeof ch.present === 'boolean') { draft.present = ch.present; }
   return draft;
@@ -368,66 +515,93 @@ function draftFromCharacter(ch: WorldCharacter): CharacterDraft {
 
 function newCharacterDraft(tier: string, name = '', role = ''): CharacterDraft {
   return {
-    name, role, tier, status: '', present: true,
-    ageGender: '', appearanceText: '', personality: '', background: '', relationships: '', speech: '', motivation: '',
-    nsfwModel: '', nsfwTraits: '', location: '', action: '', plan: '', relations: [], knowledge: [], secrets: []
+    name, aliases: '', role, tier, faction: '', gender: '', age: '', appearance: '', background: '', publicPersona: '',
+    present: true, availability: 'active', location: '', attire: '', condition: '', mood: '', action: '', motivation: '', plan: '',
+    personality: emptyPersonalityDraft(), intimacy: emptyIntimacyDraft(),
+    relations: [], knowledge: [], secrets: [], memories: []
   };
 }
 
 function cloneDraft(d: CharacterDraft): CharacterDraft {
-  const out: CharacterDraft = {
+  return {
     ...d,
+    personality: { ...d.personality },
+    intimacy: { ...d.intimacy },
     relations: d.relations.map((r) => ({ ...r })),
     knowledge: d.knowledge.map((k) => ({ ...k })),
-    secrets: d.secrets.slice()
+    secrets: d.secrets.map((s) => ({ ...s })),
+    memories: d.memories.map((m) => ({ ...m }))
   };
-  return out;
 }
 
 interface BuiltDraft { record: EditableRecord; knowledgeError: string | null }
 
 function buildRecord(draft: CharacterDraft): BuiltDraft {
-  const relations: Record<string, { relation: string; attitude: string }> = {};
+  const relations: Record<string, CharacterRelationEntry> = {};
   for (const row of draft.relations) {
     const target = row.target.trim();
     if (!target) { continue; }
-    const relation = row.relation.trim();
-    const attitude = row.attitude.trim();
-    if (!relation && !attitude) { continue; }
-    relations[target] = { relation, attitude };
+    const role = row.role.trim(), attitude = row.attitude.trim(), bond = row.bond.trim(), intimacy = row.intimacy.trim();
+    if (!role && !attitude && !bond && !intimacy) { continue; }
+    relations[target] = { role, attitude, bond, intimacy };
   }
-  const knowledge: Array<{ content: string; source: string; type: KnowledgeType }> = [];
+  const knowledge: Record<string, CharacterKnowledgeEntry> = {};
   let knowledgeError: string | null = null;
   for (let i = 0; i < draft.knowledge.length; i++) {
     const row = draft.knowledge[i]!;
-    const content = row.content.trim();
-    const source = row.source.trim();
+    const content = row.content.trim(), source = row.source.trim();
     if (!content) {
       if (source) { knowledgeError = '第 ' + (i + 1) + ' 条认知缺少内容，请补全或删除这条记录。'; break; }
       continue;
     }
-    knowledge.push({ content, source, type: normalizeKnowledgeType(row.type) });
+    const dk = (row.dictKey || ('k' + (i + 1))).replace(/[^\w-]/g, '_') || ('k' + (i + 1));
+    knowledge[dk] = { content, source, type: normalizeKnowledgeType(row.type) };
+  }
+  const secrets: Record<string, CharacterSecretEntry> = {};
+  for (let i = 0; i < draft.secrets.length; i++) {
+    const row = draft.secrets[i]!;
+    const content = row.content.trim();
+    if (!content) { continue; }
+    const dk = (row.dictKey || ('s' + (i + 1))).replace(/[^\w-]/g, '_') || ('s' + (i + 1));
+    secrets[dk] = {
+      content, exposed: row.exposed,
+      knownBy: row.knownBy.split(/[,，、\s]+/).map((x) => x.trim()).filter(Boolean)
+    };
+  }
+  const memories: Record<string, CharacterMemoryEntry> = {};
+  for (let i = 0; i < draft.memories.length; i++) {
+    const row = draft.memories[i]!;
+    const summary = row.summary.trim();
+    if (!summary) { continue; }
+    const dk = (row.dictKey || ('m' + (i + 1))).replace(/[^\w-]/g, '_') || ('m' + (i + 1));
+    const f = Number(row.floor);
+    memories[dk] = { summary, impact: row.impact.trim(), floor: Number.isFinite(f) && f >= 0 ? Math.floor(f) : 0 };
   }
   const record: EditableRecord = {
     name: draft.name.trim(),
+    aliases: draft.aliases.split(/[,，、]+/).map((s) => s.trim()).filter(Boolean),
+    tier: draft.tier.trim() || '次要配角',
     role: draft.role,
-    tier: draft.tier.trim(),
-    status: draft.status,
-    ageGender: draft.ageGender,
-    appearanceText: draft.appearanceText,
-    personality: draft.personality,
+    faction: draft.faction,
+    gender: draft.gender,
+    age: draft.age,
+    appearance: draft.appearance,
     background: draft.background,
-    relationships: draft.relationships,
-    speech: draft.speech,
-    motivation: draft.motivation,
-    nsfwModel: draft.nsfwModel,
-    nsfwTraits: draft.nsfwTraits,
+    publicPersona: draft.publicPersona,
+    availability: draft.availability,
     location: draft.location,
+    attire: draft.attire,
+    condition: draft.condition,
+    mood: draft.mood,
     action: draft.action,
+    motivation: draft.motivation,
     plan: draft.plan,
+    personality: { ...draft.personality },
+    intimacy: { ...draft.intimacy },
     relations,
     knowledge,
-    secrets: draft.secrets.map((s) => s.trim()).filter((s) => s !== '')
+    secrets,
+    memories
   };
   if (draft.present !== undefined) { record.present = draft.present; }
   return { record, knowledgeError };
@@ -755,12 +929,49 @@ interface SheetProps {
   onPerson?: (id:string)=>void;
 }
 
-function CharacterSheet({ onBack,ch, characters, mode, context, stories, chatId, onJump, onEdit, editLabel, sequence=[], onPerson }: SheetProps): React.JSX.Element {
+function HexacoRadar({ personality }: { personality?: CharacterPersonality | undefined }): React.JSX.Element {
+  const cx = 120, cy = 105, maxR = 72;
+  const pt = (idx: number, ratio: number): [number, number] => {
+    const ang = -Math.PI / 2 + (idx * Math.PI * 2) / 6;
+    return [cx + Math.cos(ang) * maxR * ratio, cy + Math.sin(ang) * maxR * ratio];
+  };
+  const ringPoints = (level: number): string =>
+    HEXACO_KEYS.map((_, i) => pt(i, level / 5).map((n) => n.toFixed(1)).join(',')).join(' ');
+  const values = HEXACO_KEYS.map((k) => clampHex(personality?.[k]));
+  const hasAny = values.some((v) => v !== null);
+  const dataPoints = HEXACO_KEYS.map((_, i) => pt(i, (values[i] ?? 0) / 5));
+  return (
+    <svg viewBox="0 0 240 210" className="kwa-hexaco-svg" role="img" aria-label="HEXACO 六维性格雷达图">
+      {[1, 2, 3, 4, 5].map((lv) => <polygon key={lv} className="kwa-hexaco-grid" points={ringPoints(lv)} />)}
+      {HEXACO_KEYS.map((k, i) => {
+        const [ox, oy] = pt(i, 1);
+        const [lx, ly] = pt(i, 1.24);
+        const v = values[i];
+        return (
+          <g key={k}>
+            <line className="kwa-hexaco-axis" x1={cx} y1={cy} x2={ox.toFixed(1)} y2={oy.toFixed(1)} />
+            <text className="kwa-hexaco-label" x={lx.toFixed(1)} y={ly.toFixed(1)}>{k + ' ' + HEXACO_LABELS[k]}</text>
+            {typeof v === 'number' ? (
+              <text className="kwa-hexaco-val" x={pt(i, Math.min(1, v / 5 + 0.14))[0].toFixed(1)} y={pt(i, Math.min(1, v / 5 + 0.14))[1].toFixed(1)}>{v}</text>
+            ) : null}
+          </g>
+        );
+      })}
+      {hasAny ? (
+        <>
+          <polygon className="kwa-hexaco-poly" points={dataPoints.map(([x, y]) => x.toFixed(1) + ',' + y.toFixed(1)).join(' ')} />
+          {dataPoints.map(([x, y], i) => (values[i] !== null ? <circle key={i} className="kwa-hexaco-dot" cx={x.toFixed(1)} cy={y.toFixed(1)} r="3.5" /> : null))}
+        </>
+      ) : null}
+    </svg>
+  );
+}
+
+function CharacterSheet({ onBack, ch, characters, mode, context, stories, chatId, onJump, onEdit, editLabel, sequence = [], onPerson }: SheetProps): React.JSX.Element {
   const [shown, setShown] = React.useState<Record<string, boolean>>({});
   const resetKey = [chatId, ch.id, mode, context].join('\u0001');
   React.useEffect(() => { setShown({}); }, [resetKey]);
 
-  /* 防剧透模式下，图鉴里看任何人物（包括主角）都先遮蔽秘密、动机、关系与认知；我的角色页看自己则直接展开。 */
   const gated = context === 'codex' && mode === 'mask';
   const ownOpen = (key: string): boolean => !gated || shown[key] === true;
   const storyRevealed = (key: string): boolean => storyOpen(mode, shown, key);
@@ -777,52 +988,55 @@ function CharacterSheet({ onBack,ch, characters, mode, context, stories, chatId,
     <Button size="sm" variant="ghost" icon={<Icon name="eye-off" />} aria-label={label} onClick={() => hide(key)}>重新遮蔽</Button>
   );
 
-  /* 我的角色页在主角视角下不渲染单向关系与关联经历（它们会引用其他人物或场外内容）。 */
   const showRelations = !(context === 'hero' && mode === 'hero');
   const showReverse = mode === 'all' || context === 'codex';
   const showStories = !(context === 'hero' && mode === 'hero');
-  const oldRel = (ch.relationships || '').trim();
-  const oldRelInBasic = !showRelations && oldRel !== '';
 
-  const ageGender = (ch.ageGender || '').trim();
-  const appearance = (ch.appearanceText || '').trim();
-  const personality = (ch.personality || '').trim();
-  const background = (ch.background || '').trim();
-  const speech = (ch.speech || '').trim();
-  const motivation = (ch.motivation || '').trim();
-  const location = (ch.location || '').trim();
-  const action = (ch.action || '').trim();
-  const plan = (ch.plan || '').trim();
+  const avail = normAvail(ch.availability);
+  const availLabel = AVAILABILITY_LABELS[avail];
+  const aliasesText = (ch.aliases || []).filter(Boolean).join(' / ');
+  const p = ch.personality;
+  const pSurface = asString(p?.surface).trim();
+  const pValues = asString(p?.values).trim();
+  const pDefense = asString(p?.defense).trim();
+  const pSpeech = asString(p?.speech).trim();
+  const pAttach = normAttach(p?.attachment);
+  const hasHexaco = HEXACO_KEYS.some((k) => clampHex(p?.[k]) !== null);
+  const hasPersonality = hasHexaco || !!(pAttach || pSurface || pValues || pDefense || pSpeech);
+
+  const im = ch.intimacy;
+  const intimacyRows = INTIMACY_LABELS.map(([k, label]) => ({ key: k, label, val: asString(im?.[k]).trim() })).filter((r) => !!r.val);
+  const hasIntimacy = intimacyRows.length > 0;
+
   const basicFields: Array<{ label: string; value: string; wide?: boolean }> = [
-    { label: '年龄与性别', value: ageGender },
-    { label: '说话方式', value: speech },
-    { label: '性格特征', value: personality.length > 48 ? personality : '', wide: true },
-    { label: '外貌特征', value: appearance, wide: true },
-    { label: '背景经历', value: background, wide: true },
-    { label: '旧版关系记述', value: oldRelInBasic ? oldRel : '', wide: true }
+    { label: '别名', value: aliasesText },
+    { label: '阵营', value: asString(ch.faction).trim() },
+    { label: '性别', value: asString(ch.gender).trim() },
+    { label: '年龄', value: asString(ch.age).trim() },
+    { label: '公开人设（防全知）', value: asString(ch.publicPersona).trim(), wide: true },
+    { label: '永久外貌', value: asString(ch.appearance).trim(), wide: true },
+    { label: '背景经历', value: asString(ch.background).trim(), wide: true }
   ].filter((f) => f.value !== '');
-  const hasMotivation = motivation !== '';
-  const hasBasic = basicFields.length > 0 || hasMotivation;
-  const hasDynamic = !!(location || action || plan);
+  const motivation = asString(ch.motivation).trim();
+  const location = asString(ch.location).trim();
+  const attire = asString(ch.attire).trim();
+  const condition = asString(ch.condition).trim();
+  const mood = asString(ch.mood).trim();
+  const action = asString(ch.action).trim();
+  const plan = asString(ch.plan).trim();
+  const hasBasic = basicFields.length > 0 || !!motivation;
+  const hasDynamic = !!(location || attire || condition || mood || action || plan);
 
-  const knowledge = Array.isArray(ch.knowledge) ? ch.knowledge : [];
-  const secrets = Array.isArray(ch.secrets) ? ch.secrets : [];
-  const relRows: Array<{ target: string; relation: string; attitude: string }> = [];
-  if (ch.relations && typeof ch.relations === 'object') {
-    for (const target of Object.keys(ch.relations)) {
-      const t = target.trim();
-      if (!t) { continue; }
-      const r = ch.relations[target];
-      const relation = asString(r && r.relation).trim();
-      const attitude = asString(r && r.attitude).trim();
-      if (!relation && !attitude) { continue; }
-      relRows.push({ target: t, relation, attitude });
-    }
-  }
-  const hasRelations = relRows.length > 0 || oldRel !== '';
-  const nsfwModel = (ch.nsfwModel || '').trim();
-  const nsfwTraits = (ch.nsfwTraits || '').trim();
-  const hasNsfw = !!(nsfwModel || nsfwTraits);
+  const relRows = ch.relations ? Object.keys(ch.relations).map((tid) => {
+    const r = ch.relations![tid];
+    const role = asString(r?.role).trim(), attitude = asString(r?.attitude).trim();
+    const bond = asString(r?.bond).trim(), intimacy = asString(r?.intimacy).trim();
+    return { target: tid, role, attitude, bond, intimacy };
+  }).filter((r) => r.role || r.attitude || r.bond || r.intimacy) : [];
+
+  const knEntries = ch.knowledge ? Object.entries(ch.knowledge) : [];
+  const secEntries = ch.secrets ? Object.entries(ch.secrets) : [];
+  const memEntries = ch.memories ? Object.entries(ch.memories).sort((a, b) => (b[1].floor || 0) - (a[1].floor || 0)) : [];
 
   const nameOf = (id: string): string => {
     const c = characters.find((x) => x.id === id);
@@ -830,266 +1044,333 @@ function CharacterSheet({ onBack,ch, characters, mode, context, stories, chatId,
   };
   const linkedStories = showStories ? stories.filter((s) => s.ids.includes(ch.id)) : [];
 
-  const {api:art,close} = React.useContext(ArtContext);
-  const [section,setSection] = React.useState(()=>resumeArt(art,chatId,ch.id)?'art':'now');
+  const { api: art, close } = React.useContext(ArtContext);
+  const [section, setSection] = React.useState(() => (resumeArt(art, chatId, ch.id) ? 'art' : 'now'));
   const sections = [
-    ['now','近况'], ...(showRelations ? [['relations','关系']] : []),
-    ['mind','认知与秘密'], ...(showStories ? [['stories','经历']] : []), ...(art ? [['art','配图']] : [])
+    ['now', '近况'],
+    ['personality', '性格'],
+    ...(showRelations ? [['relations', '关系']] : []),
+    ['mind', '认知与记忆'],
+    ...(showStories ? [['stories', '经历']] : []),
+    ...(art ? [['art', '配图']] : [])
   ] as string[][];
-  const current = sections.some(s=>s[0]===section) ? section : 'now';
-  const [initialFrame,setInitialFrame] = React.useState<ArtFrame>('avatar');
-  const bust=useSheetImage(art,chatId,ch.id,'bust',true);
-  const full=useSheetImage(art,chatId,ch.id,'full',true);
-  const avatar=useSheetImage(art,chatId,ch.id,'avatar',!bust&&!full,ch.avatar);
-  const scene=useSheetImage(art,chatId,ch.id,'scene',showStories && mode!=='hero');
-  const [revealedScene,setRevealedScene]=React.useState<string|null>(null);
-  const sceneOpen=mode==='all' || (!!scene && revealedScene===scene.id);
-  const navRef=React.useRef<HTMLElement>(null);
-  const changeSection=(next:string)=>{
-    if(next!==current)setRevealedScene(null);
+  const current = sections.some((s) => s[0] === section) ? section : 'now';
+  const [initialFrame, setInitialFrame] = React.useState<ArtFrame>('avatar');
+  const bust = useSheetImage(art, chatId, ch.id, 'bust', true);
+  const full = useSheetImage(art, chatId, ch.id, 'full', true);
+  const avatar = useSheetImage(art, chatId, ch.id, 'avatar', !bust && !full, ch.avatar);
+  const scene = useSheetImage(art, chatId, ch.id, 'scene', showStories && mode !== 'hero');
+  const [revealedScene, setRevealedScene] = React.useState<string | null>(null);
+  const sceneOpen = mode === 'all' || (!!scene && revealedScene === scene.id);
+  const navRef = React.useRef<HTMLElement>(null);
+  const changeSection = (next: string) => {
+    if (next !== current) { setRevealedScene(null); }
     setSection(next);
-    const nav=navRef.current;
-    if(!nav)return;
-    const article=nav.closest('article');
-    if(article&&article.clientWidth<720)article.scrollTo({top:Math.max(0,(article.querySelector('header')?.offsetHeight||0)-55)});
-    else if(nav.parentElement)nav.parentElement.scrollTop=0;
+    const nav = navRef.current;
+    if (!nav) { return; }
+    const article = nav.closest('article');
+    if (article && article.clientWidth < 720) { article.scrollTo({ top: Math.max(0, (article.querySelector('header')?.offsetHeight || 0) - 55) }); }
+    else if (nav.parentElement) { nav.parentElement.scrollTop = 0; }
   };
-  React.useLayoutEffect(()=>{
-    if(current==='art')changeSection('art');
-  },[]);
-  const manage=(frame:ArtFrame)=>{
-    setInitialFrame(frame);changeSection('art');
+  React.useLayoutEffect(() => {
+    if (current === 'art') { changeSection('art'); }
+  }, []);
+  const manage = (frame: ArtFrame) => { setInitialFrame(frame); changeSection('art'); };
+  const detailsRef = React.useRef<HTMLDivElement>(null);
+  useSwipeRegion(detailsRef, context === 'codex' ? (dir) => {
+    const next = sections[sections.findIndex((s) => s[0] === current) + dir]?.[0];
+    if (next) { changeSection(next); }
+    else if (dir === -1) { onBack(); }
+  } : null);
+  const idx = sequence.findIndex((c) => c.id === ch.id);
+  const step = (amount: number): void => {
+    const c = sequence[(idx + amount + sequence.length) % sequence.length];
+    if (c) { onPerson?.(c.id); }
   };
-  const detailsRef=React.useRef<HTMLDivElement>(null);
-  useSwipeRegion(detailsRef,context==='codex'?dir=>{
-    const next=sections[sections.findIndex(s=>s[0]===current)+dir]?.[0];
-    if(next)changeSection(next);
-    else if(dir===-1)onBack();
-  }:null);
-  const idx = sequence.findIndex(c=>c.id===ch.id);
-  const step = (amount:number):void => {
-    const c = sequence[(idx+amount+sequence.length)%sequence.length];
-    if(c)onPerson?.(c.id);
-  };
+
   return (
-    <article className="kwa-sheet" aria-label={displayName(ch) + ' 的档案'} onScroll={e=>e.currentTarget.style.setProperty('--kwa-fade',String(Math.min(1,e.currentTarget.scrollTop/180)))}>
-      <Portrait pics={[bust,full,avatar,sceneOpen?scene:null].filter((p):p is Picture=>!!p)} chat={chatId} id={ch.id}
-        name={displayName(ch)} manage={art?manage:null}
+    <article className="kwa-sheet" aria-label={displayName(ch) + ' 的档案'} onScroll={(e) => e.currentTarget.style.setProperty('--kwa-fade', String(Math.min(1, e.currentTarget.scrollTop / 180)))}>
+      <Portrait pics={[bust, full, avatar, sceneOpen ? scene : null].filter((p): p is Picture => !!p)} chat={chatId} id={ch.id}
+        name={displayName(ch)} manage={art ? manage : null}
         tools={<>
-          <IconButton size="sm" variant="ghost" label={context==='hero'?'返回总览':'返回人物列表'} onClick={onBack}><Icon name={context==='hero'?'chevron-left':'users'} size={18}/></IconButton>
-          {idx>=0&&sequence.length>1&&onPerson&&<>
-            <IconButton size="sm" variant="ghost" label="上一位人物" onClick={()=>step(-1)}><Icon name="chevron-left" size={18}/></IconButton>
-            <IconButton size="sm" variant="ghost" label="下一位人物" onClick={()=>step(1)}><Icon name="chevron-right" size={18}/></IconButton>
+          <IconButton size="sm" variant="ghost" label={context === 'hero' ? '返回总览' : '返回人物列表'} onClick={onBack}><Icon name={context === 'hero' ? 'chevron-left' : 'users'} size={18} /></IconButton>
+          {idx >= 0 && sequence.length > 1 && onPerson && <>
+            <IconButton size="sm" variant="ghost" label="上一位人物" onClick={() => step(-1)}><Icon name="chevron-left" size={18} /></IconButton>
+            <IconButton size="sm" variant="ghost" label="下一位人物" onClick={() => step(1)}><Icon name="chevron-right" size={18} /></IconButton>
           </>}
-          <span style={{flex:1}}/>
-          {onEdit&&<IconButton size="sm" variant="ghost" label={editLabel||'编辑档案'} onClick={onEdit}><Icon name="pen" size={16}/></IconButton>}
-          {close&&<IconButton size="sm" variant="ghost" className="kwa-exit" label="关闭世界" onClick={close}><Icon name="x" size={18}/></IconButton>}
+          <span style={{ flex: 1 }} />
+          {onEdit && <IconButton size="sm" variant="ghost" label={editLabel || '编辑档案'} onClick={onEdit}><Icon name="pen" size={16} /></IconButton>}
+          {close && <IconButton size="sm" variant="ghost" className="kwa-exit" label="关闭世界" onClick={close}><Icon name="x" size={18} /></IconButton>}
         </>}
-        caption={<><small>{[tierText(ch),ch.present===true?'在场':ch.present===false?'离场':'',(!gated||ch.present)&&ch.status!==(ch.present?'在场':'离场')&&ch.status].filter(Boolean).join(' · ')}</small>
-          <h3>{displayName(ch)}</h3>{ch.role&&<strong>{ch.role}</strong>}
-          {personality&&<p>{personality}</p>}</>}/>
+        caption={<>
+          <small>{[tierText(ch), ch.present === true ? '在场' : ch.present === false ? '离场' : '', availLabel, asString(ch.faction).trim()].filter(Boolean).join(' · ')}</small>
+          <h3>{displayName(ch)}</h3>
+          {ch.role && <strong>{ch.role}</strong>}
+          {pSurface && <p>{pSurface}</p>}
+        </>} />
       <div className="kwa-details" ref={detailsRef}>
-      <nav ref={navRef} className="kwa-bio-nav" aria-label="人物资料分类">
-        <Segmented label="资料栏目" size="sm" options={sections.map(([key,label])=>({value:key!,label}))} value={current}
-          onValueChange={key=>{if(key==='art')setInitialFrame('avatar');changeSection(key);}}/>
-      </nav>
-      {current==='art' && art && <CharacterArt initialFrame={initialFrame} api={art} chatId={chatId} id={ch.id} name={displayName(ch)}/>}
-      {current==='now' && (hasDynamic || !hasBasic) && (
-      <section className="kwa-sec" aria-label="当前动态">
-        <div className="kwa-sec-head"><h4 className="kwa-sec-title">当前动态</h4>{gated && ch.present!==true && shown.away && remaskBtn('away','遮蔽场外动态')}</div>
-        {gated && ch.present !== true && hasDynamic && !ownOpen('away')
-          ? maskRow('away','场外地点与行动','揭示场外动态') : hasDynamic ? (
-          <div className="kwa-kv-grid">
-            {location ? <div className="kwa-kv"><div className="kwa-kv-label">所在位置</div><div className="kwa-kv-value">{location}</div></div> : null}
-            {action ? <div className="kwa-kv kwa-kv-wide"><div className="kwa-kv-label">当前行动</div><div className="kwa-kv-value">{action}</div></div> : null}
-            {plan ? (
-              <div className="kwa-kv kwa-kv-wide">
-                <div className="kwa-kv-label">下一步打算</div>
-                {ownOpen('plan')
-                  ? <div className="kwa-kv-value">{plan}{gated ? <span className="kwa-inline-tool"><Button size="sm" variant="ghost" onClick={() => hide('plan')}>遮蔽</Button></span> : null}</div>
-                  : maskRow('plan', '后续计划可能涉及剧透', '揭示下一步打算')}
-              </div>
-            ) : null}
-          </div>
-        ) : <p className="kwa-none">暂无动态记录。</p>}
-      </section>
-      )}
-      {current==='now' && hasBasic && (
-      <section className="kwa-sec" aria-label="基本资料">
-        <div className="kwa-sec-head"><h4 className="kwa-sec-title">基本资料</h4></div>
-        <div className="kwa-profile">
-          {hasBasic && <div className="kwa-kv-grid">
-            {basicFields.map((f) => (
-              <div key={f.label} className={'kwa-kv' + (f.wide ? ' kwa-kv-wide' : '')}>
-                <div className="kwa-kv-label">{f.label}</div>
-                <div className="kwa-kv-value">{f.value}</div>
-              </div>
-            ))}
-            {hasMotivation ? (
-              <div className="kwa-kv kwa-kv-wide kwa-motivation">
-                <div className="kwa-kv-label">核心动机</div>
-                {ownOpen('motivation')
-                  ? <div className="kwa-kv-value">{motivation}{gated ? <span className="kwa-inline-tool"><Button size="sm" variant="ghost" onClick={() => hide('motivation')}>遮蔽</Button></span> : null}</div>
-                  : maskRow('motivation', '角色动机可能涉及剧透', '揭示核心动机')}
-              </div>
-            ) : null}
-          </div>}
-        </div>
-      </section>
-      )}
-      {current==='mind' && <>
-      <section className="kwa-sec" aria-label="认知来源">
-        <div className="kwa-sec-head">
-          <h4 className="kwa-sec-title">认知来源</h4>
-          {knowledge.length > 0 && ownOpen('knowledge') ? <span className="kwa-count">{knowledge.length} 条</span> : null}
-          <span className="kwa-spacer" />
-          {gated && knowledge.length > 0 && ownOpen('knowledge') ? remaskBtn('knowledge', '重新遮蔽认知来源') : null}
-        </div>
-        {knowledge.length === 0 ? <p className="kwa-none">暂无认知记录。</p>
-          : ownOpen('knowledge') ? (
-            <ul className="kwa-list">
-              {knowledge.map((k, i) => (
-                <li key={i} className="kwa-kn">
-                  <Badge tone={KNOWLEDGE_TONES[k.type]}>{k.type}</Badge>
-                  <span className="kwa-kn-content">{k.content}</span>
-                  <span className="kwa-kn-source">来源：{(k.source || '').trim() || '未记录'}</span>
-                </li>
-              ))}
-            </ul>
-          ) : maskRow('knowledge', '已遮蔽 · 包含角色所知、所信与信息来源，可能涉及剧透。', '揭示认知来源')}
-      </section>
+        <nav ref={navRef} className="kwa-bio-nav" aria-label="人物资料分类">
+          <Segmented label="资料栏目" size="sm" options={sections.map(([key, label]) => ({ value: key!, label }))} value={current}
+            onValueChange={(key) => { if (key === 'art') { setInitialFrame('avatar'); } changeSection(key); }} />
+        </nav>
 
-      <section className="kwa-sec" aria-label="独立秘密">
-        <div className="kwa-sec-head">
-          <h4 className="kwa-sec-title">独立秘密</h4>
-          {secrets.length > 0 && ownOpen('secrets') ? <span className="kwa-count">{secrets.length} 条</span> : null}
-          <span className="kwa-spacer" />
-          {gated && secrets.length > 0 && ownOpen('secrets') ? remaskBtn('secrets', '重新遮蔽独立秘密') : null}
-        </div>
-        {secrets.length === 0 ? <p className="kwa-none">暂无秘密记录。</p>
-          : ownOpen('secrets') ? (
-            <ul className="kwa-list">
-              {secrets.map((s, i) => <li key={i} className="kwa-secret"><span>{s}</span></li>)}
-            </ul>
-          ) : maskRow('secrets', '已遮蔽 · 包含角色不愿公开的秘密，可能涉及剧透。', '揭示独立秘密')}
-      </section>
+        {current === 'art' && art && <CharacterArt initialFrame={initialFrame} api={art} chatId={chatId} id={ch.id} name={displayName(ch)} />}
 
-      </>}
-      {current==='relations' && showRelations ? (
-        <section className="kwa-sec" aria-label="人际关系">
-          <div className="kwa-sec-head">
-            <h4 className="kwa-sec-title">人际关系</h4>
-            {hasRelations && ownOpen('relations') && relRows.length > 0 ? <span className="kwa-count">{relRows.length} 人</span> : null}
-            <span className="kwa-spacer" />
-            {gated && hasRelations && ownOpen('relations') ? remaskBtn('relations', '重新遮蔽人际关系') : null}
-          </div>
-          {!hasRelations ? <p className="kwa-none">暂无关系记录。</p>
-            : ownOpen('relations') ? (
-              <div className="kwa-seq">
-                {relRows.length === 0 ? <p className="kwa-none">暂无单向关系记录。</p> : relRows.map((r) => {
-                  const targetCh = characters.find((c) => c.id === r.target);
-                  const rev = targetCh && targetCh.relations ? targetCh.relations[ch.id] : undefined;
-                  const revText = rev ? [asString(rev.relation).trim(), asString(rev.attitude).trim()].filter(Boolean).join(' · ') : '';
-                  return (
-                    <div key={r.target} className="kwa-rel">
-                      <div className="kwa-rel-head">
-                        {targetCh && onPerson ? <button type="button" className="kwa-link" onClick={()=>onPerson(targetCh.id)}>{displayName(ch)} → {displayName(targetCh)} <Icon name="chevron-right"/></button> : <span>{'对 ' + r.target}</span>}
-                        {!targetCh ? <span className="kwa-mini">未建档</span> : null}
+        {current === 'now' && <>
+          <section className="kwa-sec" aria-label="当前动态">
+            <div className="kwa-sec-head">
+              <h4 className="kwa-sec-title">当前动态</h4>
+              <Badge tone={AVAILABILITY_TONES[avail]}>{availLabel}</Badge>
+              {gated && ch.present !== true && shown.away && remaskBtn('away', '遮蔽场外动态')}
+            </div>
+            {gated && ch.present !== true && hasDynamic && !ownOpen('away')
+              ? maskRow('away', '场外地点与行动', '揭示场外动态')
+              : hasDynamic ? (
+                <div className="kwa-kv-grid">
+                  {location ? <div className="kwa-kv"><div className="kwa-kv-label">所在位置</div><div className="kwa-kv-value">{location}</div></div> : null}
+                  {mood ? <div className="kwa-kv"><div className="kwa-kv-label">当前情绪</div><div className="kwa-kv-value">{mood}</div></div> : null}
+                  {condition ? <div className="kwa-kv"><div className="kwa-kv-label">体况与伤势</div><div className="kwa-kv-value">{condition}</div></div> : null}
+                  {attire ? <div className="kwa-kv kwa-kv-wide"><div className="kwa-kv-label">当前着装</div><div className="kwa-kv-value">{attire}</div></div> : null}
+                  {action ? <div className="kwa-kv kwa-kv-wide"><div className="kwa-kv-label">当前行动</div><div className="kwa-kv-value">{action}</div></div> : null}
+                  {plan ? (
+                    <div className="kwa-kv kwa-kv-wide">
+                      <div className="kwa-kv-label">下一步打算</div>
+                      {ownOpen('plan')
+                        ? <div className="kwa-kv-value">{plan}{gated ? <span className="kwa-inline-tool"><Button size="sm" variant="ghost" onClick={() => hide('plan')}>遮蔽</Button></span> : null}</div>
+                        : maskRow('plan', '后续计划可能涉及剧透', '揭示下一步打算')}
+                    </div>
+                  ) : null}
+                </div>
+              ) : <p className="kwa-none">暂无动态记录。</p>}
+          </section>
+          {hasBasic && (
+            <section className="kwa-sec" aria-label="基本资料">
+              <div className="kwa-sec-head"><h4 className="kwa-sec-title">基本资料</h4></div>
+              <div className="kwa-profile">
+                <div className="kwa-kv-grid">
+                  {basicFields.map((f) => (
+                    <div key={f.label} className={'kwa-kv' + (f.wide ? ' kwa-kv-wide' : '')}>
+                      <div className="kwa-kv-label">{f.label}</div>
+                      <div className="kwa-kv-value">{f.value}</div>
+                    </div>
+                  ))}
+                  {motivation ? (
+                    <div className="kwa-kv kwa-kv-wide kwa-motivation">
+                      <div className="kwa-kv-label">核心动机</div>
+                      {ownOpen('motivation')
+                        ? <div className="kwa-kv-value">{motivation}{gated ? <span className="kwa-inline-tool"><Button size="sm" variant="ghost" onClick={() => hide('motivation')}>遮蔽</Button></span> : null}</div>
+                        : maskRow('motivation', '角色动机可能涉及剧透', '揭示核心动机')}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            </section>
+          )}
+        </>}
+
+        {current === 'personality' && <>
+          <section className="kwa-sec" aria-label="性格域">
+            <div className="kwa-sec-head">
+              <h4 className="kwa-sec-title">HEXACO 性格与行为锚点</h4>
+              {pAttach ? <Badge tone="accent">{'依恋 · ' + pAttach}</Badge> : null}
+            </div>
+            {!hasPersonality ? <p className="kwa-none">暂无性格域记录。</p> : (
+              <div className="kwa-hexaco-wrap">
+                <HexacoRadar personality={p} />
+                <div className="kwa-hexaco-meta">
+                  {pSurface ? <div className="kwa-kv"><div className="kwa-kv-label">外在气质 (surface)</div><div className="kwa-kv-value">{pSurface}</div></div> : null}
+                  {pValues ? <div className="kwa-kv"><div className="kwa-kv-label">价值观与底线 (values)</div><div className="kwa-kv-value">{pValues}</div></div> : null}
+                  {pDefense ? <div className="kwa-kv"><div className="kwa-kv-label">应激防御 (defense)</div><div className="kwa-kv-value">{pDefense}</div></div> : null}
+                  {pSpeech ? <div className="kwa-kv"><div className="kwa-kv-label">说话风格 (speech)</div><div className="kwa-kv-value">{pSpeech}</div></div> : null}
+                </div>
+              </div>
+            )}
+          </section>
+          {hasIntimacy && (
+            <section className="kwa-sec" aria-label="亲密域">
+              <div className="kwa-sec-head">
+                <h4 className="kwa-sec-title">亲密域设定</h4>
+                <span className="kwa-spacer" />
+                {gated && ownOpen('intimacy') ? remaskBtn('intimacy', '重新遮蔽亲密域') : null}
+              </div>
+              {ownOpen('intimacy') ? (
+                <div className="kwa-kv-grid">
+                  {intimacyRows.map((r) => (
+                    <div key={r.key} className="kwa-kv kwa-kv-wide">
+                      <div className="kwa-kv-label">{r.label}</div>
+                      <div className="kwa-kv-value">{r.val}</div>
+                    </div>
+                  ))}
+                </div>
+              ) : maskRow('intimacy', '已遮蔽 · 包含角色的亲密与 NSFW 设定。', '揭示亲密域设定')}
+            </section>
+          )}
+        </>}
+
+        {current === 'mind' && <>
+          <section className="kwa-sec" aria-label="认知来源">
+            <div className="kwa-sec-head">
+              <h4 className="kwa-sec-title">认知来源</h4>
+              {knEntries.length > 0 && ownOpen('knowledge') ? <span className="kwa-count">{knEntries.length} 条</span> : null}
+              <span className="kwa-spacer" />
+              {gated && knEntries.length > 0 && ownOpen('knowledge') ? remaskBtn('knowledge', '重新遮蔽认知来源') : null}
+            </div>
+            {knEntries.length === 0 ? <p className="kwa-none">暂无认知记录。</p>
+              : ownOpen('knowledge') ? (
+                <ul className="kwa-list">
+                  {knEntries.map(([dk, k]) => (
+                    <li key={dk} className="kwa-kn">
+                      <Badge tone={KNOWLEDGE_TONES[k.type]}>{k.type}</Badge>
+                      <span className="kwa-kn-content">{k.content}</span>
+                      <span className="kwa-kn-source">{dk + ' · 来源：' + ((k.source || '').trim() || '未记录')}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : maskRow('knowledge', '已遮蔽 · 包含角色所知、所信与信息来源，可能涉及剧透。', '揭示认知来源')}
+          </section>
+
+          <section className="kwa-sec" aria-label="独立秘密">
+            <div className="kwa-sec-head">
+              <h4 className="kwa-sec-title">独立秘密</h4>
+              {secEntries.length > 0 && ownOpen('secrets') ? <span className="kwa-count">{secEntries.length} 条</span> : null}
+              <span className="kwa-spacer" />
+              {gated && secEntries.length > 0 && ownOpen('secrets') ? remaskBtn('secrets', '重新遮蔽独立秘密') : null}
+            </div>
+            {secEntries.length === 0 ? <p className="kwa-none">暂无秘密记录。</p>
+              : ownOpen('secrets') ? (
+                <ul className="kwa-list">
+                  {secEntries.map(([dk, s]) => (
+                    <li key={dk} className="kwa-secret">
+                      <Badge tone={s.exposed ? 'danger' : 'warning'}>{s.exposed ? '已暴露' : '保密'}</Badge>
+                      <span>{s.content}</span>
+                      <span className="kwa-mini">{dk + (s.knownBy.length ? (' · 知情：' + s.knownBy.join(' / ')) : '')}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : maskRow('secrets', '已遮蔽 · 包含角色不愿公开的秘密，可能涉及剧透。', '揭示独立秘密')}
+          </section>
+
+          <section className="kwa-sec" aria-label="个人记忆">
+            <div className="kwa-sec-head">
+              <h4 className="kwa-sec-title">关键记忆</h4>
+              {memEntries.length > 0 && ownOpen('memories') ? <span className="kwa-count">{memEntries.length} 条</span> : null}
+              <span className="kwa-spacer" />
+              {gated && memEntries.length > 0 && ownOpen('memories') ? remaskBtn('memories', '重新遮蔽关键记忆') : null}
+            </div>
+            {memEntries.length === 0 ? <p className="kwa-none">暂无关键记忆记录。</p>
+              : ownOpen('memories') ? (
+                <ul className="kwa-list">
+                  {memEntries.map(([dk, m]) => (
+                    <li key={dk} className="kwa-kn">
+                      <Button size="sm" variant="ghost" onClick={() => onJump(m.floor)}>{'F' + m.floor}</Button>
+                      <span className="kwa-kn-content">{m.summary}</span>
+                      {m.impact ? <span className="kwa-kn-source">{dk + ' · 影响：' + m.impact}</span> : <span className="kwa-kn-source">{dk}</span>}
+                    </li>
+                  ))}
+                </ul>
+              ) : maskRow('memories', '已遮蔽 · 包含角色的关键经历记忆，可能涉及剧透。', '揭示关键记忆')}
+          </section>
+        </>}
+
+        {current === 'relations' && showRelations ? (
+          <section className="kwa-sec" aria-label="人际关系">
+            <div className="kwa-sec-head">
+              <h4 className="kwa-sec-title">人际关系</h4>
+              {relRows.length > 0 && ownOpen('relations') ? <span className="kwa-count">{relRows.length} 人</span> : null}
+              <span className="kwa-spacer" />
+              {gated && relRows.length > 0 && ownOpen('relations') ? remaskBtn('relations', '重新遮蔽人际关系') : null}
+            </div>
+            {relRows.length === 0 ? <p className="kwa-none">暂无单向关系记录。</p>
+              : ownOpen('relations') ? (
+                <div className="kwa-seq">
+                  {relRows.map((r) => {
+                    const targetCh = characters.find((c) => c.id === r.target);
+                    const rev = targetCh && targetCh.relations ? targetCh.relations[ch.id] : undefined;
+                    const revText = rev ? [asString(rev.role).trim(), asString(rev.attitude).trim(), asString(rev.bond).trim()].filter(Boolean).join(' · ') : '';
+                    return (
+                      <div key={r.target} className="kwa-rel">
+                        <div className="kwa-rel-head">
+                          {targetCh && onPerson ? <button type="button" className="kwa-link" onClick={() => onPerson(targetCh.id)}>{displayName(ch)} → {displayName(targetCh)} <Icon name="chevron-right" /></button> : <span>{'对 ' + r.target}</span>}
+                          {!targetCh ? <span className="kwa-mini">未建档</span> : null}
+                        </div>
+                        <dl className="kwa-rel-dl">
+                          <div><dt>本角色 → 对方</dt><dd>{[r.role || '关系未记录', r.attitude, r.bond ? ('羁绊：' + r.bond) : ''].filter(Boolean).join(' · ')}</dd></div>
+                          {r.intimacy && ownOpen('intimacy') ? <div><dt>亲密进展</dt><dd>{r.intimacy}</dd></div> : null}
+                          {showReverse ? (
+                            <div>
+                              <dt>对方 → 本角色</dt>
+                              <dd>{revText || '未记录（仅展示对方档案里的单向记录）'}</dd>
+                            </div>
+                          ) : null}
+                        </dl>
                       </div>
-                      <dl className="kwa-rel-dl">
-                        <div><dt>本角色 → 对方</dt><dd>{r.relation || '关系未记录'}{r.attitude ? ' · ' + r.attitude : ' · 态度未记录'}</dd></div>
-                        {showReverse ? (
-                          <div>
-                            <dt>对方 → 本角色</dt>
-                            <dd>{revText || '未记录（仅展示对方档案里的单向记录）'}</dd>
-                          </div>
-                        ) : null}
-                      </dl>
+                    );
+                  })}
+                </div>
+              ) : maskRow('relations', '已遮蔽 · 包含单向关系、羁绊与态度，可能涉及剧透。', '揭示人际关系')}
+          </section>
+        ) : null}
+
+        {current === 'stories' && showStories ? (
+          <section className="kwa-sec" aria-label="关联经历">
+            <div className="kwa-sec-head">
+              <h4 className="kwa-sec-title">关联经历</h4>
+              {linkedStories.length > 0 && mode === 'all' ? <span className="kwa-count">{linkedStories.length} 则</span> : null}
+            </div>
+            {scene && (sceneOpen ? <>
+              <SheetImage frame="scene" image={scene} name={displayName(ch)} manage={manage} />
+              {mode === 'mask' && <div className="kwa-line"><small>人物场景图</small>
+                <Button size="sm" variant="ghost" onClick={() => setRevealedScene(null)}>遮蔽场景图</Button>
+              </div>}
+            </> : <div className="kwa-mask">
+              <Icon name="lock" size={13} /><span className="kwa-mask-text">场景图可能包含剧透</span>
+              <Button size="sm" variant="ghost" onClick={() => setRevealedScene(scene.id)}>揭示场景图</Button>
+            </div>)}
+            {linkedStories.length === 0 ? <p className="kwa-none">暂无关联的场外经历。</p> : (
+              <div className="kwa-seq">
+                {linkedStories.slice(0, CSS_COUNT_LIMIT).map((s) => {
+                  const open = storyRevealed(s.key);
+                  if (!open) {
+                    return (
+                      <div key={s.key} className="kwa-exp" data-masked="">
+                        <div className="kwa-exp-head">
+                          <span className="kwa-floor">{'第 ' + s.floor + ' 楼'}</span>
+                          <span className="kwa-muted">场外经历 · 已遮蔽</span>
+                          <span className="kwa-spacer" />
+                          <Button size="sm" variant="ghost" icon={<Icon name="eye" />} aria-label={'揭示第 ' + s.floor + ' 楼的关联经历'} onClick={() => reveal('story:' + s.key)}>揭示</Button>
+                        </div>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={s.key} className="kwa-exp" data-open="">
+                      <div className="kwa-exp-head">
+                        <span className="kwa-floor">{'第 ' + s.floor + ' 楼'}</span>
+                        <span className="kwa-exp-place">{s.place || '地点未记录'}</span>
+                        <span className="kwa-spacer" />
+                        {mode === 'mask' ? <Button size="sm" variant="ghost" aria-label={'遮蔽第 ' + s.floor + ' 楼的关联经历'} onClick={() => hide('story:' + s.key)}>遮蔽</Button> : null}
+                        <Button size="sm" variant="ghost" icon={<Icon name="pin" />} aria-label={'跳转到第 ' + s.floor + ' 楼'} onClick={() => onJump(s.floor)}>跳转</Button>
+                      </div>
+                      <div className="kwa-chips">
+                        {s.ids.length ? s.ids.map((id) => {
+                          const c = characters.find((ch2) => ch2.id === id);
+                          return c && onPerson && c.id !== ch.id ? <button type="button" key={id} className="kwa-chip" onClick={() => onPerson(id)}>{nameOf(id)} <Icon name="chevron-right" /></button> : <span key={id} className="kwa-chip">{nameOf(id)}</span>;
+                        }) : <span className="kwa-muted">未记录参与人物</span>}
+                      </div>
+                      <p className="kwa-story-text">{s.text || '（本则没有留下文字简述）'}</p>
                     </div>
                   );
                 })}
-                {oldRel ? <div className="kwa-oldrel"><div className="kwa-kv-label">旧版关系记述</div><div className="kwa-kv-value">{oldRel}</div></div> : null}
               </div>
-            ) : maskRow('relations', '已遮蔽 · 包含单向关系、对方态度与旧版关系记述，可能涉及剧透。', '揭示人际关系')}
-        </section>
-      ) : null}
-
-      {current==='now' && hasNsfw ? (
-        <section className="kwa-sec" aria-label="其他设定">
-          <div className="kwa-sec-head">
-            <h4 className="kwa-sec-title">其他设定</h4>
-            <span className="kwa-spacer" />
-            {gated && ownOpen('nsfw') ? remaskBtn('nsfw', '重新遮蔽其他设定') : null}
-          </div>
-          {ownOpen('nsfw') ? (
-            <div className="kwa-kv-grid">
-              {nsfwModel ? <div className="kwa-kv"><div className="kwa-kv-label">NSFW 建模</div><div className="kwa-kv-value">{nsfwModel}</div></div> : null}
-              {nsfwTraits ? <div className="kwa-kv kwa-kv-wide"><div className="kwa-kv-label">NSFW 设定</div><div className="kwa-kv-value">{nsfwTraits}</div></div> : null}
-            </div>
-          ) : maskRow('nsfw', '已遮蔽 · 包含角色的私密设定。', '揭示其他设定')}
-        </section>
-      ) : null}
-
-      {current==='stories' && showStories ? (
-        <section className="kwa-sec" aria-label="关联经历">
-          <div className="kwa-sec-head">
-            <h4 className="kwa-sec-title">关联经历</h4>
-            {linkedStories.length > 0 && mode === 'all' ? <span className="kwa-count">{linkedStories.length} 则</span> : null}
-          </div>
-          {scene && (sceneOpen ? <>
-            <SheetImage frame="scene" image={scene} name={displayName(ch)} manage={manage}/>
-            {mode==='mask' && <div className="kwa-line"><small>人物场景图</small>
-              <Button size="sm" variant="ghost" onClick={()=>setRevealedScene(null)}>遮蔽场景图</Button>
-            </div>}
-          </> : <div className="kwa-mask">
-            <Icon name="lock" size={13}/><span className="kwa-mask-text">场景图可能包含剧透</span>
-            <Button size="sm" variant="ghost" onClick={()=>setRevealedScene(scene.id)}>揭示场景图</Button>
-          </div>)}
-          {linkedStories.length === 0 ? <p className="kwa-none">暂无关联的场外经历。</p> : (
-            <div className="kwa-seq">
-              {linkedStories.slice(0, CSS_COUNT_LIMIT).map((s) => {
-                const open = storyRevealed(s.key);
-                if (!open) {
-                  return (
-                    <div key={s.key} className="kwa-exp" data-masked="">
-                      <div className="kwa-exp-head">
-                        <span className="kwa-floor">{'第 ' + s.floor + ' 楼'}</span>
-                        <span className="kwa-muted">场外经历 · 已遮蔽</span>
-                        <span className="kwa-spacer" />
-                        <Button size="sm" variant="ghost" icon={<Icon name="eye" />} aria-label={'揭示第 ' + s.floor + ' 楼的关联经历'} onClick={() => reveal('story:' + s.key)}>揭示</Button>
-                      </div>
-                    </div>
-                  );
-                }
-                return (
-                  <div key={s.key} className="kwa-exp" data-open="">
-                    <div className="kwa-exp-head">
-                      <span className="kwa-floor">{'第 ' + s.floor + ' 楼'}</span>
-                      <span className="kwa-exp-place">{s.place || '地点未记录'}</span>
-                      <span className="kwa-spacer" />
-                      {mode === 'mask' ? <Button size="sm" variant="ghost" aria-label={'遮蔽第 ' + s.floor + ' 楼的关联经历'} onClick={() => hide('story:' + s.key)}>遮蔽</Button> : null}
-                      <Button size="sm" variant="ghost" icon={<Icon name="pin" />} aria-label={'跳转到第 ' + s.floor + ' 楼'} onClick={() => onJump(s.floor)}>跳转</Button>
-                    </div>
-                    <div className="kwa-chips">
-                      {s.ids.length ? s.ids.map((id) => {
-                          const c=characters.find(ch=>ch.id===id);
-                          return c&&onPerson&&c.id!==ch.id?<button type="button" key={id} className="kwa-chip" onClick={()=>onPerson(id)}>{nameOf(id)} <Icon name="chevron-right"/></button>:<span key={id} className="kwa-chip">{nameOf(id)}</span>;
-                        }) : <span className="kwa-muted">未记录参与人物</span>}
-                    </div>
-                    <p className="kwa-story-text">{s.text || '（本则没有留下文字简述）'}</p>
-                  </div>
-                );
-              })}
-            </div>
-          )}
-        </section>
-      ) : null}
+            )}
+          </section>
+        ) : null}
       </div>
     </article>
   );
 }
 
-/* ───────────────────────── 人物编辑表单 ───────────────────────── */
+/* ───────────────────────── 人物编辑表单（v0.95） ───────────────────────── */
 
 interface EditorProps {
   draft: CharacterDraft;
@@ -1109,17 +1390,22 @@ function CharacterEditor({ draft, isNew, selfId, characters, mode, context, savi
   const set = <K extends keyof CharacterDraft>(key: K, value: CharacterDraft[K]): void => {
     onChange({ ...draft, [key]: value } as CharacterDraft);
   };
+  const setP = (patch: Partial<CharacterDraft['personality']>): void => {
+    set('personality', { ...draft.personality, ...patch });
+  };
+  const setIm = (patch: Partial<CharacterDraft['intimacy']>): void => {
+    set('intimacy', { ...draft.intimacy, ...patch });
+  };
   const nameMissing = error !== '' && draft.name.trim() === '';
   const showStructuredRelations = !(context === 'hero' && mode === 'hero');
   const showReverse = mode === 'all' || context === 'codex';
   const others = characters.filter((c) => c.id !== selfId);
 
   const tierOptions: Array<{ value: string; label: string }> = TIERS.map((t) => ({ value: t, label: t }));
-  if (draft.tier && !(TIERS as readonly string[]).includes(draft.tier)) {
-    tierOptions.push({ value: draft.tier, label: draft.tier + '（旧版）' });
-  }
+  const availOptions = AVAILABILITIES.map((a) => ({ value: a, label: AVAILABILITY_LABELS[a] + ' (' + a + ')' }));
+  const attachOptions = [{ value: '', label: '未设定' }, ...ATTACHMENTS.map((a) => ({ value: a, label: a }))];
+  const hexOptions = [{ value: '', label: '未评' }, { value: '1', label: '1' }, { value: '2', label: '2' }, { value: '3', label: '3' }, { value: '4', label: '4' }, { value: '5', label: '5' }];
 
-  /* — 关系 — */
   const usedTargets = new Set(draft.relations.map((r) => r.target));
   const canAddRelation = others.some((c) => !usedTargets.has(c.id));
   const relationOptions = (row: RelationDraft, idx: number): Array<{ value: string; label: string }> => {
@@ -1129,7 +1415,7 @@ function CharacterEditor({ draft, isNew, selfId, characters, mode, context, savi
     }));
     if (row.target && !opts.some((o) => o.value === row.target)) {
       const known = characters.find((c) => c.id === row.target);
-      opts.push({ value: row.target, label: known ? displayName(known) + (usedByOthers.has(row.target) ? '（已在另一条）' : '') : row.target + '（未建档）' });
+      opts.push({ value: row.target, label: known ? displayName(known) : row.target + '（未建档）' });
     }
     return opts;
   };
@@ -1139,20 +1425,25 @@ function CharacterEditor({ draft, isNew, selfId, characters, mode, context, savi
   const addRelation = (): void => {
     const next = others.find((c) => !usedTargets.has(c.id));
     if (!next) { return; }
-    set('relations', [...draft.relations, { key: rowKey('rel'), target: next.id, relation: '', attitude: '' }]);
+    set('relations', [...draft.relations, { key: rowKey('rel'), target: next.id, role: '', attitude: '', bond: '', intimacy: '' }]);
   };
-
-  /* — 认知 — */
   const updateKnowledge = (idx: number, patch: Partial<KnowledgeDraft>): void => {
     set('knowledge', draft.knowledge.map((k, i) => (i === idx ? { ...k, ...patch } : k)));
   };
   const addKnowledge = (): void => {
-    set('knowledge', [...draft.knowledge, { key: rowKey('kn'), content: '', source: '', type: '确认' }]);
+    set('knowledge', [...draft.knowledge, { key: rowKey('kn'), dictKey: 'k' + (draft.knowledge.length + 1), content: '', source: '', type: '确认' }]);
   };
-
-  /* — 秘密 — */
-  const updateSecret = (idx: number, value: string): void => {
-    set('secrets', draft.secrets.map((s, i) => (i === idx ? value : s)));
+  const updateSecret = (idx: number, patch: Partial<SecretDraft>): void => {
+    set('secrets', draft.secrets.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
+  };
+  const addSecret = (): void => {
+    set('secrets', [...draft.secrets, { key: rowKey('sec'), dictKey: 's' + (draft.secrets.length + 1), content: '', exposed: false, knownBy: '' }]);
+  };
+  const updateMemory = (idx: number, patch: Partial<MemoryDraft>): void => {
+    set('memories', draft.memories.map((m, i) => (i === idx ? { ...m, ...patch } : m)));
+  };
+  const addMemory = (): void => {
+    set('memories', [...draft.memories, { key: rowKey('mem'), dictKey: 'm' + (draft.memories.length + 1), summary: '', impact: '', floor: '0' }]);
   };
 
   return (
@@ -1164,200 +1455,164 @@ function CharacterEditor({ draft, isNew, selfId, characters, mode, context, savi
       {error ? <p className="kwa-error" role="alert">{error}</p> : null}
 
       <fieldset className="kwa-fieldset">
-        <legend>基本资料</legend>
+        <legend>静态与身份</legend>
         <div className="kwa-form-grid">
-          <Field label="姓名（必填）">
-            <TextField size="sm" value={draft.name} placeholder="人物姓名" autoComplete="off"
-              {...(nameMissing ? { invalid: true } : {})}
-              onChange={(e) => set('name', e.target.value)} />
-          </Field>
-          <Field label="分级">
-            <Select size="sm" aria-label="人物分级" value={draft.tier} options={tierOptions} onValueChange={(v) => set('tier', v)} />
-          </Field>
-          <Field label="定位 / 身份">
-            <TextField size="sm" value={draft.role} placeholder="如 侦探 / 学生会长" autoComplete="off" onChange={(e) => set('role', e.target.value)} />
-          </Field>
-          <Field label="当前状态">
-            <TextField size="sm" value={draft.status} placeholder="如 在场 / 休养 / 失联" autoComplete="off" onChange={(e) => set('status', e.target.value)} />
-          </Field>
-          <Field label="当前在场" hint={draft.present === undefined ? '未记录：切换一次才会写入' : draft.present ? '当前标记为在场' : '当前标记为离场'}>
-            <div className="kwa-inline-ctl">
-              <Switch checked={draft.present === true} aria-label="当前在场" onCheckedChange={(v) => set('present', v)} />
-              <span>{draft.present === true ? '在场' : draft.present === false ? '离场' : '未记录'}</span>
-            </div>
-          </Field>
-          <Field label="年龄与性别">
-            <TextField size="sm" value={draft.ageGender} placeholder="如 17 岁 · 女" autoComplete="off" onChange={(e) => set('ageGender', e.target.value)} />
-          </Field>
-          <Field label="说话方式" >
-            <TextField size="sm" value={draft.speech} placeholder="如 慢条斯理，爱用反问" autoComplete="off" onChange={(e) => set('speech', e.target.value)} />
-          </Field>
-          <div className="kwa-form-wide">
-            <Field label="核心动机">
-              <TextArea rows={2} value={draft.motivation} placeholder="角色最想得到或守住的东西（防剧透模式下会遮蔽）" onChange={(e) => set('motivation', e.target.value)} />
-            </Field>
-          </div>
-          <div className="kwa-form-wide">
-            <Field label="外貌特征">
-              <TextArea rows={2} value={draft.appearanceText} placeholder="发型、衣着、标志性特征" onChange={(e) => set('appearanceText', e.target.value)} />
-            </Field>
-          </div>
-          <div className="kwa-form-wide">
-            <Field label="性格特点">
-              <TextArea rows={2} value={draft.personality} placeholder="行为习惯、说话风格、在意的点" onChange={(e) => set('personality', e.target.value)} />
-            </Field>
-          </div>
-          <div className="kwa-form-wide">
-            <Field label="背景经历">
-              <TextArea rows={3} value={draft.background} placeholder="出身、经历、与当前事件的关系" onChange={(e) => set('background', e.target.value)} />
-            </Field>
-          </div>
+          <Field label="姓名（必填）"><TextField size="sm" value={draft.name} placeholder="人物姓名" autoComplete="off" {...(nameMissing ? { invalid: true } : {})} onChange={(e) => set('name', e.target.value)} /></Field>
+          <Field label="别名（逗号分隔）"><TextField size="sm" value={draft.aliases} placeholder="外号 / 化名" onChange={(e) => set('aliases', e.target.value)} /></Field>
+          <Field label="分级"><Select size="sm" aria-label="人物分级" value={draft.tier} options={tierOptions} onValueChange={(v) => set('tier', v)} /></Field>
+          <Field label="定位 / 身份"><TextField size="sm" value={draft.role} placeholder="如 侦探 / 学生会长" onChange={(e) => set('role', e.target.value)} /></Field>
+          <Field label="阵营 / 势力"><TextField size="sm" value={draft.faction} placeholder="如 夜巡局" onChange={(e) => set('faction', e.target.value)} /></Field>
+          <Field label="性别"><TextField size="sm" value={draft.gender} placeholder="如 女" onChange={(e) => set('gender', e.target.value)} /></Field>
+          <Field label="年龄"><TextField size="sm" value={draft.age} placeholder="如 22 岁" onChange={(e) => set('age', e.target.value)} /></Field>
+          <div className="kwa-form-wide"><Field label="公开人设（他人可见伪装）"><TextArea rows={2} value={draft.publicPersona} onChange={(e) => set('publicPersona', e.target.value)} /></Field></div>
+          <div className="kwa-form-wide"><Field label="永久外貌（不含当前穿着）"><TextArea rows={2} value={draft.appearance} onChange={(e) => set('appearance', e.target.value)} /></Field></div>
+          <div className="kwa-form-wide"><Field label="背景经历"><TextArea rows={3} value={draft.background} onChange={(e) => set('background', e.target.value)} /></Field></div>
         </div>
       </fieldset>
 
       <fieldset className="kwa-fieldset">
         <legend>当前动态</legend>
         <div className="kwa-form-grid">
-          <div className="kwa-form-wide">
-            <Field label="所在位置">
-              <TextField size="sm" value={draft.location} placeholder="如 旧校舍三楼走廊" autoComplete="off" onChange={(e) => set('location', e.target.value)} />
-            </Field>
-          </div>
-          <div className="kwa-form-wide">
-            <Field label="当前行动">
-              <TextArea rows={2} value={draft.action} placeholder="角色此刻正在做什么（防剧透模式下仍会展示）" onChange={(e) => set('action', e.target.value)} />
-            </Field>
-          </div>
-          <div className="kwa-form-wide">
-            <Field label="下一步打算">
-              <TextArea rows={2} value={draft.plan} placeholder="接下来准备做什么（防剧透模式下会遮蔽）" onChange={(e) => set('plan', e.target.value)} />
-            </Field>
-          </div>
+          <Field label="可用状态"><Select size="sm" aria-label="可用状态" value={draft.availability} options={availOptions} onValueChange={(v) => set('availability', v as CharacterAvailability)} /></Field>
+          <Field label="当前在场">
+            <div className="kwa-inline-ctl">
+              <Switch checked={draft.present === true} aria-label="当前在场" onCheckedChange={(v) => set('present', v)} />
+              <span>{draft.present === true ? '在场' : '离场'}</span>
+            </div>
+          </Field>
+          <Field label="所在位置"><TextField size="sm" value={draft.location} onChange={(e) => set('location', e.target.value)} /></Field>
+          <Field label="当前情绪"><TextField size="sm" value={draft.mood} onChange={(e) => set('mood', e.target.value)} /></Field>
+          <div className="kwa-form-wide"><Field label="当前着装"><TextArea rows={2} value={draft.attire} onChange={(e) => set('attire', e.target.value)} /></Field></div>
+          <div className="kwa-form-wide"><Field label="体况 / 伤势"><TextField size="sm" value={draft.condition} onChange={(e) => set('condition', e.target.value)} /></Field></div>
+          <div className="kwa-form-wide"><Field label="核心动机"><TextArea rows={2} value={draft.motivation} onChange={(e) => set('motivation', e.target.value)} /></Field></div>
+          <div className="kwa-form-wide"><Field label="当前行动"><TextArea rows={2} value={draft.action} onChange={(e) => set('action', e.target.value)} /></Field></div>
+          <div className="kwa-form-wide"><Field label="下一步打算"><TextArea rows={2} value={draft.plan} onChange={(e) => set('plan', e.target.value)} /></Field></div>
         </div>
       </fieldset>
 
       <fieldset className="kwa-fieldset">
-        <legend>秘密与认知</legend>
-        <div className="kwa-subblock">
-          <div className="kwa-subhead">
-            <span className="kwa-subtitle">独立秘密</span>
-            <span className="kwa-count">{draft.secrets.length} 条</span>
-            <span className="kwa-spacer" />
-            <Button size="sm" variant="ghost" icon={<Icon name="plus" />} disabled={saving} onClick={() => set('secrets', [...draft.secrets, ''])}>添加秘密</Button>
-          </div>
-          {draft.secrets.length === 0 ? <p className="kwa-hint">还没有记录秘密。</p> : draft.secrets.map((secret, i) => (
-            <div key={i} className="kwa-repeat-row">
-              <div className="kwa-repeat-main">
-                <TextArea rows={2} value={secret} aria-label={'秘密 ' + (i + 1)} placeholder="这条秘密只有谁知道？被揭开会怎样？" onChange={(e) => updateSecret(i, e.target.value)} />
-              </div>
-              <IconButton size="sm" variant="ghost" label={'删除第 ' + (i + 1) + ' 条秘密'} disabled={saving}
-                onClick={() => set('secrets', draft.secrets.filter((_, j) => j !== i))}><Icon name="trash" /></IconButton>
+        <legend>性格域（HEXACO + 依恋类型）</legend>
+        <div className="kwa-hexaco-edit">
+          {HEXACO_KEYS.map((hk) => (
+            <Field key={hk} label={HEXACO_FULL[hk]}>
+              <Select size="sm" aria-label={HEXACO_FULL[hk]} value={draft.personality[hk] === null ? '' : String(draft.personality[hk])}
+                options={hexOptions} onValueChange={(v) => setP({ [hk]: v === '' ? null : Number(v) })} />
+            </Field>
+          ))}
+          <Field label="依恋类型">
+            <Select size="sm" aria-label="依恋类型" value={draft.personality.attachment} options={attachOptions} onValueChange={(v) => setP({ attachment: v as AttachmentStyle })} />
+          </Field>
+        </div>
+        <div className="kwa-form-grid">
+          <div className="kwa-form-wide"><Field label="外在气质 (surface)"><TextArea rows={2} value={draft.personality.surface} onChange={(e) => setP({ surface: e.target.value })} /></Field></div>
+          <div className="kwa-form-wide"><Field label="价值观与底线 (values)"><TextArea rows={2} value={draft.personality.values} onChange={(e) => setP({ values: e.target.value })} /></Field></div>
+          <div className="kwa-form-wide"><Field label="应激防御机制 (defense)"><TextArea rows={2} value={draft.personality.defense} onChange={(e) => setP({ defense: e.target.value })} /></Field></div>
+          <div className="kwa-form-wide"><Field label="说话风格与口癖 (speech)"><TextArea rows={2} value={draft.personality.speech} onChange={(e) => setP({ speech: e.target.value })} /></Field></div>
+        </div>
+      </fieldset>
+
+      <fieldset className="kwa-fieldset">
+        <legend>亲密域（按需填写，纯中文）</legend>
+        <div className="kwa-form-grid">
+          {INTIMACY_LABELS.map(([ik, label]) => (
+            <div key={ik} className="kwa-form-wide">
+              <Field label={label}><TextArea rows={2} value={draft.intimacy[ik]} onChange={(e) => setIm({ [ik]: e.target.value })} /></Field>
             </div>
           ))}
         </div>
+      </fieldset>
+
+      <fieldset className="kwa-fieldset">
+        <legend>认知、秘密与关键记忆</legend>
         <div className="kwa-subblock">
           <div className="kwa-subhead">
-            <span className="kwa-subtitle">认知来源</span>
-            <span className="kwa-count">{draft.knowledge.length} 条</span>
-            <span className="kwa-spacer" />
+            <span className="kwa-subtitle">认知来源</span><span className="kwa-count">{draft.knowledge.length} 条</span><span className="kwa-spacer" />
             <Button size="sm" variant="ghost" icon={<Icon name="plus" />} disabled={saving} onClick={addKnowledge}>添加认知</Button>
           </div>
-          <p className="kwa-hint">记下角色知道、相信或误信的事，以及消息从哪来。「确认 / 听闻 / 推测 / 误信」分开标记，不会互相混淆。</p>
-          {draft.knowledge.length === 0 ? <p className="kwa-hint">还没有记录认知。</p> : draft.knowledge.map((k, i) => (
+          {draft.knowledge.map((k, i) => (
             <div key={k.key} className="kwa-repeat">
-              <div className="kwa-repeat-head">
-                <span className="kwa-repeat-title">{'认知 ' + (i + 1)}</span>
-                <span className="kwa-spacer" />
-                <IconButton size="sm" variant="ghost" label={'删除第 ' + (i + 1) + ' 条认知'} disabled={saving}
-                  onClick={() => set('knowledge', draft.knowledge.filter((_, j) => j !== i))}><Icon name="trash" /></IconButton>
+              <div className="kwa-repeat-head"><span className="kwa-repeat-title">{'认知 ' + (i + 1)}</span><span className="kwa-spacer" />
+                <IconButton size="sm" variant="ghost" label={'删除认知 ' + (i + 1)} disabled={saving} onClick={() => set('knowledge', draft.knowledge.filter((_, j) => j !== i))}><Icon name="trash" /></IconButton>
               </div>
               <div className="kwa-repeat-grid">
-                <Field label="可信度">
-                  <Select size="sm" aria-label={'第 ' + (i + 1) + ' 条认知的可信度'} value={k.type}
-                    options={KNOWLEDGE_TYPES.map((t) => ({ value: t, label: t }))} onValueChange={(v) => updateKnowledge(i, { type: normalizeKnowledgeType(v) })} />
-                </Field>
-                <Field label="来源">
-                  <TextField size="sm" value={k.source} placeholder="如 亲眼所见 / 某人告知 / 传闻" autoComplete="off"
-                    onChange={(e) => updateKnowledge(i, { source: e.target.value })} />
-                </Field>
+                <Field label="键名"><TextField size="sm" value={k.dictKey} onChange={(e) => updateKnowledge(i, { dictKey: e.target.value })} /></Field>
+                <Field label="可信度"><Select size="sm" value={k.type} options={KNOWLEDGE_TYPES.map((t) => ({ value: t, label: t }))} onValueChange={(v) => updateKnowledge(i, { type: normalizeKnowledgeType(v) })} /></Field>
+                <Field label="来源"><TextField size="sm" value={k.source} onChange={(e) => updateKnowledge(i, { source: e.target.value })} /></Field>
               </div>
-              <Field label="内容">
-                <TextArea rows={2} value={k.content} placeholder="角色相信或知道的内容" aria-label={'第 ' + (i + 1) + ' 条认知的内容'}
-                  onChange={(e) => updateKnowledge(i, { content: e.target.value })} />
-              </Field>
+              <Field label="内容"><TextArea rows={2} value={k.content} onChange={(e) => updateKnowledge(i, { content: e.target.value })} /></Field>
+            </div>
+          ))}
+        </div>
+        <div className="kwa-subblock">
+          <div className="kwa-subhead">
+            <span className="kwa-subtitle">独立秘密</span><span className="kwa-count">{draft.secrets.length} 条</span><span className="kwa-spacer" />
+            <Button size="sm" variant="ghost" icon={<Icon name="plus" />} disabled={saving} onClick={addSecret}>添加秘密</Button>
+          </div>
+          {draft.secrets.map((s, i) => (
+            <div key={s.key} className="kwa-repeat">
+              <div className="kwa-repeat-head"><span className="kwa-repeat-title">{'秘密 ' + (i + 1)}</span><span className="kwa-spacer" />
+                <IconButton size="sm" variant="ghost" label={'删除秘密 ' + (i + 1)} disabled={saving} onClick={() => set('secrets', draft.secrets.filter((_, j) => j !== i))}><Icon name="trash" /></IconButton>
+              </div>
+              <div className="kwa-repeat-grid">
+                <Field label="键名"><TextField size="sm" value={s.dictKey} onChange={(e) => updateSecret(i, { dictKey: e.target.value })} /></Field>
+                <Field label="已暴露"><Switch checked={s.exposed} onCheckedChange={(v) => updateSecret(i, { exposed: v })} /></Field>
+                <Field label="知情者 ID（逗号分隔）"><TextField size="sm" value={s.knownBy} onChange={(e) => updateSecret(i, { knownBy: e.target.value })} /></Field>
+              </div>
+              <Field label="秘密内容"><TextArea rows={2} value={s.content} onChange={(e) => updateSecret(i, { content: e.target.value })} /></Field>
+            </div>
+          ))}
+        </div>
+        <div className="kwa-subblock">
+          <div className="kwa-subhead">
+            <span className="kwa-subtitle">关键记忆</span><span className="kwa-count">{draft.memories.length} 条</span><span className="kwa-spacer" />
+            <Button size="sm" variant="ghost" icon={<Icon name="plus" />} disabled={saving} onClick={addMemory}>添加记忆</Button>
+          </div>
+          {draft.memories.map((m, i) => (
+            <div key={m.key} className="kwa-repeat">
+              <div className="kwa-repeat-head"><span className="kwa-repeat-title">{'记忆 ' + (i + 1)}</span><span className="kwa-spacer" />
+                <IconButton size="sm" variant="ghost" label={'删除记忆 ' + (i + 1)} disabled={saving} onClick={() => set('memories', draft.memories.filter((_, j) => j !== i))}><Icon name="trash" /></IconButton>
+              </div>
+              <div className="kwa-repeat-grid">
+                <Field label="键名"><TextField size="sm" value={m.dictKey} onChange={(e) => updateMemory(i, { dictKey: e.target.value })} /></Field>
+                <Field label="楼层"><TextField size="sm" type="number" value={m.floor} onChange={(e) => updateMemory(i, { floor: e.target.value })} /></Field>
+                <Field label="影响"><TextField size="sm" value={m.impact} onChange={(e) => updateMemory(i, { impact: e.target.value })} /></Field>
+              </div>
+              <Field label="记忆摘要"><TextArea rows={2} value={m.summary} onChange={(e) => updateMemory(i, { summary: e.target.value })} /></Field>
             </div>
           ))}
         </div>
       </fieldset>
 
       <fieldset className="kwa-fieldset">
-        <legend>{showStructuredRelations ? '人际关系' : '旧版关系记述'}</legend>
+        <legend>人际关系</legend>
         {showStructuredRelations ? (
           <div className="kwa-subblock">
             <div className="kwa-subhead">
-              <span className="kwa-subtitle">单向关系</span>
-              <span className="kwa-count">{draft.relations.length} 条</span>
-              <span className="kwa-spacer" />
+              <span className="kwa-subtitle">单向关系</span><span className="kwa-count">{draft.relations.length} 条</span><span className="kwa-spacer" />
               <Button size="sm" variant="ghost" icon={<Icon name="plus" />} disabled={saving || !canAddRelation} onClick={addRelation}>添加关系</Button>
             </div>
-            <p className="kwa-hint">每条只记本角色对另一位角色的关系与态度；对方对本角色的看法记在对方档案里，保存后这里会显示双向对照。</p>
-            {draft.relations.length === 0 ? <p className="kwa-hint">{others.length === 0 ? '还没有其他人物，先建立人物档案后才能添加关系。' : '还没有记录单向关系。'}</p> : draft.relations.map((r, i) => {
+            {draft.relations.map((r, i) => {
               const targetCh = characters.find((c) => c.id === r.target);
               const rev = targetCh && targetCh.relations ? targetCh.relations[selfId] : undefined;
-              const revText = rev ? [asString(rev.relation).trim(), asString(rev.attitude).trim()].filter(Boolean).join(' · ') : '';
+              const revText = rev ? [asString(rev.role).trim(), asString(rev.attitude).trim()].filter(Boolean).join(' · ') : '';
               return (
                 <div key={r.key} className="kwa-repeat">
-                  <div className="kwa-repeat-head">
-                    <span className="kwa-repeat-title">{'关系 ' + (i + 1)}</span>
-                    <span className="kwa-spacer" />
-                    <IconButton size="sm" variant="ghost" label={'删除第 ' + (i + 1) + ' 条关系'} disabled={saving}
-                      onClick={() => set('relations', draft.relations.filter((_, j) => j !== i))}><Icon name="trash" /></IconButton>
+                  <div className="kwa-repeat-head"><span className="kwa-repeat-title">{'关系 ' + (i + 1)}</span><span className="kwa-spacer" />
+                    <IconButton size="sm" variant="ghost" label={'删除第 ' + (i + 1) + ' 条关系'} disabled={saving} onClick={() => set('relations', draft.relations.filter((_, j) => j !== i))}><Icon name="trash" /></IconButton>
                   </div>
                   <div className="kwa-repeat-grid">
-                    <Field label="对象">
-                      <Select size="sm" aria-label={'第 ' + (i + 1) + ' 条关系的对象'} value={r.target} options={relationOptions(r, i)}
-                        onValueChange={(v) => updateRelation(i, { target: v })} />
-                    </Field>
-                    <Field label="关系">
-                      <TextField size="sm" value={r.relation} placeholder="如 青梅竹马 / 上下级" autoComplete="off"
-                        onChange={(e) => updateRelation(i, { relation: e.target.value })} />
-                    </Field>
-                    <Field label="本角色对对方的态度">
-                      <TextField size="sm" value={r.attitude} placeholder="如 表面亲近，暗中提防" autoComplete="off"
-                        onChange={(e) => updateRelation(i, { attitude: e.target.value })} />
-                    </Field>
+                    <Field label="对象"><Select size="sm" value={r.target} options={relationOptions(r, i)} onValueChange={(v) => updateRelation(i, { target: v })} /></Field>
+                    <Field label="关系"><TextField size="sm" value={r.role} placeholder="如 青梅竹马" onChange={(e) => updateRelation(i, { role: e.target.value })} /></Field>
+                    <Field label="态度"><TextField size="sm" value={r.attitude} placeholder="如 表面亲近暗中提防" onChange={(e) => updateRelation(i, { attitude: e.target.value })} /></Field>
+                    <Field label="羁绊"><TextField size="sm" value={r.bond} placeholder="如 曾共患难" onChange={(e) => updateRelation(i, { bond: e.target.value })} /></Field>
+                    <Field label="亲密进展"><TextField size="sm" value={r.intimacy} placeholder="如 仅止于牵手" onChange={(e) => updateRelation(i, { intimacy: e.target.value })} /></Field>
                   </div>
-                  {showReverse ? (
-                    <p className="kwa-hint">{'对方视角（只读）：' + (targetCh ? (revText || '对方还没有记录对本角色的看法') : '关系对象尚未建档') + (targetCh ? '。要修改请到对方档案里调整。' : '。')}</p>
-                  ) : null}
+                  {showReverse ? <p className="kwa-hint">{'对方视角（只读）：' + (targetCh ? (revText || '未记录') : '未建档')}</p> : null}
                 </div>
               );
             })}
           </div>
-        ) : (
-          <p className="kwa-hint">主角视角下不展示或编辑涉及其他人物编号的单向关系；下方旧版记述属于主角自己的档案，仍可查看和修改。</p>
-        )}
-        <div className="kwa-form-wide">
-          <Field label="人际关系（旧版记述）" hint="旧版自由文字会原样保留；新的关系变化建议写在上面的单向关系里。">
-            <TextArea rows={3} value={draft.relationships} placeholder="来自旧版档案的关系描述" onChange={(e) => set('relationships', e.target.value)} />
-          </Field>
-        </div>
-      </fieldset>
-
-      <fieldset className="kwa-fieldset">
-        <legend>其他设定（旧版）</legend>
-        <div className="kwa-form-grid">
-          <div className="kwa-form-wide">
-            <Field label="NSFW 建模">
-              <TextArea rows={2} value={draft.nsfwModel} placeholder="旧版档案里的 NSFW 建模描述" onChange={(e) => set('nsfwModel', e.target.value)} />
-            </Field>
-          </div>
-          <div className="kwa-form-wide">
-            <Field label="NSFW 设定">
-              <TextArea rows={2} value={draft.nsfwTraits} placeholder="旧版档案里的 NSFW 设定描述" onChange={(e) => set('nsfwTraits', e.target.value)} />
-            </Field>
-          </div>
-        </div>
+        ) : <p className="kwa-hint">主角视角下不展示或编辑涉及其他人物编号的单向关系。</p>}
       </fieldset>
 
       <div className="kwa-actions">
@@ -1671,8 +1926,11 @@ function CodexPage({ backRef,go,api, data, characters, mode, wide, seed, onSeedC
       if (presentFilter === 'away' && c.present !== false) { return false; }
       if (presentFilter === 'unknown' && c.present !== undefined) { return false; }
       if (!q) { return true; }
-      const fields = [c.name, c.id, c.role, tier, c.ageGender, c.appearanceText, c.personality, c.speech];
-      if (mode==='all'||c.present) fields.push(c.status, c.location, c.action);
+      const fields = [
+        c.name, c.id, ...(c.aliases || []), c.role, c.faction, tier, c.gender, c.age,
+        c.appearance, c.publicPersona, c.personality?.surface, c.personality?.speech
+      ];
+      if (mode === 'all' || c.present) { fields.push(AVAILABILITY_LABELS[normAvail(c.availability)], c.condition, c.mood, c.attire, c.location, c.action); }
       if (mode === 'all') { fields.push(c.background, c.motivation, c.plan); }
       return fields.some((f) => (f || '').toLowerCase().includes(q));
     });
@@ -2770,13 +3028,18 @@ export function WorldArchive({ api, initialId: requestedId, initialPage, setting
   });
 
   let inner: React.ReactNode;
+  const migrateApi = typeof window !== 'undefined' ? (window as unknown as { KamiMigrate?: { detect?: () => { needed?: boolean }; open?: () => boolean } }).KamiMigrate : undefined;
+  const needsMigrate = !!(migrateApi?.detect?.()?.needed);
   if (!data.ready) {
     inner = data.error ? (
       <div className="kwa-state" role="alert">
         <span className="kwa-empty-ico" aria-hidden="true"><Icon name="alert" size={20} /></span>
         <p className="kwa-state-title">世界档案暂时读取失败</p>
         <p className="kwa-state-desc">{data.error}</p>
-        <Button size="sm" icon={<Icon name="refresh" />} onClick={retry}>重试读取</Button>
+        <div className="kwa-actions">
+          {needsMigrate ? <Button size="sm" variant="primary" onClick={() => migrateApi?.open?.()}>迁移旧版存档</Button> : null}
+          <Button size="sm" icon={<Icon name="refresh" />} onClick={retry}>重试读取</Button>
+        </div>
       </div>
     ) : (
       <div className="kwa-state" aria-busy="true">

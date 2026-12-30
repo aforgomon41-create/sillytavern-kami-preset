@@ -25,10 +25,11 @@ try{
     const rt=window.KamiRuntimeNext;
     const subs=new Set();
     const data=window.archiveData={world:true,archive:true,chatId:'x',scene:'<introduction><scene_state>{"月":4,"日":17,"时":21,"分":40,"地点":"南港旧街","天气":"薄雾"}</scene_state></introduction>',ready:true,error:'',settings,debug:{},characters:[
-      {id:'hero',name:'沈舟',role:'旅人',tier:'玩家角色',present:true,status:'在场',location:'南港',motivation:'调查沉船的来历',knowledge:[{source:'船长转述',type:'听闻',content:'渡船停航了'}]},
-      {id:'lin',name:'林月',role:'私家侦探',ageGender:'32 岁 / 女',speech:'日常语调轻快，讲述案件经过时会刻意放慢语速，提问时总给对方留一点思考的时间。',
-        appearanceText:'银灰色短发刚好遮住耳尖，常穿一件深蓝色风衣。出门时习惯背着旧帆布包，里面放着笔记本、铅笔和一叠随手画的街道地图。',
-        background:'早年在城南的报馆工作，负责记录沿岸商船的往来。后来她离开报馆，在一间书店楼上开了自己的侦探事务所。临街的窗下摆着一张宽大的旧木桌。',motivation:'调查失踪的船只',tier:'核心',present:true,location:'候船厅',secrets:['保密测试词'],relations:{hero:{relation:'朋友',attitude:'信任'}}}
+      {id:'hero',name:'沈舟',role:'旅人',tier:'玩家角色',present:true,availability:'active',location:'南港',motivation:'调查沉船的来历',knowledge:{k1:{source:'船长转述',type:'听闻',content:'渡船停航了'}}},
+      {id:'lin',name:'林月',role:'私家侦探',age:'32 岁',gender:'女',
+        personality:{H:4,E:3,X:2,A:3,C:5,O:4,attachment:'安全型',surface:'沉稳可靠',values:'重诺守信',defense:'放慢节奏',speech:'日常语调轻快，讲述案件经过时会刻意放慢语速，提问时总给对方留一点思考的时间。'},
+        appearance:'银灰色短发刚好遮住耳尖，常穿一件深蓝色风衣。出门时习惯背着旧帆布包，里面放着笔记本、铅笔和一叠随手画的街道地图。',
+        background:'早年在城南的报馆工作，负责记录沿岸商船的往来。后来她离开报馆，在一间书店楼上开了自己的侦探事务所。临街的窗下摆着一张宽大的旧木桌。',motivation:'调查失踪的船只',tier:'核心',present:true,availability:'active',location:'候船厅',secrets:{s1:{content:'保密测试词',exposed:false,knownBy:[]}},relations:{hero:{role:'朋友',attitude:'信任',bond:'',intimacy:''}}}
     ],events:[{id:'f',title:'桥梁检修',visibility:'known',status:'active',actor:'商会',stage:'封桥',trigger:'恢复通行',progress:1,maxSteps:4,scope:'地区性',links:['lin']},
       {id:'h',title:'隐秘事件标题',visibility:'hidden',status:'active',progress:2,maxSteps:4,scope:'秘密',links:[]}],
       stories:[{floor:3,place:'码头',text:'隐秘场外内容',ids:['lin']}]};
@@ -53,7 +54,7 @@ try{
     const images=window.createTestImages({host:window,context:()=>({chatId:data.chatId}),solve:{
       ready:()=>true,status:()=>({ready:true}),getAllCharacters:()=>[],
       getWorldState:()=>({characters:Object.fromEntries(data.characters.map(c=>[c.id,c]))}),
-      getVisualCharacters:()=>({lin:{base:'silver hair, standing',activeOutfitId:'coat'}}),
+      getVisualCharacters:()=>({lin:{traits:{hairColor:['silver hair'],extra:['standing']},activeOutfitId:'coat'}}),
       getVisualOutfits:()=>({coat:{name:'蓝外套',parts:{outer:['blue coat','blue collar'],footwear:['black boots']}},
         sweater:{name:'白毛衣',parts:{top:['white sweater','white scarf'],bottom:['black skirt']}}})
     }});
@@ -401,7 +402,7 @@ try{
       const d=window.archiveData;
       const characters=['艾琳','云岚','希尔薇','莉娅','冬青'].map((name,i)=>({
         id:'test'+i,name,role:['航海手记的作者','南港引航员','白塔守望者','巡游乐师','档案馆管理员'][i],
-        tier:i===0?'玩家角色':'核心',present:true,personality:'用一本旧日记，追查三十年前消失的航线。',
+        tier:i===0?'玩家角色':'核心',present:true,availability:'active',personality:{surface:'用一本旧日记，追查三十年前消失的航线。'},
         location:'旧港 · 候船厅',action:'把缺角的海图摊在长椅上，抄下灯塔的闪光间隔。'
       }));
       characters.forEach((c,i)=>{for(const frame of ['full','bust']){

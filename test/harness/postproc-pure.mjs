@@ -30,18 +30,24 @@ const ordered = sanitizeMainWorldThreadOps({
 });
 eq(ordered.expected.a, { maxSteps: 8, progress: 7 }, '同一对象按新上限计算进度，建档后再递增');
 
-/* 容错解析 ```json 围栏 + 尾逗号 + 中文引号 */
-const raw = '好的，结果如下：\n```json\n{"imagetags":[{"id":"i1","title":"雨夜推门","anchor":{"p":2,"quote":"雨夜推开木门"},"scene":"rain, tavern, night","size":"landscape","characters":[{"ref":"alice","name":"Alice","center":"b3","clothingMode":"wardrobe","prompt":"smiling, waving",}],}],"characters":[{"id":"alice","narrative":{"name":"爱丽丝","role":"核心","personality":"冷静"},"visual":{"name":"Alice","base":"silver hair","wardrobe":"blue cloak","outfits":{"casual":"white shirt"}}}],}\n```';
+/* 容错解析 ```json 围栏 + 尾逗号 + 中文引号（v0.95 ShotSpec 含 background/lighting/composition + 3 键槽位 + 扁平叙事） */
+const raw = '好的，结果如下：\n```json\n{"imagetags":[{"id":"i1","title":"雨夜推门","anchor":{"p":2,"quote":"雨夜推开木门"},"scene":"rain, tavern, night","background":"wooden tavern interior, wet window","lighting":"warm lantern light, cold blue rim","composition":"medium shot, doorway framing","size":"landscape","characters":[{"ref":"alice","name":"Alice","center":"b3","outfit":"o_cloak","add":["wet coat"],"remove":["scarf"],"prompt":"smiling, waving",}],}],"characters":[{"id":"alice","narrative":{"name":"爱丽丝","role":"核心","personality":{"surface":"冷静","speech":"简短"},"intimacy":{"attitude":"克制"}},"visual":{"name":"Alice","traits":{"hairColor":["silver hair"]},"defaultUc":["hat"]}}],}\n```';
 const parsed = parsePostProcJson(raw);
 eq(parsed.imagetags.length, 1);
 eq(parsed.imagetags[0].title, '雨夜推门', '提取二次处理插图简名');
 eq(parsed.imagetags[0].anchor, { p: 2, quote: '雨夜推开木门' });
+eq(parsed.imagetags[0].background, 'wooden tavern interior, wet window', '提取拆分后的 background');
+eq(parsed.imagetags[0].lighting, 'warm lantern light, cold blue rim', '提取拆分后的 lighting');
+eq(parsed.imagetags[0].composition, 'medium shot, doorway framing', '提取 composition');
 eq(parsed.imagetags[0].characters[0].center, { x: 0.3, y: 0.5 });
+eq(parsed.imagetags[0].characters[0].outfit, 'o_cloak');
+eq(parsed.imagetags[0].characters[0].add, ['wet coat']);
+eq(parsed.imagetags[0].characters[0].remove, ['scarf']);
 eq(parsed.characterOps.length, 1);
 eq(parsed.characterOps[0].narrative.name, '爱丽丝');
-eq(parsed.characterOps[0].visual.outfits.casual, 'white shirt');
+eq(parsed.characterOps[0].visual.defaultUc, ['hat']);
 
-/* 构造双域原子 $set 操作（保留旧字段并增量合并 outfits） */
+/* 构造双域原子 $set 操作（保留旧字段，visual 无旧 base/wardrobe/outfits） */
 const ops = buildSolveOpsFromPostProc({
   floorKey: 'f3_s0',
   imagetags: parsed.imagetags,
@@ -49,20 +55,24 @@ const ops = buildSolveOpsFromPostProc({
   includeImagetags: true,
   includeCharacters: true,
   existingNarrative: { alice: { name: '爱丽丝', background: '旧背景' } },
-  existingVisual: { alice: { name: 'Alice', outfits: { battle: 'black armor' }, defaultUc: 'hat' } }
+  existingVisual: { alice: { name: 'Alice', traits: { eyes: ['blue eyes'] }, defaultUc: ['lowres'] } }
 });
 eq(ops.length, 1);
 const setMap = ops[0].$set;
 eq(setMap['narrative.characters.alice'].background, '旧背景', '增量保留旧 narrative 字段');
-eq(setMap['narrative.characters.alice'].personality, '冷静');
-eq(setMap['visual.characters.alice'].outfits, { battle: 'black armor', casual: 'white shirt' }, '增量合并衣柜 outfits');
+eq(setMap['narrative.characters.alice'].personality.surface, '冷静');
+eq(setMap['visual.characters.alice'].traits.hairColor, ['silver hair'], '增量合并 traits');
+eq(setMap['visual.characters.alice'].defaultUc, ['hat'], 'defaultUc 保持字符串数组');
 eq(setMap['imagetags.f3_s0'].items.length, 1);
 ok(!JSON.stringify(setMap['narrative.characters.alice']).includes('silver hair'), 'narrative 域不含生图 tags');
 
-/* 兜底直接改原文插入包裹符号 */
+/* 兜底直接改原文插入包裹符号（输出 Background:/Lighting:/Composition: 与 3 键管道） */
 const block = formatImagetagBlock(parsed.imagetags[0], 'image###', '###');
 ok(block.startsWith('image###') && block.endsWith('###'), '使用默认包裹符号 image###...###');
-ok(block.includes('|centers:b3'), '保留多角色坐标语法');
+ok(block.includes('Background: wooden tavern interior, wet window'), '输出 Background:');
+ok(block.includes('Lighting: warm lantern light, cold blue rim'), '输出 Lighting:');
+ok(block.includes('Composition: medium shot, doorway framing'), '输出 Composition:');
+ok(block.includes('|outfit:o_cloak') && block.includes('|+wet coat') && block.includes('|-scarf') && block.includes('|centers:b3'), '保留 3 键管道与多角色坐标语法');
 const rewritten = insertImagetagsIntoText('第一段。\n\n她在雨夜推开木门。\n\n第三段。', parsed.imagetags, 'image###', '###');
 const parts = rewritten.split('\n\n');
 eq(parts[1], '她在雨夜推开木门。');
@@ -91,7 +101,7 @@ const san = sanitizeIllustrationSolveOps([
 ], { existingNarrative: {} });
 ok(san.ops.length === 3, '拍平 $group 并展开双元素 $push（1 条 $set + 2 条 $push）');
 eq(san.ops[0].$set['visual.characters.lin'].traits.hairColor, ['1.4::silver hair::', 'long hair'], '权重感知拆词保留 1.4::silver hair::');
-eq(san.ops[0].$set['narrative.characters.lin'].appearanceText, '冷静侦探', 'narrativeHint 自动写入最小叙事提示');
+eq(san.ops[0].$set['narrative.characters.lin'].appearance, '冷静侦探', 'narrativeHint 自动写入最小叙事提示');
 ok(!Object.prototype.hasOwnProperty.call(san.ops[0].$set['visual.characters.lin'], 'narrativeHint'), 'visual 域不含 narrativeHint');
 eq(san.ops[1], { $push: { 'visual.characters.lin.traits.accessories': 'silver ring' } }, '数组 $push 拆为单元素操作 1');
 eq(san.ops[2], { $push: { 'visual.characters.lin.traits.accessories': 'mole under eye' } }, '数组 $push 拆为单元素操作 2');
@@ -146,11 +156,11 @@ ok(onTask.includes('solve_ops'), '开启维护角色衣柜时注入 SOLVE 算子
 ok(onBuilt.messages.some(m => m.section === 'adapter_prefill' && m.content === '{'), 'Claude 开启预填时末尾加 assistant {');
 
 /* 角色/衣柜管理提示词独立导出 + 自定义覆写 + 裸露部位规则 + 关闭时严格排除 */
-ok(POSTPROC_DEFAULT_PROMPT_REV === 5, 'POSTPROC_DEFAULT_PROMPT_REV = 5：旧版默认任务提示词升级时会被新版替换');
+ok(POSTPROC_DEFAULT_PROMPT_REV === 6, 'POSTPROC_DEFAULT_PROMPT_REV = 6：v0.95 分镜与 3 键服装升级');
 ok(DEFAULT_POSTPROC_TASK.includes('characters[].outfit') && DEFAULT_POSTPROC_TASK.includes('anchor.p'), '新版任务提示词保留单楼多次换装逐帧绑定提醒');
 ok(DEFAULT_POSTPROC_TASK.startsWith('### 插图分镜规范（NovelAI V5 · 顶层 `shouldDraw` / `imagetags`）'), '新版任务提示词首句正确');
 for (const h of ['#### 轻小说插图定位与 NSFW 配额法则', '#### 构图节奏与轻小说画集色气语法', '#### 纯 NovelAI V5 语法与视口自洽规范', '#### 精准段落锚点']) { ok(DEFAULT_POSTPROC_TASK.includes(h), '新版任务提示词含章节：' + h); }
-for (const k of ['人物即绝对视觉中心', '保留 1~2 张前期氛围', '允许插入至多 1 张场景氛围图', '尽量每张都保留角色脸部与鲜活表情', '`framing`', '`head`', '`upper`', '`cowboy`', '`full`', '美少女画集', '绝不滥用', 'ahegao', 'source#', 'tempRemove', 'Text: ...', '-1.5::full body::', '4~12 字']) { ok(DEFAULT_POSTPROC_TASK.includes(k), '新版任务提示词含规则：' + k); }
+for (const k of ['人物即绝对视觉中心', '保留 1~2 张前期氛围', '允许插入至多 1 张场景氛围图', '尽量每张都保留角色脸部与鲜活表情', '`framing`', '`head`', '`upper`', '`cowboy`', '`full`', '`background`', '`lighting`', '`composition`', '美少女画集', '绝不滥用', 'ahegao', 'source#', 'remove', 'Text: ...', '-1.5::full body::', '4~12 字']) { ok(DEFAULT_POSTPROC_TASK.includes(k), '新版任务提示词含规则：' + k); }
 ok(!DEFAULT_POSTPROC_TASK.includes('你是「NovelAI V5 电影感视觉分镜导演」') && !DEFAULT_POSTPROC_TASK.includes('严禁默认使用 `looking at viewer`'), '旧版默认任务提示词已完全替换');
 ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('topless') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('bare breasts') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('nipples') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('uc') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('保留反差配饰'), '默认衣柜管理提示词包含裸露部位标签、uc 排除与反差配饰保留规则');
 const customWpBuilt = buildIllustrationPromptMessages({
@@ -237,13 +247,16 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   }));
   eq(frameParsed.imagetags[0].characters[0].framing, 'head', 'framing 别名 portrait 规范化为 head');
   eq(frameParsed.imagetags[1].characters[0].framing, 'upper', 'frame 别名 半身 规范化为 upper');
-  eq('framing' in frameParsed.imagetags[2].characters[0], false, '非法 framing 忽略');
+  eq(frameParsed.imagetags[2].characters[0].framing, '', '非法 framing 归一化为空串');
   const piped = formatImagetagBlock({
     size: 'portrait',
     scene: '1girl, bedroom',
-    characters: [{ ref: 'a', outfit: 'o_maid', framing: 'upper', clothingMode: 'modified', tempAdd: ['wet'], tempRemove: ['apron'], prompt: 'blushing', center: { x: 0.3, y: 0.5 } }]
+    background: 'dim bedroom, wooden floor',
+    lighting: 'warm bedside lamp',
+    characters: [{ ref: 'a', outfit: 'o_maid', framing: 'upper', add: ['wet'], remove: ['apron'], prompt: 'blushing', center: { x: 0.3, y: 0.5 } }]
   });
   ok(piped.includes('|ref:a') && piped.includes('|outfit:o_maid') && piped.includes('|frame:upper') && piped.includes('|+wet') && piped.includes('|-apron') && piped.includes('|centers:b3'), 'formatImagetagBlock 输出完整管道指令');
+  ok(piped.includes('Background: dim bedroom, wooden floor') && piped.includes('Lighting: warm bedside lamp'), 'formatImagetagBlock 输出 Background/Lighting');
   eq(aliasParsed.imagetags[1].characters[0].outfit, 'o_swimsuit', 'outfit_id 规范化为 outfit');
 }
 
@@ -283,23 +296,23 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
     furina: { name: '芙宁娜', kind: 'fandom', useDefaultOutfit: true, activeOutfitId: '' }
   };
   const frozen = freezeImagetagOutfits([
-    { id: 'f1', characters: [{ ref: 'lin', outfit: '水手服', clothingMode: 'wardrobe', prompt: 'p1' }] },
-    { id: 'f2', characters: [{ ref: 'lin', outfit: 'o_swimsuit', clothingMode: 'wardrobe', prompt: 'p2' }] },
-    { id: 'f3', characters: [{ ref: 'lin', outfit: '', clothingMode: 'wardrobe', prompt: 'p3' }] },
-    { id: 'f4', characters: [{ ref: 'lin', outfit: '', clothingMode: 'modified', tempRemove: ['navy pleated skirt'], tempAdd: ['skirt lift'], prompt: 'p4' }] },
-    { id: 'f5', characters: [{ ref: 'furina', outfit: '', clothingMode: 'wardrobe', prompt: 'p5' }] }
+    { id: 'f1', characters: [{ ref: 'lin', outfit: '水手服', prompt: 'p1' }] },
+    { id: 'f2', characters: [{ ref: 'lin', outfit: 'o_swimsuit', prompt: 'p2' }] },
+    { id: 'f3', characters: [{ ref: 'lin', outfit: '', prompt: 'p3' }] },
+    { id: 'f4', characters: [{ ref: 'lin', outfit: '', remove: ['navy pleated skirt'], add: ['skirt lift'], prompt: 'p4' }] },
+    { id: 'f5', characters: [{ ref: 'furina', outfit: '', prompt: 'p5' }] }
   ], { preVisualChars, postVisualChars, visualOutfits });
 
   eq(frozen[0].characters[0].outfit, 'o_uniform', '中文衣服名归一为 ID');
-  eq(frozen[0].characters[0].outfitOverride, { add: ['red ribbon'], remove: [] }, '前套衣服冻结 preChar.outfitOverride');
+  eq(frozen[0].characters[0]._frozenOverride, { add: ['red ribbon'], remove: [] }, '前套衣服冻结 preChar.outfitOverride 到 _frozenOverride');
   eq(frozen[1].characters[0].outfit, 'o_swimsuit', '保留中途衣服 ID');
-  eq(frozen[1].characters[0].outfitOverride, { add: [], remove: [] }, '中途衣服隔离掉 pre/post 的 override');
+  eq(frozen[1].characters[0]._frozenOverride, { add: [], remove: [] }, '中途衣服隔离掉 pre/post 的 override');
   eq(frozen[2].characters[0].outfit, 'builtin-outfit-nude', '未填 outfit 的结尾帧冻结为 postActiveId');
-  eq(frozen[2].characters[0].outfitOverride, { add: ['sweat'], remove: [] }, '结尾帧冻结 postChar.outfitOverride');
-  eq(frozen[3].characters[0].outfit, 'o_uniform', 'tempRemove 命中旧衣服时将漏填 outfit 的帧救援回 preActiveId');
-  eq(frozen[3].characters[0].outfitOverride, { add: ['red ribbon'], remove: [] }, '救援帧携带 preChar.outfitOverride');
+  eq(frozen[2].characters[0]._frozenOverride, { add: ['sweat'], remove: [] }, '结尾帧冻结 postChar.outfitOverride');
+  eq(frozen[3].characters[0].outfit, 'o_uniform', 'remove 命中旧衣服时将漏填 outfit 的帧救援回 preActiveId');
+  eq(frozen[3].characters[0]._frozenOverride, { add: ['red ribbon'], remove: [] }, '救援帧携带 preChar.outfitOverride');
   eq(frozen[4].characters[0].outfit, '__fandom_default__', '同人默认常服冻结为 __fandom_default__');
-  eq(frozen[4].characters[0].outfitOverride, { add: [], remove: [] }, '同人默认常服冻结空 override');
+  eq(frozen[4].characters[0]._frozenOverride, { add: [], remove: [] }, '同人默认常服冻结空 _frozenOverride');
 }
 
 /* 自然语言段（prose）：提示词规范、上下文透出、solve_ops 专属归一化/$push/$pull/$set */

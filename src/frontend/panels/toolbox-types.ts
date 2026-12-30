@@ -250,22 +250,22 @@ export interface VisualCharData {
   prose?: VisualProseSegment[];
   activeOutfitId?: string;
   outfitOverride?: { add: string[]; remove: string[] };
-  base?: string;
-  wardrobe?: string;
-  outfits?: Record<string, string>;
-  defaultUc?: string | string[];
+  defaultUc?: string[];
   role?: string;
   tier?: string;
-  status?: string;
-  ageGender?: string;
-  appearanceText?: string;
-  personality?: string;
+  availability?: string;
+  faction?: string;
+  gender?: string;
+  age?: string;
+  appearance?: string;
   background?: string;
-  relationships?: string;
-  speech?: string;
+  publicPersona?: string;
+  attire?: string;
+  condition?: string;
+  mood?: string;
+  action?: string;
   motivation?: string;
-  nsfwModel?: string;
-  nsfwTraits?: string;
+  plan?: string;
   narrativeExtra?: Record<string, unknown>;
 }
 export interface CharTemplate extends VisualCharData {
@@ -296,6 +296,7 @@ export interface GalleryItem { id: string; name: string; description: string; co
 export interface ImageMetaItem {
   id: string; mime: string; width: number; height: number; bytes: number; thumbBytes: number;
   chatId: string; mesIndex: number; swipeId: number; source: string; inGallery?: boolean;
+  title?: string; charRefs?: string[];
   promptSnapshot: Record<string, unknown> | null; createdAt: number;
 }
 export interface ImageDbStats {
@@ -333,7 +334,7 @@ export interface ImageGenState {
 export interface ImageDbBridge {
   stats(): Promise<ImageDbStats>;
   requestPersist(): Promise<boolean>;
-  listImages(opts?: { chatId?: string; ungroupedOnly?: boolean; limit?: number; offset?: number }): Promise<{ total: number; items: ImageMetaItem[] }>;
+  listImages(opts?: { chatId?: string; charRef?: string; ungroupedOnly?: boolean; limit?: number; offset?: number }): Promise<{ total: number; items: ImageMetaItem[] }>;
   getImage(id: string): Promise<Record<string, unknown> | null>;
   ensureImageUrl(id: string): Promise<string>;
   deleteImages(ids: string[], opts?: { forceProtected?: boolean }): Promise<{ deletedCount: number; skippedProtectedCount: number }>;

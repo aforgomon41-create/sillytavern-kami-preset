@@ -552,7 +552,7 @@ export var BUILTIN_GLOBAL_CHARS = [
     copyright: '',
     useDefaultOutfit: false,
     role: '无脸路人 / 默认男性角色',
-    appearanceText: '典型无脸男性路人角色，额前碎发与阴影彻底遮住双眼与上半张脸，身材普通偏结实，存在感克制。',
+    appearance: '典型无脸男性路人角色，额前碎发与阴影彻底遮住双眼与上半张脸，身材普通偏结实，存在感克制。',
     personality: '',
     traits: {
       gender: ['1boy', 'male', '1.5::faceless male::'],
@@ -803,8 +803,8 @@ export function normalizeOutfitRecord(raw, fallbackId) {
   };
 }
 
-var VISUAL_CHAR_NARR_KEYS = ['role', 'tier', 'status', 'ageGender', 'appearanceText', 'personality', 'background', 'relationships', 'speech', 'motivation', 'nsfwModel', 'nsfwTraits'];
-var CHAT_NARR_EXTRA_KEYS = ['location', 'action', 'plan', 'relations', 'knowledge', 'secrets'];
+var VISUAL_CHAR_NARR_KEYS = ['role', 'tier', 'availability', 'faction', 'gender', 'age', 'appearance', 'background', 'publicPersona', 'attire', 'condition', 'mood', 'action', 'motivation', 'plan'];
+var CHAT_NARR_EXTRA_KEYS = ['aliases', 'present', 'location', 'personality', 'intimacy', 'relations', 'knowledge', 'secrets', 'memories'];
 
 function tcParseJsonLoose(jsonText) {
   var cleaned = typeof jsonText === 'string' ? jsonText.replace(/^\uFEFF/, '').trim() : jsonText;
@@ -894,9 +894,9 @@ function tcFlattenCharInput(raw, fallbackId) {
     }
     extra = tcPickNarrExtra(raw.narrativeExtra) || tcPickNarrExtra(raw);
   }
-  var meaningful = tcHasNonEmpty(src.name) || tcHasNonEmpty(src.nameTag) || tcHasNonEmpty(src.base)
+  var meaningful = tcHasNonEmpty(src.name) || tcHasNonEmpty(src.nameTag)
     || tcHasNonEmpty(src.traits) || tcHasNonEmpty(src.prose) || tcHasNonEmpty(src.role)
-    || tcHasNonEmpty(src.appearanceText) || tcHasNonEmpty(src.personality)
+    || tcHasNonEmpty(src.appearance) || tcHasNonEmpty(src.personality)
     || tcHasNonEmpty(raw.nameTrigger) || isSolveWrap;
   if (!meaningful) { return null; }
   if (extra) { src.narrativeExtra = extra; }
@@ -911,9 +911,8 @@ export function normalizeVisualChar(raw, fallbackId) {
   if (!raw || typeof raw !== 'object') { return null; }
   var traits = normalizeVisualTraits(raw.traits);
   var hasTraits = Object.keys(traits).some(function (k) { return traits[k].length > 0; });
-  var baseStr = typeof raw.base === 'string' ? tcTrim(raw.base) : '';
-  if (!hasTraits && baseStr) {
-    traits.extra = normalizeTagList(baseStr);
+  if (!hasTraits && typeof raw.base === 'string' && tcTrim(raw.base)) {
+    traits.extra = normalizeTagList(raw.base);
   }
   var ovRaw = raw.outfitOverride && typeof raw.outfitOverride === 'object' ? raw.outfitOverride : {};
   var out = {
@@ -935,10 +934,7 @@ export function normalizeVisualChar(raw, fallbackId) {
       add: normalizeTagList(ovRaw.add),
       remove: normalizeTagList(ovRaw.remove)
     },
-    defaultUc: normalizeTagList(raw.defaultUc),
-    base: baseStr,
-    wardrobe: typeof raw.wardrobe === 'string' ? tcTrim(raw.wardrobe) : '',
-    outfits: (raw.outfits && typeof raw.outfits === 'object') ? Object.assign({}, raw.outfits) : {}
+    defaultUc: normalizeTagList(raw.defaultUc)
   };
   for (var ni = 0; ni < VISUAL_CHAR_NARR_KEYS.length; ni++) {
     var nk = VISUAL_CHAR_NARR_KEYS[ni];

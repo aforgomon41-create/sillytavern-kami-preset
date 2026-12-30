@@ -380,7 +380,7 @@ for (const action of ['cancel','fail']) {
   const r1 = await env.pp.ingestMainCharSetting(1);
   eq([r1.ok, r1.error, solve._state.submits.length], [false, '模拟写入失败', 1], '首次写入失败返回错误');
   const r2 = await env.pp.ingestMainCharSetting(1);
-  eq([r2.ok, r2.opsCount, solve._state.submits.length], [true, 1, 2], '失败后同一内容允许重试');
+  eq([r2.ok, r2.opsCount, solve._state.submits.length], [true, 2, 2], '失败后同一内容允许重试（含 _sys 更新）');
   eq(solve._state.narr.lin_yue?.name, '林月', '重试成功后角色写入叙事域');
   const r3 = await env.pp.ingestMainCharSetting(1);
   eq([r3.ok, r3.dedup, solve._state.submits.length], [true, true, 2], '成功后同一内容幂等去重');
