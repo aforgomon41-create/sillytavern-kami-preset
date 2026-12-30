@@ -6,6 +6,9 @@ const settings=worldSettings();
 assert.equal(settings.allowHeroModelWrite,false);
 assert.equal(settings.intimacyInject,'auto');
 assert.equal(settings.recentActiveWindow,10);
+assert.equal(settings.weatherFrequency,1);
+assert.equal(worldSettings({weatherFrequency:0}).weatherFrequency,0);
+assert.equal(worldSettings({weatherFrequency:3}).weatherFrequency,2);
 const chars={
   me:{name:'主角',tier:'玩家角色',present:false},
   gone:{name:'已故',tier:'核心',present:false,availability:'deceased'},

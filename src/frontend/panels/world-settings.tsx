@@ -50,6 +50,10 @@ function Settings({api}:{api:WorldApi}) {
     {data.world && <>
       {scalar('events','同时进行的环境事件上限',2)}
       {scalar('frequency','戏剧冲突频率倍数',2,0.1)}
+    </>}
+    {scalar('weatherFrequency','天气变化频率倍数',2,0.1)}
+    <small>天气持续越久越容易变化。设为 0 暂停随机变天，满 24 小时、换区域或历法等情况仍会变天。</small>
+    {data.world && <>
       {data.archive ? <>
         {scalar('actors','每轮最多抽取场外角色',3)}
         {s.actors>0 && <>

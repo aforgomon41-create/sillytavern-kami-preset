@@ -185,6 +185,7 @@ interface SceneState {
   lightning?: boolean;
   windowRain?: boolean;
   sky?: HTMLCanvasElement | null;
+  edgeBand?: { height: number; opacity: number };
   trail?: CanvasGradient;
   dead: boolean;
   /** frost / cold：屏幕边缘结霜贴图（按场景尺寸预渲染一次） */
@@ -220,7 +221,7 @@ function nearCorner(w: number, h: number, reach = 0.26): [number, number] {
 
 /* ───────────────────────── 场景搭建（全部 24 种） ───────────────────────── */
 
-function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: number, palette: Palette, coarse: boolean): SceneState {
+function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: number, palette: Palette, coarse: boolean, visibility = ''): SceneState {
   const spec = WEATHER_FX_SPEC[kind];
   const family = spec.family;
   const m = density(kind, level, w, h, coarse);
@@ -299,9 +300,12 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
       }
     }
   } else if (family === 'fog') {
+    s.edgeBand = /薄雾|轻雾|晨雾/.test(visibility) ? { height: 0.08, opacity: 0.14 }
+      : /浓雾|大雾/.test(visibility) ? { height: 0.25, opacity: 1 / 3 }
+      : { height: 0.16, opacity: 0.24 };
     const count = Math.max(4, n());
     for (let i = 0; i < count; i++) {
-      P('blob', rnd(0, w), rnd(h * 0.55, h), rnd(-11, 11), 0, rnd(0.26, 0.41) * w, {
+      P('blob', rnd(0, w), rnd(0, h), rnd(-11, 11), 0, rnd(0.26, 0.41) * w, {
         alpha: rnd(0.045, 0.085), rgb: mix(ink, tint, 0.3), sway: rnd(8, 24), freq: rnd(0.12, 0.3), wrapX: true
       });
     }
@@ -317,25 +321,26 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
       });
     }
   } else if (family === 'cloud') {
+    s.edgeBand = { height: 0.13, opacity: 1 / 3 };
     const count = Math.max(3, n());
     for (let i = 0; i < count; i++) {
-      P('blob', rnd(0, w), rnd(0, h * 0.22), rnd(5, 17), 0, rnd(0.15, 0.28) * w, {
+      P('blob', rnd(0, w), rnd(0, h), rnd(5, 17), 0, rnd(0.15, 0.28) * w, {
         alpha: rnd(0.075, 0.14) * (palette.mode === 'light' ? 0.85 : 1), rgb: mix(ink, tint, 0.22), sway: rnd(6, 16), freq: rnd(0.1, 0.24), wrapX: true
       });
     }
     if (kind === 'partly') {
-      for (let i = 0; i < Math.max(6, Math.round(30 * m)); i++) {
+      for (let i = 0; i < Math.max(2, Math.round(10 * m)); i++) {
         P('mote', rnd(0, w), rnd(h * 0.15, h * 0.9), rnd(-7, 9), rnd(-9, -2), rnd(1.1, 2.6), {
-          alpha: rnd(0.26, 0.5), rgb: mix(ink, palette.tint, 0.45), tw: rnd(0.2, 0.5), freq: rnd(0.6, 1.4), sway: rnd(8, 16), wrapY: true
+          alpha: rnd(0.26, 0.5) / 3, rgb: mix(ink, palette.tint, 0.45), tw: rnd(0.2, 0.5), freq: rnd(0.6, 1.4), sway: rnd(8, 16), wrapY: true
         });
       }
     }
   } else if (family === 'sun') {
     /* 晴：以右上角柔光为主，浮尘少而淡，不铺满正文 */
-    const count = n(0.42, 4);
+    const count = n(0.14, 1);
     for (let i = 0; i < count; i++) {
       P('mote', rnd(0, w), rnd(h * 0.05, h * 0.95), rnd(-7, 7), rnd(-12, -4), rnd(0.9, 2.3), {
-        alpha: rnd(0.16, 0.36), rgb: mix(ink, tint, rnd(0.4, 0.6)), tw: rnd(0.25, 0.5), freq: rnd(0.4, 1.1), sway: rnd(8, 22), wrapY: true
+        alpha: rnd(0.16, 0.36) / 3, rgb: mix(ink, tint, rnd(0.4, 0.6)), tw: rnd(0.25, 0.5), freq: rnd(0.4, 1.1), sway: rnd(8, 22), wrapY: true
       });
     }
   } else if (family === 'moon') {
@@ -473,7 +478,7 @@ function buildScene(kind: SceneWeatherKind, level: WeatherLevel, w: number, h: n
 /** 每个要素单独生成图层，在同一画布上合成。旧版只生成原效果。 */
 function composeAtmosphere(sig: SceneWeatherSignal, level: WeatherLevel, w: number, h: number, palette: Palette, coarse: boolean): SceneState[] {
   const wx=sig.atmosphere;
-  if (!wx) return [buildScene(sig.kind,level,w,h,palette,coarse)];
+  if (!wx) return [buildScene(sig.kind,level,w,h,palette,coarse,sig.label)];
   const layers: SceneState[]=[];
   const flags=wx.特殊;
   const wind=wx.风力+(flags.includes('阵风')?2:0);
@@ -482,7 +487,7 @@ function composeAtmosphere(sig: SceneWeatherSignal, level: WeatherLevel, w: numb
   const intensity=['微','小','中','大','暴'].indexOf(wx.强度);
   const add=(kind:SceneWeatherKind, scale=1, color?:string):SceneState=>{
     const tint=hexToRgb(color || WEATHER_TINT[kind]) || palette.tint;
-    const scene=buildScene(kind,level,w,h,{...palette,tint},coarse);
+    const scene=buildScene(kind,level,w,h,{...palette,tint},coarse,wx.能见度);
     const particles=scene.particles;
     const count=particles.length ? Math.max(1,Math.round(particles.length*scale)) : 0;
     scene.particles=Array.from({length:count},(_,i)=>{
@@ -1057,12 +1062,12 @@ function drawSky(ctx: CanvasRenderingContext2D, s: SceneState, doc: Document): v
   const { w, h, t, kind } = s;
   const fog = kind === 'fog';
   const storm = kind === 'downpour' || kind === 'thunder' || kind === 'blizzard';
-  const strength = (storm ? 0.43 : kind === 'cloud' || fog ? 0.34 : 0.2) * Math.sqrt(WEATHER_LEVEL_SCALE[s.level]);
+  const strength = (storm ? 0.43 : kind === 'cloud' || fog ? 0.34 : 0.2) * Math.sqrt(WEATHER_LEVEL_SCALE[s.level]) * (s.edgeBand?.opacity ?? 1);
   ctx.save();
   if (fog) { ctx.translate(0, h); ctx.scale(1, -1); }
   for (let i = 0; i < 2; i++) {
     const width = w * (i ? 1.33 : 1);
-    const height = h * (fog ? 0.76 : storm ? 0.54 : 0.4) * (i ? 0.66 : 1);
+    const height = h * (s.edgeBand?.height ?? (storm ? 0.54 : 0.4)) * (i ? 0.66 : 1);
     const x = ((i ? width * 0.57 : 0) + t * (i ? 13 : 5) * (storm ? 2.1 : 1)) % width;
     ctx.globalAlpha = strength * (i ? 0.7 : 1) * Math.min(1, t / 0.8);
     ctx.drawImage(s.sky, x - width, 0, width * 2, height);
@@ -1076,8 +1081,10 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, s: SceneState): void {
     /* 晴日 / 少云：柔和的右上角暖光晕；把最亮的部分留在角落，阅读区只留一点暖调 */
     const c = mix({ r: 255, g: 180, b: 67 }, { r: 255, g: 244, b: 214 }, palette.mode === 'dark' ? 0.6 : 0.12);
     const sun = s.family === 'sun';
-    const gx = w * 0.92, gy = -h * 0.02, rad = Math.max(w, h) * (sun ? 0.66 : 0.48);
-    const topA = (sun ? 0.31 : 0.18) * Math.sqrt(WEATHER_LEVEL_SCALE[s.level]);
+    // 面积缩至约三分之一，超宽屏或长手机再按短边限制半径。
+    const gx = w * 0.92, gy = -h * 0.02;
+    const rad = Math.min(Math.max(w, h) / Math.sqrt(3), Math.min(w, h)) * (sun ? 0.66 : 0.48);
+    const topA = (sun ? 0.31 : 0.18) * Math.sqrt(WEATHER_LEVEL_SCALE[s.level]) / 3;
     const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
     grad.addColorStop(0, rgba(c, topA));
     grad.addColorStop(0.3, rgba(c, topA * 0.36));
@@ -1179,8 +1186,13 @@ function drawScene(ctx: CanvasRenderingContext2D, s: SceneState, doc: Document, 
     if (p.shape === 'blob') {
       const sp = glowSprite(doc, sprites, p.rgb);
       if (!sp) { continue; }
-      ctx.globalAlpha = a;
-      ctx.drawImage(sp, x - p.size * 1.45, y - p.size * 0.82, p.size * 2.9, p.size * 1.64);
+      // 云雾团与底纹共用边界。粒子的 y 只是带内位置，宽屏也不会拉高雾团。
+      const band = s.edgeBand;
+      const half = band ? Math.min(p.size * 0.82, h * band.height * 0.55) : p.size * 0.82;
+      const inset = band ? (y / h) * (h * band.height - half) : y;
+      const center = s.family === 'fog' ? h - inset : inset;
+      ctx.globalAlpha = a * (band?.opacity ?? 1);
+      ctx.drawImage(sp, x - p.size * 1.45, center - half, p.size * 2.9, half * 2);
       continue;
     }
     if (p.shape === 'orb') {
@@ -1537,7 +1549,7 @@ export class WeatherFx {
     this.box.style.display = 'block';
     const palette = this.readPalette(sig);
     const dpr = mobile ? 1 : Math.min(1.5, Math.max(1, this.win.devicePixelRatio || 1));
-    const key = JSON.stringify([sig.kind,sig.atmosphere,sig.environment,sig.night,sig.season,level,w,h,dpr,palette]);
+    const key = JSON.stringify([sig.kind,sig.label,sig.atmosphere,sig.environment,sig.night,sig.season,level,w,h,dpr,palette]);
     if (key !== this.key) {
       this.releaseScene();
       this.clearSprites();

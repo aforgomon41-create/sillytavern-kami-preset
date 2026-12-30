@@ -59,7 +59,7 @@ export type WorldEvent = WorldThreadItem & {scope:string;links:string[]};
 export interface WorldStory {floor:number;ids:string[];place:string;text:string}
 export interface WorldSettings {
   mode:'hero'|'mask'|'all'; display:'closed'|'open'|'hidden';
-  events:number; actors:number; length:number; frequency:number; affinity:number;
+  events:number; actors:number; length:number; frequency:number; weatherFrequency:number; affinity:number;
   growth:number; avoid:number; cooldown:number; weights:number[]; directions:string[];
   intensity:number[][]; debug:boolean;
   allowHeroModelWrite:boolean;

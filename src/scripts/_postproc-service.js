@@ -1914,6 +1914,7 @@ export function createKamiPostProcService(env) {
     ingestMainWorldThreads: ingestMainWorldThreads,
     threadsApi: threadsApi,
     worldDispatch: world && world.dispatch,
+    getWeatherFrequency: function () { return worldSettings(state.world).weatherFrequency; },
     notifyThreads: notifyThreads,
     onGenerationEnded: onGenerationEnded,
     runForFloor: runForFloor,
