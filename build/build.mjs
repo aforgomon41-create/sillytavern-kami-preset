@@ -314,13 +314,14 @@ if (preset.extensions.SPreset && preset.extensions.SPreset.RegexBinding) {
 /* ---------- 版本号自增 ---------- */
 fs.mkdirSync(DIST, { recursive: true });
 
-/* 同时扫描 dist/ 与 预设JSON/（基线产物也在里面），保证“每次构建都不覆盖历史产物，
+/* 同时扫描 dist/、预设JSON/（基线产物也在里面）与 mirror/（防止跨工作树构建时
+   构建号回退到已发镜像版本之前），保证“每次构建都不覆盖历史产物，
    只在最后一个小版本号上 +1”，方便回档。
    ⚠️ **构建号按当前版本各自计数**（2026-09-25 用户裁定：升了版本号，构建号要重置）：
    只数「版本号段 == version.json 当前版本」的产物，所以 0.91 的第一个产物就是 -1，
    不会被 0.90 的 -141 顶到 -142。旧命名（卡密预设0.9-…）只在当前版本仍是 0.90/0.9 时参与计数。 */
 const VER_PREFIX = 'v' + V_MAJOR + '.' + V_MINOR_STR;
-const scanDirs = [DIST, path.join(ROOT, '预设JSON')];
+const scanDirs = [DIST, path.join(ROOT, '预设JSON'), path.join(ROOT, 'mirror')];
 let N = 0;
 for (const dir of scanDirs) {
   if (!fs.existsSync(dir)) { continue; }
