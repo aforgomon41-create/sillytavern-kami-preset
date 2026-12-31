@@ -910,14 +910,16 @@
     } catch (e) { return false; }
   }
 
-  /* 引导向导、酒馆原生弹窗（dialog.popup[open]）正开着 → 先让路 */
+  /* 等待引导、旧档迁移和酒馆弹窗，避免自动更新叠加第二层遮罩。 */
   function busyOnScreen() {
     try {
       var g = HOST.KamiGuide;
       if (g && typeof g.status === 'function') {
         var gs = g.status();
-        if (gs && gs.open) { return true; }
+        if (gs && (gs.open || gs.autoPending)) { return true; }
       }
+      var layer = HOST.document.querySelector('kami-layer');
+      if (layer && layer.shadowRoot && layer.shadowRoot.querySelector('[data-k="dialog"][data-k-part="content"]')) { return true; }
     } catch (e) { }
     return visible('#kami-guide-panel') || visible('dialog.popup[open]');
   }

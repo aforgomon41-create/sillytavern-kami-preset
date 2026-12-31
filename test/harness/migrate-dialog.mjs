@@ -79,6 +79,9 @@ try {
   ctx=makeChat('old-2');
   events.emit('change');
   await wait(720);
+  assert.ok(!confirm(),'工具箱正在使用时，自动提示不抢占窗口');
+  w.KamiToolboxNext.close();
+  await wait(700);
   assert.ok(confirm(),'切换到另一旧档时再次提示');
   ctx=makeChat('new',3);
   events.emit('change');

@@ -404,6 +404,21 @@ console.log('--- 引导向导占着屏幕 ---');
   await p;
 }
 
+{
+  const env = makeEnv({ vars: REPO_VARS, dom: { 'kami-layer': { shadowRoot: {
+    querySelector: sel => sel === '[data-k="dialog"][data-k-part="content"]' ? el(true) : null
+  } } } });
+  await settle();
+  const p = env.api().check(false);
+  await settle();
+  ok(env.slashCalls.length === 0, '迁移确认窗打开时不叠加更新提示');
+  env.dom['kami-layer'] = null;
+  await env.pump(10000);
+  await settle();
+  ok(env.slashCalls.length === 1, '迁移窗口关闭后恢复更新提示');
+  await p;
+}
+
 console.log('--- 清单 404 / 下载内容不对 / 写入失败 ---');
 {
   /* Releases 接口 404 后会先试 jsDelivr 清单兜底；两条路都断死才算「真没有」。

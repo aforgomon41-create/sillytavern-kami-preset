@@ -142,16 +142,39 @@
     }
   }
 
-  function open() {
+  // 引导读取本机确认记录后才决定是否弹出。等待期间不挂遮罩，也不消耗旧档检测的重试次数。
+  function occupied(automatic) {
+    var guide = HOST.KamiGuide;
+    try {
+      var state = guide && guide.status && guide.status();
+      if (state && (state.open || (automatic && state.autoPending))) return true;
+    } catch (e) { }
+    if (HDOC.querySelector('dialog[open]')) return true;
+    var host = HDOC.querySelector('kami-layer');
+    var shadow = host && host.shadowRoot;
+    if (!shadow) return false;
+    if (shadow.querySelector('[data-k="dialog"][data-k-part="content"]')) return true;
+    // 手动检查从工具箱打开，允许保留下面的工具箱面板。
+    return !!(automatic && shadow.querySelector('[data-k="panel"]'));
+  }
+
+  function open(automatic, retries) {
     if (disposed || pending) return false;
-    var ctx = stCtx();
-    var info = detectLegacySolveChat(ctx);
-    if (!info.needed) return false;
     var rt = runtimeNext();
     if (!rt || !rt.React || !rt.layer || !rt.panels || !rt.panels.MigrateDialog) {
       return false;
     }
+    var ctx = stCtx();
+    // 长时间使用引导时，仅检查窗口状态，避免每次都重新统计旧档里的角色和图片。
+    if (automatic === true && occupied(true)) {
+      scheduleCheck(600, retries);
+      return false;
+    }
+    var info = detectLegacySolveChat(ctx);
+    if (!info.needed) return false;
+    if (dialogClose && dialogRuntime === rt && activeChat === info.chatId) return true;
     closeDialog();
+    if (automatic !== true && occupied(false)) return false;
     activeChat = info.chatId;
     function current() {
       var now = stCtx();
@@ -192,7 +215,7 @@
       if (retries > 0) scheduleCheck(1000, retries - 1);
       return;
     }
-    open();
+    open(true, retries);
   }
 
   function scheduleCheck(delayMs, retries) {

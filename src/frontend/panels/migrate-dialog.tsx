@@ -76,13 +76,13 @@ export function MigrateDialog({ info, onConfirm, onExportBackup, onDismiss, onCl
       footer={phase === 'done' ? (
         <Button size="sm" variant="primary" onClick={onClose}>完成</Button>
       ) : (
-        <>
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8, minWidth: 0 }}>
           <Button size="sm" variant="ghost" disabled={phase === 'running'} onClick={onExportBackup}>下载备份 (JSON)</Button>
           <Button size="sm" variant="ghost" disabled={phase === 'running'} onClick={onDismiss}>暂不迁移</Button>
           <Button size="sm" variant="primary" busy={phase === 'running'} disabled={phase === 'running'} onClick={() => { void run(); }}>
             {phase === 'running' ? '迁移中…' : phase === 'error' ? '重试迁移' : '确认并开始迁移'}
           </Button>
-        </>
+        </div>
       )}>
       <div style={{ display: 'grid', gap: 12 }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>

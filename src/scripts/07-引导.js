@@ -308,6 +308,8 @@
     var fresh = call(function () { return HOST.KamiRuntimeNext; });
     if (fresh && fresh !== rt && fresh.panels && fresh.panels.GuidePanel) { rt = fresh; }
     if (!rt) { toast('warning', '引导还没就绪（🧩 运行库 是否开着？）'); return false; }
+    // 迁移可能先于本脚本加载。不要把引导画到仍接收点击的对话框下面。
+    if (blockingDialog()) { return false; }
     var preset = call(function () { return HOST.KamiPreset && HOST.KamiPreset.presetBridge ? HOST.KamiPreset.presetBridge() : null; });
     if (!preset) { toast('info', '「🌟 预设设置」未就绪，引导里的条目与模型改动将暂时不可用'); }
     var skins = call(function () { return HOST.KamiDisplay && HOST.KamiDisplay.alive() ? HOST.KamiDisplay.manager : null; });
@@ -375,6 +377,23 @@
 
   /* ───────── 首次自动弹 ───────── */
 
+  function blockingDialog() {
+    return call(function () {
+      var doc = HOST.document, layer = doc.querySelector('kami-layer');
+      return doc.querySelector('dialog[open]') ||
+        (layer && layer.shadowRoot && layer.shadowRoot.querySelector('[data-k="dialog"][data-k-part="content"]'));
+    });
+  }
+
+  function tryAutoOpen() {
+    openTimer = null;
+    if (disposed || isOpen || autoOpened) { return; }
+    if (blockingDialog()) { openTimer = setTimeout(tryAutoOpen, 600); return; }
+    readGuideVars();
+    readLocalVisit();
+    if (!isAccepted() || !hasSeenCurrentVersion()) { autoOpened = openWizard() === true; }
+  }
+
   function waitForTavernReady(cb) {
     var deadline = Date.now() + READY_TIMEOUT;
     readyTimer = setInterval(function () {
@@ -403,17 +422,13 @@
        于是**自动弹出等于被关掉了**只能手动点 🧭（预览台日志就是这个现象）。
        用户改预设名同样不受影响 —— 现在只看「这个完整版本展示过没有」。 */
     /* 还没确认免责声明与开源许可：每次载入都弹，不看展示记录 */
-    if (!isAccepted()) { log('免责声明与开源许可还没确认，自动打开引导'); openTimer = setTimeout(function () { openTimer = null; if (!disposed && !isOpen && !isAccepted()) { autoOpened = openWizard() === true; } }, OPEN_DELAY); return; }
-    if (hasSeenCurrentVersion()) {
+    if (isAccepted() && hasSeenCurrentVersion()) {
       log('产物 ' + BUILD_N + ' 已看过（seen=' + seen + '），不自动弹');
       return;
     }
     log('这一版（产物 ' + BUILD_N + '）还没看过，准备自动弹；当前预设「' + (name || '?') + '」');
-    openTimer = setTimeout(function () {
-      openTimer = null;
-      if (!disposed) { readGuideVars(); readLocalVisit(); }
-      if (!disposed && !isOpen && !hasSeenCurrentVersion()) { autoOpened = openWizard() === true; }
-    }, OPEN_DELAY);
+    if (openTimer) { clearTimeout(openTimer); }
+    openTimer = setTimeout(tryAutoOpen, OPEN_DELAY);
   }
 
   /* ───────── 全局 API / 按钮登记 / 注销 ───────── */
@@ -432,6 +447,7 @@
       status: function () {
         return {
           version: VERSION, build: BUILD_N, seen: seen, autoOpened: autoOpened,
+          autoPending: !disposed && (readyTimer !== null || identityPending || openTimer !== null || (!rt && waited < 15000)),
           presetVersion: GUIDE_VERSION, shown: visit.shown, confirmed: visit.confirmed, completed: visit.completed, accepted: isAccepted(),
           open: isOpen, liveOk: readRaw().ok, presetName: presetName()
         };
@@ -444,6 +460,8 @@
   function boot(r) {
     if (disposed) { return; }
     if (timer) { clearTimeout(timer); timer = null; }
+    if (readyTimer) { clearInterval(readyTimer); readyTimer = null; }
+    if (rt !== r) { isOpen = false; }
     rt = r;
     /* 顶层按钮已迁入「🌟 预设设置」标题栏，不再向 __hubDefs 注册独立「🧭 引导」按钮 */
     log('启动 v' + VERSION + '（产物 ' + BUILD_N + '）');
