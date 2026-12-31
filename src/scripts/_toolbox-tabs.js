@@ -1,7 +1,7 @@
 /* 工具箱入口与服务装配：界面由运行库的工具箱面板画（本脚本第二段「界面接线」），这里只留全局 API 与搜索服务。 */
   var toolboxTab = 'compress';
   var SEARCH = null, MANUAL_SEARCH_UI = null, SOLVE_BRIDGE = null, IMAGE_DB = null, IMAGE_GEN = null, POSTPROC = null;
-  var VALID_TABS = ['compress', 'search', 'postproc', 'image', 'other', 'update'];
+  var VALID_TABS = ['compress', 'cache', 'search', 'postproc', 'image', 'other', 'update'];
 export function openToolbox(key, sub) {
     if (key === 'world') { var ui = nextUi(); if (ui && ui.openWorld) ui.openWorld(sub); return; }
     if (key && VALID_TABS.indexOf(key) >= 0 && toolboxTab !== key) { toolboxTab = key; saveVars(); }
@@ -17,6 +17,10 @@ export function openToolbox(key, sub) {
       setTab: function (key) { if (key && VALID_TABS.indexOf(key) >= 0 && toolboxTab !== key) { toolboxTab = key; saveVars(); } },
       status: function () { return { open: isOpen(), tab: toolboxTab, compression: status(), search: SEARCH ? SEARCH.status() : null, postproc: POSTPROC ? POSTPROC.bridge().get().runtime : null, image: IMAGE_GEN ? IMAGE_GEN.bridge().get().queue : null }; },
       manualSearch: function () { if (MANUAL_SEARCH_UI) { MANUAL_SEARCH_UI.open(); } },
+      historyPolicy: historyPolicy,
+      worldCacheEnabled: function () { return cfg.cacheWorld === true; },
+      worldCacheChanged: function () { bridgeNotify("cache"); },
+      isCompressedFloor: function (id) { return st.hiddenByUs.indexOf(id) >= 0 && sameChat(loadedChatStamp); },
       bridge: function () { return toolboxBridge(); },
       shutdown: teardown
     };

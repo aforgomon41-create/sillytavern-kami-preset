@@ -89,6 +89,7 @@ export function bridgeNotify(module) {
         var roll = rollInfo(), entry = summaryInfo(), len = chatLen();
         return {
           roll: roll.ok ? { ok: true, enabled: !!roll.enabled, depth: roll.minDepth } : { ok: false, error: String(roll.error || '') },
+          batchOn: !!cfg.batchOn && !(roll.ok && roll.enabled), keepRounds: cfg.keepRounds || 10, batchRounds: cfg.batchRounds || 10,
           grandOn: !!cfg.grandOn, threshold: cfg.threshold, keep: cfg.keep, chunk: cfg.chunk,
           pins: st.pins.slice(), maxFloor: Math.max(0, len - 1),
           blocks: st.blocks.map(function (b, i) { return { from: b.from, to: b.to, depth: (b.depth === null || b.depth === undefined) ? null : b.depth, text: b.text, suspect: st.suspect.indexOf(i) >= 0 }; }),
@@ -102,6 +103,7 @@ export function bridgeNotify(module) {
       });
     return {
       get: get,
+      setHistoryMode: function (mode) { return bridgeGuard(selectHistoryMode(mode)); },
       setRoll: function (on) {
         var r = rollInfo();
         if (!r.ok) { toast('error', COPY.toasts.toggleFail.replace('{err}', r.error)); return Promise.resolve(); }
@@ -161,6 +163,18 @@ export function bridgeNotify(module) {
       version: function () { return bridgeVer; },
       subscribe: bridgeSubscribe,
       scope: bridgeModule,
+      cache: {
+        world: function () {
+          var state = HOST.KamiNameWrap?.worldCacheStatus?.();
+          return {enabled:!!cfg.cacheWorld, supported:!!state, report:state?.report || null};
+        },
+        setWorld: function (v) { cfg.cacheWorld = !!v; saveVars(); bridgeNotify('cache'); },
+        enabled: function () { return !!cfg.cacheSession; },
+        setEnabled: function (v) { cfg.cacheSession = !!v; saveVars(); bridgeNotify('cache'); },
+        status: function () { return cacheSession ? cacheSession.status() : {supported:false,route:'',note:'当前酒馆未提供会话标识支持'}; },
+        stats: function () { return HOST.KamiCacheStats?.get() || null; },
+        subscribe: function (fn) { return HOST.KamiCacheStats?.subscribe(fn) || function () {}; }
+      },
       compress: compressApiCache,
       llm: compressLlmWrap,
       llmPool: {

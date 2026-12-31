@@ -317,7 +317,8 @@
     var long = {};
     if (tb) {
       long.compress = {
-        get: function () { var s = tb.compress.get(); return { roll: s.roll.ok ? !!s.roll.enabled : null, grand: !!s.grandOn }; },
+        get: function () { var s = tb.compress.get(); return { batch: !!s.batchOn, roll: s.roll.ok ? !!s.roll.enabled : null, grand: !!s.grandOn }; },
+        setBatch: tb.compress.setHistoryMode ? function (v) { return tb.compress.setHistoryMode(v ? 'batch' : 'off'); } : undefined,
         setRoll: function (v) { return tb.compress.setRoll(v); },
         setGrand: function (v) { return tb.compress.setGrand(v); },
         open: function () { if (HOST.KamiToolbox && HOST.KamiToolbox.open) { HOST.KamiToolbox.open('compress'); } }

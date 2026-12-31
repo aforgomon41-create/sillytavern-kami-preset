@@ -102,6 +102,12 @@
   /* @@KAMI_GODCMD_PURE@@ */
   /* @@KAMI_NAME_WRAP_PURE@@ */
   /* @@KAMI_SCENE_WEATHER@@ */
+  /* @@KAMI_CACHE_HISTORY@@ */
+  /* @@KAMI_CACHE_WORLD@@ */
+  var worldCache = typeof createKamiWorldCache === 'function' ? createKamiWorldCache(stCtx,
+    function () { return HOST?.KamiToolbox?.worldCacheEnabled?.() === true; },
+    function () { HOST?.KamiToolbox?.worldCacheChanged?.(); }) : null;
+  var worldCacheReady = false;
   /* @@KAMI_RESUME_PURE@@ */
 
   /* ───────── 全局变量：优先走酒馆自己的通道（st-context.js:204 的 variables.global） ───────── */
@@ -168,6 +174,18 @@
     try {
       var chat = data && data.chat;
       if (!chat || !chat.length) { return; }
+      if (worldCacheReady) {
+        try { worldCache.prepare(data); }
+        catch (e) { worldCache.reset(); warn('无法核对本次世界书，跳过后移'); }
+      }
+      // 仅修改本次发送副本。历史整理先于角色名替换、世界档案及续写注入。
+      if (typeof kamiPrepareHistory === 'function' && !/^(quiet|impersonate)$/.test(worldGen)) {
+        try {
+          var tb = HOST && HOST.KamiToolbox;
+          var policy = tb && tb.historyPolicy ? tb.historyPolicy() : null;
+          kamiPrepareHistory(chat, (stCtx() || {}).chat, policy, worldGen);
+        } catch (e) { warn('历史整理失败，沿用原消息：' + e); }
+      }
       var mode = currentMode();
       var counter = { n: 0 };
       var skippedTokens = 0, skippedBlocks = 0;
@@ -439,14 +457,30 @@
         else if (stop && typeof stop.stop === 'function') { unsubs.push(stop); }
         ['GENERATION_STARTED','GENERATION_STOPPED','GENERATION_ENDED','CHAT_CHANGED'].forEach(function (name) {
           if (!tavern_events[name]) return;
-          var sub = eventOn(tavern_events[name], function (type) {
+          var sub = eventOn(tavern_events[name], function (type, options, dry) {
             worldGen = name === 'GENERATION_STARTED' ? (type || 'normal') : '';
+            if (worldCacheReady) {
+              if (name === 'CHAT_CHANGED') worldCache.reset();
+              else if (!HOST?.__kamiBgRawActive) {
+                if (worldGen) worldCache.begin(worldGen, dry);
+                else worldCache.end();
+              }
+            }
             if (worldGen) worldRun++;
             weatherSwipe = name === 'GENERATION_STARTED' && type === 'swipe';
           });
           if (typeof sub === 'function') unsubs.push({ stop: sub });
           else if (sub && typeof sub.stop === 'function') unsubs.push(sub);
         });
+        if (worldCache && tavern_events.WORLD_INFO_ACTIVATED && tavern_events.GENERATION_STARTED) {
+          var offWorld = eventOn(tavern_events.WORLD_INFO_ACTIVATED, function (entries) {
+            if (disposed || HOST?.__kamiBgRawActive) return;
+            try { worldCache.activate(entries); } catch (e) { worldCache.end(); }
+          });
+          if (typeof offWorld === 'function') unsubs.push({stop:offWorld});
+          else if (offWorld && typeof offWorld.stop === 'function') unsubs.push(offWorld);
+          worldCacheReady = true;
+        }
         log('已订阅「提示词已就绪」');
       } else {
         warn('拿不到 eventOn / tavern_events.CHAT_COMPLETION_PROMPT_READY：角色名包裹切换不会生效');
@@ -470,6 +504,7 @@
   var api = {
     version: VERSION,
     MODES: MODES,
+    worldCacheStatus: function () { return worldCacheReady ? { report:worldCache.get() } : null; },
     /* 当前档位 id */
     get: function () { return currentMode().id; },
     /* 切换档位；成功返回 true */

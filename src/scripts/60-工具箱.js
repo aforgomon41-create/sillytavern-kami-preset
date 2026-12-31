@@ -401,6 +401,7 @@
   /* ── 面板文案到这里为止 ── */
 
   /* 面板手势共享模块（构建期内联，两块面板共用同一份） */
+  /* @@KAMI_CACHE_SESSION@@ */
   /* @@KAMI_TOOLBOX_TABS@@ */
   /* @@KAMI_TOOLBOX_BRIDGE@@ */
   /* @@KAMI_SEARCH_PROVIDERS@@ */
@@ -532,6 +533,7 @@
   var disposed = false;
   var geom = { x: null, y: null, w: null, h: null };
   var cfg = {
+    batchOn: true, keepRounds: 10, batchRounds: 10, cacheSession: false, cacheWorld: false,
     grandOn: false, threshold: DEF_THRESHOLD, keep: DEF_KEEP, chunk: DEF_CHUNK,
     sumModel: { mode: 'tavern', current: '', tavernPick: '' },   // tavernPick: '' = 当前连接，否则是酒馆连接配置名
     sumConfigs: [],   // [{name, source, apiurl, key, model}]
@@ -724,6 +726,7 @@
       toolboxTab: toolboxTab,
       panel: { x: geom.x, y: geom.y, w: geom.w, h: geom.h },
       cfg: {
+        batchOn: cfg.batchOn, keepRounds: cfg.keepRounds, batchRounds: cfg.batchRounds, cacheSession: cfg.cacheSession, cacheWorld: cfg.cacheWorld,
         grandOn: cfg.grandOn, threshold: cfg.threshold, keep: cfg.keep, chunk: cfg.chunk,
         sumModel: { mode: cfg.sumModel.mode, current: cfg.sumModel.current, tavernPick: cfg.sumModel.tavernPick },
         sumConfigs: [],
@@ -752,6 +755,12 @@
       if (typeof saved.panel.h === 'number') { geom.h = saved.panel.h; }
     }
     if (saved.cfg && typeof saved.cfg === 'object') {
+      cfg.batchOn = saved.cfg.batchOn !== false;
+      cfg.cacheSession = saved.cfg.cacheSession === true;
+      cfg.cacheWorld = saved.cfg.cacheWorld === true;
+      for (var key of ['keepRounds', 'batchRounds']) {
+        cfg[key] = Number.isSafeInteger(saved.cfg[key]) ? Math.max(1, Math.min(250, saved.cfg[key])) : 10;
+      }
       if (typeof saved.cfg.grandOn === 'boolean') { cfg.grandOn = saved.cfg.grandOn; }
       if (typeof saved.cfg.threshold === 'number' && saved.cfg.threshold >= 1000) { cfg.threshold = saved.cfg.threshold; }
       if (typeof saved.cfg.keep === 'number' && saved.cfg.keep >= 1) { cfg.keep = Math.floor(saved.cfg.keep); }
@@ -1347,6 +1356,34 @@
       if (!r) { return { ok: false, error: '当前预设里没有滚动压缩正则' }; }
       return { ok: true, enabled: !!r.enabled, minDepth: (r.min_depth === null || r.min_depth === undefined) ? 0 : r.min_depth };
     } catch (e) { return { ok: false, error: msgOf(e) }; }
+  }
+
+  // 滚动模式继续由酒馆的深度正则处理。分批和关闭时不能同时打开该正则。
+  var changingMode = false, cacheSession = null;
+  function historyPolicy() {
+    // 只查当前预设的正则，避免在发送路径读取整份工具箱快照。
+    var settings = settingsOf(stCtx());
+    var list = settings && settings.extensions && settings.extensions.regex_scripts;
+    var nativeRoll = Array.isArray(list) && findRollRegex(list);
+    var rolling = nativeRoll && typeof nativeRoll.disabled === 'boolean' ? !nativeRoll.disabled : rollInfo().enabled;
+    return { batch: cfg.batchOn && !rolling, keepRounds: cfg.keepRounds,
+      batchRounds: cfg.batchRounds, pins: sameChat(loadedChatStamp) ? st.pins.slice() : [] };
+  }
+  async function selectHistoryMode(mode, depth) {
+    if (changingMode || ['batch','roll','off'].indexOf(mode) < 0) return;
+    changingMode = true;
+    try {
+      var info = rollInfo();
+      if (mode === 'roll' || (info.ok && info.enabled) || typeof depth === 'number') {
+        await writeRollRegex(mode === 'roll', depth);
+      }
+      cfg.batchOn = mode === 'batch';
+      saveVars();
+      lastError = null;
+    } finally {
+      changingMode = false;
+      renderContent(); renderStatus();
+    }
   }
 
   /* ───────── 「🧱 摘要(小总结)」条目状态 ───────── */
@@ -2410,6 +2447,10 @@
         var d = Math.max(0, Math.min(999, Math.floor(v)));
         await writeRollRegex(undefined, d);
         fixed = d;
+      } else if (key === 'keepRounds' || key === 'batchRounds') {
+        fixed = Math.max(1, Math.min(250, Math.floor(v)));
+        cfg[key] = fixed;
+        saveVars();
       } else if (key === 'threshold') {
         cfg.threshold = Math.max(1000, Math.min(4000000, Math.floor(v)));
         fixed = cfg.threshold;
@@ -2439,7 +2480,7 @@
       if (which === 'roll') {
         var info = rollInfo();
         if (!info.ok) { throw new Error(info.error); }
-        await writeRollRegex(!info.enabled, undefined);
+        await selectHistoryMode(info.enabled ? 'off' : 'roll');
       } else {
         cfg.grandOn = !cfg.grandOn;
         saveVars();
@@ -2505,7 +2546,7 @@
     return {
       version: VERSION,
       grandOn: cfg.grandOn, threshold: cfg.threshold, keep: cfg.keep, chunk: cfg.chunk,
-      roll: roll, summaryEntry: info,
+      roll: roll, summaryEntry: info, batchOn: cfg.batchOn && !(roll.ok && roll.enabled), keepRounds: cfg.keepRounds, batchRounds: cfg.batchRounds,
       lorebook: st.lbName, blocks: st.blocks.length, covered: st.covered, pins: st.pins.slice(),
       pending: st.pending.map(function (p) { return p.from + '-' + p.to; }),
       orphan: st.orphan.map(function (p) { return p.from + '-' + p.to; }),
@@ -2545,11 +2586,8 @@
         return st.hiddenByUs.indexOf(id) >= 0 && sameChat(loadedChatStamp);
       },
       runOnce: function () { return runPipeline('manual'); },
-      setRolling: async function (on, depth) {
-        var r = await writeRollRegex(on, depth);
-        renderContent(); renderStatus();
-        return r;
-      },
+      setRolling: function (on, depth) { return selectHistoryMode(on ? 'roll' : 'off', depth); },
+      setHistoryMode: selectHistoryMode,
       setGrand: function (on) { cfg.grandOn = !!on; saveVars(); renderContent(); renderStatus(); return cfg.grandOn; },
       addPin: function (n) { return addPin(n, false); },
       removePin: function (n) { return addPin(n, true); },
@@ -2606,11 +2644,22 @@
     readVars();
     loadChatState().then(function () { renderStatus(); }).catch(function (e) { if (!e.chatCancelled) { log(msgOf(e)); } });
     installMeasureHook();
+    if (typeof createKamiCacheSession === 'function') {
+      cacheSession = createKamiCacheSession(HOST, stCtx, function () { return cfg.cacheSession; });
+    }
 
     if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined') {
       try {
         if (tavern_events.CHAT_COMPLETION_SETTINGS_READY) {
           var offBgReady = eventOn(tavern_events.CHAT_COMPLETION_SETTINGS_READY, applyActiveRawOverride);
+          if (cacheSession) {
+            var offSession = eventOn(tavern_events.CHAT_COMPLETION_SETTINGS_READY, function (body) {
+              if (disposed || HOST.__kamiBgRawActive || activeRawOverride) return;
+              try { cacheSession.apply(body); bridgeNotify('cache'); } catch (e) { log('会话标识未附加'); }
+            });
+            if (typeof offSession === 'function') unsubs.push({stop:offSession});
+            else if (offSession && typeof offSession.stop === 'function') unsubs.push(offSession);
+          }
           if (typeof offBgReady === 'function') { unsubs.push({ stop: offBgReady }); }
           else if (offBgReady && typeof offBgReady.stop === 'function') { unsubs.push(offBgReady); }
         }

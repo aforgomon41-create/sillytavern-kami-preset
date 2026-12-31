@@ -26,7 +26,7 @@ import { Badge, Button, Checkbox, ChoiceCard, ChoiceGrid, Dialog, NavList, Panel
 export type GuideCopy = typeof G0;
 export interface GuideLong {
   /** 60 号压缩：roll 为 null 表示当前预设里没有滚动压缩正则 */
-  compress?: { get(): { roll: boolean | null; grand: boolean }; setRoll(on: boolean): unknown; setGrand(on: boolean): unknown; open?: () => void };
+  compress?: { get(): { batch?: boolean; roll: boolean | null; grand: boolean }; setBatch?(on: boolean): unknown; setRoll(on: boolean): unknown; setGrand(on: boolean): unknown; open?: () => void };
   /** 20 号反截断 */
   antitrunc?: { get(): boolean; set(on: boolean): unknown };
 }
@@ -326,6 +326,7 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = EMPTY_
             <Intro>{G.compressPageIntro}</Intro>
             {comp && long.compress ? (
               <ChoiceGrid min={240}>
+                {long.compress.setBatch && <ChoiceCard multi selected={!!comp.batch} onSelect={() => { void Promise.resolve(long.compress!.setBatch!(!comp.batch)).then(force); }} title="分批压缩" meta={comp.batch ? G.compressOn : G.compressOff}>攒够一批旧回复再用小总结替换。没有小总结的楼层保留原文。</ChoiceCard>}
                 <ChoiceCard multi selected={!!comp.roll} disabled={comp.roll === null} onSelect={() => { void Promise.resolve(long.compress!.setRoll(!comp.roll)).then(force); }} title={G.compressRollName} meta={comp.roll ? G.compressOn : G.compressOff}>{G.compressRollNote}</ChoiceCard>
                 <ChoiceCard multi selected={comp.grand} onSelect={() => { void Promise.resolve(long.compress!.setGrand(!comp.grand)).then(force); }} title={G.compressGrandName} meta={comp.grand ? G.compressOn : G.compressOff}>{G.compressGrandNote}</ChoiceCard>
               </ChoiceGrid>
@@ -384,7 +385,7 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = EMPTY_
           skins ? '皮肤 · ' + skins.current.manifest.name : '',
           model ? '模型 · ' + model.label : '',
           lang ? plain(LANG!.name) + ' · ' + plain(lang.name) : '',
-          comp ? '压缩 · ' + ([comp.roll ? '滚动' : '', comp.grand ? '超限' : ''].filter(Boolean).join(' + ') || '不压缩') : '',
+          comp ? '压缩 · ' + ([comp.batch ? '分批' : '', comp.roll ? '滚动' : '', comp.grand ? '超限' : ''].filter(Boolean).join(' + ') || '不压缩') : '',
           anti !== null ? '防截断 · ' + (anti ? '开' : '关') : ''
         ].filter(Boolean);
         return (

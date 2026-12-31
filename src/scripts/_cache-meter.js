@@ -5,10 +5,37 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
   function assistant(m) { return m && !m.is_user && !m.is_system; }
   function record(m) {
     if (!assistant(m)) return null;
+    if (typeof kamiCacheRecord === 'function') return kamiCacheRecord(m);
     return m.swipe_info?.[m.swipe_id ?? 0]?.extra?.kamiCacheUsage ?? m.extra?.kamiCacheUsage ??
       kamiCacheUsage(m.extra?.usage) ?? kamiCacheUsage(m.extra?.usageMetadata);
   }
   function format(n) { return Number.isSafeInteger(n) ? n.toLocaleString('zh-CN') : '—'; }
+  var providerNames = {
+    openrouter: 'OpenRouter', openai: 'OpenAI', claude: 'Claude', makersuite: 'Gemini',
+    vertexai: 'Vertex AI', deepseek: 'DeepSeek', xai: 'xAI', azure_openai: 'Azure OpenAI', custom: '自定义接口'
+  };
+  function source(u) {
+    if (!u) return '未提供';
+    var provider = typeof u.provider === 'string' && u.provider.trim() ? u.provider.trim() : '';
+    var model = typeof u.model === 'string' && u.model.trim() ? u.model.trim() : '';
+    var label = provider ? (providerNames[provider] || provider) : '';
+    if (label && model) return label + ' · ' + model;
+    return label || model || '未提供';
+  }
+  function usd(v) {
+    if (typeof v !== 'number' || !isFinite(v) || v < 0) return '未提供';
+    return 'US$' + String(v === 0 ? 0 : Number(v.toPrecision(12)));
+  }
+  function costSummary(records) {
+    if (typeof kamiCacheCostSummary === 'function') return kamiCacheCostSummary(records);
+    var total = 0, samples = 0;
+    records.forEach(function (r) {
+      if (!r || typeof r.costUsd !== 'number' || !isFinite(r.costUsd) || r.costUsd < 0) return;
+      total += r.costUsd;
+      samples++;
+    });
+    return { costUsd: samples ? Number(total.toPrecision(12)) : null, samples: samples };
+  }
   function rate(u) {
     if (!u) return '暂无记录';
     if (!u.input || !Number.isSafeInteger(u.hit)) return '未提供';
@@ -21,7 +48,8 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
   function details(id) {
     var chat = context()?.chat || [], row = chat[id];
     if (!assistant(row)) return;
-    var u = record(row), entries = chat.filter(assistant), sum = kamiCacheSummary(entries.map(record));
+    var u = record(row), entries = chat.filter(assistant), records = entries.map(record);
+    var sum = kamiCacheSummary(records), costs = costSummary(records);
     var h = rt.React.createElement;
     function section(title, data, caption) {
       var known = data && Number.isSafeInteger(data.hit) && data.input > 0;
@@ -46,9 +74,14 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
     }, h('div', { 'data-kami-cache-details': '', style: { display: 'grid', gap: '16px', lineHeight: 1.55 } },
       section('本次回复', u, !u ? '这条回复没有用量记录，历史数据无法补算。' :
         u.hit == null ? '未收到完整缓存用量。是否返回统计取决于接口和酒馆的转发方式，部分接口可尝试切换流式输出。' : ''),
+      h('div', { 'data-kami-cache-meta': '', style: { display: 'grid', gap: '4px', marginTop: '-8px', fontSize: '0.9em', color: 'var(--k-on-muted)' } },
+        h('div', null, '来源：' + source(u)),
+        h('div', null, '本次接口报告金额：' + usd(u?.costUsd))),
       h('div', { style: { borderTop: '1px solid var(--k-border)' } }),
       section('当前聊天累计', sum.samples ? sum : null, '可统计 ' + sum.samples + ' / ' + entries.length + ' 条 AI 回复，只计当前选中的候选。'),
-      h('div', { style: { fontSize: '0.9em', color: 'var(--k-on-muted)' } }, '单位为 Token。命中率按命中总量除以输入总量计算。缺少数据的回复不参与累计，续写按最近一次请求统计。')
+      h('div', { style: { fontSize: '0.9em', color: 'var(--k-on-muted)' } },
+        '当前聊天接口报告金额：' + (costs.samples ? usd(costs.costUsd) + '（' + costs.samples + ' 条）' : '未提供')),
+      h('div', { style: { fontSize: '0.9em', color: 'var(--k-on-muted)' } }, '命中量单位为 Token。命中率按命中总量除以输入总量计算，缺少数据的回复不参与累计。金额只取接口明确报告的数字，未提供时不估算，也不按模型价格推算。')
     )));
   }
   function click(event) {

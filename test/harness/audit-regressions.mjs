@@ -36,6 +36,32 @@ fixture = fixture.replace('const env = {', `const env = {
 fixture += '\nexport {makeEnv,VARS,settle,goodJson};';
 const { makeEnv, VARS, settle, goodJson } = await import('data:text/javascript;base64,' + Buffer.from(fixture).toString('base64'));
 
+{
+  const env = makeEnv({ vars: VARS({keep:5, chunk:10}) });
+  await settle();
+  const tb = env.W.KamiToolbox, bridge = tb.bridge();
+  eq(tb.historyPolicy(), {batch:true,keepRounds:10,batchRounds:10,pins:[]}, 'Default batch policy on pre-existing config');
+  eq(bridge.cache.enabled(), false, 'Session routing starts disabled');
+  eq(bridge.cache.world().enabled, false, 'World cache optimization starts disabled');
+  bridge.cache.setWorld(true);
+  eq(tb.worldCacheEnabled(), true, 'World switch immediately changes send policy');
+  eq(bridge.cache.world().supported, false, 'Missing sender is reported as unsupported');
+  bridge.cache.setEnabled(true);
+  eq(bridge.cache.enabled(), true, 'Toolbox cache switch takes effect');
+  await bridge.compress.setHistoryMode('off');
+  eq(tb.historyPolicy().batch, false, 'Batch can be disabled');
+  await bridge.compress.setHistoryMode('batch');
+  await bridge.compress.setNumber('batchRounds', 5);
+  eq(tb.historyPolicy().batchRounds, 5, 'Batch size is configurable');
+  eq(tb.historyPolicy().batch, true, 'Batch can be restored');
+  await env.pump(350);
+  eq(env.scriptVars['kami-summarize'].cfg.cacheWorld, true, 'World optimization switch saved with toolbox preferences');
+  const restored = makeEnv({vars:env.scriptVars});
+  await settle();
+  eq(restored.W.KamiToolbox.worldCacheEnabled(), true, 'World optimization survives reload');
+  restored.api().shutdown();
+  env.api().shutdown();
+}
 for (const emitChange of [false, true]) {
   let release, started;
   const ready = new Promise(r => started = r), gate = new Promise(r => release = r);

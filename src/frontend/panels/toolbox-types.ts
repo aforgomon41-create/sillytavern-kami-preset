@@ -45,6 +45,7 @@ export interface LlmApi {
 }
 
 export interface CompressState {
+  batchOn?: boolean; keepRounds?: number; batchRounds?: number;
   roll: { ok: true; enabled: boolean; depth: number } | { ok: false; error: string };
   grandOn: boolean; threshold: number; keep: number; chunk: number;
   pins: number[]; maxFloor: number;
@@ -58,9 +59,10 @@ export interface CompressState {
 }
 export interface CompressApi {
   get(): CompressState;
+  setHistoryMode?(mode: 'batch' | 'roll' | 'off'): Promise<unknown>;
   setRoll(on: boolean): Promise<unknown>;
   setGrand(on: boolean): Promise<unknown>;
-  setNumber(key: 'depth' | 'threshold' | 'keep' | 'chunk', value: number): Promise<unknown>;
+  setNumber(key: 'keepRounds' | 'batchRounds' | 'depth' | 'threshold' | 'keep' | 'chunk', value: number): Promise<unknown>;
   run(): Promise<unknown>;
   unhideAll(): Promise<unknown>;
   clearData(): Promise<unknown>;
@@ -414,6 +416,22 @@ export interface ImageGenBridge {
 }
 export interface ToolboxBridge extends Live {
   compress: CompressApi;
+  cache?: {
+    world?(): { enabled: boolean; supported: boolean; report: {
+      total: number; candidates: number; moved: number; enabled: boolean; changes: number | null;
+      details: Array<{ name: string; state: string; change: string }>;
+    } | null };
+    setWorld?(on: boolean): void;
+    enabled(): boolean;
+    setEnabled(on: boolean): void;
+    status(): { supported: boolean; route: string; note: string };
+    stats(): {
+      input: number; hit: number; samples: number; rows: number;
+      costUsd: number | null; costSamples: number;
+      last: { input: number | null; hit: number | null; provider?: string; model?: string; costUsd?: number } | null;
+    } | null;
+    subscribe(fn: () => void): () => void;
+  };
   llm: LlmApi;
   llmPool?: { list(): Array<{ name: string; source: string; apiurl: string; hasKey: boolean; model: string }>; get(name: string): unknown };
   search: SearchApi | null;

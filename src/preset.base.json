@@ -205,13 +205,29 @@
             "maxDepth": null,
             "minDepth": 1,
             "placement": [
-              1,
-              2
+              1
             ],
             "promptOnly": true,
             "replaceString": "",
             "runOnEdit": false,
             "scriptName": "屏蔽|图片与<god>(仅保留一楼)",
+            "substituteRegex": 0,
+            "trimStrings": []
+          },
+          {
+            "disabled": false,
+            "findRegex": "/<god>[\\s\\S]*?</god>/gm",
+            "id": "59604fe2-318a-48c5-b322-ad7afe614948",
+            "markdownOnly": false,
+            "maxDepth": null,
+            "minDepth": 1,
+            "placement": [
+              2
+            ],
+            "promptOnly": true,
+            "replaceString": "",
+            "runOnEdit": false,
+            "scriptName": "屏蔽|历史回复中的<god>",
             "substituteRegex": 0,
             "trimStrings": []
           },
@@ -233,7 +249,7 @@
             "trimStrings": []
           },
           {
-            "disabled": false,
+            "disabled": true,
             "findRegex": "/<medium>[\\s\\S]*?<\\/medium>/gs",
             "id": "c9f59db1-483b-4a08-a604-2d0489fff812",
             "markdownOnly": false,
@@ -259,7 +275,7 @@
             "placement": [
               2
             ],
-            "promptOnly": true,
+            "promptOnly": false,
             "replaceString": "",
             "runOnEdit": true,
             "scriptName": "隐藏+屏蔽|行动选项数据",
@@ -267,7 +283,7 @@
             "trimStrings": []
           },
           {
-            "disabled": false,
+            "disabled": true,
             "findRegex": "/(<(summary|char_setting|world_threads|search_results)>[\\s\\S]*?<\\/\\2>)|(?:(?!<(?:summary|char_setting|world_threads|search_results)>)[\\s\\S])+|[\\s\\S]/g",
             "id": "0c74198f-1acc-43e3-8d88-d776d7242b89",
             "markdownOnly": false,
@@ -485,13 +501,29 @@
         "maxDepth": null,
         "minDepth": 1,
         "placement": [
-          1,
-          2
+          1
         ],
         "promptOnly": true,
         "replaceString": "",
         "runOnEdit": false,
         "scriptName": "屏蔽|图片与<god>(仅保留一楼)",
+        "substituteRegex": 0,
+        "trimStrings": []
+      },
+      {
+        "disabled": false,
+        "findRegex": "/<god>[\\s\\S]*?</god>/gm",
+        "id": "59604fe2-318a-48c5-b322-ad7afe614948",
+        "markdownOnly": false,
+        "maxDepth": null,
+        "minDepth": 1,
+        "placement": [
+          2
+        ],
+        "promptOnly": true,
+        "replaceString": "",
+        "runOnEdit": false,
+        "scriptName": "屏蔽|历史回复中的<god>",
         "substituteRegex": 0,
         "trimStrings": []
       },
@@ -513,7 +545,7 @@
         "trimStrings": []
       },
       {
-        "disabled": false,
+        "disabled": true,
         "findRegex": "/<medium>[\\s\\S]*?<\\/medium>/gs",
         "id": "c9f59db1-483b-4a08-a604-2d0489fff812",
         "markdownOnly": false,
@@ -539,7 +571,7 @@
         "placement": [
           2
         ],
-        "promptOnly": true,
+        "promptOnly": false,
         "replaceString": "",
         "runOnEdit": true,
         "scriptName": "隐藏+屏蔽|行动选项数据",
@@ -547,7 +579,7 @@
         "trimStrings": []
       },
       {
-        "disabled": false,
+        "disabled": true,
         "findRegex": "/(<(summary|char_setting|world_threads|search_results)>[\\s\\S]*?<\\/\\2>)|(?:(?!<(?:summary|char_setting|world_threads|search_results)>)[\\s\\S])+|[\\s\\S]/g",
         "id": "0c74198f-1acc-43e3-8d88-d776d7242b89",
         "markdownOnly": false,

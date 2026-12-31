@@ -249,14 +249,25 @@ function Compress({ bridge }: { bridge: ToolboxBridge }): React.JSX.Element {
         {s.lastError ? <Note tone="danger">{s.lastError}</Note> : null}
       </div>
 
-      <SettingSection title={C.mode.section} badge={<Badge>可同时开</Badge>}>
+      <SettingSection title={C.mode.section}>
         <ChoiceGrid min={220}>
+          {api.setHistoryMode && <ChoiceCard multi selected={!!s.batchOn} onSelect={() => swallow(api.setHistoryMode!(s.batchOn ? 'off' : 'batch'))} title="分批压缩" meta={s.batchOn ? '已开启' : '已关闭'}>攒够一批再把旧回复换成已有小总结，减少反复改写历史。缺少摘要的楼层保留原文。</ChoiceCard>}
           <ChoiceCard multi selected={roll.ok && roll.enabled} disabled={!roll.ok} onSelect={() => swallow(api.setRoll(!(roll.ok && roll.enabled)))} title={C.mode.rollTitle}
             meta={roll.ok ? (roll.enabled ? fill(C.mode.rollDepthLine, { n: roll.depth }) : C.mode.off) : roll.error}>{C.mode.rollNote}</ChoiceCard>
           <ChoiceCard multi selected={s.grandOn} onSelect={() => swallow(api.setGrand(!s.grandOn))} title={C.mode.grandTitle} meta={s.grandOn ? C.mode.on : C.mode.off}>{C.mode.grandNote}</ChoiceCard>
         </ChoiceGrid>
       </SettingSection>
 
+      {api.setHistoryMode && <Note>分批和滚动只能选一种，再点一次可关闭。超限压缩可独立开启。</Note>}
+      {s.batchOn && (
+        <SettingSection title="分批压缩参数">
+          <SettingRow label="至少保留" help="保留最近的完整回复。一条 AI 回复计为一轮，用户消息照常发送。"
+            control={<CommitNum label="保留轮数" value={s.keepRounds ?? 10} onCommit={v => swallow(api.setNumber('keepRounds', v))} />} />
+          <SettingRow label="每批轮数" help="例如保留 10 轮、每批 10 轮，满 20 轮后，下一次发送才压缩最早 10 轮。"
+            control={<CommitNum label="每批轮数" value={s.batchRounds ?? 10} onCommit={v => swallow(api.setNumber('batchRounds', v))} />} />
+          {s.entry.ok && !s.entry.enabled && <Note tone="danger">小总结已关闭。没有摘要的新回复会保留原文。</Note>}
+        </SettingSection>
+      )}
       {roll.ok && roll.enabled ? (
         <SettingSection title={C.roll.section}>
           <SettingRow label={C.roll.depthLabel} help={C.roll.depthHint} control={<CommitNum label={C.roll.depthLabel} value={roll.depth} onCommit={(v) => swallow(api.setNumber('depth', v))} />} />
@@ -882,6 +893,66 @@ function CompressTab({ bridge }: { bridge: ToolboxBridge }): React.JSX.Element {
   useModules(bridge, COMPRESS_MODULES);
   return <Compress bridge={bridge} />;
 }
+const CACHE_MODULES = ['cache'];
+function WorldCacheSettings({ api }: { api: NonNullable<ToolboxBridge['cache']> }): React.JSX.Element | null {
+  const world = api.world?.(), report = world?.report;
+  const [limit, setLimit] = React.useState(12);
+  React.useEffect(() => { setLimit(12); }, [report]);
+  if (!world || !api.setWorld) return null;
+  return <SettingSection title="世界书">
+    <SettingRow label="世界书缓存优化" description="将普通动态条目移到聊天历史之后，不改世界书原文。"
+      help="只处理能核对原文的关键词条目，减少提示词开头的变化。常驻、指定深度和特殊顺序的条目保留原位。调整位置可能改变模型对设定的重视程度。"
+      control={<Switch checked={world.enabled} onCheckedChange={v => api.setWorld?.(v)} aria-label="世界书缓存优化" />} />
+    {!world.supported ? <Note tone="warning">未检测到世界书激活事件，请确认已开启新版「提示词发送修改」脚本。</Note> :
+      !report ? <Note>下一次主模型请求后显示诊断。关闭优化也能查看，不修改世界书。</Note> :
+      <>
+        <Note>上次请求触发 {report.total} 条，{report.enabled ? '已后移 ' + report.moved + ' 条' : '可后移 ' + report.candidates + ' 条，未开启优化'}。
+          {report.enabled !== world.enabled && '新设置从下次请求生效。'}
+          {report.changes === null ? '再发送一次即可比较变化。' : '与前一次相比有 ' + report.changes + ' 条变化。'}
+        </Note>
+        {report.details.length > 0 && <CollapseCard persist={false} title="世界书诊断" meta="变化项优先">
+          <Note>对比当前聊天最近两次请求。条目变化可能影响缓存，实际命中量以接口返回为准。</Note>
+          {report.details.slice(0,limit).map((item,i) => <SettingRow key={i} label={item.name}
+            description={item.change || undefined} control={<Badge>{item.state}</Badge>} />)}
+          {report.details.length > limit && <Button size="sm" onClick={() => setLimit(n => n+12)}>再显示 12 条</Button>}
+        </CollapseCard>}
+      </>}
+  </SettingSection>;
+}
+function CacheTab({ bridge }: { bridge: ToolboxBridge }): React.JSX.Element {
+  useModules(bridge, CACHE_MODULES);
+  const api = bridge.cache;
+  const [, reload] = React.useReducer((i: number) => i + 1, 0);
+  React.useEffect(() => api?.subscribe(reload), [api]);
+  if (!api) return <Missing what="新版「工具箱」脚本" />;
+  const stats = api.stats(), last = stats?.last, route = api.status();
+  const rate = (hit?: number | null, input?: number | null) =>
+    input && hit != null ? (100 * hit / input).toFixed(1) + '%' : '未提供';
+  const money = (n?: number | null) => n == null ? '未提供' : n.toLocaleString('en-US', {
+    style:'currency', currency:'USD', minimumFractionDigits:2, maximumFractionDigits:8
+  });
+  return <Stack>
+    <SettingSection title="缓存命中" badge={<Badge>主模型</Badge>}>
+      <SettingRow label="最近回复" help={[last?.provider, last?.model].filter(Boolean).join(' · ') || '暂无来源记录'}
+        control={<strong>{rate(last?.hit, last?.input)}</strong>} />
+      <SettingRow label="当前聊天" help={stats ? '有效记录 ' + stats.samples + ' / ' + stats.rows + ' 条，按输入量加权' : '请启用消息前端获取用量'}
+        control={<strong>{rate(stats?.hit, stats?.input)}</strong>} />
+      {stats && stats.samples > 0 && <Note>已命中 {stats.hit.toLocaleString()} / {stats.input.toLocaleString()} 个输入 token。</Note>}
+    </SettingSection>
+    <SettingSection title="接口报告费用">
+      <SettingRow label="最近回复" control={<strong>{money(last?.costUsd)}</strong>} />
+      <SettingRow label="已报告小计" help={'当前候选中有费用记录的回复 ' + (stats?.costSamples || 0) + ' / ' + (stats?.rows || 0) + ' 条'}
+        control={<strong>{money(stats?.costSamples ? stats.costUsd : null)}</strong>} />
+      <Note>仅统计能确认来源的 OpenRouter 美元费用。未返回金额的请求、已切走的候选和独立后台调用不计入小计。最终扣费以供应商账单为准。</Note>
+    </SettingSection>
+    <WorldCacheSettings api={api} />
+    <SettingSection title="会话路由">
+      <SettingRow label="固定会话标识" help="支持的接口会收到同一聊天专用的匿名 session_id，帮助连续请求使用同一路由。缓存命中仍由供应商决定。"
+        control={<Switch checked={api.enabled()} onCheckedChange={v => api.setEnabled(v)} aria-label="固定会话标识 session_id" />} />
+      <Note>{route.note}{(route.route === 'native-openrouter' || route.route === 'custom-other') && '（https://openrouter.ai/api/v1）'}</Note>
+    </SettingSection>
+  </Stack>;
+}
 function SearchTab({ bridge, openManual }: { bridge: ToolboxBridge; openManual: () => void }): React.JSX.Element {
   useModules(bridge, SEARCH_MODULES);
   return <Search bridge={bridge} openManual={openManual} />;
@@ -950,6 +1021,7 @@ export function ToolboxPanel({ toolbox, other, update, onMigrate, onClose, onMan
       <Panel onNarrowChange={setNarrow} title="工具箱" onClose={onClose} defaultSize={defaultSize}>
         <Tabs label="工具箱" swipe={compact} sticky sidebar={compact ? undefined : 'tabs'} value={tab} onValueChange={setTab} items={[
           { value: 'compress', label: tabLabel('archive', '压缩'), content: toolbox ? <CompressTab bridge={toolbox} /> : missing },
+          { value: 'cache', label: tabLabel('layers', '缓存命中'), content: toolbox ? <CacheTab bridge={toolbox} /> : missing },
           { value: 'search', label: tabLabel('search', '网络搜索'), content: toolbox ? <SearchTab bridge={toolbox} openManual={() => { if (onManualSearch) { onManualSearch(); } }} /> : missing },
           { value: 'postproc', label: tabLabel('wand', '二次处理'), content: toolbox?.postproc ? (
             <PostProcTab bridge={toolbox} notify={notify} onJump={jumpTab} />

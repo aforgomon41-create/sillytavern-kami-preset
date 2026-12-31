@@ -55,7 +55,7 @@ test('完整天气在压缩前不重复，压缩后只补气象，重抽与切�
   const wx = { 天空:'阴', 降水:'雪', 强度:'大', 风力:5, 气温:-6, 能见度:'薄雾', 特殊:['雷电'] };
   const raw = conversation(wx, -6)[1].content + '<content>不回填私密原文</content><summary>摘要</summary>';
   const reg = preset.extensions.regex_scripts.find(x => x.scriptName.startsWith('压缩|摘要/设定'));
-  assert.ok(!reg.disabled && reg.promptOnly && reg.minDepth === 20);
+  assert.ok(reg.disabled && reg.promptOnly && reg.minDepth === 20, '默认使用分批，只有选择滚动模式才启用旧正则');
   const reduced = raw.replace(new RegExp(reg.findRegex.slice(1, -2), 'g'), reg.replaceString);
   assert.equal(reduced, '<summary>摘要</summary>');
   const ctx = { chatId:'A', chat:[{ mes:raw }], extensionSettings:{} };

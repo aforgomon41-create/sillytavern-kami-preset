@@ -362,6 +362,9 @@ export function expandPanelGestures(root, code) {
   for (const [mark, file] of [
     ['RESPONSE_PIPELINE','_response-pipeline.js'],
     ['CACHE_USAGE','_cache-usage.js'],
+    ['CACHE_SESSION','_cache-session.js'],
+    ['CACHE_HISTORY','_cache-history.js'],
+    ['CACHE_WORLD','_cache-world.js'],
     ['CACHE_METER','_cache-meter.js'],
     ['RESPONSE_TRANSPORT','_response-transport.js'],
     ['REASONING_REFERENCES','_reasoning-references.js'],
