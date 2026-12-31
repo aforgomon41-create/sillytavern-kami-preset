@@ -371,10 +371,12 @@ test('⑥ ChatFrontend.images() 与第三方 image### 插件共存时不往末�
   });
 
   // 场景 B：无第三方生图插件，原文合并导致段落未命中 → 仍正常挂载兜底卡
+  let owner = makeSlotApi(), starts = 0, stops = 0;
+  owner.subscribeSlot = () => { starts++; return () => { stops++; }; };
   const envSolo = makeEnv({
     mesHtml: '<p>正文内容。</p>',
     rawMes: '<content>正文内容。image###1girl, sunset###</content>',
-    imageSlots: makeSlotApi
+    imageSlots: () => owner
   });
   await withDomGlobals(envSolo.dom, async () => {
     await act(async () => {
@@ -382,7 +384,15 @@ test('⑥ ChatFrontend.images() 与第三方 image### 插件共存时不往末�
       await flushMicrotasks();
     });
     assert.equal(envSolo.mesBlock.querySelectorAll('[data-kami-img-host]').length, 1, '无第三方生图插件时兜底卡仍正常挂载');
+    assert.equal(starts, 1);
+    await act(async () => { envSolo.cf.rescan(); await flushMicrotasks(); });
+    assert.equal(starts, 1, '相同图片服务不重复订阅');
+    owner = {...owner};
+    await act(async () => { envSolo.cf.rescan(); await flushMicrotasks(); });
+    assert.equal(stops, 1, '切换预设时释放旧服务');
+    assert.equal(starts, 2, '槽位和原文相同也重新订阅新服务');
     await act(async () => { envSolo.cf.stop(); await flushMicrotasks(); });
+    assert.equal(stops, 2);
   });
 });
 

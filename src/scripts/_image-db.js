@@ -45,14 +45,62 @@ export function createKamiImageDb(env) {
   var dbFactory = env.indexedDB || (typeof indexedDB !== 'undefined' ? indexedDB : null);
   var dbName = env.dbName || IMAGE_DB_NAME;
   var nav = env.navigator || (typeof navigator !== 'undefined' ? navigator : null);
-  var dbPromise = null;
+  var dbPromise = null, connection = null, disposed = false, waitTimer = null;
+  var marker = dbName + ':defer-v4';
+  // 旧预设的 iframe 已被销毁时，父页持有的 v2/v3 连接可能再也收不到关闭回调。
+  // 首次遇到旧库时沿用原格式读写，本页反复切换也不申请升级。刷新后再原子迁移。
+  async function openVersion() {
+    if (!env.host || typeof dbFactory.databases !== 'function') return IMAGE_DB_VER;
+    var old;
+    try { old = (await dbFactory.databases()).find(function (d) { return d.name === dbName; }); }
+    catch (e) { return IMAGE_DB_VER; }
+    if (!old || (old.version !== 2 && old.version !== 3)) return IMAGE_DB_VER;
+    try {
+      var page = String(env.host.performance.timeOrigin);
+      var storage = env.host.sessionStorage;
+      var prior = storage.getItem(marker);
+      if (prior && prior !== page) return IMAGE_DB_VER;
+      storage.setItem(marker, page);
+    } catch (e) { /* 禁用会话存储时保持旧格式可用 */ }
+    return old.version;
+  }
+  function clearWait() {
+    if (waitTimer != null) { clearTimeout(waitTimer); waitTimer = null; }
+  }
+  function dispose() {
+    disposed = true;
+    clearWait();
+    if (connection) connection.close();
+    connection = null;
+    dbPromise = null;
+  }
+  function legacy(db) { return db && (db.version === 2 || db.version === 3); }
 
   function openDb() {
     if (!dbFactory) { return Promise.reject(new Error('当前环境不支持 IndexedDB')); }
+    if (disposed) return Promise.reject(new Error("图片库连接已关闭"));
     if (dbPromise) { return dbPromise; }
-    dbPromise = new Promise(function (resolve, reject) {
-      var req = dbFactory.open(dbName, IMAGE_DB_VER);
+    var warned = false;
+    function blocked() {
+      if (disposed || warned || !env.onBlocked) return;
+      warned = true;
+      env.onBlocked();
+    }
+    if (env.onBlocked) waitTimer = setTimeout(blocked, 8000);
+    dbPromise = openVersion().then(function (version) {
+      if (disposed) throw new Error('图片库连接已关闭');
+      return connect(version, blocked);
+    }).catch(function (e) { clearWait(); dbPromise = null; throw e; });
+    return dbPromise;
+  }
+
+  function connect(version, blocked) {
+    return new Promise(function (resolve, reject) {
+      var req = dbFactory.open(dbName, version);
+      req.onblocked = blocked;
       req.onupgradeneeded = function (ev) {
+        clearWait();
+        if (disposed) { req.transaction.abort(); return; }
         var db = req.result;
         var tx = req.transaction || null;
         var oldVersion = (ev && typeof ev.oldVersion === 'number') ? ev.oldVersion : 0;
@@ -128,17 +176,27 @@ export function createKamiImageDb(env) {
       };
       req.onsuccess = function () {
         var db = req.result;
-        db.onversionchange = function () { try { db.close(); } catch (e) { } dbPromise = null; };
+        clearWait();
+        if (disposed) { db.close(); reject(new Error('图片库连接已关闭')); return; }
+        connection = db;
+        if (env.host && db.version === IMAGE_DB_VER) {
+          try { env.host.sessionStorage.removeItem(marker); } catch (e) { }
+        }
+        db.onversionchange = function () {
+          db.close();
+          if (connection === db) { connection = null; dbPromise = null; }
+        };
         resolve(db);
       };
-      req.onerror = function () { dbPromise = null; reject(req.error || new Error('打开图片数据库失败')); };
+      req.onerror = function () { reject(req.error || new Error('打开图片数据库失败')); };
     });
-    return dbPromise;
   }
 
   function withTx(stores, mode, fn) {
     return openDb().then(function (db) {
       return new Promise(function (resolve, reject) {
+        if (disposed) { reject(new Error('图片库连接已关闭')); return; }
+        if (legacy(db)) stores = stores.filter(function (s) { return s !== 'image_blobs' && s !== 'tag_dict_entries'; });
         var tx = db.transaction(stores, mode);
         var settled = false, result;
         tx.oncomplete = function () { if (!settled) { settled = true; resolve(result); } };
@@ -195,7 +253,7 @@ export function createKamiImageDb(env) {
 
   function deleteImageRec(tx, id) {
     var reqs = [idbWrap(tx.objectStore('images').delete(id))];
-    reqs.push(idbWrap(tx.objectStore('image_blobs').delete(id)));
+    if (!legacy(tx.db)) reqs.push(idbWrap(tx.objectStore('image_blobs').delete(id)));
     return reqs;
   }
 
@@ -225,8 +283,8 @@ export function createKamiImageDb(env) {
     };
     var meta = metaOnly(rec, true);
     return withTx(['images', 'image_blobs', 'slots'], 'readwrite', async function (tx) {
-      await idbWrap(tx.objectStore('images').put(meta));
-      await idbWrap(tx.objectStore('image_blobs').put({ id: imageId, blob: entry.blob || null, thumbBlob: entry.thumbBlob || null }));
+      await idbWrap(tx.objectStore('images').put(legacy(tx.db) ? rec : meta));
+      if (!legacy(tx.db)) await idbWrap(tx.objectStore('image_blobs').put({ id: imageId, blob: entry.blob || null, thumbBlob: entry.thumbBlob || null }));
       var slot = null;
       if (slotKey) {
         var ss = tx.objectStore('slots');
@@ -249,7 +307,7 @@ export function createKamiImageDb(env) {
     return withTx(['images', 'image_blobs'], 'readonly', async function (tx) {
       var pair = await Promise.all([
         idbWrap(tx.objectStore('images').get(id)),
-        idbWrap(tx.objectStore('image_blobs').get(id))
+        legacy(tx.db) ? null : idbWrap(tx.objectStore('image_blobs').get(id))
       ]);
       var meta = pair[0], blobs = pair[1];
       if (!meta && !blobs) { return undefined; }
@@ -280,7 +338,7 @@ export function createKamiImageDb(env) {
     var want = opts.variant === 'full' ? 'full' : 'thumb';
     return withTx(['images', 'image_blobs'], 'readonly', async function (tx) {
       var blobs = null;
-      try { blobs = await idbWrap(tx.objectStore('image_blobs').get(id)); } catch (e) { blobs = null; }
+      if (!legacy(tx.db)) blobs = await idbWrap(tx.objectStore('image_blobs').get(id));
       if (!blobs) {
         /* 旧库尚未拆分时兼容内嵌 Blob 的记录 */
         var rec = await idbWrap(tx.objectStore('images').get(id));
@@ -486,8 +544,6 @@ export function createKamiImageDb(env) {
     return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var gs = tx.objectStore('galleries');
       var ss = tx.objectStore('slots');
-      var imgs = tx.objectStore('images');
-      var blobs = tx.objectStore('image_blobs');
       var pair = await Promise.all([idbWrap(gs.getAll()), idbWrap(ss.getAll())]);
       var galleries = pair[0];
       var slots = pair[1];
@@ -496,8 +552,7 @@ export function createKamiImageDb(env) {
       var reqs = [];
       for (var id of targetSet) {
         if (prot.has(id)) { skipped++; continue; }
-        reqs.push(idbWrap(imgs.delete(id)));
-        reqs.push(idbWrap(blobs.delete(id)));
+        reqs.push(...deleteImageRec(tx, id));
         deleted.add(id);
       }
       if (deleted.size) {
@@ -607,8 +662,6 @@ export function createKamiImageDb(env) {
     return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var gs = tx.objectStore('galleries');
       var ss = tx.objectStore('slots');
-      var imgs = tx.objectStore('images');
-      var blobs = tx.objectStore('image_blobs');
       var readPair = await Promise.all([idbWrap(gs.getAll()), idbWrap(ss.getAll())]);
       var allGalleries = readPair[0];
       var slots = readPair[1];
@@ -627,8 +680,7 @@ export function createKamiImageDb(env) {
         for (var i = 0; i < candidates.length; i++) {
           var id = candidates[i];
           if (!id || stillProtected.has(id) || removedSet.has(id)) { continue; }
-          reqs.push(idbWrap(imgs.delete(id)));
-          reqs.push(idbWrap(blobs.delete(id)));
+          reqs.push(...deleteImageRec(tx, id));
           removedSet.add(id);
         }
         if (removedSet.size) {
@@ -661,11 +713,9 @@ export function createKamiImageDb(env) {
   function clearCache(opts) {
     opts = opts || {};
     return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
-      var imgs = tx.objectStore('images');
-      var blobs = tx.objectStore('image_blobs');
       var ss = tx.objectStore('slots');
       var gs = tx.objectStore('galleries');
-      var triple = await Promise.all([idbWrap(imgs.getAll()), idbWrap(gs.getAll()), idbWrap(ss.getAll())]);
+      var triple = await Promise.all([idbWrap(tx.objectStore('images').getAll()), idbWrap(gs.getAll()), idbWrap(ss.getAll())]);
       var rows = triple[0];
       var galleries = triple[1];
       var slots = triple[2];
@@ -677,8 +727,7 @@ export function createKamiImageDb(env) {
         if (!r) { continue; }
         if (opts.chatId && r.chatId !== opts.chatId) { continue; }
         if (r.source === 'preview' || prot.has(r.id)) { skippedProtectedCount++; continue; }
-        reqs.push(idbWrap(imgs.delete(r.id)));
-        reqs.push(idbWrap(blobs.delete(r.id)));
+        reqs.push(...deleteImageRec(tx, r.id));
         deleted.add(r.id);
         freedBytes += (r.bytes || blobBytes(r.blob));
       }
@@ -767,7 +816,7 @@ export function createKamiImageDb(env) {
     return withTx(['tag_dicts', 'tag_dict_entries'], 'readonly', async function (tx) {
       var pair = await Promise.all([
         idbWrap(tx.objectStore('tag_dicts').get(id)),
-        idbWrap(tx.objectStore('tag_dict_entries').get(id))
+        legacy(tx.db) ? null : idbWrap(tx.objectStore('tag_dict_entries').get(id))
       ]);
       var meta = pair[0], entries = pair[1];
       if (!meta && !entries) { return null; }
@@ -782,6 +831,7 @@ export function createKamiImageDb(env) {
     if (!rec || !rec.id) { return Promise.resolve(null); }
     var meta = tagMetaOnly(rec);
     return withTx(['tag_dicts', 'tag_dict_entries'], 'readwrite', async function (tx) {
+      if (legacy(tx.db)) return idbWrap(tx.objectStore('tag_dicts').put(rec));
       await idbWrap(tx.objectStore('tag_dicts').put(meta));
       if (Array.isArray(rec.entries)) {
         await idbWrap(tx.objectStore('tag_dict_entries').put({ id: rec.id, entries: rec.entries }));
@@ -795,7 +845,7 @@ export function createKamiImageDb(env) {
     return withTx(['tag_dicts', 'tag_dict_entries'], 'readwrite', async function (tx) {
       await Promise.all([
         idbWrap(tx.objectStore('tag_dicts').delete(id)),
-        idbWrap(tx.objectStore('tag_dict_entries').delete(id))
+        legacy(tx.db) ? null : idbWrap(tx.objectStore('tag_dict_entries').delete(id))
       ]);
     }).then(function () { return true; });
   }
@@ -813,8 +863,6 @@ export function createKamiImageDb(env) {
     if (!key) { return Promise.resolve({ deletedSlot: false, deletedImages: [] }); }
     return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var ss = tx.objectStore('slots');
-      var imgs = tx.objectStore('images');
-      var blobs = tx.objectStore('image_blobs');
       var triple = await Promise.all([idbWrap(ss.getAll()), idbWrap(tx.objectStore('galleries').getAll())]);
       var allSlots = triple[0];
       var galleries = triple[1];
@@ -844,8 +892,7 @@ export function createKamiImageDb(env) {
           var imgId = candidates[i];
           if (!imgId || prot.has(imgId) || usedElsewhere.has(imgId) || seenDel.has(imgId)) { continue; }
           seenDel.add(imgId);
-          reqs.push(idbWrap(imgs.delete(imgId)));
-          reqs.push(idbWrap(blobs.delete(imgId)));
+          reqs.push(...deleteImageRec(tx, imgId));
           deletedImages.push(imgId);
         }
       }
@@ -860,8 +907,6 @@ export function createKamiImageDb(env) {
     if (!p) { return Promise.resolve({ deletedSlots: [], deletedImages: [] }); }
     return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var ss = tx.objectStore('slots');
-      var imgs = tx.objectStore('images');
-      var blobs = tx.objectStore('image_blobs');
       var pair = await Promise.all([idbWrap(ss.getAll()), idbWrap(tx.objectStore('galleries').getAll())]);
       var allSlots = pair[0];
       var galleries = pair[1];
@@ -904,8 +949,7 @@ export function createKamiImageDb(env) {
         for (var c = 0; c < candidates.length; c++) {
           var imgId = candidates[c];
           if (!imgId || prot.has(imgId) || usedElsewhere.has(imgId)) { continue; }
-          reqs.push(idbWrap(imgs.delete(imgId)));
-          reqs.push(idbWrap(blobs.delete(imgId)));
+          reqs.push(...deleteImageRec(tx, imgId));
           deletedImages.push(imgId);
         }
       }
@@ -915,6 +959,7 @@ export function createKamiImageDb(env) {
   }
 
   return {
+    dispose: dispose,
     saveGeneratedImage: saveGeneratedImage,
     getImage: getImage,
     getImageMeta: getImageMeta,

@@ -135,7 +135,13 @@ export function openToolbox(key, sub) {
     MANUAL_SEARCH_UI.ping();
     /* SOLVE Kernel v1（'kami' 命名空间）+ IndexedDB 图片库 + 生图服务 + 二次处理中心 */
     try {
-      IMAGE_DB = createKamiImageDb({ indexedDB: HOST.indexedDB || (typeof indexedDB !== 'undefined' ? indexedDB : null), navigator: HOST.navigator || (typeof navigator !== 'undefined' ? navigator : null) });
+      IMAGE_DB = createKamiImageDb({
+        host: HOST, indexedDB: HOST.indexedDB || (typeof indexedDB !== 'undefined' ? indexedDB : null),
+        navigator: HOST.navigator || (typeof navigator !== 'undefined' ? navigator : null),
+        onBlocked: function () {
+          if (!disposed) toast('warning', '图片库仍在等待连接。请关闭其他酒馆标签页，再刷新当前页面，无需清理图片缓存。', '生图');
+        }
+      });
     } catch (e) { log('图片数据库初始化失败：' + msgOf(e)); IMAGE_DB = null; }
     try {
       if (HOST.KamiSolve && typeof HOST.KamiSolve.dispose === 'function') {
@@ -270,6 +276,7 @@ export function openToolbox(key, sub) {
         onChanged: function () { bridgeNotify('image'); }
       });
       HOST.KamiImageGen = IMAGE_GEN;
+      IMAGE_GEN.notifySlotsChanged();
     } catch (e) { log('生图服务初始化失败：' + msgOf(e)); IMAGE_GEN = null; }
     try {
       POSTPROC = createKamiPostProcService({
@@ -392,13 +399,14 @@ export function openToolbox(key, sub) {
   }
 
   function disposeToolboxServices() {
+    // 新工具箱可能已经接管父页。旧脚本迟到的注销只能移除自己的引用。
+    try { if (POSTPROC && HOST.KamiPostProc === POSTPROC) { delete HOST.KamiPostProc; } } catch (e) { }
+    try { if (IMAGE_GEN && HOST.KamiImageGen === IMAGE_GEN) { delete HOST.KamiImageGen; } } catch (e) { }
+    try { if (SOLVE_BRIDGE && HOST.KamiSolve === SOLVE_BRIDGE) { delete HOST.KamiSolve; } } catch (e) { }
     if (POSTPROC) { try { POSTPROC.shutdown(); } catch (e) { } POSTPROC = null; }
     if (IMAGE_GEN) { try { IMAGE_GEN.shutdown(); } catch (e) { } IMAGE_GEN = null; }
     if (SOLVE_BRIDGE) { try { SOLVE_BRIDGE.dispose(); } catch (e) { } SOLVE_BRIDGE = null; }
-    IMAGE_DB = null;
-    try { if (HOST.KamiPostProc) { delete HOST.KamiPostProc; } } catch (e5) { }
-    try { if (HOST.KamiImageGen) { delete HOST.KamiImageGen; } } catch (e6) { }
-    try { if (HOST.KamiSolve) { delete HOST.KamiSolve; } } catch (e7) { }
+    if (IMAGE_DB) { try { IMAGE_DB.dispose(); } catch (e) { } IMAGE_DB = null; }
     if (MANUAL_SEARCH_UI) { try { MANUAL_SEARCH_UI.dispose(); } catch (e) { } MANUAL_SEARCH_UI = null; }
     if (SEARCH) { try { SEARCH.shutdown(); } catch (e) { } SEARCH = null; }
     try { if (HOST.KamiToolbox && HOST.KamiToolbox.__instance === INSTANCE_ID) { delete HOST.KamiToolbox; } } catch (e3) { }

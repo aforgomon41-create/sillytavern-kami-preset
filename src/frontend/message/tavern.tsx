@@ -898,6 +898,7 @@ export class ChatFrontend {
     }
   }
   private readonly hasImgNodes = new WeakSet<Element>();
+  private readonly imageOwners = new WeakMap<HTMLElement, ImageSlotApi>();
   private images(text: HTMLElement, id: number, msg: TavernMessage, streaming: boolean, editing: boolean): void {
     if (editing) {
       if (this.hasImgNodes.has(text)) { this.dropImages(text); this.hasImgNodes.delete(text); }
@@ -1075,6 +1076,12 @@ export class ChatFrontend {
       const h = ordered[i]!;
       const sl = mounted.get(h)!;
       const seq = i + 1;
+      // 切预设时楼号和内容可以不变，但旧服务已撤销图片地址，必须重新订阅。
+      if (this.imageOwners.get(h) !== api) {
+        this.imageOwners.set(h, api);
+        const surface = this.surfaces.get(h);
+        if (surface) surface.last = '';
+      }
       this.paint(h, 'img|' + sl.slotKey + '|' + seq + '/' + total + '|' + hashText(JSON.stringify(sl)), <MsgImageCard api={api} slot={sl} seq={seq} total={total} dialogPortal={portal} />);
     }
     if (!keepKeys.size && !keepHidden.size) { this.hasImgNodes.delete(text); }

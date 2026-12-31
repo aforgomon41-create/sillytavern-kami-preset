@@ -429,4 +429,27 @@ const has = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
   }
 }
 
+// 模拟刚切换预设，内存还没有图。只统计入队次数，禁止发起真实请求。
+{
+  const ctx={chatId:'chat',chat:[{swipe_id:0}]};
+  let jobs=0, reads=0;
+  const apiHost={setTimeout,clearTimeout,AbortController:class extends AbortController {
+    constructor(){super();jobs++;}
+  }};
+  const svc=createKamiImageService({host:apiHost,context:()=>ctx,db:{
+    async getSlot(k){reads++;if(k==='error')throw Error('数据库正忙');return k==='old'?{history:['img']}:null;}
+  },localStorage:()=>null,deferScope:true,fetcher:async()=>{throw Error('离线测试不可联网');}});
+  svc.bridge().configure({enabled:true,autoGenerateLatest:true});
+  const api=svc.slotApi();
+  const send=k=>api.maybeAutoTriggerFloor(0,{wrapperBlocks:[{slotKey:k,parsed:{}}]});
+  await Promise.all([send('old'),send('old'),send('error')]);
+  eq([jobs,reads],[0,2],'热切换后先查原图，旧槽位、读取失败都不自动重绘，重复请求只查一次');
+  const changing=send('stale');ctx.chat[0].swipe_id++;
+  await changing;
+  eq(jobs,0,'等待图片库时切候选不触发生图');
+  await Promise.all([send('new'),send('new')]);
+  eq(jobs,1,'确认无历史的新槽位只自动生成一次');
+  svc.shutdown();
+}
+
 console.log('✓ 生图性能（元数据分页 / 旧库迁移 / 缩略图与缓存 / 按页快照）：' + count + ' 项通过');

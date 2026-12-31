@@ -1698,18 +1698,29 @@ export function createKamiImageService(env) {
   }
 
   function maybeAutoTriggerFloor(mesId, slots) {
-    if (!state.enabled || !state.autoGenerateLatest) { return; }
+    if (disposed || !db || !state.enabled || !state.autoGenerateLatest) return;
     var ctx = contextFn();
-    if (!ctx || !ctx.chat || mesId !== ctx.chat.length - 1) { return; }
+    if (!ctx || !ctx.chat || mesId !== ctx.chat.length - 1) return;
+    var message = ctx.chat[mesId], chatId = ctx.chatId, swipe = message && message.swipe_id;
     var all = (slots.wrapperBlocks || []).concat(slots.postprocItems || []);
-    for (var i = 0; i < all.length; i++) {
-      var s = all[i];
-      if (autoTriggered.has(s.slotKey)) { continue; }
-      var cached = slotMetaCache[s.slotKey];
-      if (cached && cached.history && cached.history.length) { autoTriggered.add(s.slotKey); continue; }
-      autoTriggered.add(s.slotKey);
-      generate(s);
-    }
+    // 热切换时新服务的内存缓存为空。必须先确认图片库里也没有历史，避免重复付费生图。
+    return Promise.all(all.map(async function (slot) {
+      var key = slot.slotKey, epoch = slotEpoch[key] || 0;
+      if (autoTriggered.has(key)) return;
+      autoTriggered.add(key);
+      var cached = slotMetaCache[key];
+      if (cached && (cached.activeImageId || cached.history?.length)) return;
+      var saved;
+      try { saved = await db.getSlot(key); }
+      catch (e) { return; } // 无法读取时保持原样，仍可以手动生成。
+      if (disposed || !state.enabled || !state.autoGenerateLatest || (slotEpoch[key] || 0) !== epoch) return;
+      if (saved && (saved.activeImageId || saved.history?.length)) return;
+      var now = contextFn();
+      if (!now || now.chatId !== chatId || !now.chat || mesId !== now.chat.length - 1 ||
+          now.chat[mesId] !== message || message?.swipe_id !== swipe) return;
+      if (slotStatus[key] || slotMetaCache[key]?.history?.length) return;
+      return generate(slot);
+    }));
   }
 
   function configure(patch) {
