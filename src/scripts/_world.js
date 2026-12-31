@@ -218,13 +218,20 @@ export function createWorldEngine(env) {
       }
     }
     var info = env.api().solveStatus();
-    return {scene:scene,chatId:String(ctx.chatId || ''),ready:info.ready,error:info.error || '',
+    return {scene:scene,chatId:String(ctx.chatId || ''),ready:info.ready,error:info.waitingForHistory ? '' : info.error || '',
+      canRefreshHistory:!!info.canRefreshHistory,
       world:f.world,archive:f.archive,events:env.api().list(),settings:s,stories:stories,
       characters:Object.entries(n.characters || {}).map(function (entry) {
         return Object.assign({},entry[1],{id:entry[0],name:entry[1].name || entry[0],avatar:avatar(ctx,entry[1])});
       }),
       debug:!s.debug || s.mode==='hero' ? {} : {'无聊值':n.boredom || 0,'推进系数':roll.pace,'上轮触发概率':roll.odds==null ? '—' : roll.odds+'%',
         '冲突强度':roll.intensity || '未触发','候选方向':(roll.directions || []).join('、'),'抽取角色':(roll.ids || []).join('、')}};
+  }
+  async function retryRead(chatId) {
+    if (!solve || !chatId || (env.context() || {}).chatId !== chatId) return false;
+    if (solve.ready()) return true;
+    if (solve.refreshHistory && solve.status().canRefreshHistory) return solve.refreshHistory(chatId);
+    return solve.connect ? solve.connect() : false;
   }
   async function saveCharacter(id,patch) {
     if (!solve || !solve.ready() || !worldId(id)) throw new Error('请检查当前聊天或角色 ID');
@@ -381,5 +388,5 @@ export function createWorldEngine(env) {
     return valid;
   }
   return {dispatch:dispatch,prepare:prepare,protectHero:protectHero,flags:flags,clear:function () {pending=null;cached=null;},
-    methods:{messageInfo:messageInfo,snapshot:snapshot,storiesAt:storiesAt,saveCharacter:saveCharacter,jump:jump,configure:env.configure}};
+    methods:{messageInfo:messageInfo,snapshot:snapshot,retryRead:retryRead,storiesAt:storiesAt,saveCharacter:saveCharacter,jump:jump,configure:env.configure}};
 }

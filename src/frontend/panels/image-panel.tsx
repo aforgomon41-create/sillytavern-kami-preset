@@ -1,4 +1,4 @@
-import type { PreviewApi } from './world-types';
+import { CharacterArt, FilePickButton, PreviewStrip, usePreviewSlot } from './character-art';
 /**
  * 工具箱「生图」页签：四个子页（概览 / 画师 / 衣柜 / 画廊）。
  * - 概览顶部为「接口与并发」（支持自动拉取站点模型，配置与密钥存本机，导入新预设不丢失）
@@ -16,7 +16,7 @@ import { FandomCharPickerDialog, TagCapsuleInput, TagChipList } from './tag-pick
 import { ProsePreviewList, ProseSegmentEditor, normProseList } from './prose-editor';
 import type {
   ArtistPreset, CharTemplate, GalleryItem, ImageDbStats, ImageGenBridge, ImageMetaItem, NaiConnection, NaiSampling, NaiVibeItem,
-  OutfitParts, OutfitRecord, PreviewSlotState, SolveCharEntry, VisualCharData, VisualProseSegment, VisualTraits
+  OutfitParts, OutfitRecord, SolveCharEntry, VisualCharData, VisualProseSegment, VisualTraits
 } from './toolbox-types';
 
 const Row = ({ children, nowrap }: { children: React.ReactNode; nowrap?: boolean }): React.JSX.Element => (
@@ -81,48 +81,6 @@ function readFileText(file: File): Promise<string> {
     fr.onerror = () => reject(fr.error || new Error('读取文件失败'));
     fr.readAsText(file, 'utf-8');
   });
-}
-
-/**
- * 原生文件选择按钮：直接用 <label> 包裹透明 <input type="file"> 并挂原生 DOM change 事件，
- * 避免跨 iframe document 下 React 合成 onChange 丢失或 focus 超时竞态。
- */
-function FilePickButton({ accept, disabled, variant = 'default', onFile, children }: {
-  accept?: string; disabled?: boolean; variant?: 'default' | 'primary' | 'ghost';
-  onFile: (file: File) => void | Promise<void>; children: React.ReactNode;
-}): React.JSX.Element {
-  const inpRef = React.useRef<HTMLInputElement>(null);
-  const cbRef = React.useRef(onFile);
-  cbRef.current = onFile;
-  React.useEffect(() => {
-    const el = inpRef.current;
-    if (!el) { return undefined; }
-    const handler = (): void => {
-      const f = el.files && el.files.length ? el.files[0]! : null;
-      if (!f) { return; }
-      Promise.resolve(cbRef.current(f)).finally(() => {
-        try { el.value = ''; } catch (e) { /* 忽略 */ }
-      });
-    };
-    el.addEventListener('change', handler);
-    return () => el.removeEventListener('change', handler);
-  }, []);
-  const bg = variant === 'primary' ? 'var(--k-accent)' : variant === 'ghost' ? 'transparent' : 'var(--k-control)';
-  const fg = variant === 'primary' ? 'var(--k-on-accent)' : variant === 'ghost' ? 'var(--k-on)' : 'var(--k-on-control)';
-  const bd = variant === 'primary' || variant === 'ghost' ? 'transparent' : 'var(--k-border-control)';
-  return (
-    <label data-k-filepick="" style={{
-      position: 'relative', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6,
-      minHeight: 'calc(var(--k-control-h) - 6px)', padding: '0 var(--k-space-3)', borderRadius: 'var(--k-r-md)',
-      background: bg, color: fg, border: 'var(--k-border-w) solid ' + bd, boxSizing: 'border-box',
-      fontSize: 'var(--k-fs-sm)', fontWeight: 'var(--k-fw-strong)', whiteSpace: 'nowrap',
-      overflow: 'hidden', cursor: disabled ? 'not-allowed' : 'pointer', opacity: disabled ? 0.5 : 1
-    }}>
-      {children}
-      <input ref={inpRef} type="file" disabled={disabled} {...(accept ? { accept } : {})}
-        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', opacity: 0, cursor: disabled ? 'not-allowed' : 'pointer', margin: 0 }} />
-    </label>
-  );
 }
 
 function NumField({ value, label, min, max, step, placeholder, allowEmpty, onCommit }: {
@@ -361,161 +319,6 @@ function OverviewTab({ api, notify, onJumpPostProc, onSub }: {
         </Dialog>
       ) : null}
     </Stack>
-  );
-}
-
-const EMPTY_PREVIEW_STATE: PreviewSlotState = { status: 'idle', queuePos: 0, error: '', history: [], activeImageId: '', activeUrl: '' };
-
-export function usePreviewSlot(api: PreviewApi | null, slotKey: string): PreviewSlotState {
-  const [tick, setTick] = React.useState(0);
-  React.useEffect(() => {
-    if (!slotKey || !api?.subscribePreview) { return undefined; }
-    return api.subscribePreview(slotKey, () => setTick((n) => n + 1));
-  }, [api, slotKey]);
-  return React.useMemo(() => {
-    if (!slotKey || !api?.getPreviewState) { return EMPTY_PREVIEW_STATE; }
-    return api.getPreviewState(slotKey);
-  }, [api, slotKey, tick]);
-}
-
-export function PreviewStrip({ api, slotKey, label, onGenerate, beforeControls, notify, disabled, generateLabel }: {
-  api: PreviewApi;
-  disabled?: boolean;
-  generateLabel?: string;
-  slotKey: string;
-  label: string;
-  onGenerate: () => void | Promise<unknown>;
-  beforeControls?: React.ReactNode;
-  notify: (m: string) => void;
-}): React.JSX.Element {
-  const ps = usePreviewSlot(api, slotKey);
-  const [lightOpen, setLightOpen] = React.useState(false);
-  const stageRef = React.useRef<HTMLDivElement>(null);
-  const suppressRef = React.useRef(false);
-  const busy = ps.status === 'queued' || ps.status === 'encoding' || ps.status === 'generating';
-  const hasImg = !!ps.activeUrl && ps.history.length > 0;
-  const activeIdx = ps.activeImageId ? ps.history.indexOf(ps.activeImageId) : -1;
-  const Left = ICONS['chevron-left']; const Right = ICONS['chevron-right'];
-  const Trash = ICONS['trash']; const Download = ICONS['download']; const Upload = ICONS['upload'];
-  const btnText = ps.status === 'queued' ? ('排队#' + ps.queuePos)
-    : ps.status === 'generating' ? '生成中…'
-    : hasImg ? '重画'
-    : generateLabel || '生成预览';
-  const step = React.useCallback((dir: 1 | -1): void => {
-    if (ps.history.length <= 1 || !api.selectPreviewReroll) { return; }
-    const nextIdx = ((activeIdx >= 0 ? activeIdx : 0) + dir + ps.history.length) % ps.history.length;
-    const target = ps.history[nextIdx];
-    if (target) { void api.selectPreviewReroll(slotKey, target); }
-  }, [ps.history, activeIdx, api, slotKey]);
-
-  const stepRef = React.useRef(step);
-  stepRef.current = step;
-  React.useEffect(() => {
-    const el = stageRef.current;
-    if (!el || !hasImg || ps.history.length <= 1) { return undefined; }
-    let sx = 0, sy = 0, dx = 0, horiz = false, tracking = false;
-    const onStart = (e: TouchEvent): void => {
-      e.stopPropagation();
-      if (e.touches.length !== 1) { tracking = false; return; }
-      const t = e.touches[0]!;
-      sx = t.clientX; sy = t.clientY; dx = 0; horiz = false; tracking = true;
-    };
-    const onMove = (e: TouchEvent): void => {
-      if (!tracking || e.touches.length !== 1) { return; }
-      const t = e.touches[0]!;
-      dx = t.clientX - sx;
-      const dy = t.clientY - sy;
-      if (!horiz && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy) * 1.15) { horiz = true; }
-      if (horiz) { e.stopPropagation(); if (e.cancelable) { e.preventDefault(); } }
-    };
-    const onEnd = (e: TouchEvent): void => {
-      e.stopPropagation();
-      if (!tracking) { return; }
-      tracking = false;
-      if (horiz && Math.abs(dx) >= 36) {
-        suppressRef.current = true;
-        window.setTimeout(() => { suppressRef.current = false; }, 280);
-        stepRef.current(dx < 0 ? 1 : -1);
-      }
-    };
-    const onCancel = (): void => { tracking = false; horiz = false; };
-    el.addEventListener('touchstart', onStart, { passive: true });
-    el.addEventListener('touchmove', onMove, { passive: false });
-    el.addEventListener('touchend', onEnd, { passive: true });
-    el.addEventListener('touchcancel', onCancel, { passive: true });
-    return () => {
-      el.removeEventListener('touchstart', onStart);
-      el.removeEventListener('touchmove', onMove);
-      el.removeEventListener('touchend', onEnd);
-      el.removeEventListener('touchcancel', onCancel);
-    };
-  }, [hasImg, ps.history.length]);
-
-  return (
-    <div style={{ display: 'grid', gap: 8, padding: 8, borderRadius: 'var(--k-r-md)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)' }}>
-      {hasImg ? (
-        <div ref={stageRef} data-k-swipe="off"
-          style={{ position: 'relative', width: '100%', borderRadius: 'var(--k-r-md)', overflow: 'hidden', background: 'var(--k-sunken)', border: 'var(--k-border-w) solid var(--k-divider)', touchAction: 'pan-y' }}>
-          <img src={ps.activeUrl} alt={label} draggable={false} title="点击放大预览"
-            onClick={() => { if (!suppressRef.current) { setLightOpen(true); } }}
-            style={{ display: 'block', width: '100%', height: 'auto', maxHeight: 360, minHeight: 160, objectFit: 'contain', margin: '0 auto', cursor: 'zoom-in', userSelect: 'none', WebkitUserSelect: 'none' }} />
-          {ps.history.length > 1 ? (
-            <span style={{ position: 'absolute', right: 8, bottom: 8, padding: '2px 8px', borderRadius: 999, background: 'var(--k-surface-3)', color: 'var(--k-on)', fontSize: 'var(--k-fs-xs)', lineHeight: 1.35, fontVariantNumeric: 'tabular-nums', opacity: 0.88, pointerEvents: 'none' }}>
-              {(activeIdx + 1) + '/' + ps.history.length}
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-      <div style={{ display: 'grid', gap: 6, minWidth: 0 }}>
-        {beforeControls}
-        <div data-k-compact-row="" style={{ display: 'flex', flexWrap: generateLabel ? 'wrap' : 'nowrap', alignItems: 'center', gap: 6, minWidth: 0 }}>
-          <Button size="sm" disabled={!!disabled && !busy} variant={hasImg ? 'default' : 'primary'} onClick={() => {
-            if (busy) { api.cancelPreview?.(slotKey); }
-            else { void Promise.resolve(onGenerate()).catch((err) => notify(err instanceof Error ? err.message : String(err))); }
-          }}>
-            {busy ? <Spinner size="sm" label={btnText} /> : null}
-            <span>{busy ? ('取消(' + btnText + ')') : btnText}</span>
-          </Button>
-          <FilePickButton accept="image/*" onFile={async (f) => {
-            if (!api.uploadPreviewImage) { notify('当前版本暂不支持上传封面'); return; }
-            try { await api.uploadPreviewImage(slotKey, f); notify('已上传预览图'); }
-            catch (err) { notify('上传失败：' + (err instanceof Error ? err.message : String(err))); }
-          }}>{Upload ? <Upload width={12} height={12} aria-hidden="true" /> : null} 上传</FilePickButton>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, marginLeft: 'auto', flexShrink: 0 }}>
-            {hasImg && ps.history.length > 1 ? (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 1, fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', fontVariantNumeric: 'tabular-nums' }}>
-                <IconButton size="sm" variant="ghost" label="上一张" onClick={() => step(-1)}>{Left ? <Left width={13} height={13} /> : '<'}</IconButton>
-                <span>{(activeIdx + 1) + '/' + ps.history.length}</span>
-                <IconButton size="sm" variant="ghost" label="下一张" onClick={() => step(1)}>{Right ? <Right width={13} height={13} /> : '>'}</IconButton>
-              </span>
-            ) : null}
-            {hasImg ? (
-              <IconButton size="sm" variant="ghost" label="删除当前预览" onClick={() => {
-                void api.deletePreviewReroll?.(slotKey, ps.activeImageId)?.then(() => notify('已删除预览图'));
-              }}>{Trash ? <Trash width={13} height={13} /> : '删'}</IconButton>
-            ) : null}
-          </span>
-        </div>
-        {ps.status === 'error' && ps.error ? <Note tone="danger">{ps.error}</Note> : null}
-      </div>
-
-      {lightOpen && hasImg ? (
-        <Dialog clean open dismissOnOutsideClick onOpenChange={(o) => { if (!o) { setLightOpen(false); } }} title={label + ' · 预览图'} size="lg"
-          footer={<>
-            {ps.history.length > 1 ? (
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 2, marginRight: 'auto', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>
-                <IconButton size="sm" variant="ghost" label="上一张" onClick={() => step(-1)}>{Left ? <Left width={14} height={14} /> : '<'}</IconButton>
-                <span>{(activeIdx + 1) + '/' + ps.history.length}</span>
-                <IconButton size="sm" variant="ghost" label="下一张" onClick={() => step(1)}>{Right ? <Right width={14} height={14} /> : '>'}</IconButton>
-              </span>
-            ) : null}
-            <Button size="sm" onClick={() => void api.db?.download(ps.activeImageId)}>{Download ? <Download width={13} height={13} aria-hidden="true" /> : null} 下载</Button>
-            <Button size="sm" variant="ghost" onClick={() => setLightOpen(false)}>关闭</Button>
-          </>}>
-          <img src={ps.activeUrl} alt={label} style={{ width: '100%', maxHeight: '66dvh', objectFit: 'contain', borderRadius: 'var(--k-r-md)' }} />
-        </Dialog>
-      ) : null}
-    </div>
   );
 }
 
@@ -1324,7 +1127,8 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
   const [fandomOpen, setFandomOpen] = React.useState(false);
   const [importOpen, setImportOpen] = React.useState(false);
   const [exportOpen, setExportOpen] = React.useState(false);
-  const [charWithOutfit, setCharWithOutfit] = React.useState<Record<string, boolean>>({});
+  const chatId = api.currentChatId?.() || '';
+  const chatArt = api.artFor?.('chat'), templateArt = api.artFor?.('global');
   const [editing, setEditing] = React.useState<{
     mode: 'chat' | 'tpl'; id: string; builtin: boolean;
     kind: 'oc' | 'fandom'; name: string; folder: string; aliases: string; nameTag: string; copyright: string; useDefaultOutfit: boolean;
@@ -1487,15 +1291,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                   {v.copyright ? <Badge>{v.copyright}</Badge> : null}
                   {v.nameTag ? <Badge tone="accent">{v.nameTag}</Badge> : null}
                 </Row>
-                {api.previewKey ? (
-                  <PreviewStrip api={api} slotKey={api.previewKey('char', c.id, 'chat')} label={nm} notify={notify}
-                    beforeControls={
-                      <Segmented size="sm" label="立绘穿搭模式" value={charWithOutfit['chat:' + c.id] === false ? 'bare' : 'outfit'}
-                        options={[{ value: 'outfit', label: '含穿搭' }, { value: 'bare', label: '纯外貌' }]}
-                        onValueChange={(m) => setCharWithOutfit((prev) => ({ ...prev, ['chat:' + c.id]: m !== 'bare' }))} />
-                    }
-                    onGenerate={() => api.generateCharPreview ? api.generateCharPreview({ scope: 'chat', id: c.id, char: v, withOutfit: charWithOutfit['chat:' + c.id] !== false }) : undefined} />
-                ) : null}
+                {chatArt && <CharacterArt key={JSON.stringify([chatId,c.id])} api={chatArt} chatId={chatId} id={c.id} name={nm} initialFrame="full"/>}
                 {flat.length ? <TagChipList tags={flat} catalog={catalog} max={12} /> : (!proseList.length ? <Note>暂无视觉特征标签</Note> : null)}
                 <ProsePreviewList segments={proseList} />
                 <Row nowrap>
@@ -1562,15 +1358,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                   {t.copyright ? <Badge>{t.copyright}</Badge> : null}
                   {t.nameTag ? <Badge>{t.nameTag}</Badge> : null}
                 </Row>
-                {api.previewKey ? (
-                  <PreviewStrip api={api} slotKey={api.previewKey('char', t.id, 'global')} label={t.name} notify={notify}
-                    beforeControls={
-                      <Segmented size="sm" label="立绘穿搭模式" value={charWithOutfit['tpl:' + t.id] === false ? 'bare' : 'outfit'}
-                        options={[{ value: 'outfit', label: '含穿搭' }, { value: 'bare', label: '纯外貌' }]}
-                        onValueChange={(m) => setCharWithOutfit((prev) => ({ ...prev, ['tpl:' + t.id]: m !== 'bare' }))} />
-                    }
-                    onGenerate={() => api.generateCharPreview ? api.generateCharPreview({ scope: 'global', id: t.id, char: t, withOutfit: charWithOutfit['tpl:' + t.id] !== false }) : undefined} />
-                ) : null}
+                {templateArt && <CharacterArt key={t.id} api={templateArt} template chatId="" id={t.id} name={t.name} initialFrame="full"/>}
                 {flat.length ? <TagChipList tags={flat} catalog={catalog} max={14} /> : (!proseList.length ? <Note>暂无视觉特征标签</Note> : null)}
                 <ProsePreviewList segments={proseList} />
                 <Row nowrap>

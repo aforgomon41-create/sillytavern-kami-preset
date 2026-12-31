@@ -128,7 +128,7 @@ export function createKamiImageService(env) {
         artistSeed: 20261220,
         artistSize: 'portrait'
       }),
-      artPresets: [],
+      artPresets: [], artCombos: [],
       charTemplates: [],
       outfitTemplates: [],
       charFolders: [],
@@ -139,6 +139,7 @@ export function createKamiImageService(env) {
 
   function applySavedObject(d, s) {
     if (!s || typeof s !== 'object') { return d; }
+    if (Array.isArray(s.artCombos)) d.artCombos = cleanArtCombos(s.artCombos);
     if (Array.isArray(s.artPresets)) d.artPresets = cleanArtPresets(s.artPresets);
     var bools = ['enabled', 'wrapperEnabled', 'autoGenerateLatest', 'webpStorage', 'vibesEnabled', 'followPresetVibes', 'useWardrobe', 'concurrencyEnabled', 'allowModelSize', 'lockOpus1Mp'];
     for (var i = 0; i < bools.length; i++) { if (typeof s[bools[i]] === 'boolean') { d[bools[i]] = s[bools[i]]; } }
@@ -451,7 +452,7 @@ export function createKamiImageService(env) {
       activeConnectionId: state.activeConnectionId, connections: connSafe,
       activeArtistPresetId: state.activeArtistPresetId, artistPresetExplicitNone: !!state.artistPresetExplicitNone,
       artistPresets: presetsSafe,
-      artPresets: cleanArtPresets(state.artPresets),
+      artPresets: cleanArtPresets(state.artPresets), artCombos: cleanArtCombos(state.artCombos),
       previewConfig: Object.assign({}, state.previewConfig),
       charTemplates: state.charTemplates,
       outfitTemplates: state.outfitTemplates,
@@ -1036,34 +1037,38 @@ export function createKamiImageService(env) {
     });
   }
 
+  // 画师试图、人物配图、衣柜试穿共用参数、画幅和模型适配。
+  function buildPreviewRequest(options) {
+    var conn = activeConnection(), preset = options.preset || activeArtistPreset();
+    var model = conn ? conn.model : 'nai-diffusion-4-5-full';
+    var composed = composeNaiPrompt({
+      model:model, parsed:options.parsed, globalPrompts:state.globalPrompts, artistPreset:preset || {},
+      visualChars:options.chars, visualOutfits:options.outfits, useWardrobe:!!options.outfits
+    });
+    // V5 Medium 的角色负面词由 buildNaiGeneratePayload 统一转换为负权重。
+    var dims = resolveNaiDimensions({
+      presetWidth:options.width, presetHeight:options.height,
+      allowModelSize:!!options.size, modelSize:options.size, lockOpus1Mp:state.lockOpus1Mp
+    });
+    var sampling = Object.assign({},preset && preset.params || {});
+    if (typeof options.seed === 'number' && options.seed >= 0) sampling.seed = Math.floor(options.seed);
+    var vibes = state.vibesEnabled && state.followPresetVibes && preset && Array.isArray(preset.vibes) ? preset.vibes : [];
+    var payload = buildNaiGeneratePayload({model:model,composed:composed,globalSampling:state.globalSampling,
+      presetSampling:sampling,width:dims.width,height:dims.height,vibes:vibes});
+    return {conn:conn,preset:preset,composed:composed,dims:dims,model:model,payload:payload,vibes:vibes,
+      family:inferNaiModelFamily(model),chatId:options.chatId || ''};
+  }
+
   function generateArtistPreview(presetId) {
     var preset = artistPresetById(presetId);
     if (!preset) { return Promise.reject(new Error('未找到画师串预设')); }
     var key = previewKey('artist', preset.id);
     return enqueuePreview(key, function () {
-      var conn = activeConnection();
       var pc = state.previewConfig || {};
       var scene = String(pc.artistPrompt || '').trim() || '1girl, solo, upper body, long silver hair, amber eyes, white sundress, soft smile, looking at viewer';
       var neg = String(pc.artistNegative || '').trim();
-      var composed = composeNaiPrompt({
-        parsed: { scene: scene, negative: neg, characters: [] },
-        globalPrompts: state.globalPrompts,
-        artistPreset: preset,
-        useWardrobe: false
-      });
-      var dims = resolveNaiDimensions({
-        presetWidth: state.presetWidth, presetHeight: state.presetHeight,
-        modelSize: pc.artistSize || 'portrait', allowModelSize: true, lockOpus1Mp: state.lockOpus1Mp
-      });
-      var model = conn ? conn.model : 'nai-diffusion-4-5-full';
-      var presetSampling = Object.assign({}, preset.params || {});
-      if (typeof pc.artistSeed === 'number' && pc.artistSeed >= 0) { presetSampling.seed = Math.floor(pc.artistSeed); }
-      var vibes = (state.vibesEnabled && state.followPresetVibes && Array.isArray(preset.vibes)) ? preset.vibes : [];
-      var payload = buildNaiGeneratePayload({
-        model: model, composed: composed, globalSampling: state.globalSampling,
-        presetSampling: presetSampling, width: dims.width, height: dims.height, vibes: vibes
-      });
-      return { conn: conn, preset: preset, composed: composed, dims: dims, model: model, family: inferNaiModelFamily(model), payload: payload, vibes: vibes };
+      return buildPreviewRequest({preset:preset, parsed:{scene:scene,negative:neg,characters:[]},
+        width:state.presetWidth,height:state.presetHeight,size:pc.artistSize || 'portrait',seed:pc.artistSeed});
     });
   }
 
@@ -1091,13 +1096,44 @@ export function createKamiImageService(env) {
     full: [832,1216,'1.3::full body::, standing, feet in frame, neutral pose, simple background, character reference sheet'],
     scene: [1216,832,'cinematic composition, medium shot, detailed background, atmospheric lighting']
   };
-  function archiveKey(chatId, id, frame) {
-    if (!chatId || !id || (frame !== 'expression' && !Object.hasOwn(archiveFrames,frame))) return '';
-    return previewKey(frame === 'full' ? 'char' : 'archive-' + frame, id, 'chat_' + chatId);
+  function archiveKey(chatId, id, frame, global) {
+    if ((!global && !chatId) || !id || (frame !== 'expression' && !Object.hasOwn(archiveFrames,frame))) return '';
+    return previewKey(frame === 'full' ? 'char' : 'archive-' + frame, id, global ? 'global' : 'chat_' + chatId);
+  }
+  function artGroups() { return ['expression','pose','action','gaze','background','camera','lighting']; }
+
+  // 组合只保存所选标签，不携带人物外貌、聊天标识或衣柜引用。
+  function cleanArtCombos(rows) {
+    return (Array.isArray(rows) ? rows : []).flatMap(function (row) {
+      if (!row || typeof row.name !== 'string' || !row.name.trim() || !/^combo-[\w-]+$/.test(row.id) ||
+          !['avatar','bust','full','scene'].includes(row.frame) || !row.picks) return [];
+      var picks = {};
+      artGroups().forEach(function (group) {
+        var item = row.picks[group];
+        if (item && typeof item.tags === 'string' && item.tags.trim()) {
+          picks[group] = { group:group, id:String(item.id || 'draft'), name:String(item.name || ''), tags:item.tags.trim() };
+        }
+      });
+      return Object.keys(picks).length ? [{id:row.id,name:row.name.trim(),frame:row.frame,picks:picks}] : [];
+    });
+  }
+  function saveArtCombo(name, frame, picks) {
+    var combo = cleanArtCombos([{id:imUid('combo'),name:name,frame:frame,picks:picks}])[0];
+    if (!combo) throw new Error('请填写名称并至少选择一项配图标签。');
+    if (state.artCombos.some(function (r) { return r.frame===frame && r.name===combo.name; })) {
+      throw new Error('当前取景已有同名组合，请换个名称。');
+    }
+    state.artCombos.push(combo);
+    save(); notifyGlobal();
+    return combo.id;
+  }
+  function deleteArtCombo(id) {
+    state.artCombos = state.artCombos.filter(function (r) { return r.id!==id; });
+    save(); notifyGlobal();
   }
   function cleanArtPresets(rows) {
     return (Array.isArray(rows) ? rows : []).filter(function (r) {
-      return r && ['expression','pose','background'].includes(r.group) && typeof r.id === 'string' &&
+      return r && artGroups().includes(r.group) && typeof r.id === 'string' &&
         /^art-[\w-]+$/.test(r.id) && typeof r.name === 'string' && r.name.trim() && typeof r.tags === 'string' && r.tags.trim();
     }).map(function (r) { return {group:r.group,id:r.id,name:r.name.trim(),tags:r.tags.trim()}; });
   }
@@ -1120,15 +1156,21 @@ export function createKamiImageService(env) {
     state.artPresets = state.artPresets.filter(function (r) { return r.id !== id; });
     save(); notifyGlobal();
   }
-  function archiveSubject(chatId,id,outfit,frame,picks) {
-    var ctx = contextFn();
-    if (!chatId || !ctx || String(ctx.chatId) !== chatId || !solve || !solve.ready()) return null;
-    var chars = solve.getWorldState().characters || {};
-    if (!Object.hasOwn(chars,id)) return null;
-    var visual = solve.getVisualCharacters() || {};
-    var v = Object.hasOwn(visual,id) ? visual[id] : {};
+  function archiveSubject(chatId,id,outfit,frame,picks,global,templateDraft) {
+    var chars = {}, v, wardrobe = {};
+    if (global) {
+      v = templateDraft || state.charTemplates.find(function (row) { return row.id === id; });
+      if (!v) return null;
+    } else {
+      var ctx = contextFn();
+      if (!chatId || !ctx || String(ctx.chatId) !== chatId || !solve || !solve.ready()) return null;
+      chars = solve.getWorldState().characters || {};
+      var visual = solve.getVisualCharacters() || {};
+      if (!Object.hasOwn(chars,id) && !Object.hasOwn(visual,id)) return null;
+      v = Object.hasOwn(visual,id) ? visual[id] : {};
+      wardrobe = typeof solve.getVisualOutfits === 'function' ? solve.getVisualOutfits() || {} : {};
+    }
     var matched = Object.assign({},v,{id:id});
-    var wardrobe = typeof solve.getVisualOutfits === 'function' ? solve.getVisualOutfits() || {} : {};
     var choices = [];
     var selected;
     function offer(scope,label,key,rec) {
@@ -1141,9 +1183,12 @@ export function createKamiImageService(env) {
     state.outfitTemplates.forEach(function (o) { offer('tpl','模板',o.id,o); });
     // 同名或同 ID 的套装按来源取值。临时换装不套用原衣服的增删词。
     var entry = {ref:id,outfit:'',add:[],remove:[]};
-    var clothes = getMergedVisualMaps().outfits;
+    var clothes = Object.assign(Object.fromEntries(state.outfitTemplates.map(function (o) { return [o.id,o]; })), wardrobe);
     if (outfit && outfit !== 'current') {
-      if (outfit === 'manual') entry.outfit = '__none__';
+      if (outfit === 'plain') {
+        entry.outfit = '__none__';
+        entry.add = ['plain white sleeveless shirt','simple dark shorts'];
+      } else if (outfit === 'manual') entry.outfit = '__none__';
       else if (selected) {
         entry.outfit = 'archive-selection';
         entry._frozenOverride = {add:[],remove:[]};
@@ -1151,7 +1196,7 @@ export function createKamiImageService(env) {
       } else return null;
     }
     var built = archiveCharacterCaption(entry,matched,clothes);
-    var ch = chars[id];
+    var ch = chars[id] || {};
     var gender = [ch.gender,ch.age,v.traits && v.traits.gender].join(' ');
     var tag = /男|\b(?:1boy|boy|male|man)\b/i.test(gender) ? '1boy' :
       /女|\b(?:1girl|girl|female|woman)\b/i.test(gender) ? '1girl' : '';
@@ -1166,7 +1211,7 @@ export function createKamiImageService(env) {
     var p = picks || {};
     var artist = activeArtistPreset() || {};
     var gp = state.globalPrompts || {};
-    var shotUc = archiveShotUc(frame,[p.look == null ? view.prompt : p.look, p.detail,p.expression,p.pose,p.background,
+    var shotUc = archiveShotUc(frame,[p.look == null ? view.prompt : p.look, p.detail,p.expression,p.pose,p.action,p.gaze,p.background,p.camera,p.lighting,
       gp.prefix,gp.suffix,artist.positive,artist.positiveSuffix,gp.negative,artist.negative,cropped.uc]);
     return {outfits:choices, shotUc:shotUc, prompt:view.prompt, original:prompt, removed:view.removed, uc:cropped.uc || '', hasLook:hasLook};
   }
@@ -1177,99 +1222,78 @@ export function createKamiImageService(env) {
     if (!conn || !conn.baseUrl || !conn.apiKey) return '请先在「生图 → 概览」配置连接和密钥。';
     return '';
   }
-  async function generateArchiveArt(opts) {
+  async function generateArchiveArt(opts,global,templateDraft) {
     if (!Object.hasOwn(archiveFrames,opts.frame)) throw new Error('不支持的配图类型。');
-    var key = archiveKey(opts.chatId,opts.id,opts.frame);
-    var subject = archiveSubject(opts.chatId,opts.id,opts.outfit,opts.frame,opts);
-    if (!key || !subject) throw new Error('聊天或人物已变更，请重新打开档案。');
+    var key = archiveKey(opts.chatId,opts.id,opts.frame,global);
+    function readSubject() { return archiveSubject(opts.chatId,opts.id,opts.outfit,opts.frame,opts,global,templateDraft); }
+    var subject = readSubject();
+    if (!key || !subject) throw new Error('聊天或人物、服装已变更，请重新打开配图。');
     if (archiveProblem()) throw new Error(archiveProblem());
     var look = String(opts.look == null ? subject.prompt : opts.look).trim();
-    var detail = String(opts.detail || '').trim();
     if (!look) throw new Error('请先填写人物外貌。');
     var frame = archiveFrames[opts.frame];
-    var expression = String(opts.expression || '').trim();
-    var pose = String(opts.pose || '').trim();
-    var background = String(opts.background || '').trim();
-    var composition = frame[2];
-    // 换了姿势或背景就去掉默认值，避免同时要求站姿与坐姿、纯色背景与街景。
-    if (pose) composition = composition.replace(/, (?:standing|neutral pose|relaxed pose|three-quarter view|looking at viewer|character reference sheet)(?=,|$)/g,'');
-    if (background) composition = composition.replace(/, (?:simple background|detailed background|character reference sheet)(?=,|$)/g,'');
-    var composed = composeNaiPrompt({
-      parsed:{ scene:['solo',composition,background,detail].filter(Boolean).join(', '),
+    var selection = composeArtSelection(frame[2],opts);
+    var request = buildPreviewRequest({
+      width:frame[0],height:frame[1],chatId:global ? '' : opts.chatId,
+      parsed:{
+        scene:['solo',selection.composition,String(opts.detail || '').trim()].filter(Boolean).join(', '),
+        background:selection.background,lighting:selection.lighting,
         negative:opts.shotUc == null ? subject.shotUc : String(opts.shotUc).trim(),
-        characters:[{prompt:[look,expression,pose].filter(Boolean).join(', '),uc:subject.uc}] },
-      globalPrompts:state.globalPrompts,artistPreset:activeArtistPreset() || {}
+        characters:[{prompt:[look,selection.character].filter(Boolean).join(', '),uc:subject.uc}]
+      }
     });
-    var preset = activeArtistPreset(), conn = activeConnection();
-    var dims = resolveNaiDimensions({presetWidth:frame[0],presetHeight:frame[1],allowModelSize:false,lockOpus1Mp:state.lockOpus1Mp});
-    var model = conn.model;
-    // V5 Medium 不接收独立角色 UC；图鉴为单人画面，可把角色和服装 UC 并入整图。
-    if (isV5MediumModel(model) && subject.uc) {
-      composed.negativeCaption = [composed.negativeCaption,subject.uc].filter(Boolean).join(', ');
-    }
-    var vibes = state.vibesEnabled && state.followPresetVibes && preset && Array.isArray(preset.vibes) ? preset.vibes : [];
-    var payload = buildNaiGeneratePayload({model:model,composed:composed,globalSampling:state.globalSampling,
-      presetSampling:preset && preset.params || {}, width:dims.width,height:dims.height,vibes:vibes});
     return enqueuePreview(key,function () {
-      if (!state.enabled || activeConnection() !== conn || !archiveSubject(opts.chatId,opts.id)) {
+      if (!state.enabled || activeConnection() !== request.conn || !readSubject()) {
         throw new Error('聊天、角色或生图设置已变更，请重新生成。');
       }
-      return {conn:conn,preset:preset,composed:composed,dims:dims,model:model,payload:payload,chatId:opts.chatId};
+      return request;
     });
   }
-  function archiveArt() {
+
+  var artApis = {};
+  function archiveArt(scope) {
+    var global = scope === 'global', kind = global ? 'global' : 'chat';
+    if (artApis[kind]) return artApis[kind];
     var b = bridge();
-    return {key:archiveKey,subject:archiveSubject,problem:archiveProblem,generate:generateArchiveArt,
+    return artApis[kind] = {
+      key:function (chatId,id,frame) { return archiveKey(chatId,id,frame,global); },
+      subject:function (chatId,id,outfit,frame,picks) { return archiveSubject(chatId,id,outfit,frame,picks,global); },
+      problem:archiveProblem,generate:function (opts) { return generateArchiveArt(opts,global); },
+      favorites:db ? {
+        albums:db.listGalleries,
+        read:async function (imageId,thumb) {
+          var rec = await db.getImage(imageId);
+          return rec && ((thumb && rec.thumbBlob) || rec.blob) || null;
+        },
+        use:async function (chatId,id,frame,imageId) {
+          var key = archiveKey(chatId,id,frame,global);
+          if (!key || !Object.hasOwn(archiveFrames,frame)) throw new Error('请选择配图类型。');
+          var albums = await db.listGalleries();
+          if (!albums.some(function (g) { return g.imageIds.includes(imageId); })) throw new Error('图片已移出收藏夹，请重新选择。');
+          var rec = await db.getImage(imageId);
+          if (!rec || !rec.blob) throw new Error('没有找到原图，请重新选择。');
+          if (!archiveSubject(chatId,id,'current',frame,null,global)) throw new Error('聊天或人物已变更，请重新打开配图。');
+          // 独立保存原始图像，不把原图的聊天、楼层或提示词带入人物配图。
+          return saveLocalPreview(key,rec,{fromGallery:true});
+        }
+      } : null,
       presets:function () { return cleanArtPresets(state.artPresets); },savePreset:saveArtPreset,deletePreset:deleteArtPreset,
+      combos:function () { return cleanArtCombos(state.artCombos); },saveCombo:saveArtCombo,deleteCombo:deleteArtCombo,
       getPreviewState:b.getPreviewState,subscribePreview:b.subscribePreview,cancelPreview:b.cancelPreview,
       selectPreviewReroll:b.selectPreviewReroll,deletePreviewReroll:b.deletePreviewReroll,
       uploadPreviewImage:b.uploadPreviewImage,db:db ? {download:saveImageDownload} : null};
   }
 
+  // 兼容已有调用方，旧的角色预览默认选全身。
   function generateCharPreview(opts) {
     opts = opts || {};
-    var ch = opts.char;
-    if (!ch) { return Promise.reject(new Error('缺少角色数据')); }
-    var cid = String(opts.id || ch.id || '').trim();
-    if (!cid) { return Promise.reject(new Error('请先保存角色后再生成预览图')); }
-    var key = previewKey('char', cid, opts.scope || 'global');
-    var withOutfit = opts.withOutfit !== false;
-    return enqueuePreview(key, function () {
-      var conn = activeConnection();
-      var preset = activeArtistPreset();
-      var maps = getMergedVisualMaps();
-      var charRec = Object.assign({}, ch, { id: cid });
-      var charMap = Object.assign({}, maps.chars);
-      charMap[cid] = charRec;
-      var genderTag = inferPreviewGenderTag(charRec);
-      var model = conn ? conn.model : 'nai-diffusion-4-5-full';
-      var composed = composeNaiPrompt({
-        model: model,
-        parsed: {
-          scene: genderTag + ', solo, 1.3::full body::, standing, simple background, white background, soft studio lighting, looking at viewer, neutral pose, character reference sheet',
-          negative: 'multiple girls, multiple boys, crowd, complex background, cropped, cut off, dark background',
-          characters: [{
-            ref: cid,
-            outfit: withOutfit ? '' : '__none__',
-            add: withOutfit ? [] : ['plain white sleeveless shirt', 'simple dark shorts'],
-            remove: [],
-            prompt: 'standing straight, relaxed arms, gentle neutral expression, facing viewer'
-          }]
-        },
-        globalPrompts: state.globalPrompts,
-        artistPreset: preset || {},
-        visualChars: charMap,
-        visualOutfits: maps.outfits,
-        useWardrobe: true
-      });
-      var dims = resolveNaiDimensions({ presetWidth: 832, presetHeight: 1216, modelSize: 'portrait', allowModelSize: false, lockOpus1Mp: state.lockOpus1Mp });
-      var vibes = (state.vibesEnabled && state.followPresetVibes && preset && Array.isArray(preset.vibes)) ? preset.vibes : [];
-      var payload = buildNaiGeneratePayload({
-        model: model, composed: composed, globalSampling: state.globalSampling,
-        presetSampling: (preset && preset.params) || {}, width: dims.width, height: dims.height, vibes: vibes
-      });
-      return { conn: conn, preset: preset, composed: composed, dims: dims, model: model, family: inferNaiModelFamily(model), payload: payload, vibes: vibes };
-    });
+    var id = String(opts.id || opts.char && opts.char.id || '').trim();
+    if (!id) return Promise.reject(new Error('请先保存角色后再生成预览图'));
+    var global = opts.scope !== 'chat';
+    return generateArchiveArt(Object.assign({},opts,{
+      chatId:global ? '' : opts.chatId || (contextFn() || {}).chatId,
+      id:id,frame:opts.frame || 'full',outfit:opts.outfit || (opts.withOutfit === false ? 'plain' : 'current')
+    }),global,global && opts.char);
   }
 
   function generateOutfitPreview(opts) {
@@ -1281,8 +1305,6 @@ export function createKamiImageService(env) {
     var key = previewKey('outfit', oid, opts.scope || 'global');
     var modelChar = opts.modelChar || null;
     return enqueuePreview(key, function () {
-      var conn = activeConnection();
-      var preset = activeArtistPreset();
       var maps = getMergedVisualMaps();
       var outfitMap = Object.assign({}, maps.outfits);
       outfitMap[oid] = Object.assign({}, outfit, { id: oid });
@@ -1321,27 +1343,14 @@ export function createKamiImageService(env) {
           prompt: 'standing straight, facing viewer, showing outfit clearly, neutral expression'
         }];
       }
-      var model = conn ? conn.model : 'nai-diffusion-4-5-full';
-      var composed = composeNaiPrompt({
-        model: model,
+      return buildPreviewRequest({
+        width:832,height:1216,chars:charMap,outfits:outfitMap,
         parsed: {
           scene: genderTag + ', solo, 1.3::full body::, standing, simple background, white background, soft studio lighting, looking at viewer, outfit showcase',
           negative: 'multiple girls, multiple boys, crowd, complex background, cropped, cut off, dark background',
           characters: parsedChars
         },
-        globalPrompts: state.globalPrompts,
-        artistPreset: preset || {},
-        visualChars: charMap,
-        visualOutfits: outfitMap,
-        useWardrobe: true
       });
-      var dims = resolveNaiDimensions({ presetWidth: 832, presetHeight: 1216, modelSize: 'portrait', allowModelSize: false, lockOpus1Mp: state.lockOpus1Mp });
-      var vibes = (state.vibesEnabled && state.followPresetVibes && preset && Array.isArray(preset.vibes)) ? preset.vibes : [];
-      var payload = buildNaiGeneratePayload({
-        model: model, composed: composed, globalSampling: state.globalSampling,
-        presetSampling: (preset && preset.params) || {}, width: dims.width, height: dims.height, vibes: vibes
-      });
-      return { conn: conn, preset: preset, composed: composed, dims: dims, model: model, family: inferNaiModelFamily(model), payload: payload, vibes: vibes };
     });
   }
 
@@ -1352,6 +1361,10 @@ export function createKamiImageService(env) {
     var bytes = new Uint8Array(buf);
     var mime = (fileOrBlob.type && /^image\//.test(fileOrBlob.type)) ? fileOrBlob.type : 'image/png';
     var packed = await maybeConvertToWebp(bytes, mime);
+    return saveLocalPreview(slotKey,packed,{uploaded:true,name:fileOrBlob.name || '本地封面'});
+  }
+
+  async function saveLocalPreview(slotKey,packed,snapshot) {
     if (disposed) {
       var abErrUp = new Error('已取消');
       abErrUp.name = 'AbortError';
@@ -1368,7 +1381,7 @@ export function createKamiImageService(env) {
       mesIndex: -1,
       swipeId: 0,
       source: 'preview',
-      promptSnapshot: { uploaded: true, name: fileOrBlob.name || '本地封面' }
+      promptSnapshot: snapshot
     });
     slotMetaCache[slotKey] = saved.slot;
     await ensureImageUrl(saved.image.id);
@@ -1764,7 +1777,11 @@ export function createKamiImageService(env) {
     if ((target && target.builtin) || String(id).indexOf('builtin-') === 0) {
       if (state.dismissedBuiltins.indexOf(id) < 0) { state.dismissedBuiltins.push(id); }
     }
-    cleanupPreviewSlot(previewKey('char', id, 'global'));
+    Object.keys(archiveFrames).forEach(function (frame) {
+      var key = archiveKey('',id,frame,true);
+      cancelSlot(key);
+      cleanupPreviewSlot(key);
+    });
     save(); notifyGlobal();
   }
   function upsertOutfitTemplate(outfit) {
@@ -2338,6 +2355,7 @@ export function createKamiImageService(env) {
       },
       solveUpsertOutfit: function (id, outfit) { return solve && typeof solve.upsertOutfit === 'function' ? solve.upsertOutfit(id, outfit).then(function (r) { notifyGlobal(); return r; }) : Promise.reject(new Error('SOLVE 未挂载')); },
       solveRemoveOutfit: function (id) { return solve && typeof solve.removeOutfit === 'function' ? solve.removeOutfit(id).then(function () { cleanupPreviewSlot(previewKey('outfit', id, 'chat')); notifyGlobal(); }) : Promise.resolve(); },
+      artFor: archiveArt,
       previewKey: previewKey,
       getPreviewState: function (slotKey) {
         var meta = slotMetaCache[slotKey] || { history: [], activeImageId: '' };

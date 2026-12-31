@@ -871,6 +871,7 @@ export function createKamiSolveBridge(env) {
     error: ''
   };
   var lease = null, unwatchCtrl = null, unwatchSess = null, disposed = false, connectTask = null, boundCtrl = null;
+  var historyRead = null;
   var subs = [];
 
   function notify() {
@@ -1026,8 +1027,14 @@ export function createKamiSolveBridge(env) {
     if (typeof lease.controller.getStatus !== 'function') { return { ready: true, reason: '' }; }
     try {
       var cs = lease.controller.getStatus();
+      // 内核对这种错位只返回 reason。真正分叉、存档缺失等其他错误不能自动处理。
+      var selectionChanged = cs && cs.ready === false && /^选中历史尚未对齐(?:[，,。]|$)/.test(cs.reason || '');
+      var working = cs && (cs.busy || cs.operatorBusy || cs.generating);
       return {
         ready: !!(cs && cs.ready !== false),
+        waitingForHistory: !!(selectionChanged && working),
+        canRefreshHistory: !!(selectionChanged && !working && !cs.pendingCount && !cs.pendingImportError &&
+          cs.chatId && (!cs.boundChatId || cs.boundChatId === cs.chatId) && typeof lease.controller.refresh === 'function'),
         pendingCount: (cs && cs.pendingCount) || 0,
         reason: (cs && cs.reason) ? String(cs.reason) : ''
       };
@@ -1037,6 +1044,34 @@ export function createKamiSolveBridge(env) {
   }
   function ready() {
     return !disposed && state.phase === 'ready' && !!lease && !!lease.controller && controllerStatus().ready;
+  }
+  // 选中的回复可能已变化，但会话本身仍然就绪。settled 只等会话切换，不能替代 refresh。
+  // 只重新读取已有历史，不重放楼层、不重建存档、不丢弃待保存的操作。
+  function refreshHistory(chatId) {
+    var owner = lease, ctrl = owner && owner.controller;
+    function sameChat() {
+      if (disposed || !chatId || !ctrl || lease !== owner || owner.controller !== ctrl || state.phase !== 'ready') return false;
+      var session = sessionStatus(), cs = ctrl.getStatus();
+      var ctx = host.SillyTavern && host.SillyTavern.getContext && host.SillyTavern.getContext();
+      return !!(session && session.phase === 'ready' && session.chatId === chatId && cs && cs.chatId === chatId &&
+        (!cs.boundChatId || cs.boundChatId === chatId) && ctx && ctx.chatId === chatId);
+    }
+    if (!ctrl || typeof ctrl.getStatus !== 'function') return Promise.resolve(false);
+    if (historyRead && historyRead.ctrl === ctrl && historyRead.chatId === chatId) return historyRead.promise;
+    var task = {ctrl:ctrl,chatId:chatId};
+    historyRead = task;
+    task.promise = Promise.resolve().then(async function () {
+      if (!sameChat()) return false;
+      if (typeof owner.sessions.settled === 'function') await owner.sessions.settled();
+      if (!sameChat()) return false;
+      var current = controllerStatus();
+      if (current.ready || !current.canRefreshHistory) return current.ready;
+      await ctrl.refresh();
+      return sameChat() && ready();
+    }).finally(function () {
+      if (historyRead === task) historyRead = null;
+    });
+    return task.promise;
   }
   function getData() {
     if (!ready()) { return null; }
@@ -1369,6 +1404,8 @@ export function createKamiSolveBridge(env) {
       version: state.version,
       error: state.error || (dirty ? (cs.reason || 'SOLVE 历史状态未对齐') : '') || sessionErr,
       dirty: dirty,
+      waitingForHistory: !!(dirty && cs.waitingForHistory),
+      canRefreshHistory: !!(dirty && cs.canRefreshHistory && sessionPhase === 'ready'),
       pendingCount: (cs && cs.pendingCount) || 0,
       chatId: chatId,
       ready: ready(),
@@ -1408,6 +1445,7 @@ export function createKamiSolveBridge(env) {
 
   var api = {
     connect: connect,
+    refreshHistory: refreshHistory,
     reconnect: reconnect,
     disposeLease: disposeLease,
     submit: function (ops, opts) { return submitOps(ops, opts); },

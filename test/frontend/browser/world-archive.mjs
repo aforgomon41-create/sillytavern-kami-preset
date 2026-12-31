@@ -19,8 +19,37 @@ try{
     const runtime=preset.extensions.tavern_helper.scripts.flatMap(s=>s.scripts||[s]).find(s=>s.enabled&&s.name.includes('运行库'));
     await page.addScriptTag({content:runtime.content});
   }else await page.addScriptTag({path:'.cache/frontend/runtime.js'});
-  const imageSource=['_nai-pure','_image-service'].map(n=>readFileSync('src/scripts/'+n+'.js','utf8').replace(/^export /gm,'')).join('\n');
-  await page.addScriptTag({content:'window.createTestImages=(()=>{'+imageSource+';return createKamiImageService})()'});
+  const imageSource=['_nai-pure','_image-db','_image-service'].map(n=>readFileSync('src/scripts/'+n+'.js','utf8').replace(/^export /gm,'')).join('\n');
+  await page.addScriptTag({content:'window.createTestImages=(()=>{'+imageSource+';window.createArtDb=createKamiImageDb;return createKamiImageService})()'});
+  // 使用独立浏览器环境的真实 IndexedDB，验证配图与收藏的双向删除隔离。
+  const copied=await page.evaluate(async()=>{
+    const db=window.createArtDb({dbName:'art-gallery-browser-test'});
+    const env={db,context:()=>({chatId:'east'}),solve:{ready:()=>true,getWorldState:()=>({characters:{lin:{appearance:'silver hair'}}}),
+      getVisualCharacters:()=>({}),getVisualOutfits:()=>({})}};
+    const service=window.createTestImages(env);
+    const art=service.archiveArt(),panel=service.bridge().artFor('chat');
+    const blob=await new Promise(resolve=>document.createElement('canvas').toBlob(resolve));
+    const {image}=await db.saveGeneratedImage({blob,source:'wrapper',chatId:'other'});
+    await db.createGallery({name:'人物',imageIds:[image.id]});
+    const key=art.key('east','lin','full');
+    const one=await panel.favorites.use('east','lin','full',image.id);
+    const seen=art.getPreviewState(key).activeImageId===one.image.id;
+    await art.deletePreviewReroll(key,one.image.id);
+    const original=!!(await db.getImage(image.id)) && !(await db.getImage(one.image.id));
+    const two=await art.favorites.use('east','lin','full',image.id);
+    await db.removeImageFromAllGalleries(image.id);
+    await db.clearCache();
+    service.shutdown();
+    const reopened=window.createTestImages(env);
+    await reopened.bridge().loadPreviewSlot(key);
+    const current=reopened.archiveArt().getPreviewState(key);
+    const pic=new Image();pic.src=current.activeUrl;await pic.decode();
+    const stillThere=!(await db.getImage(image.id)) && current.activeImageId===two.image.id && pic.naturalWidth>0;
+    reopened.shutdown();
+    return {seen,original,stillThere};
+  });
+  assert.deepEqual(copied,{seen:true,original:true,stillThere:true});
+  console.log('收藏与配图分别删除、重开后显示原图通过');
   await page.evaluate(({skin,settings})=>{
     const rt=window.KamiRuntimeNext;
     const subs=new Set();
@@ -51,8 +80,9 @@ try{
       listeners.get(key)?.forEach(fn=>fn());
     };
     window.requests=[];
-    const images=window.createTestImages({host:window,context:()=>({chatId:data.chatId}),solve:{
-      ready:()=>true,status:()=>({ready:true}),getAllCharacters:()=>[],
+    const db=window.createArtDb({dbName:'art-editor-browser-test'});
+    const images=window.testImageService=window.createTestImages({host:window,db,context:()=>({chatId:data.chatId}),solve:{
+      ready:()=>true,status:()=>({ready:true}),getAllCharacters:()=>[{id:'lin',narrative:{name:'林月'},visual:{traits:{hairColor:['silver hair']}}}],
       getWorldState:()=>({characters:Object.fromEntries(data.characters.map(c=>[c.id,c]))}),
       getVisualCharacters:()=>({lin:{traits:{hairColor:['silver hair'],extra:['standing']},activeOutfitId:'coat'}}),
       getVisualOutfits:()=>({coat:{name:'蓝外套',parts:{outer:['blue coat','blue collar'],footwear:['black boots']}},
@@ -61,6 +91,11 @@ try{
     world.openImage=sub=>{window.foldNavigation=sub;};
     world.art={
       ...images.archiveArt(),
+      favorites:{
+        albums:async()=>[{id:'one',name:'风景',imageIds:['sky']},{id:'two',name:'头像',imageIds:['sky','face']}],
+        read:async()=>new Blob(['<svg xmlns="http://www.w3.org/2000/svg" width="80" height="80"><rect width="80" height="80" fill="blue"/></svg>'],{type:'image/svg+xml'}),
+        use:async(...args)=>{window.favoriteApplied=args;}
+      },
       key:(chat,id,frame)=>[chat,id,frame].join(':'),
       problem:()=>window.artDisabled?'生图已关闭':'',
 
@@ -94,6 +129,14 @@ try{
       }
     };
     window.change=(patch)=>{Object.assign(data,patch);subs.forEach(fn=>fn());};
+    window.readAttempts=[];
+    world.retryRead=async chatId=>{
+      window.readAttempts.push(chatId);
+      if(window.failHistoryRead)throw new Error('重读暂时失败');
+      window.change({ready:true,canRefreshHistory:false,error:''});
+      return true;
+    };
+    Object.assign(data,{ready:false,canRefreshHistory:true,error:'选中历史尚未对齐，请重放后续楼层'});
     rt.applySkin(skin.manifest,{scheme:Object.keys(skin.manifest.schemes)[0],motion:'off',density:'cozy',fontScale:1,params:{}},{skinCss:skin.css,assetUrls:skin.assetUrls});
     window.KamiToolbox={bridge:()=>({version:()=>0,subscribe:()=>()=>{},world,imageGen:images.bridge()})};
     world.flags=()=>({archive:data.archive,world:data.world});
@@ -163,6 +206,29 @@ try{
     await page.waitForTimeout(120);
   };
   try{
+    await root.locator('[data-k=info-summary]').waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.readAttempts),['x']);
+    await page.evaluate(()=>{
+      window.change({ready:false,canRefreshHistory:false,error:''});
+    });
+    await root.getByText('正在读取世界档案…',{exact:true}).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.readAttempts),['x']);
+    await page.evaluate(()=>{
+      window.failHistoryRead=true;
+      window.change({ready:false,canRefreshHistory:true,error:'选中历史尚未对齐，请重放后续楼层'});
+    });
+    await root.getByText('重读暂时失败',{exact:true}).waitFor();
+    await page.evaluate(()=>{window.change({});window.change({});window.failHistoryRead=false;});
+    assert.deepEqual(await page.evaluate(()=>window.readAttempts),['x','x']);
+    await root.getByRole('button',{name:'重试读取',exact:true}).click();
+    await root.locator('[data-k=info-summary]').waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.readAttempts),['x','x','x']);
+    await page.evaluate(()=>window.change({ready:false,canRefreshHistory:false,error:'当前选中的回复版本与后续楼层不属于同一历史，请从变更处重放'}));
+    await root.getByText(/当前选中的回复版本与后续楼层不属于同一历史/).waitFor();
+    assert.deepEqual(await page.evaluate(()=>window.readAttempts),['x','x','x']);
+    await page.evaluate(()=>window.change({ready:true,error:''}));
+    await root.locator('[data-k=info-summary]').waitFor();
+    console.log('世界面板自动对齐、忙时等待、失败不循环、手动重试及保留真实分叉提示通过');
     for(const width of [1200,390]){
       await page.setViewportSize({width,height:840});
       await root.waitFor();
@@ -218,12 +284,26 @@ try{
       const art=root.locator('.kwa-art');
       await art.waitFor();
       assert.deepEqual(await art.locator('.kwa-art-picker button').allTextContents(),['头像','半身','全身','场景']);
+      const requestsBeforeSelection=await page.evaluate(()=>window.requests.length);
+      await art.getByText('从收藏夹选图',{exact:true}).click();
+      await page.getByLabel('收藏图 1',{exact:true}).waitFor();
+      assert.equal(await page.locator('.kwa-favorites button').count(),2);
+      await page.getByLabel('选择收藏相册',{exact:true}).click();
+      await page.getByRole('option').filter({hasText:'风景'}).click();
+      assert.equal(await page.locator('.kwa-favorites button').count(),1);
+      await page.getByLabel('收藏图 1',{exact:true}).click();
+      await page.getByAltText('选中的收藏原图').waitFor();
+      await page.getByRole('button',{name:'设为配图',exact:true}).click();
+      await art.getByText(/已设为头像/).waitFor();
+      assert.deepEqual(await page.evaluate(()=>window.favoriteApplied),['x','lin','avatar','sky']);
+      assert.equal(await page.evaluate(()=>window.requests.length),requestsBeforeSelection);
       if(width===1200)assert.equal(await art.getByText(/查看旧表情图/).count(),0);
       assert.equal(await art.locator('textarea').first().inputValue(),'1girl, silver hair, blue collar');
       const pick=async(label,name)=>{
         await art.getByLabel('配图'+label,{exact:true}).click();
-        await page.getByRole('option',{name,exact:true}).click();
+        await page.getByRole('option').filter({hasText:new RegExp('(?:^| · )'+name+'$')}).first().click();
       };
+      await art.locator('summary').filter({hasText:'补充描述与提示词编辑'}).click();
       await art.locator('summary').filter({hasText:'取景略去'}).click();
       await art.getByText('使用完整档案词').click();
       assert.match(await art.getByLabel('外貌与穿搭',{exact:true}).inputValue(),/black boots/);
@@ -231,7 +311,7 @@ try{
       await pick('服装','聊天 · 白毛衣');
       assert.equal(await art.getByLabel('外貌与穿搭',{exact:true}).inputValue(),'1girl, silver hair, white scarf');
       await pick('表情','浅笑');
-      await pick('姿势动作','回眸');
+      await pick('姿势','回眸');
       await pick('背景','海边落日');
       await art.getByLabel('编辑表情标签',{exact:true}).click();
       await art.getByLabel('表情标签',{exact:true}).fill('smile, closed eyes');
@@ -247,6 +327,7 @@ try{
       await page.getByRole('tab',{name:'概览',exact:true,selected:true}).waitFor();
       await page.getByText('‹ 返回人物配图',{exact:true}).click();
       await art.waitFor();
+      await art.locator('summary').filter({hasText:'补充描述与提示词编辑'}).click();
       await art.locator('summary').filter({hasText:'取景 UC'}).click();
       const negative=art.getByLabel('取景负面词',{exact:true});
       assert.match(await negative.inputValue(),/tiny face/);
@@ -275,9 +356,10 @@ try{
       await checkSkins(root,width+'配图');
       if(process.env.KAMI_WORLD_SCREEN)await page.screenshot({path:'.cache/world-'+width+'-配图.png'});
       await art.getByRole('button',{name:'场景',exact:true}).click();
+      await art.locator('summary').filter({hasText:'补充描述与提示词编辑'}).click();
       await art.getByLabel('画面补充',{exact:true}).fill('rainy night');
       await art.getByRole('button',{name:width===1200?'生成场景':'重画',exact:true}).click();
-      assert.deepEqual(await page.evaluate(()=>window.requests.at(-1)),{chatId:'x',id:'lin',frame:'scene',look:'1girl, silver hair, standing, blue coat, blue collar, black boots',detail:'rainy night',shotUc:null,outfit:'current',expression:'',pose:'',background:''});
+      assert.deepEqual(await page.evaluate(()=>window.requests.at(-1)),{chatId:'x',id:'lin',frame:'scene',look:'1girl, silver hair, standing, blue coat, blue collar, black boots',detail:'rainy night',shotUc:null,outfit:'current',expression:'',pose:'',action:'',gaze:'',background:'',lighting:'',camera:''});
       if(width===1200){
         await page.evaluate(()=>window.artDisabled=true);
         await art.getByRole('button',{name:'半身',exact:true}).click();
@@ -382,7 +464,7 @@ try{
       await root.getByText('经历',{exact:true}).click();
       await root.getByText('揭示场景图',{exact:true}).waitFor();
       assert.equal(await page.evaluate(()=>window.requests.length),requestsBeforeViews);
-      await root.getByText('认知与秘密',{exact:true}).click();
+      await root.getByText('认知与记忆',{exact:true}).click();
       await root.locator('.kwa-mask button').first().click();
       assert.match(await root.innerText(),/保密测试词/);
       await root.getByText('关系',{exact:true}).click();
@@ -424,7 +506,10 @@ try{
     await root.locator('[data-person-id="test1"]').click();
     await realShot('示例详情');
     await swipe(root.locator('.kwa-details'));
+    await root.locator('.kwa-bio-nav [data-state=on]').filter({hasText:'性格'}).waitFor();
+    await swipe(root.locator('.kwa-details'));
     await root.locator('.kwa-bio-nav [data-state=on]').filter({hasText:'关系'}).waitFor();
+    await swipe(root.locator('.kwa-details'),-1);
     await swipe(root.locator('.kwa-details'),-1);
     await swipe(root.locator('.kwa-details'),-1);
     await root.locator('[data-person-id="test1"]').click();
@@ -508,6 +593,28 @@ try{
     await page.locator('.kwa-art').getByText('前往生图',{exact:true}).click();
     assert.equal(await page.evaluate(()=>window.foldNavigation),'overview');
     console.log('楼层展开、按条揭示、收起重置、人物跳转和配图共用通过');
+    await page.evaluate(async()=>{
+      const db=window.createArtDb({dbName:'art-editor-browser-test'});
+      const blob=await new Promise(resolve=>document.createElement('canvas').toBlob(resolve));
+      const {image}=await db.saveGeneratedImage({blob,source:'wrapper'});
+      await db.createGallery({name:'实测相册',imageIds:[image.id]});
+      window.previewWorld.art=window.testImageService.archiveArt();
+    });
+    await page.getByRole('tab',{name:'角色',exact:true}).click();
+    await page.locator('[data-k=card] [data-k-part=head]').getByText('林月',{exact:true}).click();
+    const editor=page.locator('.kwa-art:visible').first();
+    await editor.getByRole('button',{name:'头像',exact:true}).click();
+    await editor.getByText('从收藏夹选图',{exact:true}).click();
+    await page.getByLabel('收藏图 1',{exact:true}).click();
+    await page.getByRole('button',{name:'设为配图',exact:true}).click();
+    await editor.locator('img[title="点击放大预览"]').waitFor();
+    const nextUrl=await editor.locator('img[title="点击放大预览"]').getAttribute('src');
+    await page.evaluate(()=>window.KamiToolboxNext.openWorld({id:'lin'}));
+    await page.locator('.kwa-bio-nav').getByText('配图',{exact:true}).first().click();
+    const archivePic=page.locator('.kwa-container .kwa-art img[title="点击放大预览"]').first();
+    await archivePic.waitFor();
+    assert.equal(await archivePic.getAttribute('src'),nextUrl);
+    console.log('生图角色从真实相册设置头像后，返回档案显示同一张图通过');
     assert.deepEqual(errors,[]);
   }catch(e){console.error(errors);await page.screenshot({path:'.cache/world-error.png'});throw e;}
 }finally{await browser.close();}

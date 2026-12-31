@@ -1207,6 +1207,321 @@ function flattenVisualTraitsStructured(matched) {
   if (!hasAny && matched.base) { slots.extra = naiTagsToArray(matched.base); }
   return { slots: slots, prose: naiNormProseList(matched.prose) };
 }
+/* ── 配图选项冲突清理共用词表 ──────────────────────────────────────
+ * expression / pose / action / gaze 归角色，camera 归构图，
+ * background / lighting 各自独立。只按完整标签匹配做词级替换，
+ * 手写自然语言长句、角色特征、服装与权重原样保留。 */
+function naiArtRe(parts) { return new RegExp('^(?:' + parts.join('|') + ')$', 'i'); }
+
+function naiArtPickText(v) {
+  if (Array.isArray(v)) {
+    var arr = [];
+    for (var i = 0; i < v.length; i++) {
+      var one = naiArtPickText(v[i]);
+      if (one) { arr.push(one); }
+    }
+    return arr.join(', ');
+  }
+  if (v && typeof v === 'object') {
+    if (typeof v.tags === 'string') { return naiTrim(v.tags); }
+    if (typeof v.text === 'string') { return naiTrim(v.text); }
+    return '';
+  }
+  if (typeof v === 'string') { return naiTrim(v); }
+  return typeof v === 'number' ? String(v) : '';
+}
+
+function naiArtPickFields(picks) {
+  var p = picks && typeof picks === 'object' ? picks : {};
+  return {
+    expression: naiArtPickText(p.expression),
+    pose: naiArtPickText(p.pose),
+    action: naiArtPickText(p.action),
+    gaze: naiArtPickText(p.gaze),
+    camera: naiArtPickText(p.camera),
+    lighting: naiArtPickText(p.lighting),
+    background: naiArtPickText(p.background)
+  };
+}
+
+var NAI_ART_EXPR_RE = naiArtRe([
+  '(?:(?:slight|soft|gentle|wide|nervous|shy|playful|confident|forced|bright|warm|faint|small|happy|sad|angry|cheerful|smug|sleepy|awkward|innocent|evil|cold|calm|relaxed|determined|serious|sweet|bitter|dazed|blank|surprised|scared|worried|sultry|seductive|wicked|polite|serene|tired|crooked|lopsided|toothy|cheeky) )?(?:smile|smiling|smile with closed mouth|closed-mouth smile|open-mouth smile|smile with closed eyes|smile with shut eyes|closed-eye smile|grin|grinning|smirk|smirking|laugh|laughing|giggle|giggling|chuckle|chuckling|snicker|snickering)',
+  '(?:[a-z-]+ ){0,2}(?:smile|smiling|grin|grinning|smirk|smirking|laugh|laughing|giggle|giggling|chuckle|chuckling|snicker|snickering|frown|frowning|pout|pouting|scowl|scowling|glare|glaring|sneer|blush|blushing)',
+  '(?:[a-z-]+ ){0,2}expression',
+  '(?:frown|frowning|pout|pouting|blush|blushing|flushed|flustered|embarrassed)',
+  '(?:cry|crying|sobbing|tears|teary|teary eyes|watery eyes|tears in eyes|tearful)',
+  '(?:angry|annoyed|mad|scowl|scowling|glare|glaring|grumpy|irritated|frustrated|enraged|rage)',
+  '(?:happy|cheerful|joyful|delighted|excited|sad|depressed|melancholy|gloomy|unhappy|sorrowful|miserable)',
+  '(?:surprised|shocked|astonished|stunned|amazed|speechless|scared|frightened|afraid|terrified|fearful|panicked)',
+  '(?:worried|anxious|nervous|uneasy|apprehensive|troubled|confused|puzzled|bewildered|doubtful|skeptical|bored|bored expression|tired|sleepy|drowsy|yawning|yawn|exhausted)',
+  '(?:wink|winking|one eye closed|one eye shut|expressionless|blank expression|neutral expression|deadpan|emotionless|stoic)',
+  '(?:closed eyes|eyes closed|closed-eye|eyes shut|half-closed eyes|half closed eyes|half-lidded eyes|heavy eyelids|narrowed eyes|wide eyes|relaxed eyes|droopy eyes|squinting|squint|squinting eyes|sparkling eyes|glistening eyes|teary eyes|watery eyes|bright eyes|soft eyes|steady eyes|sharp eyes|focused eyes|sad eyes|melancholic eyes|worried eyes|empty eyes|vacant eyes)',
+  '(?:raised eyebrows|raised eyebrow|eyebrows raised|eyebrow raised|furrowed brow|furrowed brows|furrowed eyebrows|slightly furrowed brows|deeply furrowed brows|knitted brows|knitted eyebrows|lowered eyebrows|drooping eyebrows|relaxed eyebrows|slightly lowered eyebrows|slightly raised eyebrows)',
+  '(?:clenched teeth|gritted teeth|bared teeth|biting lip|biting lower lip|lip bite|parted lips|slightly parted lips|pouted lips|pouting lips|pursed lips|tight lips|trembling lips|quivering lips|lips parted|trembling chin|wavy mouth|small open mouth|slightly open mouth|open mouth|closed mouth|neutral mouth|relaxed mouth|downturned mouth|upturned mouth|upturned mouth corner|downturned mouth corner|firm closed mouth)',
+  '(?:thoughtful|pensive|contemplative|reflective|playful|confident|confident expression|smug|proud|arrogant|determined|serious|stern|calm|relaxed|peaceful|serene|content|satisfied|amused|mischievous|teasing|flirty|seductive|alluring|dazed|entranced|dreamy|longing|yearning|jealous|disgusted|contempt|disdainful)',
+  '(?:sweat drop|sweatdrop|sweatdrops|sweating|nervous sweat|heavy blush|flushed cheeks|puffed cheeks|flushed face|tense jaw|wrinkled nose|grimace|glistening tears|streaming tears|tears welling up|tsundere|yandere|tipsy|furious|shouting|sulking|manic|sneer|poker face|questioning expression)',
+  '微笑|浅笑|苦笑|闭眼|大笑|生气|开心|难过|惊讶|害羞|羞涩|脸红|皱眉|眨眼|面无表情|哭泣|坏笑|冷笑|嘟嘴|瞪眼|开怀|沉思|不悦|愤怒|冷淡|俏皮|自信|困倦'
+]);
+
+var NAI_ART_GAZE_RE = naiArtRe([
+  '(?:(?:slightly|softly|shyly|nervously|gently|directly|intently|quietly|calmly) )?looking (?:at|toward|towards) (?:the )?(?:viewer|camera|user|another|someone|each other|something|her|him|them|it|you)',
+  '(?:(?:slightly|softly|shyly|nervously|gently|directly|intently|quietly|calmly) )?looking (?:up|down) at (?:the )?(?:viewer|camera|user)',
+  '(?:(?:slightly|softly|shyly|nervously|gently|directly|intently|quietly|calmly) )?looking back at (?:the )?(?:viewer|camera)',
+  '(?:(?:slightly|softly|shyly|nervously|gently|directly|intently|quietly|calmly) )?looking (?:away|aside|sideways|down|up|downward|upward|forward|ahead|afar|back|backward|behind|over (?:her |his |their |the )?shoulder|over-shoulder|to the side|to her side|to his side|into the distance|into the camera|into space|off-screen|off screen|out (?:of )?(?:the )?(?:window|frame))',
+  'looking down and to the side', 'looking around', 'looking about',
+  '(?:(?:slightly|softly|shyly|nervously|gently|directly|intently|quietly|calmly) )?looking back over (?:her |his |their |the )?shoulder',
+  '(?:(?:slightly|softly|shyly|nervously|gently|directly|intently|quietly|calmly) )?looking at (?:her|his|their) (?:book|phone|hands|feet|food|drink|cup|letter|paper)',
+  'looking at (?:the )?(?:viewer|camera) (?:over|from over) (?:her|his|their|the) shoulder',
+  'look (?:at|toward|towards) (?:the )?(?:viewer|camera|user)',
+  'look (?:away|aside|down|up|back|ahead|forward|afar)',
+  '(?:(?:direct|side|sideways|quick|brief|shy|nervous|downward|upward|lowered|raised|fixed|distant|empty|furtive|sidelong|sneaking|covert|blank|unfocused|vacant|unwavering|restless|darting|fierce|piercing|lowered sideways|downward sidelong) )?(?:gaze|gazing|glance|glancing|stare|staring)',
+  '(?:(?:side|sideways|quick|brief|shy|nervous|downward|upward|furtive|sidelong|sneaking|covert|lowered|downward sidelong) )?glance(?: (?:at|toward|towards) (?:the )?(?:viewer|camera))?',
+  'glancing (?:at|toward|towards) (?:the )?(?:viewer|camera)',
+  'glancing (?:back|away|aside|sideways|down|up|about|around|over (?:her |his |their |the )?shoulder)',
+  'gazing (?:at|toward|towards) (?:the )?(?:viewer|camera|distance|sky|horizon)',
+  'gazing (?:into (?:the )?distance|into space|upward|downward|away|back|far away|ahead|outside|afar)',
+  'gazing (?:up|down) at (?:the )?(?:viewer|camera)',
+  'gaze (?:at|toward|towards) (?:the )?(?:viewer|camera|distance|horizon)',
+  'gaze (?:fixed|cast|lowered|raised|upward|downward|away|aside|ahead)',
+  'staring (?:at (?:the )?(?:viewer|camera|distance|sky|horizon|her|him|them)|into (?:the )?distance|into space|away|down|up|back|blankly)',
+  'stare (?:at (?:the )?(?:viewer|camera)|into (?:the )?distance|into space|away|down|up|back)',
+  'glaring (?:at (?:the )?(?:viewer|camera))',
+  'eye contact(?: with (?:the )?viewer)?', 'direct eye contact', 'making eye contact', 'avoiding eye contact',
+  'eyes on (?:the )?viewer', 'eyes fixed on (?:the )?viewer', 'gaze fixed on (?:the )?viewer',
+  'eyes looking (?:up|down|away|at viewer|at the viewer)',
+  'averted (?:eyes|gaze)', 'averting (?:eyes|gaze)', 'downcast (?:eyes|gaze|look)',
+  'lowered gaze', 'upturned gaze', 'raised gaze', 'direct gaze', 'fixed gaze', 'distant gaze', 'empty gaze',
+  'lowered sideways gaze', 'faraway look', 'covert look', 'piercing gaze', 'unwavering gaze', 'unfocused gaze', 'restless gaze', 'vacant eyes', 'locked eyes', 'darting eyes',
+  'sideways glance', 'side glance', 'glance sideways', 'downward sidelong glance',
+  '看向镜头', '看着镜头', '直视镜头', '盯着镜头', '看向观众', '目视前方', '看向前方', '看向别处', '别开视线', '移开视线', '转移视线', '回避视线',
+  '回眸', '回头望', '回头', '侧目', '斜视', '垂眸', '低眸', '凝视', '盯着', '眼神交流', '视线交汇', '目光交汇', '眼神交汇', '目光低垂'
+]);
+
+var NAI_ART_CLOSED_EYES_RE = naiArtRe(['closed eyes', 'eyes closed', 'eyes shut', 'eye closed', 'closed-eye', 'closed-eye smile']);
+var NAI_ART_WINK_RE = naiArtRe(['wink', 'winking', 'one eye closed', 'one eye shut', 'one eye winking']);
+var NAI_ART_FACING_RE = naiArtRe([
+  'facing viewer', 'facing forward', 'facing away', 'facing sideways', 'profile', 'side profile', 'face profile',
+  'front view', 'back view', 'side view', 'three-quarter view', 'three quarter view', 'straight-on',
+  'from behind', 'from the back', 'from side', 'from the side', 'seen from behind', 'rear view', 'turned away', 'back focus', 'dorsal',
+  'straight-on angle', 'side angle shot', 'head turned sideways', 'body turned sideways', 'turning sideways', 'turned sideways'
+]);
+var NAI_ART_REF_SHEET_RE = naiArtRe(['character reference sheet', 'reference sheet', 'character sheet', 'model sheet']);
+
+var NAI_ART_POSTURE_RULES = [
+  ['standing', /^(?:standing|upright|erect|contrapposto)(?: [a-z0-9-]+)*$/i],
+  ['standing', /^(?:站立|站姿|站着)$/],
+  ['sitting', /^(?:sitting|seated|sit|crossed legs|legs crossed|cross-legged|cross legged|legs crossed at knee|legs crossed at the knees?|wariza|formal sitting|hugging own knees|knees up|arms around legs|legs folded outward|legs stretched out|legs dangling|feet off ground|hands on lap|hands in lap|sitting on heels|legs folded under)(?: [a-z0-9-]+)*$/i],
+  ['sitting', /^(?:坐姿|坐着|坐下|端坐)$/],
+  ['lying', /^(?:lying|reclining|prone|supine|curled up|knees drawn up|propped on elbows|elbow on ground|legs bent up|feet crossed in air)(?: [a-z0-9-]+)*$/i],
+  ['lying', /^(?:躺姿|躺着|躺下|平躺|侧躺)$/],
+  ['kneeling', /^(?:kneeling|kneel|seiza|legs folded under|sitting on heels|knees on ground|knee on ground)(?: [a-z0-9-]+)*$|^on (?:one|her|his|their) knees?$/i],
+  ['kneeling', /^(?:跪姿|跪着|跪下)$/],
+  ['crouching', /^(?:crouching|squatting|crouched|squat|on all fours|knees bent|low posture)(?: [a-z0-9-]+)*$/i],
+  ['crouching', /^(?:蹲姿|蹲着)$/],
+  ['walking', /^(?:walking|strolling|striding|mid-stride|mid stride)(?: [a-z0-9-]+)*$/i],
+  ['walking', /^(?:行走|走路|散步)$/],
+  ['running', /^(?:running|sprinting|jogging|dashing|mid-run|mid run)(?: [a-z0-9-]+)*$/i],
+  ['running', /^(?:奔跑|跑步|冲刺)$/],
+  ['jumping', /^(?:jumping|leaping|hopping|mid-jump|mid jump|mid-air|midair)(?: [a-z0-9-]+)*$/i],
+  ['jumping', /^(?:跳跃|跳起|腾空)$/],
+  ['spinning', /^(?:spinning|twirling|turning around)(?: [a-z0-9-]+)*$/i],
+  ['spinning', /^(?:旋身|转身|旋转)$/],
+  ['leaning', /^leaning(?: [a-z0-9-]+)*$/i],
+  ['leaning', /^(?:倚墙|靠着墙|靠着|斜靠)$/],
+  ['swimming', /^swimming(?: [a-z0-9-]+)*$/i],
+  ['flying', /^(?:flying|hovering|floating|soaring)(?: [a-z0-9-]+)*$/i],
+  ['falling', /^falling(?: [a-z0-9-]+)*$/i],
+  ['dancing', /^dancing(?: [a-z0-9-]+)*$/i],
+  ['fighting', /^(?:fighting|combat stance|battle stance|ready stance)(?: [a-z0-9-]+)*$/i],
+  ['neutral', /^(?:neutral pose|neutral posture|relaxed pose|relaxed posture|upright posture|upright torso|straight posture|arms at sides|arms by sides|arms by her side|arms by his side|arms by their side|arms rest at sides|arms relaxed|arms resting|hands at sides|shoulders back|standing relaxed|good posture)$/i],
+  ['neutral', /^(?:自然站立|放松姿势|放松站姿)$/]
+];
+
+var NAI_ART_POSE_EXTRA_RE = naiArtRe([
+  '(?:crossed arms|arms crossed|arms crossed over chest|arms crossed under chest|arms crossed in front of chest|arms behind back|arms behind her back|arms behind his back|arms behind their back|arms behind head|arms up|arms raised|arms raised above head|one arm raised|arm raised|outstretched arms|spread arms|open arms|hand on hip|hands on hips|hand on cheek|hand on chin|chin rest|chin resting on hand|hand in hair|adjusting hair|hand behind head|hand on chest|hands together|hands clasped|prayer hands|clenched fist|clenched hand|peace sign|v sign|salute|saluting|bowing|curtsy|waving|waving hand|open hand|reaching out|reaching for|pointing|pointing at|holding hands|hugging|embracing|selfie|taking a photo|taking photo|dynamic pose|motion blur|action pose|posed|posing|head tilt|tilted head|head down|head up|head turned|head turned to the side|head turned away|over shoulder|over the shoulder)',
+  '(?:holding|carrying|wielding|gripping|grabbing|touching|stroking|patting|pulling|pushing|picking up|lifting|opening|closing|throwing|catching|drawing|sheathing) .+',
+  '(?:reading|writing|eating|drinking|sleeping|dancing|singing|fighting|swimming|flying|falling|driving|riding|playing|cooking|cleaning|washing|working|studying|typing|texting|talking|speaking|smoking|painting|drawing|sketching|exercising|stretching|yoga|meditating|praying|thinking|daydreaming)(?: [a-z-]+)*',
+  '站立|站姿|坐姿|坐着|跪姿|蹲姿|躺姿|躺着|俯卧|仰卧|行走|奔跑|跳跃|转身|旋身|抱臂|双臂交叉|叉腰|托腮|挥手|倚墙|靠着墙|伸懒腰|读书|看书|写字|吃东西|喝水|睡觉|跳舞|唱歌|战斗|游泳|飞行|持伞|撑伞|拿书|双手捧书|比耶|敬礼|回眸'
+]);
+
+var NAI_ART_CAMERA_FRAMING_RE = naiArtRe([
+  'portrait', 'close-up', 'closeup', 'close up', 'extreme close-up', 'extreme closeup', 'face focus', 'eye focus',
+  'upper body', 'upper-body', 'full body', 'full-body', 'fullshot', 'cowboy shot', 'medium shot', 'medium close-up',
+  'wide shot', 'long shot', 'establishing shot', 'headshot', 'head shot', 'bust shot', 'full shot', 'feet in frame',
+  'legs focus', 'feet focus', 'leg focus', 'close shot', 'tight shot', 'distant shot',
+  '特写', '近景', '中景', '远景', '全景', '半身', '全身', '半身照', '全身照', '面部特写', '七分身'
+]);
+var NAI_ART_CAMERA_ANGLE_RE = naiArtRe([
+  'from above', 'from below', 'high angle', 'low angle', 'high-angle shot', 'low-angle shot', 'dutch angle', 'dutch tilt',
+  'tilted angle', 'tilted frame', 'overhead', "bird's eye view", 'birds eye view', "worm's eye view", 'worms eye view',
+  'over the shoulder', 'over-the-shoulder', 'over-the-shoulder view', 'over the shoulder view', 'pov', 'point of view', 'eye level', 'eye-level shot', 'eye level shot', 'level camera',
+  'downward camera angle', 'upward camera angle', 'slanted framing', 'foreshortening', 'fisheye', 'fisheye lens',
+  '俯拍', '仰拍', '俯视', '仰视', '倾斜构图', '过肩镜头', '第一人称', '鱼眼', '鸟瞰'
+]);
+var NAI_ART_CAMERA_PLACEMENT_RE = naiArtRe([
+  'centered', 'center', 'off-center', 'off center', 'rule of thirds', 'symmetrical composition', 'symmetry',
+  'asymmetrical composition', 'negative space', 'centered composition', 'off-center composition', 'subject in center', 'subject to one side',
+  '居中', '居中构图', '三分法构图', '对称构图', '留白'
+]);
+var NAI_ART_CAMERA_LENS_RE = naiArtRe([
+  'depth of field', 'shallow depth of field', 'deep depth of field', 'shallow focus', 'deep focus', 'bokeh',
+  'blurry background', 'blurred background', 'heavily blurred background', 'background blur', 'foreground blur',
+  'wide angle', 'wide-angle lens', 'wide angle lens', 'ultra wide angle', 'extreme wide angle', 'telephoto', 'telephoto lens',
+  'macro', 'tilt-shift', 'fisheye', 'fisheye lens', 'lens distortion', 'curved perspective', 'compressed perspective', 'exaggerated perspective',
+  'wide field of view', 'sharp focus', 'soft focus', 'sharp subject', 'depth layering',
+  '景深', '浅景深', '虚化', '广角', '长焦', '微距', '移轴'
+]);
+var NAI_ART_CAMERA_BACK_RE = naiArtRe([
+  'from behind', 'from the back', 'back view', 'rear view', 'seen from behind', 'back focus', 'turned away', 'facing away'
+]);
+
+var NAI_ART_BACKGROUND_RE = naiArtRe([
+  '(?:simple|solid|white|black|grey|gray|plain|detailed|complex|abstract|blurry|blurred|scenic|studio|dark|bright|colored|coloured) background',
+  'bokeh', 'indoors', 'outdoors', 'interior', 'exterior', 'scenery', 'landscape background', 'studio', 'white studio',
+  'photo studio', 'studio backdrop', 'simple backdrop', 'plain backdrop', 'character reference sheet', 'reference sheet',
+  '白色背景', '纯色背景', '简单背景', '复杂背景', '室内', '室外', '影棚', '影棚背景', '风景背景', '虚化背景', '纯黑背景', '纯白背景'
+]);
+var NAI_ART_STUDIO_BG_RE = naiArtRe([
+  '(?:simple|solid|white|grey|gray|plain|studio|colored|coloured) background',
+  'white studio', 'studio', 'photo studio', 'studio backdrop', 'simple backdrop', 'plain backdrop',
+  '白色背景', '纯色背景', '简单背景', '影棚', '影棚背景', '纯白背景'
+]);
+var NAI_ART_LIGHTING_RE = naiArtRe([
+  '(?:soft|soft studio|studio|white studio|white|natural|warm|cool|cold|dim|bright|flat|dramatic|cinematic|moody|atmospheric|ambient|hard|harsh|diffused|dappled|volumetric|neon|golden|sunset|sunrise|morning|afternoon|evening|night|window|candle|candlelight|firelight|fire|moon|moonlight|sunlight|daylight|starlight|rim|back|side|top|under|overhead|indoor|outdoor|balanced|even|gentle|subtle|glow|glowing|colored|coloured|low-key|low key|high-key|high key|fluorescent|street|streetlight|lamp|lantern) (?:lighting|light|lights|glow|glowing|shadows?|illumination|backlight|backlighting|rim ?light|rim ?lighting|sunlight|moonlight|rays?)',
+  '(?:soft|dramatic|cinematic|moody|atmospheric|volumetric|warm|cool|natural|studio|neon|rim|back|side|top|dim|bright|flat|hard|ambient) lighting',
+  'lighting', 'backlighting', 'backlight', 'rim ?light(?:ing)?', 'chiaroscuro', 'volumetric lighting', 'volumetric light',
+  'god rays', 'sunbeams?', 'overcast', 'moonlight', 'sunlight', 'daylight', 'starlight', 'candlelight', 'neon lights',
+  'neon lighting', 'studio light', 'studio lights', 'soft light', 'soft lighting', 'atmospheric lighting', 'natural light',
+  'natural lighting', 'warm light', 'cool light', 'dramatic light', 'moody lighting', 'cinematic lighting', 'film lighting',
+  'key light', 'fill light', 'edge light', 'ambient light', 'window light', 'dappled sunlight', 'dappled light',
+  'soft studio lighting', 'white studio lighting', 'studio lighting', 'rim lighting', 'dramatic lighting', 'cinematic lighting',
+  'soft sunlight', 'soft shadows', 'harsh shadows', 'warm sunlight', 'cool light',
+  '柔光', '棚拍光', '自然光', '暖光', '冷光', '暗光', '逆光', '侧光', '顶光', '月光', '灯光', '光照', '光影', '氛围光', '影棚光', '侧逆光', '柔光箱'
+]);
+
+var NAI_ART_POSTURE_CONFLICTS = {
+  standing: ['sitting', 'lying', 'kneeling', 'crouching', 'walking', 'running', 'jumping', 'swimming', 'flying', 'falling'],
+  sitting: ['standing', 'lying', 'kneeling', 'crouching', 'walking', 'running', 'jumping', 'spinning', 'swimming', 'flying', 'falling', 'dancing'],
+  lying: ['standing', 'sitting', 'kneeling', 'crouching', 'walking', 'running', 'jumping', 'spinning', 'swimming', 'flying', 'falling', 'dancing', 'fighting'],
+  kneeling: ['standing', 'sitting', 'lying', 'crouching', 'walking', 'running', 'jumping', 'spinning', 'swimming', 'flying', 'falling', 'dancing'],
+  crouching: ['standing', 'sitting', 'lying', 'kneeling', 'walking', 'running', 'jumping', 'spinning', 'swimming', 'flying', 'falling', 'dancing'],
+  walking: ['standing', 'sitting', 'lying', 'kneeling', 'crouching', 'running', 'jumping', 'spinning', 'leaning', 'swimming', 'flying', 'falling'],
+  running: ['standing', 'sitting', 'lying', 'kneeling', 'crouching', 'walking', 'spinning', 'leaning', 'swimming', 'falling'],
+  jumping: ['standing', 'sitting', 'lying', 'kneeling', 'crouching', 'walking', 'running', 'spinning', 'leaning', 'swimming'],
+  spinning: ['sitting', 'lying', 'kneeling', 'crouching', 'walking', 'running', 'jumping', 'leaning', 'swimming'],
+  leaning: ['walking', 'running', 'jumping', 'spinning', 'swimming', 'flying', 'falling'],
+  swimming: ['standing', 'sitting', 'lying', 'kneeling', 'crouching', 'walking', 'running', 'jumping', 'spinning', 'leaning', 'flying', 'falling', 'dancing', 'fighting'],
+  flying: ['standing', 'sitting', 'lying', 'kneeling', 'crouching', 'walking', 'running', 'jumping', 'leaning', 'spinning', 'swimming', 'dancing', 'fighting'],
+  falling: ['standing', 'sitting', 'lying', 'kneeling', 'crouching', 'walking', 'running', 'jumping', 'leaning', 'spinning', 'swimming', 'dancing', 'fighting'],
+  dancing: ['sitting', 'lying', 'kneeling', 'crouching', 'walking', 'running', 'leaning', 'spinning', 'swimming', 'flying', 'falling', 'fighting'],
+  fighting: ['sitting', 'lying', 'swimming', 'flying', 'falling', 'dancing'],
+  neutral: ['running', 'jumping', 'spinning', 'dancing', 'fighting', 'swimming', 'flying', 'falling']
+};
+
+function naiArtLeafTags(s, depth) {
+  depth = depth || 0;
+  var tags = naiTagsToArray(s), out = [];
+  for (var i = 0; i < tags.length; i++) {
+    var tag = tags[i];
+    var m = tag.match(/^([+-]?(?:\d+\.?\d*|\.\d+)::)([\s\S]+)(::)$/) || tag.match(/^([{[])([\s\S]+)([}\]])$/);
+    if (m && depth < 8 && /[,，]/.test(m[2])) {
+      var inner = naiArtLeafTags(m[2], depth + 1);
+      for (var j = 0; j < inner.length; j++) { out.push(inner[j]); }
+    } else {
+      out.push(tag);
+    }
+  }
+  return out;
+}
+// 权重包住多项时逐项筛，保留外层权重及其余标签。
+function naiArtFilterString(s, shouldDrop, removed, depth) {
+  depth = depth || 0;
+  var tags = naiTagsToArray(s), out = [];
+  for (var i = 0; i < tags.length; i++) {
+    var tag = tags[i];
+    var m = tag.match(/^([+-]?(?:\d+\.?\d*|\.\d+)::)([\s\S]+)(::)$/) || tag.match(/^([{[])([\s\S]+)([}\]])$/);
+    if (m && depth < 8 && /[,，]/.test(m[2])) {
+      var inner = naiArtFilterString(m[2], shouldDrop, removed, depth + 1);
+      if (inner) { out.push(m[1] + inner + m[3]); }
+      continue;
+    }
+    if (shouldDrop(tag)) { if (removed) { removed.push(tag); } continue; }
+    out.push(tag);
+  }
+  return out.join(', ');
+}
+function naiArtHasTag(text, re) {
+  var tags = naiArtLeafTags(text);
+  for (var i = 0; i < tags.length; i++) {
+    var k = naiNormTagKey(tags[i]);
+    if (k && re.test(k)) { return true; }
+  }
+  return false;
+}
+function naiArtHasGazeTerm(text) { return naiArtHasTag(text, NAI_ART_GAZE_RE) || naiArtHasTag(text, NAI_ART_CLOSED_EYES_RE); }
+function naiArtPostureCats(k) {
+  if (!k) { return []; }
+  var candidates = [k];
+  if (/ pose$/.test(k)) { candidates.push(k.replace(/ pose$/, '')); }
+  var out = [];
+  for (var i = 0; i < NAI_ART_POSTURE_RULES.length; i++) {
+    var cat = NAI_ART_POSTURE_RULES[i][0], re = NAI_ART_POSTURE_RULES[i][1];
+    for (var j = 0; j < candidates.length; j++) {
+      if (re.test(candidates[j])) {
+        if (out.indexOf(cat) < 0) { out.push(cat); }
+        break;
+      }
+    }
+  }
+  return out;
+}
+function naiArtPostureCatsFromText(text) {
+  var tags = naiArtLeafTags(text), out = [];
+  for (var i = 0; i < tags.length; i++) {
+    var cats = naiArtPostureCats(naiNormTagKey(tags[i]));
+    for (var j = 0; j < cats.length; j++) {
+      if (out.indexOf(cats[j]) < 0) { out.push(cats[j]); }
+    }
+  }
+  return out;
+}
+function naiArtPostureConflicts(actionCats, poseCats) {
+  for (var i = 0; i < actionCats.length; i++) {
+    for (var j = 0; j < poseCats.length; j++) {
+      var a = actionCats[i], p = poseCats[j];
+      if (a === p) { continue; }
+      var al = NAI_ART_POSTURE_CONFLICTS[a], pl = NAI_ART_POSTURE_CONFLICTS[p];
+      if ((al && al.indexOf(p) >= 0) || (pl && pl.indexOf(a) >= 0)) { return true; }
+    }
+  }
+  return false;
+}
+function naiArtIsNonStudioLight(text) {
+  var s = String(text || '').toLowerCase();
+  if (!s) { return false; }
+  return /(?:^|[^a-z])(?:night|midnight|moon|moonlight|starlight|stars?|neon|sunset|sunrise|dusk|dawn|twilight|golden hour|afternoon|morning|sunlight|sunbeams?|daylight|candle|candlelight|firelight|street ?lights?|streetlight|lamps?|lanterns?|window light|outdoors?|overcast|storm|stormy|rain|rainy|snow|snowy|fog|foggy|mist|cloudy|dark|dim|low[- ]key|moody|backlight|backlit|rim ?lights?|rim ?lighting|volumetric|silhouette|eclipse|chiaroscuro|spotlight|stage lighting|caustic)(?:$|[^a-z])/.test(s);
+}
+function naiArtIsStudioBackground(text) {
+  var s = String(text || '').toLowerCase();
+  if (!s) { return false; }
+  return /(?:^|[^a-z])(?:simple background|solid background|plain background|white background|studio backdrop|seamless backdrop|simple backdrop|plain backdrop|photo studio|white studio|studio|白色背景|纯色背景|简单背景|影棚)(?:$|[^a-z])/.test(s);
+}
+function naiArtCameraKinds(text) {
+  var kinds = { framing: false, facing: false, angle: false, placement: false, lens: false, back: false };
+  var tags = naiArtLeafTags(text);
+  for (var i = 0; i < tags.length; i++) {
+    var k = naiNormTagKey(tags[i]);
+    if (!k) { continue; }
+    if (NAI_ART_CAMERA_FRAMING_RE.test(k)) { kinds.framing = true; }
+    if (NAI_ART_FACING_RE.test(k)) { kinds.facing = true; }
+    if (NAI_ART_CAMERA_ANGLE_RE.test(k)) { kinds.angle = true; }
+    if (NAI_ART_CAMERA_PLACEMENT_RE.test(k)) { kinds.placement = true; }
+    if (NAI_ART_CAMERA_LENS_RE.test(k)) { kinds.lens = true; }
+    if (NAI_ART_CAMERA_BACK_RE.test(k)) { kinds.back = true; }
+  }
+  return kinds;
+}
+
 // 图鉴复用正文取景结果，保留完整词串以便列出略去的标签或恢复手动编辑。
 export function frameArchiveTags(raw, frame, person, original, cropped, picks) {
   var close = frame === 'avatar';
@@ -1222,13 +1537,40 @@ export function frameArchiveTags(raw, frame, person, original, cropped, picks) {
     mark(hide,original.prompt);
     naiTagsToArray(cropped.prompt).forEach(function (tag) { hide.delete(naiNormTagKey(tag)); });
   }
+  var f = naiArtPickFields(picks);
+  var hasExpr = !!f.expression, hasPose = !!f.pose, hasAction = !!f.action, hasGaze = !!f.gaze;
+  var hasCamera = !!f.camera, hasLighting = !!f.lighting, hasBackground = !!f.background;
+  var bodyPicked = hasPose || hasAction;
+  var cameraKinds = hasCamera ? naiArtCameraKinds(f.camera) : null;
+  var backCamera = !!(cameraKinds && cameraKinds.back);
+  var pickHay = [f.expression, f.pose, f.action].join(', ');
+  // 旧版选表情不接管视线；姿势/动作、显式视线、镜头背向或选项自带视线时才替换旧视线。
+  var gazeReplaced = hasGaze || bodyPicked || backCamera || naiArtHasGazeTerm(pickHay);
+  var facingReplaced = bodyPicked || backCamera;
+  var nonStudioLight = hasLighting && naiArtIsNonStudioLight(f.lighting);
+  var studioBg = hasBackground && naiArtIsStudioBackground(f.background);
+  var refSheetClear = bodyPicked || hasBackground || hasCamera || (hasLighting && nonStudioLight);
   function skip(tag) {
     var k = naiNormTagKey(tag);
-    // 仅替换旧的神态、姿势与背景，保留眼型、发色等常驻设定。
-    if (picks && picks.expression && /^(?:(?:slight|soft|gentle|wide|nervous) )?(?:smile|smiling|laughing|crying|angry|happy|sad|frown|surprised|wink|expressionless|closed eyes|open mouth|closed mouth|parted lips|blush|smirk|微笑|闭眼|大笑|生气)$/.test(k)) return true;
-    if (picks && picks.pose && /^(?:standing|sitting|walking|running|lying|kneeling|jumping|crossed arms|neutral pose|facing viewer|looking at viewer|looking away|looking back|profile|站立|坐姿|回眸)$/.test(k)) return true;
-    if (picks && picks.background && /^(?:(?:simple|solid|white|black|grey|plain|detailed) background|indoors|outdoors|白色背景|纯色背景)$/.test(k)) return true;
+    if (!k) { return false; }
+    // 发色、眼型、脸部特征等常驻设定永远优先保留，只替换额外的默认词。
     if (keep.has(k)) return false;
+    // 仅替换旧的神态、姿势、视线、镜头与背景光照，保留眼型、发色等常驻设定。
+    if (hasExpr && NAI_ART_EXPR_RE.test(k)) return true;
+    if (bodyPicked) {
+      if (naiArtPostureCats(k).length || NAI_ART_POSE_EXTRA_RE.test(k)) return true;
+      if (facingReplaced && NAI_ART_FACING_RE.test(k)) return true;
+    } else if (facingReplaced && NAI_ART_FACING_RE.test(k)) return true;
+    if (gazeReplaced && NAI_ART_GAZE_RE.test(k)) return true;
+    if (hasGaze && NAI_ART_CLOSED_EYES_RE.test(k)) return true;
+    if (hasGaze && NAI_ART_CLOSED_EYES_RE.test(f.gaze) && NAI_ART_WINK_RE.test(k)) return true;
+    if (hasCamera && (NAI_ART_CAMERA_FRAMING_RE.test(k) || NAI_ART_FACING_RE.test(k) || NAI_ART_CAMERA_ANGLE_RE.test(k) || NAI_ART_CAMERA_PLACEMENT_RE.test(k) || NAI_ART_CAMERA_LENS_RE.test(k))) return true;
+    if (hasLighting || (hasBackground && !studioBg)) {
+      if (NAI_ART_LIGHTING_RE.test(k)) return true;
+    }
+    if (hasBackground && NAI_ART_BACKGROUND_RE.test(k)) return true;
+    if (nonStudioLight && NAI_ART_STUDIO_BG_RE.test(k)) return true;
+    if (refSheetClear && NAI_ART_REF_SHEET_RE.test(k)) return true;
     if (/\b(?:full body|upper body|cowboy shot|portrait|close[ -]?up|wide shot|legs? focus|feet focus|face focus)\b|全身照|半身照|面部特写/.test(k)) return true;
     if (!close && !bust) return false;
     if (/\b(?:skin|complexion|freckles|tan|hair|eyes?|glasses|eyepatch|ears?|earrings?|piercings?|horns?|collar|choker|necklace|scarf|hat|hood|headwear|headband|mask|veil|makeup)\b|肤色|皮肤|眼镜|发饰|耳饰|项链|围巾|衣领/.test(k)) return false;
@@ -1238,19 +1580,83 @@ export function frameArchiveTags(raw, frame, person, original, cropped, picks) {
     if (/\b(?:standing|kneeling|sitting|walking|running|squatting|jumping|lying|pose|tail|wings?|height|tall|short stature|slim|petite|muscular|curvy|waist|hips?|breasts?|chest|abs|navel|midriff|belt|gloves?|bracelets?|wristwatch|handbag|backpack|sword|hands?|arms?|sleeves?|dress|gown)\b|站立|坐姿|跪姿|身高|身材|长裙|连衣裙|手套|腰带|翅膀|尾巴/.test(k)) return true;
     return false;
   }
-  // 权重包住多项时逐项筛，保留外层权重及其余标签。
-  function filter(s,depth) {
-    return naiTagsToArray(s).map(function (tag) {
-      var m = tag.match(/^([+-]?(?:\d+\.?\d*|\.\d+)::)([\s\S]+)(::)$/) || tag.match(/^([{[])([\s\S]+)([}\]])$/);
-      if (m && depth < 8 && /[,，]/.test(m[2])) {
-        var inner = filter(m[2],depth+1);
-        return inner ? m[1]+inner+m[3] : '';
-      }
-      if (skip(tag)) { removed.push(tag); return ''; }
-      return tag;
-    }).filter(Boolean).join(', ');
+  return {prompt:naiArtFilterString(raw, skip, removed), removed:removed};
+}
+
+// 把配图选项拆回生图请求的构图、角色、背景与光影四段；不改手写 look/detail，也不动正文提示词。
+export function composeArtSelection(composition, picks) {
+  var f = naiArtPickFields(picks);
+  var hasExpr = !!f.expression, hasPose = !!f.pose, hasAction = !!f.action, hasGaze = !!f.gaze;
+  var hasCamera = !!f.camera, hasLighting = !!f.lighting, hasBackground = !!f.background;
+  var bodyPicked = hasPose || hasAction;
+  var cameraKinds = hasCamera ? naiArtCameraKinds(f.camera) : { framing: false, facing: false, angle: false, placement: false, lens: false, back: false };
+  var pickHay = [f.expression, f.pose, f.action].join(', ');
+  var gazeReplaced = hasGaze || bodyPicked || cameraKinds.back || naiArtHasGazeTerm(pickHay);
+  var nonStudioLight = hasLighting && naiArtIsNonStudioLight(f.lighting);
+  var studioBg = hasBackground && naiArtIsStudioBackground(f.background);
+  var compRaw = typeof composition === 'string' ? composition : naiArtPickText(composition);
+  var dropped = [];
+  var anyCompRule = hasExpr || bodyPicked || gazeReplaced || hasCamera || hasBackground || hasLighting;
+  function dropCompTag(tag) {
+    var k = naiNormTagKey(tag);
+    if (!k) { return false; }
+    if (hasExpr && NAI_ART_EXPR_RE.test(k)) return true;
+    if (bodyPicked && (naiArtPostureCats(k).length > 0 || NAI_ART_FACING_RE.test(k))) return true;
+    if (bodyPicked && NAI_ART_REF_SHEET_RE.test(k)) return true;
+    if (gazeReplaced && NAI_ART_GAZE_RE.test(k)) return true;
+    if (hasGaze && NAI_ART_CLOSED_EYES_RE.test(k)) return true;
+    if (hasCamera) {
+      if (cameraKinds.framing && NAI_ART_CAMERA_FRAMING_RE.test(k)) return true;
+      if (cameraKinds.facing && NAI_ART_FACING_RE.test(k)) return true;
+      if (cameraKinds.angle && NAI_ART_CAMERA_ANGLE_RE.test(k)) return true;
+      if (cameraKinds.placement && NAI_ART_CAMERA_PLACEMENT_RE.test(k)) return true;
+      if (cameraKinds.lens && NAI_ART_CAMERA_LENS_RE.test(k)) return true;
+      if (cameraKinds.back && (NAI_ART_GAZE_RE.test(k) || /^(?:facing viewer|facing forward|front view)$/.test(k))) return true;
+      if (NAI_ART_REF_SHEET_RE.test(k)) return true;
+    }
+    if (hasBackground) {
+      if (NAI_ART_BACKGROUND_RE.test(k)) return true;
+      if (NAI_ART_REF_SHEET_RE.test(k)) return true;
+    }
+    if (hasLighting || (hasBackground && !studioBg)) {
+      if (NAI_ART_LIGHTING_RE.test(k)) return true;
+    }
+    if (hasLighting) {
+      if (nonStudioLight && NAI_ART_STUDIO_BG_RE.test(k)) return true;
+      if (nonStudioLight && NAI_ART_REF_SHEET_RE.test(k)) return true;
+    }
+    return false;
   }
-  return {prompt:filter(raw,0),removed:removed};
+  var cleanedComp = anyCompRule ? naiArtFilterString(compRaw, dropCompTag, dropped) : compRaw;
+  var compositionOut = hasCamera ? naiDedupeJoin(cleanedComp, f.camera) : (dropped.length ? cleanedComp : compRaw);
+  var exprOut = f.expression, poseOut = f.pose, actionOut = f.action, gazeOut = f.gaze;
+  if (hasGaze) {
+    var dropGaze = function (tag) {
+      var key = naiNormTagKey(tag);
+      return NAI_ART_GAZE_RE.test(key) || NAI_ART_CLOSED_EYES_RE.test(key);
+    };
+    exprOut = naiArtFilterString(exprOut, dropGaze);
+    poseOut = naiArtFilterString(poseOut, dropGaze);
+    actionOut = naiArtFilterString(actionOut, dropGaze);
+    if (naiArtHasTag(f.gaze, NAI_ART_CLOSED_EYES_RE)) {
+      exprOut = naiArtFilterString(exprOut, function (tag) { return NAI_ART_WINK_RE.test(naiNormTagKey(tag)); });
+    }
+  }
+  if (hasAction) {
+    var actionCats = naiArtPostureCatsFromText(actionOut);
+    if (actionCats.length) {
+      poseOut = naiArtFilterString(poseOut, function (tag) {
+        var poseCats = naiArtPostureCats(naiNormTagKey(tag));
+        return poseCats.length ? naiArtPostureConflicts(actionCats, poseCats) : false;
+      });
+    }
+  }
+  return {
+    composition: compositionOut,
+    character: naiDedupeJoin(exprOut, poseOut, actionOut, gazeOut),
+    background: f.background,
+    lighting: f.lighting
+  };
 }
 
 function flattenOutfitRecord(rec, framing) {

@@ -168,6 +168,7 @@ try {
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/preset-switches.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/tag-catalog.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/nai-pure.mjs')], { stdio: 'inherit' });
+  execFileSync(process.execPath, [path.join(ROOT, 'test/harness/art-prompts.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/image-db.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/postproc-chat.mjs')], { stdio: 'inherit' });
   for (const check of ['world-schema', 'world-engine', 'world-prompts']) {
@@ -532,6 +533,7 @@ if (dry) {
      面板脚本里如果又出现内联的组件核心，也在这里拦下（否则体积优化白做）。 */
   try {
     execFileSync(process.execPath, [path.join(__dirname, 'verify-runtime.mjs'), outPath], { stdio: 'inherit' });
+    execFileSync(process.execPath, [path.join(ROOT, 'test/harness/migrate-dialog.mjs'), outPath], { stdio: 'inherit' });
   } catch (e) {
     console.error('  [中止] 运行库接线验证未通过，产物已写出但请不要使用，先修。');
     process.exit(1);

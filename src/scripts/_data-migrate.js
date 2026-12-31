@@ -522,7 +522,10 @@ export function detectLegacySolveChat(ctx) {
   const defId = dmTrim((genesis && genesis.definition && genesis.definition.id) || (archive && archive.definitionId) || (live && live.definitionId) || '');
   const raw = extractLegacySolveData(ctx);
   const schemaVerRaw = raw && raw.meta && raw.meta.schemaVersion != null ? Number(raw.meta.schemaVersion) : NaN;
-  const hasLegacyDef = !!defId && defId !== TARGET_DEF_ID;
+  const hasLegacyDef = defId === 'kami-state-v1';
+  if ((defId && !hasLegacyDef && defId !== TARGET_DEF_ID) || schemaVerRaw > CURRENT_SOLVE_SCHEMA_VERSION) {
+    return empty;
+  }
   const fromVersion = Number.isFinite(schemaVerRaw)
     ? Math.floor(schemaVerRaw)
     : (hasLegacyDef ? 1 : 0);
@@ -729,15 +732,32 @@ export async function executeChatMigration(env) {
   }
 
   const snap = dmSnapshotAllKami(ctx);
+  const chat = ctx.chat;
+  const id = ctx.chatId;
+  const actor = ctx.characterId, group = ctx.groupId;
+  function sameChat() {
+    const current = env.getCtx();
+    // 内核重载会替换 chatMetadata，同一聊天不能只比较对象引用。
+    return !!current && current.chatId === id && current.characterId === actor && current.groupId === group &&
+      (!!id || current.chat === chat);
+  }
+  function assertCurrent() {
+    if (!sameChat()) throw new Error('迁移期间聊天已切换，已停止写入。');
+  }
   let touched = false;
   try {
     if (typeof env.disposeBridge === 'function') { await env.disposeBridge(); }
+    assertCurrent();
     touched = true;
     dmWipeAllKami(ctx);
-    if (typeof env.saveChat === 'function') { await env.saveChat(); }
-    if (typeof env.saveMetadata === 'function') { await env.saveMetadata(); }
 
+    // 内核重连会从聊天文件恢复旧定义，必须先保存清理结果。
+    if (typeof env.saveChat === 'function') { await env.saveChat(); }
+    assertCurrent();
+    if (typeof env.saveMetadata === 'function') { await env.saveMetadata(); }
+    assertCurrent();
     const bridge = await env.reconnectBridge();
+    assertCurrent();
     if (!bridge || !(bridge.status && bridge.status().ready)) {
       throw new Error('重连 SOLVE v2 命名空间失败（未就绪）');
     }
@@ -754,15 +774,18 @@ export async function executeChatMigration(env) {
     if (commitRes && commitRes.ok === false) {
       throw new Error(commitRes.error || '写入迁移后数据失败');
     }
+    assertCurrent();
     if (typeof env.emitChanged === 'function') { env.emitChanged(); }
     return { ok: true, skipped: false, info: info, stepsApplied: chain.stepsApplied, warnings: chain.warnings };
   } catch (err) {
-    if (touched) {
-      try { dmRestoreAllKami(ctx, snap); } catch (e0) { }
+    if (touched && sameChat()) {
+      const current = env.getCtx();
+      dmWipeAllKami(current);
+      dmRestoreAllKami(current, snap);
       try { if (typeof env.saveChat === 'function') { await env.saveChat(); } } catch (e1) { }
-      try { if (typeof env.saveMetadata === 'function') { await env.saveMetadata(); } } catch (e2) { }
-      try { if (typeof env.reconnectBridge === 'function') { await env.reconnectBridge(); } } catch (e3) { }
+      try { if (sameChat() && typeof env.saveMetadata === 'function') { await env.saveMetadata(); } } catch (e2) { }
     }
+    try { if (typeof env.reconnectBridge === 'function') { await env.reconnectBridge(); } } catch (e3) { }
     throw err;
   }
 }

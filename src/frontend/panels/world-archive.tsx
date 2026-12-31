@@ -1,7 +1,7 @@
 import { Portrait, Thumb, type Picture } from './world-portrait';
-import { ArtSelectors, resumeArt, stashArt, clearArt, type ArtDraft, type ArtOptions } from './world-art';
-import { PreviewStrip, usePreviewSlot } from './image-panel';
-import type { ArchiveArt, ArtFrame, ImageTarget } from './world-types';
+import { resumeArt } from './world-art';
+import { CharacterArt, usePreviewSlot } from './character-art';
+import type { ArchiveArt, ArtFrame } from './world-types';
 import { WorldSummary } from './world-summary';
 /**
  * 世界档案（新前端）：世界档案统一收纳我的角色、人物图鉴、环境事件、场外故事与推演设置。
@@ -363,6 +363,7 @@ function normalizeData(raw: unknown): WorldData {
   return {
     scene: asString(r.scene), chatId: asString(r.chatId),
     ready: r.ready === true,
+    canRefreshHistory: r.canRefreshHistory === true,
     error: asString(r.error),
     archive: r.archive === true,
     world: r.world === true,
@@ -629,119 +630,6 @@ function Icon({ name, size = 14 }: { name: string; size?: number }): React.JSX.E
 }
 
 const ArtContext = React.createContext<{close?: (()=>void)|undefined;api:ArchiveArt|null;chatId:string;openImage:WorldApi['openImage']}>({api:null,chatId:'',openImage:undefined});
-const ART_FRAMES: Record<ArtFrame,[string,string,string]> = {
-  avatar:['头像','正方形特写 · 选中的图片会同步到图鉴头像。','soft smile, warm light'],
-  bust:['半身','用于人物页头，未设置时显示头像。','arms crossed, side lighting'],
-  full:['全身','在人物封面完整展示，与「生图」的角色立绘共用。','standing, windblown hair'],
-  scene:['场景','用于人物经历封面，可补充动作和环境。','walking along a pier, sunset']
-};
-
-const FRAME_ICONS:Record<ArtFrame,string> = {avatar:'image',bust:'user-check',full:'accessibility',scene:'mountain'};
-function ArtTile({api,slot,label,icon,selected,choose}:{api:ArchiveArt;icon:string;slot:string;label:string;selected:boolean;choose:()=>void}) {
-  const ps = usePreviewSlot(api,slot);
-  const busy = ['queued','generating','encoding'].includes(ps.status);
-  return <button type="button" aria-pressed={selected} onClick={choose}>
-    {ps.activeUrl ? <img src={ps.activeUrl} alt=""/> : <span aria-hidden="true"><Icon name={icon} size={19}/></span>}
-    <span>{label}{busy ? '…' : ''}</span>
-  </button>;
-}
-
-function PreviousExpressions({api,slot}:{api:ArchiveArt;slot:string}) {
-  const ps=usePreviewSlot(api,slot);
-  if(!ps.activeUrl || !ps.history.length)return null;
-  const index=ps.history.indexOf(ps.activeImageId);
-  const select=(n:number)=>{
-    const key=ps.history[(index+n+ps.history.length)%ps.history.length];
-    if(key)void api.selectPreviewReroll?.(slot,key);
-  };
-  return <details className="kwa-omitted">
-    <summary>查看旧表情图（{ps.history.length}）</summary>
-    <img src={ps.activeUrl} alt="旧表情图" style={{width:'100%',maxHeight:300,objectFit:'contain'}}/>
-    <div className="kwa-line">
-      {ps.history.length>1 && <>
-        <Button size="sm" onClick={()=>select(-1)}>上一张</Button>
-        <small>{index+1} / {ps.history.length}</small>
-        <Button size="sm" onClick={()=>select(1)}>下一张</Button>
-      </>}
-      <Button size="sm" onClick={()=>void api.db?.download(ps.activeImageId)}>下载原图</Button>
-    </div>
-  </details>;
-}
-
-function CharacterArt({api,chatId,id,name,initialFrame}:{api:ArchiveArt;chatId:string;id:string;name:string;initialFrame:ArtFrame}) {
-  const {openImage} = React.useContext(ArtContext);
-  const [draft,setDraft]=React.useState<ArtDraft>(()=>resumeArt(api,chatId,id) || {chatId,id,frame:initialFrame,options:{}});
-  React.useEffect(()=>{clearArt(api);},[api]);
-  const {frame,options}=draft;
-  const current=options[frame] || {};
-  const change=(patch:ArtOptions)=>setDraft(prev=>({...prev,options:{...prev.options,[frame]:{...prev.options[frame],...patch}}}));
-  const [notice,setNotice] = React.useState('');
-  const outfit=current.outfit || 'current';
-  const picks={expression:current.expression?.tags.trim() || '',pose:current.pose?.tags.trim() || '',background:current.background?.tags.trim() || ''};
-  const selected = api.subject(chatId,id,outfit,frame,{...picks,look:current.looks?.[outfit],detail:current.detail});
-  const subject = selected || api.subject(chatId,id,'current',frame);
-  const look = current.looks?.[outfit];
-  const prompt = look ?? subject?.prompt ?? '';
-  const setLook=(text?:string)=>{
-    const looks={...current.looks};
-    if(text===undefined)delete looks[outfit];else looks[outfit]=text;
-    change({looks});
-  };
-  const [label,hint,example] = ART_FRAMES[frame];
-  const slot = api.key(chatId,id,frame);
-  const problem = !slot || !subject ? '当前聊天的角色资料尚未就绪。' : !selected ? '所选服装已移除，请重新选择。' : api.problem();
-  const jump=(target:ImageTarget)=>{if(openImage){stashArt(api,draft);openImage(target);}};
-  const removed=subject?.removed || [];
-  return <section className="kwa-art" aria-label="人物配图">
-    <div className="kwa-art-picker">
-      {(Object.keys(ART_FRAMES) as ArtFrame[]).map(k=><ArtTile key={k} api={api} slot={api.key(chatId,id,k)}
-        label={ART_FRAMES[k][0]} icon={FRAME_ICONS[k]} selected={frame===k} choose={()=>{setDraft({...draft,frame:k});setNotice('');}}/>)}
-    </div>
-    <div className="kwa-line"><small>{hint}</small>
-      {openImage && <div className="kwa-line">
-        <button type="button" className="kwa-link" onClick={()=>jump('wardrobe')}>管理衣柜</button>
-        <button type="button" className="kwa-link" onClick={()=>jump('overview')}>前往生图 <Icon name="chevron-right"/></button>
-      </div>}
-    </div>
-    {slot && <PreviewStrip key={slot} api={api} slotKey={slot} label={name+' · '+label} notify={setNotice}
-      disabled={!!problem || !prompt.trim()} generateLabel={'生成'+label}
-      onGenerate={()=>{setNotice('');return api.generate({chatId,id,frame,look:prompt,detail:current.detail || '',outfit,
-        ...picks,shotUc:current.ucOff ? '' : current.uc ?? null});}}
-      beforeControls={<>
-        <ArtSelectors api={api} frame={frame} options={current} outfits={subject?.outfits || []} change={change}/>
-        <Field label="外貌与穿搭">
-          <TextArea aria-label="外貌与穿搭" rows={3} value={prompt} placeholder="例如 silver hair, blue eyes, navy coat" onChange={e=>setLook(e.target.value)}/>
-        </Field>
-        <div className="kwa-line"><small>{outfit==='manual' ? '请在上方补充服装标签' : subject?.hasLook ? '取自生图角色与衣柜' : '缺少视觉标签，可补充英文外貌词'} · 不改原档案</small>
-          {look!==undefined && <button type="button" className="kwa-link" onClick={()=>setLook()}>恢复推荐</button>}
-        </div>
-        {removed.length>0 && <details className="kwa-omitted">
-          <summary>{look===undefined ? '已按取景略去' : '取景建议略去'} {removed.length} 项</summary>
-          <p>{removed.join(', ')}</p>
-          {look!==subject?.original && <button type="button" className="kwa-link" onClick={()=>setLook(subject?.original)}>使用完整档案词</button>}
-        </details>}
-        <Field label="画面补充">
-          <TextArea rows={2} aria-label="画面补充" value={current.detail || ''} placeholder={example} onChange={e=>change({detail:e.target.value})}/>
-        </Field>
-        <details className="kwa-omitted">
-          <summary>取景 UC（负面词） · {current.ucOff || current.uc==='' ? '已停用' : current.uc==null ? '推荐' : '自定义'}</summary>
-          <TextArea rows={3} aria-label="取景负面词" disabled={!!current.ucOff}
-            value={current.uc ?? subject?.shotUc ?? ''} onChange={e=>change({uc:e.target.value})}/>
-          <div className="kwa-line">
-            <Button size="sm" variant="ghost" onClick={()=>change({ucOff:!current.ucOff})}>{current.ucOff?'启用取景 UC':'停用取景 UC'}</Button>
-            <Button size="sm" variant="ghost" onClick={()=>change({uc:null,ucOff:false})}>恢复推荐 UC</Button>
-          </div>
-          <p>只调整这类配图的取景负面词，全局、画师、角色和服装的负面词仍生效。</p>
-          {subject?.uc && <p>角色与服装 UC · {subject.uc}</p>}
-        </details>
-        {problem && <p className="kwa-hint" role="status">{problem}</p>}
-      </>}/>}
-    {frame==='avatar' && <PreviousExpressions api={api} slot={api.key(chatId,id,'expression')}/>}
-    {notice && <p className="kwa-hint" role="status">{notice}</p>}
-    <p className="kwa-hint">沿用生图连接与画师设置，生成可能计费。图片保存在本机，不写入正文。</p>
-  </section>;
-}
-
 function Avatar({ id, name, src: fallback, size = 'sm' }: { id:string; name: string; src?: string; size?: 'sm' | 'md' | 'lg' }): React.JSX.Element {
   const {api,chatId} = React.useContext(ArtContext);
   const image = usePreviewSlot(api,api?.key(chatId,id,'avatar') || '');
@@ -1044,7 +932,7 @@ function CharacterSheet({ onBack, ch, characters, mode, context, stories, chatId
   };
   const linkedStories = showStories ? stories.filter((s) => s.ids.includes(ch.id)) : [];
 
-  const { api: art, close } = React.useContext(ArtContext);
+  const { api: art, close, openImage } = React.useContext(ArtContext);
   const [section, setSection] = React.useState(() => (resumeArt(art, chatId, ch.id) ? 'art' : 'now'));
   const sections = [
     ['now', '近况'],
@@ -1114,7 +1002,7 @@ function CharacterSheet({ onBack, ch, characters, mode, context, stories, chatId
             onValueChange={(key) => { if (key === 'art') { setInitialFrame('avatar'); } changeSection(key); }} />
         </nav>
 
-        {current === 'art' && art && <CharacterArt initialFrame={initialFrame} api={art} chatId={chatId} id={ch.id} name={displayName(ch)} />}
+        {current === 'art' && art && <CharacterArt key={JSON.stringify([chatId,ch.id])} openImage={openImage} initialFrame={initialFrame} api={art} chatId={chatId} id={ch.id} name={displayName(ch)} />}
 
         {current === 'now' && <>
           <section className="kwa-sec" aria-label="当前动态">
@@ -2834,6 +2722,8 @@ export function WorldArchive({ api, initialId: requestedId, initialPage, setting
     let off: (() => void) | undefined;
     try {
       off = api.subscribe(() => { if (alive) { setTick((t) => t + 1); } });
+      // 首次渲染和订阅之间，内核可能刚好完成了切换。
+      setTick(t=>t+1);
     } catch (e) { /* 订阅失败时仍可用顶部「重试」重新读取 */ }
     return () => {
       alive = false;
@@ -2980,7 +2870,28 @@ export function WorldArchive({ api, initialId: requestedId, initialPage, setting
     setSeed((cur) => (cur && cur.seq === seq ? null : cur));
   }, []);
 
-  const retry = (): void => { setTick((t) => t + 1); };
+  // 打开面板或切换聊天时，针对同一次失配只自动读取一次。失败后由用户决定是否重试。
+  const attempted = React.useRef('');
+  const [reading,setReading] = React.useState('');
+  const [readError,setReadError] = React.useState<{chat:string;message:string}|null>(null);
+  const retry = React.useCallback(():void => {
+    const chat=data.chatId;
+    if (!chat || !api.retryRead || data.ready) { setTick(t=>t+1);return; }
+    attempted.current=chat;
+    setReading(chat);
+    setReadError(null);
+    void api.retryRead(chat).catch(err=>{
+      setReadError({chat,message:msgOf(err)});
+    }).finally(()=>{
+      setReading(prev=>prev===chat?'':prev);
+      setTick(t=>t+1);
+    });
+  },[api,data.chatId,data.ready]);
+  React.useEffect(()=>{
+    if (data.ready || attempted.current!==data.chatId) {attempted.current='';setReadError(null);}
+    if (!data.ready && api.retryRead && data.canRefreshHistory && data.chatId && !attempted.current) retry();
+  },[api.retryRead,data.ready,data.canRefreshHistory,data.chatId,retry]);
+  const refreshing=!!data.chatId && (reading===data.chatId || !!(api.retryRead && data.canRefreshHistory && attempted.current!==data.chatId));
 
   const backRef=React.useRef<(()=>void)|null>(null);
   const mainTab=activeTab==='stories'?'events':activeTab;
@@ -3028,24 +2939,22 @@ export function WorldArchive({ api, initialId: requestedId, initialPage, setting
   });
 
   let inner: React.ReactNode;
-  const migrateApi = typeof window !== 'undefined' ? (window as unknown as { KamiMigrate?: { detect?: () => { needed?: boolean }; open?: () => boolean } }).KamiMigrate : undefined;
-  const needsMigrate = !!(migrateApi?.detect?.()?.needed);
   if (!data.ready) {
-    inner = data.error ? (
+    inner = data.error && !refreshing ? (
       <div className="kwa-state" role="alert">
         <span className="kwa-empty-ico" aria-hidden="true"><Icon name="alert" size={20} /></span>
         <p className="kwa-state-title">世界档案暂时读取失败</p>
-        <p className="kwa-state-desc">{data.error}</p>
+        <p className="kwa-state-desc">{readError?.chat===data.chatId ? readError.message : data.error}</p>
         <div className="kwa-actions">
-          {needsMigrate ? <Button size="sm" variant="primary" onClick={() => migrateApi?.open?.()}>迁移旧版存档</Button> : null}
+          {!data.canRefreshHistory && <span>旧版存档可在「工具箱 → 更新」中手动迁移。</span>}
           <Button size="sm" icon={<Icon name="refresh" />} onClick={retry}>重试读取</Button>
         </div>
       </div>
     ) : (
       <div className="kwa-state" aria-busy="true">
         <Spinner label="正在读取世界档案" />
-        <p className="kwa-state-desc">正在读取世界档案…</p>
-        <Button size="sm" variant="ghost" onClick={retry}>重新检查</Button>
+        <p className="kwa-state-desc">{refreshing?'正在读取当前回复对应的世界档案…':'正在读取世界档案…'}</p>
+        <Button size="sm" variant="ghost" disabled={!!refreshing} onClick={retry}>重新检查</Button>
       </div>
     );
   } else if (tabs.length === 0) {

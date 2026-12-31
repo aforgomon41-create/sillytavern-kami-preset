@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Button, Panel, CollapseCard, Field, Segmented, SettingRow, Slider, Switch, TextArea, TextField } from '../ds';
+import { Panel, CollapseCard, Field, Segmented, SettingRow, Slider, Switch, TextArea, TextField } from '../ds';
 import type { IntimacyInjectMode, WorldApi, WorldSettings } from './world-types';
 import { WorldArchive } from './world-archive';
 
@@ -30,8 +30,6 @@ function Settings({api}:{api:WorldApi}) {
   function scalar(key:keyof WorldSettings,label:string,max:number,step=1,min=0) {
     return <Numeric label={label} value={Number(s[key])} min={min} max={max} step={step} commit={v=>change({[key]:v})}/>;
   }
-  const migrateApi = typeof window !== 'undefined' ? (window as unknown as { KamiMigrate?: { detect?: () => { needed?: boolean }; open?: () => boolean } }).KamiMigrate : undefined;
-  const needsMigrate = !!(migrateApi?.detect?.()?.needed);
   return <div style={{display:'grid',gap:10,minWidth:0}}>
     <Field label="楼层折叠栏"><Segmented label="楼层折叠栏" value={s.display} options={[
       {value:'closed',label:'默认折叠'},{value:'open',label:'默认展开'},{value:'hidden',label:'隐藏'}
@@ -44,8 +42,6 @@ function Settings({api}:{api:WorldApi}) {
       ]} onValueChange={v=>change({intimacyInject:v as IntimacyInjectMode})}/>
     </Field>
     {scalar('recentActiveWindow','次要/边缘角色活跃窗口（楼层）',50,1,1)}
-    {migrateApi && <SettingRow label="旧版存档迁移" help={needsMigrate ? '检测到当前聊天为旧版结构，建议先备份再迁移。' : '当前聊天已是最新 v0.95 结构（kami-state-v2）。'}
-      control={<Button size="sm" variant={needsMigrate ? 'primary' : 'ghost'} onClick={()=>migrateApi.open?.()}>{needsMigrate ? '打开迁移工具' : '检查存档'}</Button>}/> }
     <p>预设中的世界推演已{data.world?'开启':'关闭'}，角色存档已{data.archive?'开启':'关闭'}。关闭后保留已有档案。数量或频率设为 0 可单独暂停相应推演。</p>
     {data.world && <>
       {scalar('events','同时进行的环境事件上限',2)}

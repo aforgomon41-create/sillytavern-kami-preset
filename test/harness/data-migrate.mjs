@@ -110,6 +110,8 @@ const legacyCtx = {
 
 const det = detectLegacySolveChat(legacyCtx);
 ok(det.needed === true, '检测到旧版 kami-state-v1 需要迁移');
+ok(!detectLegacySolveChat({chatMetadata:{kami:{definitionId:'kami-state-v3',data:{meta:{schemaVersion:4}}}}}).needed,
+  '不能把新版存档误当成旧档迁移');
 eq(det.fromVersion, 2, '识别旧 schemaVersion=2');
 eq(det.toVersion, CURRENT_SOLVE_SCHEMA_VERSION, '目标版本为 3');
 eq(det.summary.characters, 2, '统计叙事角色数');
@@ -181,6 +183,17 @@ await assert.rejects(executeChatMigration({
 }), /模拟重连失败/);
 ok(rolledBack, '失败后触发回滚保存');
 eq(rollCtx, JSON.parse(beforeSnap), '回滚后 chatMetadata 与楼层 extra.kami 深度一致');
+
+const oldChat = structuredClone(rollCtx);
+let active = oldChat, unexpectedSaves = 0;
+await assert.rejects(executeChatMigration({
+  getCtx: () => active,
+  disposeBridge: async () => { active = { ...oldChat, chatId:'another', chat:[], chatMetadata:{} }; },
+  saveChat: async () => { unexpectedSaves++; },
+  reconnectBridge: async () => {}
+}), /聊天已切换/);
+eq(unexpectedSaves, 0, '切换后不向其他聊天写入');
+eq(oldChat, rollCtx, '切换后保留原存档');
 
 /* ⑤ 若本机存在真实 SOLVE Kernel，做端到端 v1 -> v2 迁移与重载持久化验证 */
 const kernelPath = 'd:/SillyTavern/面向LLM的酒馆变量框架/dist/kernel.min.js';

@@ -1,5 +1,5 @@
 /* ============================================================
- * 📦 数据迁移   v1.0
+ * 📦 数据迁移   v1.1
  * 酒馆助手（TavernHelper / JS-Slash-Runner）独立脚本
  * ------------------------------------------------------------
  * 长期可维护的版本化存档迁移器：
@@ -11,7 +11,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.0';
+  var VERSION = '1.1';
   var API_NAME = 'KamiMigrate';
   var INSTANCE_ID = 'kami-migrate-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
 
@@ -35,6 +35,9 @@
     try { if (window.parent && window.parent !== window) { c.push(window.parent); } } catch (e) { }
     try { if (window.top && window.top !== window && window.top !== window.parent) { c.push(window.top); } } catch (e) { }
     for (i = 0; i < c.length; i++) { if (looksLikeTavern(c[i])) { return c[i]; } }
+    for (i = c.length - 1; i >= 0; i--) {
+      try { if (c[i].SillyTavern || c[i].KamiRuntimeNext) { return c[i]; } } catch (e) { }
+    }
     for (i = 0; i < c.length; i++) {
       w = c[i];
       try { if (w && w.document && w.document.documentElement) { return w; } } catch (e) { }
@@ -47,8 +50,10 @@
   var dialogClose = null;
   var disposed = false;
   var checkTimer = null;
-  var chatChangedHandler = null;
-  var lastChatId = '';
+  var unbindChat = null;
+  var activeChat = '';
+  var pending = null;
+  var dialogRuntime = null;
 
   function stCtx() {
     try {
@@ -97,103 +102,122 @@
     try { HDOC.dispatchEvent(new HOST.CustomEvent('kami:image-slots-changed', { detail: { migrated: true } })); } catch (e1) { }
   }
 
-  async function migrate() {
+  async function runMigration() {
     var ctx = stCtx();
     if (!ctx) { throw new Error('未能获取酒馆上下文'); }
+    var bridge = solveBridge();
+    if (!bridge || !bridge.disposeLease || !bridge.reconnect || !bridge.submit) {
+      throw new Error('请先启用工具箱并等待存档服务加载完成。');
+    }
+    if (typeof ctx.saveChat !== 'function') { throw new Error('酒馆保存功能尚未就绪。'); }
+    if (!Array.isArray(ctx.chat) || !ctx.chat.some(function (m) { return m && !m.is_user && !m.is_system; })) {
+      throw new Error('当前聊天没有可写入存档的 AI 回复。');
+    }
     return executeChatMigration({
-      getCtx: function () { return stCtx(); },
-      disposeBridge: async function () {
-        var b = solveBridge();
-        if (b && typeof b.disposeLease === 'function') { await b.disposeLease(); }
-        else if (b && typeof b.dispose === 'function') { await b.dispose(); }
-      },
-      reconnectBridge: async function () {
-        var b = solveBridge();
-        if (b && typeof b.reconnect === 'function') { return await b.reconnect(); }
-        if (b && typeof b.ensureReady === 'function') { await b.ensureReady(); return b; }
-        return b;
-      },
-      saveChat: async function () {
-        var c = stCtx();
-        if (c && typeof c.saveChat === 'function') { await c.saveChat(); }
-      },
-      saveMetadata: async function () {
-        var c = stCtx();
-        if (c && typeof c.saveMetadata === 'function') { await c.saveMetadata(); }
-      },
+      getCtx: stCtx,
+      disposeBridge: function () { return bridge.disposeLease(); },
+      reconnectBridge: function () { return bridge.reconnect(); },
+      saveChat: function () { return ctx.saveChat(); },
+      saveMetadata: function () { if (ctx.saveMetadata) return ctx.saveMetadata(); },
       emitChanged: emitChanged
     });
   }
 
+  function migrate() {
+    if (!pending) {
+      pending = runMigration().finally(function () {
+        pending = null;
+        if (!disposed) scheduleCheck(400);
+      });
+    }
+    return pending;
+  }
+
   function closeDialog() {
+    dialogRuntime = null;
     if (dialogClose) {
       try { dialogClose(); } catch (e) { }
       dialogClose = null;
     }
   }
 
-  function open(opts) {
-    var force = !!(opts && opts.force);
-    var info = detect();
-    if (!info.needed && !force) { return false; }
+  function open() {
+    if (disposed || pending) return false;
+    var ctx = stCtx();
+    var info = detectLegacySolveChat(ctx);
+    if (!info.needed) return false;
     var rt = runtimeNext();
-    if (!rt || !rt.panels || !rt.panels.MigrateDialog) {
+    if (!rt || !rt.React || !rt.layer || !rt.panels || !rt.panels.MigrateDialog) {
       return false;
     }
     closeDialog();
+    activeChat = info.chatId;
+    function current() {
+      var now = stCtx();
+      return !disposed && now && now.characterId === ctx.characterId && now.groupId === ctx.groupId &&
+        (info.chatId || now.chat === ctx.chat) &&
+        String(now.chatId || '') === info.chatId;
+    }
+    function dismiss() {
+      if (info.chatId) dismissedChats[info.chatId] = true;
+      closeDialog();
+    }
     var layer = rt.layer(HDOC);
-    dialogClose = layer.open('kami-migrate-dialog', function () {
-      return rt.React.createElement(rt.panels.MigrateDialog, {
-        info: info,
-        onConfirm: migrate,
-        onExportBackup: downloadBackup,
-        onDismiss: function () {
-          if (info.chatId) { dismissedChats[info.chatId] = true; }
-          closeDialog();
-        },
-        onClose: closeDialog
-      });
-    });
+    // layer.open 直接渲染第二个参数，不能传返回组件的工厂函数。
+    dialogClose = layer.open('kami-migrate-dialog', rt.React.createElement(rt.panels.MigrateDialog, {
+      info: info,
+      onConfirm: async function () {
+        if (!current() || !detect().needed) throw new Error('聊天或存档已变化，请重新检查。');
+        return migrate();
+      },
+      onExportBackup: function () { if (current()) downloadBackup(); },
+      onDismiss: dismiss,
+      onClose: dismiss
+    }));
+    dialogRuntime = rt;
     return true;
   }
 
-  function checkAndPrompt() {
-    if (disposed) { return; }
-    var info = detect();
-    if (!info.needed) { return; }
-    if (info.chatId && dismissedChats[info.chatId]) { return; }
-    if (dialogClose) { return; }
-    if (!open({ force: false })) {
-      /* 运行库尚未就绪时短暂重试一次 */
-      setTimeout(function () {
-        if (!disposed && detect().needed && !(info.chatId && dismissedChats[info.chatId]) && !dialogClose) {
-          open({ force: false });
-        }
-      }, 1500);
+  function checkAndPrompt(retries) {
+    if (disposed || pending) return;
+    var ctx = stCtx();
+    if (!unbindChat) bindEvents(ctx);
+    var id = String(ctx && ctx.chatId || '');
+    if (activeChat !== id || dialogRuntime !== runtimeNext()) closeDialog();
+    activeChat = id;
+    if (dialogClose || dismissedChats[id]) return;
+    var cm = ctx && ctx.chatMetadata;
+    if (!cm || !(cm.kami || (cm.variables && cm.variables.kami)) || !runtimeNext()) {
+      if (retries > 0) scheduleCheck(1000, retries - 1);
+      return;
     }
+    open();
   }
 
-  function scheduleCheck(delayMs) {
+  function scheduleCheck(delayMs, retries) {
+    if (disposed) return;
     if (checkTimer) { clearTimeout(checkTimer); checkTimer = null; }
     checkTimer = setTimeout(function () {
       checkTimer = null;
-      checkAndPrompt();
-    }, delayMs || 1200);
+      checkAndPrompt(retries == null ? 15 : retries);
+    }, delayMs);
   }
 
-  function bindEvents() {
-    var ctx = stCtx();
-    if (ctx && ctx.eventSource && ctx.eventTypes && ctx.eventTypes.CHAT_CHANGED) {
-      chatChangedHandler = function () {
-        var cur = stCtx();
-        var cid = cur ? String(cur.chatId || '') : '';
-        if (cid !== lastChatId) {
-          lastChatId = cid;
-          closeDialog();
-          scheduleCheck(900);
-        }
-      };
-      ctx.eventSource.on(ctx.eventTypes.CHAT_CHANGED, chatChangedHandler);
+  function onChatChanged() {
+    if (pending && String(stCtx()?.chatId || '') === activeChat) return;
+    closeDialog();
+    scheduleCheck(600);
+  }
+  function onReady() { scheduleCheck(250); }
+  function bindEvents(ctx) {
+    var bus = ctx && ctx.eventSource;
+    var name = ctx && ctx.eventTypes && ctx.eventTypes.CHAT_CHANGED;
+    if (bus && name && typeof bus.on === 'function') {
+      bus.on(name, onChatChanged);
+      unbindChat = function () { bus.removeListener(name, onChatChanged); };
+    } else if (typeof eventOn === 'function' && typeof tavern_events !== 'undefined' && tavern_events.CHAT_CHANGED) {
+      var sub = eventOn(tavern_events.CHAT_CHANGED, onChatChanged);
+      unbindChat = function () { if (typeof sub === 'function') sub(); else if (sub && sub.stop) sub.stop(); };
     }
   }
 
@@ -202,12 +226,9 @@
     disposed = true;
     if (checkTimer) { clearTimeout(checkTimer); checkTimer = null; }
     closeDialog();
-    try {
-      var ctx = stCtx();
-      if (ctx && ctx.eventSource && ctx.eventTypes && ctx.eventTypes.CHAT_CHANGED && chatChangedHandler) {
-        ctx.eventSource.removeListener(ctx.eventTypes.CHAT_CHANGED, chatChangedHandler);
-      }
-    } catch (e0) { }
+    HDOC.removeEventListener('kami-runtime-ready', onReady);
+    HDOC.removeEventListener('kami:solve-changed', onReady);
+    try { if (unbindChat) unbindChat(); } catch (e0) { }
     try {
       if (HOST[API_NAME] && HOST[API_NAME].__instanceId === INSTANCE_ID) {
         delete HOST[API_NAME];
@@ -225,7 +246,7 @@
     targetSchemaVersion: CURRENT_SOLVE_SCHEMA_VERSION,
     targetDefId: TARGET_DEF_ID,
     detect: detect,
-    open: function () { return open({ force: true }); },
+    open: open,
     migrate: migrate,
     exportBackup: downloadBackup,
     status: function () {
@@ -236,8 +257,10 @@
   };
 
   HOST[API_NAME] = api;
-  bindEvents();
-  scheduleCheck(1800);
+  HDOC.addEventListener('kami-runtime-ready', onReady);
+  HDOC.addEventListener('kami:solve-changed', onReady);
+  bindEvents(stCtx());
+  scheduleCheck(600);
 
   try {
     window.addEventListener('pagehide', function (ev) {

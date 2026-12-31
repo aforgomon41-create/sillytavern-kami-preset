@@ -377,6 +377,7 @@ ok(twb.blocks[0].raw.startsWith('image###') && twb.blocks[0].raw.endsWith('###')
 const pvMap = new Map();
 const pvSlots = new Map();
 const fakePvDb = {
+  listGalleries: async ()=>[{id:'fav',name:'收藏',imageIds:['gallery-src']}],
   saveGeneratedImage: async (entry) => {
     const id = 'pv-' + (pvMap.size + 1);
     const rec = { ...entry, id };
@@ -424,13 +425,45 @@ ok(sentPayloads[0].input.includes('artist:shion (mirudakemann)'), '画师串预�
 eq(pvMap.get('pv-1').source, 'preview', '画师串预览图标记 source=preview');
 await pvBr.generateArtistPreview('builtin-artist-3d-cel');
 eq(sentPayloads[1].parameters.scale, 6, '三渲二预设 params.scale 正确覆盖全局默认 5.5');
-await pvBr.generateCharPreview({ scope: 'global', id: 'c1', char: { name: '测试女', traits: { gender: ['girl'], hairColor: ['silver hair'] } }, withOutfit: false });
+const inlineChar={ name:'测试女',traits:{gender:['girl'],hairColor:['silver hair']} };
+await assert.rejects(pvBr.generateCharPreview({scope:'global',id:'c1',char:inlineChar}),/生图已关闭/);
+pvBr.configure({enabled:true,minIntervalMs:0});
+await pvBr.generateCharPreview({scope:'global',id:'c1',char:inlineChar,withOutfit:false});
+pvBr.configure({enabled:false});
 ok(sentPayloads[2].parameters.characterPrompts[0].prompt.includes('silver hair'), '角色预览携带角色特征');
 await pvBr.generateOutfitPreview({ scope: 'global', id: 'o1', outfit: { id: 'o1', name: '无上衣测试', parts: { extra: ['topless', 'nipples'] }, uc: ['bra'] }, modelChar: null });
 ok(sentPayloads[3].parameters.characterPrompts[0].prompt.includes('topless'), '衣服预览携带裸露部位标签');
 await pvBr.uploadPreviewImage(pvBr.previewKey('artist', 'builtin-artist-default'), new Blob([pngMagic], { type: 'image/png' }));
 eq(pvSlots.get('preview:artist:builtin-artist-default').history.length, 2, '本地上传封面追加到同一预览槽位');
 const art = pvSvc.archiveArt();
+const templateArt=pvBr.artFor('global');
+eq(pvBr.artFor('chat')===art,true,'两个入口复用聊天配图服务');
+pvBr.upsertCharTemplate({id:'a',name:'模板',traits:{hairColor:['orange hair']}});
+for(const kind of ['avatar','bust','full','scene']){
+  ok(templateArt.key('','a',kind)!==art.key('east','a',kind),'全局模板独立存图 '+kind);
+  eq(art.key('east','a',kind),pvBr.artFor('chat').key('east','a',kind),'两个入口同一历史 '+kind);
+}
+eq(templateArt.key('','a','full'),pvBr.previewKey('char','a','global'),'旧模板预览沿用原图');
+ok(templateArt.subject('','a').prompt.includes('orange hair')&&!templateArt.subject('','a').prompt.includes('blue coat'),'模板不串聊天衣柜');
+const gallerySource={id:'gallery-src',blob:new Blob([pngMagic],{type:'image/png'}),mime:'image/png',width:600,height:400,
+  thumbBlob:new Blob(['thumb']),chatId:'private',promptSnapshot:{scene:'private'},source:'wrapper'};
+pvMap.set(gallerySource.id,gallerySource);
+const favKey=art.key('east','b','avatar');
+await assert.rejects(art.favorites.use('east','b','avatar','not-fav'),/移出收藏/);
+await assert.rejects(art.favorites.use('west','b','avatar',gallerySource.id),/变更/);
+eq(await (await art.favorites.read(gallerySource.id,true)).text(),'thumb','优先读取缩略图');
+await art.uploadPreviewImage(favKey,gallerySource.blob);
+const previousPreview=art.getPreviewState(favKey).activeImageId;
+const fromFavorite=await pvBr.artFor('chat').favorites.use('east','b','avatar',gallerySource.id);
+const localCopy=pvMap.get(fromFavorite.image.id);
+eq(art.getPreviewState(favKey).history,[previousPreview,localCopy.id],'关闭生图也能从收藏加入配图并保留旧图');
+eq(art.getPreviewState(favKey).activeImageId,localCopy.id,'档案显示从生图收藏选择的图片');
+eq([localCopy.source,localCopy.width,localCopy.height,localCopy.chatId,localCopy.promptSnapshot],['preview',600,400,'',{fromGallery:true}],'保留原尺寸，不复制其他聊天资料');
+ok(localCopy.id!==gallerySource.id&&pvMap.get(gallerySource.id)===gallerySource,'收藏图独立于新配图');
+pvMap.delete(gallerySource.id);
+eq(new Uint8Array(await localCopy.blob.arrayBuffer()),pngMagic,'移除收藏原图不丢失配图');
+await assert.rejects(art.favorites.use('east','b','avatar',gallerySource.id),/没有找到原图/);
+eq(sentPayloads.length,4,'选择收藏和上传均未发出生图请求');
 const artOpts={chatId:artChat,id:'a',frame:'avatar',look:art.subject(artChat,'a').prompt,detail:'dawn'};
 ok(artOpts.look.includes('silver hair')&&artOpts.look.includes('blue coat')&&artOpts.look.includes('1boy'),'图鉴取角色视觉标签与衣柜');
 eq(art.subject('east','b').prompt,'round glasses','缺标签时回退外貌');
@@ -466,8 +499,15 @@ const custom=art.savePreset('expression','打招呼','smiling, wink');
 eq(art.presets().find(x=>x.id===custom.id),custom,'保存常用表情');
 assert.throws(()=>art.savePreset('expression','打招呼','smile'),/同名/);
 const updated=art.savePreset('expression','打招呼','smile, wink',custom.id);
+const swing=art.savePreset('action','挥手致意','waving');
+const comboId=art.saveCombo('打招呼','bust',{expression:updated,action:swing,look:'不应保存',outfit:'chat:coat'});
+assert.throws(()=>art.saveCombo('打招呼','bust',{action:swing}),/同名/);
+art.deletePreset(swing.id);
 const restored=createKamiImageService({localStorage:()=>({getItem:k=>pvLs.get(k) || null})});
 eq(restored.archiveArt().presets(),[updated],'保存的组合可跨会话恢复');
+eq(restored.bridge().artFor('global').combos(),[{id:comboId,name:'打招呼',frame:'bust',picks:{expression:updated,action:swing}}],'组合独立保存，跨入口恢复且不存角色资料');
+templateArt.deleteCombo(comboId);
+eq(art.combos(),[],'两处同步删除收藏组合');
 restored.shutdown();
 const opts={chatId:'east',id:'a',frame:'full',outfit:'chat:silk',expression:updated.tags,pose:'sitting, crossed legs',background:'night street'};
 await art.generate(opts);
@@ -480,6 +520,11 @@ ok(sentPayloads.at(-1).parameters.negative_prompt.includes('bad composition')&&!
 await art.generate({...opts,shotUc:''});
 ok(!sentPayloads.at(-1).parameters.negative_prompt.includes('cropped legs')&&sentPayloads.at(-1).parameters.negative_prompt.includes('lowres'),'关闭取景 UC 保留全局负面词');
 eq(currentLook.activeOutfitId,'coat','临时选衣不写回剧情');
+pvBr.upsertConnection({id:'official-nai',name:'NAI',baseUrl:'https://image.novelai.net',apiKey:'sk-test',model:'nai-diffusion-5-full-medium',useStProxy:false});
+await pvBr.artFor('chat').generate({...opts,action:'reading book',gaze:'looking away',camera:'from above',lighting:'moonlight'});
+const medArt=sentPayloads.at(-1), medChar=medArt.parameters.characterPrompts[0];
+ok(medChar.prompt.includes('reading book')&&medChar.prompt.includes('looking away')&&medArt.input.includes('from above')&&medArt.input.includes('moonlight'),'动作、视线、镜头、光照传到模型');
+ok(medChar.uc===''&&medChar.prompt.includes('wrong eyes')&&!medArt.parameters.negative_prompt.includes('wrong eyes'),'V5 Medium 角色负面词仅转换一次');
 await assert.rejects(art.generate({...opts,frame:'expression'}),/不支持/);
 ok(art.key('east','a','expression').includes('archive-expression'),'旧表情图仍可读');
 art.deletePreset(custom.id);

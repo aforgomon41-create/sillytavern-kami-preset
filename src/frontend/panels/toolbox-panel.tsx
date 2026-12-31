@@ -701,7 +701,7 @@ function Other({ api, notify }: { api: OtherApi | undefined; notify: Notify }): 
 
 /* ───────── 更新 ───────── */
 
-function Update({ api }: { api: UpdateApi | undefined }): React.JSX.Element {
+function Update({ api, onMigrate }: { api: UpdateApi | undefined; onMigrate: ToolboxPanelProps['onMigrate'] }): React.JSX.Element {
   useLive(api);
   const [result, setResult] = React.useState('');
   const [checking, setChecking] = React.useState(false);
@@ -709,7 +709,21 @@ function Update({ api }: { api: UpdateApi | undefined }): React.JSX.Element {
   const [warn, setWarn] = React.useState(false);
   const [inh, setInh] = React.useState<{ busy: boolean; text: string; ok: boolean }>({ busy: false, text: '', ok: true });
   const [list, setList] = React.useState<{ names: string[]; current: string } | null>(null);
-  if (!api) { return <Missing what="「🌟 预设设置」脚本（版本信息与继承都由它管）" />; }
+  const [migrationNote, setMigrationNote] = React.useState('');
+  const migration = <SettingSection title="当前聊天存档">
+    <Row>
+      <Button disabled={checking || inh.busy} onClick={() => {
+        try {
+          setMigrationNote(onMigrate ? onMigrate() : '请先启用「数据迁移」脚本。');
+        } catch (e) {
+          setMigrationNote('检查失败，' + (e instanceof Error ? e.message : String(e)));
+        }
+      }}>手动数据迁移</Button>
+    </Row>
+    <Note>检查当前聊天的旧版数据。可以先下载备份，确认后才会迁移。</Note>
+    {migrationNote && <span role="status">{migrationNote}</span>}
+  </SettingSection>;
+  if (!api) { return <Stack>{migration}<Missing what="「🌟 预设设置」脚本（版本信息与继承都由它管）" /></Stack>; }
   const s = api.get();
   const I = api.copy;
   const names = list ? list.names : [];
@@ -734,6 +748,7 @@ function Update({ api }: { api: UpdateApi | undefined }): React.JSX.Element {
         <Note>发现新版时会弹窗询问；更新会先备份当前预设，再把你改过的设置合并进新版，两边都改过的内容逐条问你。</Note>
       </SettingSection>
 
+      {migration}
       <SettingSection title={I['title']!} aside={info(I['title']!, I['note']!)}>
         <SettingRow label={I['sourceLabel']!} control={<span style={{ color: 'var(--k-on-muted)' }}>{s.inheritFrom ? s.inheritFrom + (s.inheritAt ? '（' + s.inheritAt + '）' : '') : I['sourceNone']}</span>} />
         {!s.running ? <Note tone="warning">{I['degrade']}</Note> : list === null ? (
@@ -844,6 +859,7 @@ export interface ToolboxPanelProps {
   other?: OtherApi | null;
   /** 40 号 KamiPreset.updateBridge() */
   update?: UpdateApi | null;
+  onMigrate?: () => string;
   onClose: () => void;
   /** 打开手动搜索窗口（由脚本开在同一层上，关面板不影响它） */
   onManualSearch?: () => void;
@@ -854,7 +870,7 @@ export interface ToolboxPanelProps {
   defaultSize?: { w: number; h: number };
 }
 
-export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, tab: tab0, imageSubTab: imgSub0, onTabChange, compactQuery = '(max-width: 1000px)', defaultSize = { w: 860, h: 780 } }: ToolboxPanelProps): React.JSX.Element {
+export function ToolboxPanel({ toolbox, other, update, onMigrate, onClose, onManualSearch, tab: tab0, imageSubTab: imgSub0, onTabChange, compactQuery = '(max-width: 1000px)', defaultSize = { w: 860, h: 780 } }: ToolboxPanelProps): React.JSX.Element {
   useLive(toolbox);
   const [compact, setNarrow] = usePanelLayout(compactQuery, defaultSize.w);
   const [tab, setTabState] = React.useState(tab0 || 'compress');
@@ -894,7 +910,7 @@ export function ToolboxPanel({ toolbox, other, update, onClose, onManualSearch, 
               onJumpPostProc={jumpPostProc} /></>
           ) : missing },
           { value: 'other', label: tabLabel('wrench', '其他功能'), content: <Other api={other || undefined} notify={notify} /> },
-          { value: 'update', label: tabLabel('refresh', '更新'), content: <Update api={update || undefined} /> }
+          { value: 'update', label: tabLabel('refresh', '更新'), content: <Update api={update || undefined} onMigrate={onMigrate} /> }
         ]} />
         {toast ? <Toast key={toast.n} message={toast.msg} {...(toast.undo ? { action: '撤销', onAction: () => { const u = toast.undo!; setToast(null); u(); } } : {})} onClose={() => setToast(null)} /> : null}
       </Panel>

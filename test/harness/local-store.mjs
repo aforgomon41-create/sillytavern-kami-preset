@@ -800,6 +800,41 @@ function makeHost(ls, fetchImpl) {
   offSub();
   await errBridge.dispose();
 
+  // 同聊天的重复请求共享一次读取，等待期间如发生切换、生成或有未保存数据，绝不能覆盖。
+  {
+    const ctx={chatId:'c1'};
+    let current={ready:false,chatId:'c1',boundChatId:'c1',reason:'选中历史尚未对齐，请重放后续楼层'};
+    let reads=0,settle=async()=>{};
+    const controller={getStatus:()=>current,getState:()=>({data:{}}),refresh:async()=>{
+      reads++;
+      if(reads===1)throw Error('临时读取失败');
+      current={...current,ready:true,reason:''};
+    }};
+    const sessions={register:async()=>{},settled:()=>settle(),subscribe:()=>()=>{},getStatus:()=>({phase:'ready',chatId:ctx.chatId})};
+    const host={SillyTavern:{getContext:()=>ctx},__SOLVE_KERNEL__:{...fakeHostErr.__SOLVE_KERNEL__,
+      openNamespace:()=>({controller,sessions,dispose:async()=>{}})}};
+    const bridge=createKamiSolveBridge({host});
+    await bridge.connect();
+    const initial=current;
+    for(const change of [{busy:true},{generating:true},{operatorBusy:true},{pendingCount:1},{pendingImportError:'待恢复'},
+      {boundChatId:'c2'},{reason:'当前选中的回复版本与后续楼层不属于同一历史，请从变更处重放'}]){
+      current={...initial,...change};
+      eq(bridge.status().canRefreshHistory,false,'不可安全刷新时不自动尝试');
+      eq(await bridge.refreshHistory('c1'),false,'不能绕过保护直接恢复');
+    }
+    current=initial;
+    settle=async()=>{ctx.chatId='c2';};
+    eq(await bridge.refreshHistory('c1'),false,'等待内核期间换聊天，立即终止');
+    eq(reads,0,'受保护状态没有执行任何重读');
+    ctx.chatId='c1';settle=async()=>{};
+    const first=bridge.refreshHistory('c1');
+    ok(first===bridge.refreshHistory('c1'),'并发读取共用同一个恢复任务');
+    await assert.rejects(first,/临时读取失败/);
+    ok(await bridge.refreshHistory('c1') && bridge.ready(),'自动恢复失败后可手动再试');
+    eq(reads,2,'失败一次，重试一次');
+    await bridge.dispose();
+  }
+
   const kernelPath = process.env.SOLVE_KERNEL_PATH || '../面向LLM的酒馆变量框架/dist/kernel.min.js';
   if (process.env.SOLVE_KERNEL_PATH) assert.ok(fs.existsSync(kernelPath), '指定的 SOLVE 内核不存在');
   if (fs.existsSync(kernelPath)) {
@@ -865,6 +900,54 @@ function makeHost(ls, fetchImpl) {
       return { host, ctx };
     };
 
+    {
+      const {host,ctx}=makeRealHost('world-realign');
+      installKernel({scope:host});
+      const bridge=createKamiSolveBridge({host});
+      await bridge.connect();
+      const bundle=['_narrative-schema','_postproc-pure','_world','_postproc-service'].map(f=>
+        fs.readFileSync(new URL('../../src/scripts/'+f+'.js',import.meta.url),'utf8').replace(/^export /gm,'')).join('\n');
+      const service=new Function(bundle+';return createKamiPostProcService;')()({host,context:()=>ctx,solve:bridge,llmPool:{}});
+      const api=service.threadsApi();
+      await api.saveCharacter('lin',{name:'林月',role:'旅人'});
+      ctx.chat.push({is_user:true,mes:'Next',extra:{}},
+        {is_user:false,mes:'A',swipe_id:0,swipes:['A'],swipe_info:[{}],extra:{},variables:[{}]});
+      await ctx.saveChat();
+      await api.saveCharacter('lin',{role:'侦探'});
+      const a=ctx.chat[4];
+      a.swipes.push('B');a.swipe_info.push({extra:{}});a.variables.push({});
+      a.swipe_id=1;a.mes='B';a.extra={};
+      ctx.eventSource.emit('MESSAGE_SWIPED',4);
+      for(let i=0;i<100&&!bridge.ready();i++)await new Promise(r=>setTimeout(r,10));
+      await api.saveCharacter('lin',{role:'医生'});
+      const role=()=>api.snapshot().characters.find(c=>c.id==='lin')?.role;
+      eq(role(),'医生','候选 B 状态已写入');
+      // 模拟宿主已保存 A，但切换事件没有交给内核，世界按钮此时恰好打开。
+      const b=ctx.chat[4];
+      b.swipe_id=0;b.mes='A';b.extra=structuredClone(b.swipe_info[0].extra);await ctx.saveChat();
+      const recoverSelection=async()=>{
+        const initial=api.snapshot();
+        if(initial.ready)return true;
+        if(initial.canRefreshHistory){
+          assert.match(initial.error,/选中历史尚未对齐/);
+          return api.retryRead(ctx.chatId);
+        }
+        // 新内核在查询状态时自行恢复。不能依赖打开世界面板或再点一次重试。
+        eq(initial.error,'','自动恢复期间不显示错误');
+        for(let i=0;i<100&&!bridge.ready();i++)await new Promise(r=>setTimeout(r,10));
+        return api.snapshot().ready;
+      };
+      const selection=()=>ctx.chat.map(m=>[m.mes,m.swipe_id,m.swipe_info?.map(s=>s.extra?.kami?.headId)]);
+      const before=selection();
+      ok(await recoverSelection(),'真实内核不退出聊天即可恢复');
+      eq(role(),'侦探','读取 A 的人物档案，不继续显示 B');
+      eq(selection(),before,'重读保留楼层内容、选中版本和所有候选的存档编号');
+      eq(ctx.chat[4].extra.kami.headId,before.at(-1)[2][0],'楼层当前指针与所选候选一致');
+      ctx.chat.pop();await ctx.saveChat();
+      ok(await recoverSelection(),'未收到末楼删除事件也能重新读取');
+      eq(role(),'旅人','删除末楼后恢复上个楼层的人物档案');
+      service.shutdown();await bridge.dispose();
+    }
     {
       const { host, ctx } = makeRealHost('world-archive');
       installKernel({ scope: host });

@@ -2730,6 +2730,12 @@
     if (b.toolbox) { offBridge = b.toolbox.subscribe(paintButton); }
     rt.layer().open(LAYER_ID, h()(rt.panels.ToolboxPanel, {
       toolbox: b.toolbox, other: b.other, update: b.update, tab: tab,
+      onMigrate: function () {
+        var migration = HOST.KamiMigrate;
+        if (!migration || typeof migration.open !== 'function') return '请先启用「📦 数据迁移」脚本。';
+        if (!migration.detect().needed) return '当前聊天未检测到需要迁移的旧版数据。';
+        return migration.open() ? '' : '迁移窗口尚未就绪，请稍后再试。';
+      },
       ...(sub ? { imageSubTab: sub } : {}),
       onTabChange: function (t) {
         tab = t;

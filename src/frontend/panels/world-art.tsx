@@ -2,70 +2,9 @@ import * as React from 'react';
 import { Button, Field, IconButton, ICONS, Select, TextArea, TextField } from '../ds';
 import type { ArchiveArt, ArtFrame, ArtGroup, ArtPreset } from './world-types';
 
-const groups:ArtGroup[] = ['expression','pose','background'];
-const labels = {expression:'表情',pose:'姿势动作',background:'背景'};
-const expressions = {
-  '浅笑':'soft smile, relaxed eyes, closed mouth',
-  '开怀':'laughing, closed eyes, open mouth, happy',
-  '羞涩':'blush, shy smile, looking away',
-  '惊讶':'surprised, raised eyebrows, wide eyes, parted lips',
-  '沉思':'thoughtful, lowered gaze, slightly furrowed brows',
-  '不悦':'annoyed, frown, narrowed eyes',
-  '愤怒':'angry, glaring, clenched teeth',
-  '难过':'sad, watery eyes, trembling lips',
-  '冷淡':'expressionless, half-closed eyes, closed mouth',
-  '俏皮':'playful smile, one eye closed, wink',
-  '自信':'smirk, raised eyebrow, confident expression',
-  '困倦':'sleepy, droopy eyes, yawning'
-};
-const head = {
-  '正面直视':'facing viewer, looking at viewer',
-  '侧颜':'profile, looking to the side',
-  '回眸':'looking back, over shoulder',
-  '微微歪头':'head tilt, looking at viewer',
-  '低头垂眸':'head down, looking down',
-  '仰望':'head up, looking up',
-  '风吹发梢':'windswept hair, looking afar'
-};
-const upper = {
-  '抱臂':'crossed arms, shoulders back',
-  '托腮':'chin rest, hand on cheek',
-  '挥手':'waving, open hand',
-  '整理头发':'hand in hair, adjusting hair',
-  '手捧书本':'holding book, reading, looking down',
-  '撑伞':'holding umbrella, looking ahead'
-};
-const body = {
-  '自然站立':'standing, relaxed posture, arms at sides',
-  '坐在长椅上':'sitting on bench, legs crossed, relaxed posture',
-  '倚墙':'leaning against wall, one knee bent',
-  '向前走':'walking, mid-stride, swinging arms',
-  '奔跑':'running, dynamic pose, motion blur',
-  '旋身':'spinning, dynamic pose, flowing clothes'
-};
-const backgrounds = {
-  '纯色影棚':'simple background, solid background, studio lighting',
-  '柔光虚化':'bokeh, blurry background, soft light',
-  '临窗晨光':'indoors, window, morning sunlight, soft shadows',
-  '午后教室':'classroom, desks, window light, afternoon',
-  '图书馆':'library, bookshelves, warm light, dust particles',
-  '雨夜街道':'night, rain, neon lights, wet pavement, reflections',
-  '海边落日':'beach, ocean, sunset, golden hour, rim light',
-  '林间斑驳':'forest, sunbeam, dappled sunlight, leaves',
-  '雪中庭院':'courtyard, snowfall, winter, overcast',
-  '星空':'night sky, stars, moonlight, outdoors',
-  '古城长街':'old town, cobblestone street, lanterns, twilight'
-};
+import { groups,labels,choices,randomPicks,builtInCombos,pickSnapshot,compatible,type ArtOptions } from './art-options';
+export { artTags, type ArtOptions } from './art-options';
 
-function choices(frame:ArtFrame,group:ArtGroup):ArtPreset[] {
-  const poses = frame==='avatar' ? head : frame==='bust' ? {...head,...upper} : {...body,...upper,...head};
-  const items = group==='expression' ? expressions : group==='background' ? backgrounds : poses;
-  return Object.entries(items).map(([name,tags])=>({group,name,tags,id:'builtin-'+name}));
-}
-export type ArtOptions = {
-  uc?:string|null; ucOff?:boolean; outfit?:string; looks?:Record<string,string>; detail?:string;
-  expression?:ArtPreset;pose?:ArtPreset;background?:ArtPreset;
-};
 export type ArtDraft = {chatId:string;id:string;frame:ArtFrame;options:Partial<Record<ArtFrame,ArtOptions>>};
 // 仅在从图鉴跳转时暂存一份，返回同一人物后清除，不写入聊天、设置或提示词。
 const pending = new WeakMap<ArchiveArt,ArtDraft>();
@@ -83,12 +22,29 @@ export function ArtSelectors({api,frame,options,outfits,change}:{
   const [editing,setEditing]=React.useState<ArtGroup|null>(null);
   const [error,setError]=React.useState('');
   const [remove,setRemove]=React.useState(false);
+  const [name,setName]=React.useState('');
+  const [selected,setSelected]=React.useState('');
+  const [deleting,setDeleting]=React.useState(false);
+  const [comboError,setComboError]=React.useState('');
   const saved=api.presets();
+  const favorites=api.combos().filter(c=>c.frame===frame);
+  const recipes=builtInCombos(frame);
+  const combo=favorites.find(c=>c.id===selected);
+  const resetChoice=()=>{setSelected('');setDeleting(false);setComboError('');};
+  const apply=(id:string)=>{
+    const item=[...favorites,...recipes].find(c=>c.id===id);
+    resetChoice();setEditing(null);setSelected(id);
+    change(Object.fromEntries(groups.map(g=>[g,item?.picks[g]])));
+  };
+  const random=(group?:ArtGroup)=>{
+    resetChoice();setEditing(null);
+    change(randomPicks(frame,options,group));
+  };
   const all=(g:ArtGroup)=>[...saved.filter(p=>p.group===g),...choices(frame,g)];
   const row=editing && options[editing];
   const original=saved.find(r=>r.id===row?.id);
   const update=(group:ArtGroup,item?:ArtPreset)=>{
-    setError('');setRemove(false);
+    resetChoice();setError('');setRemove(false);
     change({[group]:item});
   };
   const edit=(g:ArtGroup|null)=>{setEditing(g);setRemove(false);setError('');};
@@ -98,23 +54,62 @@ export function ArtSelectors({api,frame,options,outfits,change}:{
       update(g,item);edit(null);
     }catch(e){setError(e instanceof Error?e.message:String(e));}
   };
-  const Pen=ICONS['pen'];
+  const Pen=ICONS['pen'], Dice=ICONS['dice'], Lock=ICONS['lock'];
+  const locks=options.locks || {};
   return <>
+    <div className="kwa-line kwa-art-actions">
+      <Button size="sm" onClick={()=>random()} disabled={groups.every(g=>locks[g])}>随机组合</Button>
+      <Button size="sm" variant="ghost" onClick={()=>{apply('');change({locks:{}});}}>重置选项</Button>
+    </div>
+    <details className="kwa-omitted kwa-combo">
+      <summary>组合预设与收藏{favorites.length?' · '+favorites.length:''}</summary>
+      <div className="kwa-tag-edit">
+        <Select size="sm" aria-label="应用配图组合" value={selected || 'none'}
+          onValueChange={id=>apply(id==='none'?'':id)}
+          options={[{value:'none',label:'选择组合…'},...favorites.map(c=>({value:c.id,label:'我的 · '+c.name})),
+            ...recipes.map(c=>({value:c.id,label:c.name}))]}/>
+        <TextField aria-label="整套配图名称" value={name} placeholder="为这组搭配取名" onChange={e=>setName(e.target.value)}/>
+        <div className="kwa-line">
+          <Button size="sm" disabled={!name.trim() || !Object.keys(pickSnapshot(options)).length} onClick={()=>{
+            try {
+              const id=api.saveCombo(name.trim(),frame,pickSnapshot(options));
+              resetChoice();setSelected(id);setName('');
+            } catch(e) {setComboError(e instanceof Error?e.message:String(e));}
+          }}>收藏组合</Button>
+          {combo && <Button size="sm" variant="danger" onClick={()=>{
+            if (!deleting) {setDeleting(true);return;}
+            api.deleteCombo(combo.id);resetChoice();
+          }}>{deleting?'确认删除组合':'删除组合'}</Button>}
+        </div>
+        <small>收藏当前取景的七项标签，跨角色可用。服装和外貌跟随人物。</small>
+        {comboError && <small role="alert">{comboError}</small>}
+      </div>
+    </details>
     <div className="kwa-controls">
       <div>
         <small>服装</small>
         <Select size="sm" aria-label="配图服装" value={options.outfit || 'current'} onValueChange={outfit=>change({outfit})}
-          options={[{value:'current',label:'当前穿搭'},{value:'manual',label:'自填服装'},...outfits]}/>
+          options={[{value:'current',label:'当前穿搭'},{value:'plain',label:'纯外貌 · 基础穿搭'},{value:'manual',label:'自填服装'},...outfits]}/>
       </div>
       {groups.map(g=>{
         const active=options[g], list=all(g);
         const changed=active && !list.some(p=>p.id===active.id && active.tags===p.tags && active.name===p.name);
         return <div key={g}>
-          <small>{labels[g]}</small>
+          <div className="kwa-line kwa-choice-head"><small>{labels[g]}</small>
+            <div>
+              <IconButton size="sm" variant="ghost" label={'随机'+labels[g]} disabled={!!locks[g]} onClick={()=>random(g)}>
+                {Dice?<Dice width={14} height={14}/>:'换'}
+              </IconButton>
+              <IconButton size="sm" variant={locks[g]?'default':'ghost'} label={(locks[g]?'解锁':'锁定')+labels[g]}
+                aria-pressed={!!locks[g]} onClick={()=>change({locks:{...locks,[g]:!locks[g]}})}>
+                {Lock?<Lock width={13} height={13}/>: '锁'}
+              </IconButton>
+            </div>
+          </div>
           <div className="kwa-choice">
             <Select aria-label={'配图'+labels[g]} size="sm" value={changed?'draft':active?.id || 'auto'}
               options={[{value:'auto',label:'默认'},...(changed?[{value:'draft',label:'临时自定义'}]:[]),
-                ...list.map(p=>({value:p.id,label:p.id.startsWith('art-')?'我的 · '+p.name:p.name})),
+                ...list.map(p=>({value:p.id,label:p.id.startsWith('art-')?'我的 · '+p.name:('category' in p ? p.category+' · ':'')+p.name})),
                 {value:'new',label:'自定义…'}]}
               onValueChange={v=>{
                 if(v==='draft')return;
@@ -128,6 +123,7 @@ export function ArtSelectors({api,frame,options,outfits,change}:{
         </div>;
       })}
     </div>
+    {!compatible(options) && <small role="status">所选动作、视线或光照可能冲突。可锁定想保留的项，再随机搭配。</small>}
     {editing && <div className="kwa-tag-edit">
       <Field label={labels[editing]+'标签'}>
         <TextArea rows={2} aria-label={labels[editing]+'标签'} value={row?.tags || ''} placeholder="英文标签，用逗号分隔"

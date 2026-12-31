@@ -67,6 +67,7 @@ export interface WorldSettings {
   recentActiveWindow:number;
 }
 export interface WorldData {
+  canRefreshHistory?:boolean;
   scene?:string;chatId:string;ready:boolean;error:string;archive:boolean;world:boolean;
   characters:WorldCharacter[];events:WorldEvent[];stories:WorldStory[];
   settings:WorldSettings;debug:Record<string,unknown>;
@@ -75,19 +76,30 @@ export type PreviewApi = Pick<ImageGenBridge,'getPreviewState'|'subscribePreview
   db: Pick<ImageDbBridge,'download'> | null;
 };
 export type ArtFrame = 'avatar'|'bust'|'full'|'scene';
-export type ArtGroup = 'expression'|'pose'|'background';
+export type ArtGroup = import('./art-catalog').CatalogGroup;
 export type ArtPreset = {group:ArtGroup;id:string;name:string;tags:string};
+export type ArtPicks = Partial<Record<ArtGroup,ArtPreset>>;
+export type ArtCombo = {id:string;name:string;frame:ArtFrame;picks:ArtPicks};
 export type ImageTarget = 'overview'|'wardrobe';
 export interface ArchiveArt extends PreviewApi {
+  favorites: {
+    albums():Promise<Array<{id:string;name:string;imageIds:string[]}>>;
+    read(imageId:string,thumb:boolean):Promise<Blob|null>;
+    use(chatId:string,id:string,frame:ArtFrame,imageId:string):Promise<unknown>;
+  } | null;
   key(chatId:string,id:string,frame:ArtFrame|'expression'):string;
-  subject(chatId:string,id:string,outfit?:string,frame?:ArtFrame,picks?:Record<ArtGroup,string> & {look?:string|undefined;detail?:string|undefined}):{prompt:string;shotUc:string;uc:string;original:string;removed:string[];hasLook:boolean;outfits:{value:string;label:string}[]}|null;
+  subject(chatId:string,id:string,outfit?:string,frame?:ArtFrame,picks?:Partial<Record<ArtGroup,string>> & {look?:string|undefined;detail?:string|undefined}):{prompt:string;shotUc:string;uc:string;original:string;removed:string[];hasLook:boolean;outfits:{value:string;label:string}[]}|null;
   presets():ArtPreset[];
   savePreset(group:ArtGroup,name:string,tags:string,id?:string):ArtPreset;
   deletePreset(id:string):void;
+  combos():ArtCombo[];
+  saveCombo(name:string,frame:ArtFrame,picks:ArtPicks):string;
+  deleteCombo(id:string):void;
   problem():string;
-  generate(opts:{chatId:string;id:string;frame:ArtFrame;look:string;detail:string;shotUc:string|null;outfit:string;expression:string;pose:string;background:string}):Promise<unknown>;
+  generate(opts:{chatId:string;id:string;frame:ArtFrame;look:string;detail:string;shotUc:string|null;outfit:string} & Partial<Record<ArtGroup,string>>):Promise<unknown>;
 }
 export interface WorldApi extends WorldThreadsApi {
+  retryRead?(chatId:string):Promise<boolean>;
   art?: ArchiveArt|null;
   openWorld?:(target:{id?:string;page?:string})=>void;
   flags?:()=>{archive:boolean;world:boolean};

@@ -384,6 +384,7 @@ export interface ImageGenBridge {
   solveUpsertOutfit?(id: string, outfit: Record<string, unknown>): Promise<string>;
   solveRemoveOutfit?(id: string): Promise<void>;
   previewKey?(kind: 'artist' | 'char' | 'outfit', id: string, scope?: 'global' | 'chat'): string;
+  artFor?(scope:'global'|'chat'):import('./world-types').ArchiveArt;
   getPreviewState?(slotKey: string): PreviewSlotState;
   loadPreviewSlot?(slotKey: string): Promise<unknown>;
   subscribePreview?(slotKey: string, fn: () => void): () => void;
