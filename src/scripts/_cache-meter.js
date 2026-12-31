@@ -59,24 +59,28 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
     details(Number(el.closest('.mes')?.getAttribute('mesid')));
   }
   // 进卡时聊天可能一次挂入数百楼。只给靠近视口的楼层加按钮，避免逐楼改动触发正文重扫。
-  var root = doc.getElementById('chat'), visible = new Set(), viewport = null;
+  /* 可见集合 + 待刷新集合：滚动进出只重算发生变化的那几楼，不再是每次滚动把屏内所有楼重算一遍 */
+  var root = doc.getElementById('chat'), visible = new Set(), dirty = new Set(), viewport = null;
   function render() {
     frame = 0;
-    if (disposed || !visible.size) return;
+    if (disposed || !dirty.size) return;
     var chat = context()?.chat;
-    if (!chat) return;
-    visible.forEach(function (el) {
-      if (!root.contains(el)) { visible.delete(el); return; }
+    if (!chat) { dirty.clear(); return; }
+    var todo = Array.from(dirty);
+    dirty.clear();
+    for (var el of todo) {
+      if (!visible.has(el)) continue;
+      if (!root.contains(el)) { visible.delete(el); continue; }
       var m = chat[Number(el.getAttribute('mesid'))], badge = el.querySelector(selector);
-      if (!assistant(m)) { if (badge) badge.remove(); return; }
+      if (!assistant(m)) { if (badge) badge.remove(); continue; }
       var label = '缓存 ' + rate(record(m));
       if (badge) {
         if (badge.textContent !== label) badge.textContent = label;
-        return;
+        continue;
       }
       var title = el.querySelector('.ch_name .name_text')?.parentElement || el.querySelector('.ch_name');
       var block = !title && el.querySelector('.mes_block');
-      if (!title && !block) return;
+      if (!title && !block) continue;
       badge = doc.createElement('button');
       badge.textContent = label;
       badge.type = 'button';
@@ -84,18 +88,25 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
       badge.title = '查看本次和当前聊天的缓存命中率';
       badge.style.cssText = 'display:inline-flex;align-items:center;gap:.3em;flex:0 0 auto;align-self:center;width:auto;min-height:24px;padding:2px 8px;margin:2px 4px;border:1px solid color-mix(in srgb,currentColor 24%,transparent);border-radius:999px;background:color-mix(in srgb,currentColor 7%,transparent);color:inherit;font:inherit;font-size:max(12px,.8em);font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer;line-height:1.4';
       if (title) title.appendChild(badge); else block.prepend(badge);
-    });
+    }
   }
-  function schedule() {
-    if (!disposed && visible.size && !frame) frame = host.requestAnimationFrame(render);
+  function schedule(el) {
+    if (disposed) return;
+    if (el) dirty.add(el);
+    if (dirty.size && !frame) frame = host.requestAnimationFrame(render);
   }
-  var stop = watchKamiCache(host, pipeline, context, listen, schedule);
+  function scheduleVisible() {
+    if (disposed || !visible.size) return;
+    visible.forEach(function (el) { dirty.add(el); });
+    schedule();
+  }
+  var stop = watchKamiCache(host, pipeline, context, listen, scheduleVisible);
   if (root && typeof host.IntersectionObserver === 'function') {
     viewport = new host.IntersectionObserver(function (entries) {
       if (disposed) return;
       for (var entry of entries) {
-        if (entry.isIntersecting && root.contains(entry.target)) visible.add(entry.target);
-        else visible.delete(entry.target);
+        if (entry.isIntersecting && root.contains(entry.target)) { visible.add(entry.target); dirty.add(entry.target); }
+        else { visible.delete(entry.target); dirty.delete(entry.target); }
       }
       schedule();
     }, { root: root, rootMargin: '480px 0px' });
@@ -103,7 +114,7 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
   function track(el) {
     if (el.nodeType !== 1 || !el.matches('.mes[mesid]')) return;
     if (viewport) viewport.observe(el);
-    else visible.add(el);
+    else { visible.add(el); dirty.add(el); }
   }
   var observer = new host.MutationObserver(function (changes) {
     if (disposed) return;
@@ -112,6 +123,7 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
         if (el.nodeType !== 1) continue;
         if (viewport) viewport.unobserve(el);
         visible.delete(el);
+        dirty.delete(el);
       }
       change.addedNodes.forEach(track);
     }
@@ -122,7 +134,7 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
     Array.from(root.children).forEach(track);
   }
   ['CHAT_CHANGED','MESSAGE_SWIPED','MESSAGE_DELETED','MESSAGE_UPDATED','CHARACTER_MESSAGE_RENDERED','GENERATION_ENDED','MORE_MESSAGES_LOADED'].forEach(function (event) {
-    listen(event, function () { if (event !== 'CHARACTER_MESSAGE_RENDERED') close(); schedule(); });
+    listen(event, function () { if (event !== 'CHARACTER_MESSAGE_RENDERED') close(); scheduleVisible(); });
   });
   doc.addEventListener('click', click, true);
   schedule();
@@ -133,6 +145,7 @@ export function mountKamiCacheMeter(host, rt, context, listen, pipeline) {
     observer.disconnect();
     if (viewport) viewport.disconnect();
     visible.clear();
+    dirty.clear();
     host.cancelAnimationFrame(frame);
     doc.removeEventListener('click', click, true);
     doc.querySelectorAll('#chat ' + selector).forEach(function (el) { el.remove(); });

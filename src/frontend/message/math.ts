@@ -11,17 +11,30 @@
 import temml from 'temml';
 
 const cache = new Map<string, string>();
+const CACHE_LIMIT = 500;
+
+/** 当前缓存的公式数（测试与排障用） */
+export function mathCacheSize(): number { return cache.size; }
 
 /** TeX → MathML 字符串（Temml 会转义输入；出错时返回 null，调用方显示原文） */
 export function texToMathML(tex: string, display: boolean): string | null {
   const key = (display ? 'b:' : 'i:') + tex;
   const hit = cache.get(key);
-  if (hit !== undefined) { return hit || null; }
+  if (hit !== undefined) {
+    /* 命中后挪到队尾：淘汰的是最久没用的，不是整张表清空 */
+    cache.delete(key); cache.set(key, hit);
+    return hit || null;
+  }
   let out = '';
   try {
     out = temml.renderToString(tex, { displayMode: display, throwOnError: true, annotate: true, trust: false });
   } catch (e) { out = ''; }
-  if (cache.size > 500) { cache.clear(); }
+  /* 超过上限只丢最久没用的若干条。原来一次清空整表，长聊天 / 长文档里公式一多就反复全部重排 */
+  while (cache.size >= CACHE_LIMIT) {
+    const oldest = cache.keys().next();
+    if (oldest.done) { break; }
+    cache.delete(oldest.value);
+  }
   cache.set(key, out);
   return out || null;
 }

@@ -1197,6 +1197,17 @@ export function createKamiTagCatalogService(env) {
   var metaMap = Object.create(null);       // kind -> { etag, updatedAt, source, count }
   var syncing = Object.create(null);       // kind -> bool
   var hydrated = false;
+  var dirtyKinds = Object.create(null);    // 导入/同步过的词库，避免迟到的启动读取覆盖新数据
+  /* 预计算小写检索字段与限量结果缓存：输入联想不再为每个词条反复分配小写字符串。 */
+  var builtinSearchIndex = [];
+  var builtinFandomIndex = [];
+  var generalIndex = [], generalByCount = [];
+  var characterIndex = [], characterByCount = [];
+  var copyrightIndex = [];
+  var searchCache = new Map();
+  var fandomCache = new Map();
+  var copyrightCache = new Map();
+  var SEARCH_CACHE_LIMIT = 96;
 
   /* 预填内置精选索引 */
   for (var ci = 0; ci < BUILTIN_TAG_CATEGORIES.length; ci++) {
@@ -1207,6 +1218,10 @@ export function createKamiTagCatalogService(env) {
       if (key && !builtinZh[key]) {
         builtinZh[key] = { zh: tup[1], aliases: tup[2] || '', notes: '', count: 0, category: cat.id };
       }
+      builtinSearchIndex.push({
+        tag: tup[0], zh: tup[1] || '', aliases: tup[2] || '', category: cat.id, key: key,
+        lt: String(tup[0] || '').toLowerCase(), lz: String(tup[1] || '').toLowerCase(), la: String(tup[2] || '').toLowerCase()
+      });
     }
   }
   for (var fi = 0; fi < BUILTIN_FANDOM_CHARS.length; fi++) {
@@ -1215,6 +1230,80 @@ export function createKamiTagCatalogService(env) {
     if (fk && !builtinZh[fk]) { builtinZh[fk] = { zh: fc.zh, aliases: (fc.aliases || []).join('|'), notes: fc.notes || '', count: 0, category: 'character' }; }
     var ck = normalizeTagKey(fc.copyright);
     if (ck && !copyrightMap[ck]) { copyrightMap[ck] = { tag: fc.copyright, zh: fc.copyrightZh || '' }; }
+    builtinFandomIndex.push({
+      raw: fc, key: normalizeTagKey(fc.tag),
+      lt: String(fc.tag || '').toLowerCase(), lz: String(fc.zh || '').toLowerCase(),
+      la: ((fc.aliases || []).join('|') + '|' + fc.copyright + '|' + (fc.copyrightZh || '')).toLowerCase()
+    });
+  }
+  rebuildSearchIndexes();
+
+  function cacheGet(cache, key) { return cache.get(key); }
+  function cacheSet(cache, key, value) {
+    if (cache.size >= SEARCH_CACHE_LIMIT) {
+      var oldest = cache.keys().next();
+      if (!oldest.done) { cache.delete(oldest.value); }
+    }
+    cache.set(key, value);
+  }
+  function rebuildRemoteZh() {
+    remoteZh = Object.create(null);
+    for (var i = 0; i < generalEntries.length; i++) {
+      var r = generalEntries[i];
+      var k = normalizeTagKey(r[0]);
+      if (k && r[1]) { remoteZh[k] = { zh: r[1], notes: r[4] || '', count: r[3] || 0 }; }
+    }
+    for (var j = 0; j < characterEntries.length; j++) {
+      var cr = characterEntries[j];
+      var ck2 = normalizeTagKey(cr[0]);
+      if (ck2 && cr[1] && !remoteZh[ck2]) { remoteZh[ck2] = { zh: cr[1], notes: cr[4] || '', count: cr[3] || 0 }; }
+    }
+  }
+  function rebuildCopyrightMap() {
+    copyrightMap = Object.create(null);
+    for (var fi = 0; fi < BUILTIN_FANDOM_CHARS.length; fi++) {
+      var fc = BUILTIN_FANDOM_CHARS[fi];
+      var fk = normalizeTagKey(fc.copyright);
+      if (fk && !copyrightMap[fk]) { copyrightMap[fk] = { tag: fc.copyright, zh: fc.copyrightZh || '' }; }
+    }
+    for (var m = 0; m < copyrightEntries.length; m++) {
+      var pr = copyrightEntries[m];
+      var pk = normalizeTagKey(pr[0]);
+      if (pk) { copyrightMap[pk] = { tag: pr[0], zh: pr[1] || '' }; }
+    }
+  }
+  function rebuildSearchIndexes() {
+    rebuildRemoteZh();
+    generalIndex = []; generalByCount = [];
+    for (var i = 0; i < generalEntries.length; i++) {
+      var r = generalEntries[i];
+      generalIndex.push({
+        tag: r[0], zh: r[1] || '', aliases: r[2] || '', notes: r[4] || '', count: r[3] || 0,
+        key: normalizeTagKey(r[0]),
+        lt: String(r[0] || '').toLowerCase(), lz: String(r[1] || '').toLowerCase(), la: String(r[2] || '').toLowerCase()
+      });
+    }
+    generalByCount = generalIndex.slice().sort(function (a, b) { return b.count - a.count; });
+    characterIndex = []; characterByCount = [];
+    for (var j = 0; j < characterEntries.length; j++) {
+      var cr = characterEntries[j];
+      characterIndex.push({
+        tag: cr[0], zh: cr[1] || '', aliases: cr[2] || '', notes: cr[4] || '', count: cr[3] || 0,
+        key: normalizeTagKey(cr[0]),
+        lt: String(cr[0] || '').toLowerCase(), lz: String(cr[1] || '').toLowerCase(), la: String(cr[2] || '').toLowerCase()
+      });
+    }
+    characterByCount = characterIndex.slice().sort(function (a, b) { return b.count - a.count; });
+    copyrightIndex = [];
+    var keys = Object.keys(copyrightMap);
+    for (var ci = 0; ci < keys.length; ci++) {
+      var item = copyrightMap[keys[ci]];
+      if (!item) { continue; }
+      copyrightIndex.push({
+        tag: item.tag, zh: item.zh, lt: String(item.tag || '').toLowerCase(), lz: String(item.zh || '').toLowerCase()
+      });
+    }
+    searchCache.clear(); fandomCache.clear(); copyrightCache.clear();
   }
 
   function rebuildRemoteIndex(kind, entries) {
@@ -1225,32 +1314,8 @@ export function createKamiTagCatalogService(env) {
     } else if (kind === 'copyright') {
       copyrightEntries = Array.isArray(entries) ? entries : [];
     }
-    if (kind === 'general' || kind === 'character') {
-      remoteZh = Object.create(null);
-      for (var i = 0; i < generalEntries.length; i++) {
-        var r = generalEntries[i];
-        var k = normalizeTagKey(r[0]);
-        if (k && r[1]) { remoteZh[k] = { zh: r[1], notes: r[4] || '', count: r[3] || 0 }; }
-      }
-      for (var j = 0; j < characterEntries.length; j++) {
-        var cr = characterEntries[j];
-        var ck = normalizeTagKey(cr[0]);
-        if (ck && cr[1] && !remoteZh[ck]) { remoteZh[ck] = { zh: cr[1], notes: cr[4] || '', count: cr[3] || 0 }; }
-      }
-    }
-    if (kind === 'copyright') {
-      copyrightMap = Object.create(null);
-      for (var fi = 0; fi < BUILTIN_FANDOM_CHARS.length; fi++) {
-        var fc = BUILTIN_FANDOM_CHARS[fi];
-        var fk = normalizeTagKey(fc.copyright);
-        if (fk && !copyrightMap[fk]) { copyrightMap[fk] = { tag: fc.copyright, zh: fc.copyrightZh || '' }; }
-      }
-      for (var m = 0; m < copyrightEntries.length; m++) {
-        var pr = copyrightEntries[m];
-        var pk = normalizeTagKey(pr[0]);
-        if (pk) { copyrightMap[pk] = { tag: pr[0], zh: pr[1] || '' }; }
-      }
-    }
+    if (kind === 'copyright') { rebuildCopyrightMap(); }
+    rebuildSearchIndexes();
   }
 
   async function hydrate() {
@@ -1262,14 +1327,24 @@ export function createKamiTagCatalogService(env) {
         metaMap[metas[i].id] = metas[i];
       }
       var kinds = ['general', 'character', 'copyright'];
+      /* 三份词库并行读取，全部到齐后只重建一次索引；迟到结果不覆盖已同步/导入的新词库。 */
+      var recs = await Promise.all(kinds.map(function (kind) {
+        if (!metaMap[kind] || dirtyKinds[kind]) { return Promise.resolve(null); }
+        return Promise.resolve(db.getTagDict(kind)).catch(function () { return null; });
+      }));
+      var changed = false, copyrightLoaded = false;
       for (var k = 0; k < kinds.length; k++) {
-        var kind = kinds[k];
-        if (!metaMap[kind]) { continue; }
-        var rec = await db.getTagDict(kind);
+        var kind = kinds[k], rec = recs[k];
+        if (dirtyKinds[kind]) { continue; }
         if (rec && Array.isArray(rec.entries)) {
-          rebuildRemoteIndex(kind, rec.entries);
+          if (kind === 'general') { generalEntries = rec.entries; }
+          else if (kind === 'character') { characterEntries = rec.entries; }
+          else { copyrightEntries = rec.entries; copyrightLoaded = true; }
+          changed = true;
         }
       }
+      if (copyrightLoaded) { rebuildCopyrightMap(); }
+      if (changed) { rebuildSearchIndexes(); }
       onChanged();
     } catch (e) { }
   }
@@ -1293,16 +1368,16 @@ export function createKamiTagCatalogService(env) {
     return null;
   }
 
-  function matchScore(tag, zh, aliases, count, q) {
+  function matchScoreLower(lt, lz, la, count, q) {
     if (!q) { return 1 + Math.min(count || 0, 1000000) / 10000000; }
-    var lt = tag.toLowerCase();
-    var lz = (zh || '').toLowerCase();
-    var la = (aliases || '').toLowerCase();
     if (lt === q || lz === q) { return 1000; }
     if (lt.indexOf(q) === 0 || lz.indexOf(q) === 0) { return 500 + Math.min(count || 0, 1000000) / 10000000; }
     if (lt.indexOf(q) >= 0 || lz.indexOf(q) >= 0) { return 200 + Math.min(count || 0, 1000000) / 10000000; }
     if (la && la.indexOf(q) >= 0) { return 100 + Math.min(count || 0, 1000000) / 10000000; }
     return 0;
+  }
+  function matchScore(tag, zh, aliases, count, q) {
+    return matchScoreLower(String(tag || '').toLowerCase(), String(zh || '').toLowerCase(), String(aliases || '').toLowerCase(), count, q);
   }
 
   function searchTags(query, opts) {
@@ -1310,59 +1385,65 @@ export function createKamiTagCatalogService(env) {
     var q = tcTrim(query).toLowerCase().replace(/_/g, ' ');
     var catId = opts.category || '';
     var limit = Math.max(1, Math.min(200, Number(opts.limit) || 60));
+    var cacheKey = q + '\u0001' + catId + '\u0001' + limit;
+    var cached = cacheGet(searchCache, cacheKey);
+    if (cached) { return cached; }
     var out = [];
     var seen = Object.create(null);
 
     /* 1) 内置分类货架 */
-    for (var i = 0; i < BUILTIN_TAG_CATEGORIES.length; i++) {
-      var cat = BUILTIN_TAG_CATEGORIES[i];
-      if (catId && catId !== 'all' && cat.id !== catId) { continue; }
-      for (var j = 0; j < cat.tags.length; j++) {
-        var tup = cat.tags[j];
-        var key = normalizeTagKey(tup[0]);
-        if (seen[key]) { continue; }
-        var sc = matchScore(tup[0], tup[1], tup[2] || '', 10000, q);
-        if (sc > 0) {
-          seen[key] = 1;
-          var r = remoteZh[key];
-          out.push({ tag: tup[0], zh: tup[1], aliases: tup[2] || '', category: cat.id, notes: (r && r.notes) || '', count: (r && r.count) || 0, score: sc + (catId === cat.id ? 50 : 0), source: 'builtin' });
-        }
+    for (var i = 0; i < builtinSearchIndex.length; i++) {
+      var bi = builtinSearchIndex[i];
+      if (catId && catId !== 'all' && bi.category !== catId) { continue; }
+      if (seen[bi.key]) { continue; }
+      var sc = matchScoreLower(bi.lt, bi.lz, bi.la, 10000, q);
+      if (sc > 0) {
+        seen[bi.key] = 1;
+        var r = remoteZh[bi.key];
+        out.push({ tag: bi.tag, zh: bi.zh, aliases: bi.aliases, category: bi.category, notes: (r && r.notes) || '', count: (r && r.count) || 0, score: sc + (catId === bi.category ? 50 : 0), source: 'builtin' });
       }
     }
 
     /* 2) 有搜索词或选「全部/远程」时补充远程 3 万+ 通用词库 */
     if (generalEntries.length && (q || catId === 'all' || catId === 'remote')) {
-      for (var g = 0; g < generalEntries.length; g++) {
-        var gr = generalEntries[g];
-        var gk = normalizeTagKey(gr[0]);
-        if (seen[gk]) { continue; }
-        var gsc = matchScore(gr[0], gr[1], gr[2], gr[3], q);
+      /* 无搜索词时按热度取前若干条即可，避免每敲一次都全量排序 3 万条 */
+      var pool = q ? generalIndex : generalByCount;
+      var stopAt = q ? pool.length : Math.max(limit * 3, limit);
+      for (var g = 0; g < pool.length && g < stopAt; g++) {
+        var gr = pool[g];
+        if (seen[gr.key]) { continue; }
+        var gsc = matchScoreLower(gr.lt, gr.lz, gr.la, gr.count, q);
         if (gsc > 0) {
-          seen[gk] = 1;
-          out.push({ tag: gr[0], zh: gr[1], aliases: gr[2] || '', category: 'remote', notes: gr[4] || '', count: gr[3] || 0, score: gsc, source: 'remote' });
+          seen[gr.key] = 1;
+          out.push({ tag: gr.tag, zh: gr.zh, aliases: gr.aliases, category: 'remote', notes: gr.notes, count: gr.count, score: gsc, source: 'remote' });
           if (!q && out.length >= limit * 3) { break; }
         }
       }
     }
 
     out.sort(function (a, b) { return b.score - a.score || b.count - a.count; });
-    return out.slice(0, limit).map(function (x) {
+    var result = out.slice(0, limit).map(function (x) {
       return { tag: x.tag, zh: x.zh, aliases: x.aliases, category: x.category, notes: x.notes, count: x.count, source: x.source };
     });
+    cacheSet(searchCache, cacheKey, result);
+    return result;
   }
 
   function searchFandomCharacters(query, opts) {
     opts = opts || {};
     var q = tcTrim(query).toLowerCase().replace(/_/g, ' ');
     var limit = Math.max(1, Math.min(120, Number(opts.limit) || 40));
+    var cacheKey = q + '\u0001' + limit;
+    var cached = cacheGet(fandomCache, cacheKey);
+    if (cached) { return cached; }
     var out = [];
     var seen = Object.create(null);
 
-    for (var i = 0; i < BUILTIN_FANDOM_CHARS.length; i++) {
-      var bc = BUILTIN_FANDOM_CHARS[i];
-      var bk = normalizeTagKey(bc.tag);
-      var alStr = (bc.aliases || []).join('|');
-      var sc = matchScore(bc.tag, bc.zh, alStr + '|' + bc.copyright + '|' + (bc.copyrightZh || ''), 100000, q);
+    for (var i = 0; i < builtinFandomIndex.length; i++) {
+      var bf = builtinFandomIndex[i];
+      var bc = bf.raw;
+      var bk = bf.key;
+      var sc = matchScoreLower(bf.lt, bf.lz, bf.la, 100000, q);
       if (sc > 0) {
         seen[bk] = 1;
         out.push({ tag: bc.tag, zh: bc.zh, aliases: bc.aliases || [], copyright: bc.copyright, copyrightZh: bc.copyrightZh || '', notes: bc.notes || '', count: 0, score: sc + 20, source: 'builtin' });
@@ -1370,24 +1451,26 @@ export function createKamiTagCatalogService(env) {
     }
 
     if (characterEntries.length) {
-      for (var j = 0; j < characterEntries.length; j++) {
-        var r = characterEntries[j];
-        var rk = normalizeTagKey(r[0]);
+      var cpPool = q ? characterIndex : characterByCount;
+      var cpStop = q ? cpPool.length : Math.max(limit * 3, limit);
+      for (var j = 0; j < cpPool.length && j < cpStop; j++) {
+        var r = cpPool[j];
+        var rk = r.key;
         if (seen[rk]) { continue; }
-        var cpTag = extractCopyrightFromCharTag(r[0]);
+        var cpTag = extractCopyrightFromCharTag(r.tag);
         var cpInfo = cpTag ? copyrightMap[normalizeTagKey(cpTag)] : null;
         var cpZh = cpInfo ? cpInfo.zh : '';
-        var rsc = matchScore(r[0], r[1], (r[2] || '') + '|' + cpTag + '|' + cpZh, r[3], q);
+        var rsc = matchScoreLower(r.lt, r.lz, r.la + '|' + String(cpTag || '').toLowerCase() + '|' + String(cpZh || '').toLowerCase(), r.count, q);
         if (rsc > 0) {
           seen[rk] = 1;
           out.push({
-            tag: r[0],
-            zh: r[1] || '',
-            aliases: r[2] ? r[2].split('|').filter(Boolean) : [],
+            tag: r.tag,
+            zh: r.zh,
+            aliases: r.aliases ? r.aliases.split('|').filter(Boolean) : [],
             copyright: cpTag,
             copyrightZh: cpZh,
-            notes: r[4] || '',
-            count: r[3] || 0,
+            notes: r.notes,
+            count: r.count,
             score: rsc,
             source: 'remote'
           });
@@ -1397,29 +1480,32 @@ export function createKamiTagCatalogService(env) {
     }
 
     out.sort(function (a, b) { return b.score - a.score || b.count - a.count; });
-    return out.slice(0, limit).map(function (x) {
+    var result = out.slice(0, limit).map(function (x) {
       return { tag: x.tag, zh: x.zh, aliases: x.aliases, copyright: x.copyright, copyrightZh: x.copyrightZh, notes: x.notes, count: x.count, source: x.source };
     });
+    cacheSet(fandomCache, cacheKey, result);
+    return result;
   }
 
   function searchCopyrights(query, opts) {
     opts = opts || {};
     var q = tcTrim(query).toLowerCase().replace(/_/g, ' ');
     var limit = Math.max(1, Math.min(80, Number(opts.limit) || 30));
+    var cacheKey = q + '\u0001' + limit;
+    var cached = cacheGet(copyrightCache, cacheKey);
+    if (cached) { return cached; }
     var out = [];
-    var seen = Object.create(null);
-    var keys = Object.keys(copyrightMap);
-    for (var i = 0; i < keys.length; i++) {
-      var item = copyrightMap[keys[i]];
-      if (!item || seen[keys[i]]) { continue; }
-      var sc = matchScore(item.tag, item.zh, '', 0, q);
+    for (var i = 0; i < copyrightIndex.length; i++) {
+      var item = copyrightIndex[i];
+      var sc = matchScoreLower(item.lt, item.lz, '', 0, q);
       if (sc > 0) {
-        seen[keys[i]] = 1;
         out.push({ tag: item.tag, zh: item.zh, score: sc });
       }
     }
     out.sort(function (a, b) { return b.score - a.score; });
-    return out.slice(0, limit).map(function (x) { return { tag: x.tag, zh: x.zh }; });
+    var result = out.slice(0, limit).map(function (x) { return { tag: x.tag, zh: x.zh }; });
+    cacheSet(copyrightCache, cacheKey, result);
+    return result;
   }
 
   async function syncRemoteDict(kind, opts) {
@@ -1458,6 +1544,7 @@ export function createKamiTagCatalogService(env) {
           var rec = { id: kind, etag: etag, updatedAt: Date.now(), source: u, count: entries.length, entries: entries };
           if (db && typeof db.putTagDict === 'function') { await db.putTagDict(rec); }
           metaMap[kind] = { id: kind, etag: etag, updatedAt: rec.updatedAt, source: u, count: entries.length };
+          dirtyKinds[kind] = true;
           rebuildRemoteIndex(kind, entries);
           return { ok: true, updated: true, count: entries.length, etag: etag, message: '已更新词库（' + entries.length + ' 条）' };
         } catch (err) {
@@ -1479,6 +1566,7 @@ export function createKamiTagCatalogService(env) {
       var rec = { id: kind, etag: 'local-' + Date.now().toString(36), updatedAt: Date.now(), source: 'local-import', count: entries.length, entries: entries };
       if (db && typeof db.putTagDict === 'function') { await db.putTagDict(rec); }
       metaMap[kind] = { id: kind, etag: rec.etag, updatedAt: rec.updatedAt, source: rec.source, count: entries.length };
+      dirtyKinds[kind] = true;
       rebuildRemoteIndex(kind, entries);
       onChanged();
       return { ok: true, count: entries.length, message: '已导入 ' + entries.length + ' 条词条' };
@@ -1490,6 +1578,7 @@ export function createKamiTagCatalogService(env) {
   async function clearDict(kind) {
     if (db && typeof db.deleteTagDict === 'function') { await db.deleteTagDict(kind); }
     delete metaMap[kind];
+    dirtyKinds[kind] = true;
     rebuildRemoteIndex(kind, []);
     onChanged();
     return true;

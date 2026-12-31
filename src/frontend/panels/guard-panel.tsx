@@ -176,7 +176,7 @@ interface Ctx {
 
 /* ───────── 1. 工具调用反截断 ───────── */
 
-function ToolSection({ st, stt, write }: Ctx): React.JSX.Element {
+function ToolSectionView({ st, stt, write }: Ctx): React.JSX.Element {
   return (
     <SettingSection title="工具调用反截断" aside={info('工具调用反截断', <>
       <p>回复经常写到一半就断掉时，可以试用此功能。</p>
@@ -196,10 +196,14 @@ function ToolSection({ st, stt, write }: Ctx): React.JSX.Element {
     </SettingSection>
   );
 }
+const sameTool = (a: Ctx, b: Ctx): boolean => a.write === b.write && a.st.tool === b.st.tool && (a.st.resume !== false) === (b.st.resume !== false)
+  && a.stt.lastTool === b.stt.lastTool && a.stt.lastRelay === b.stt.lastRelay && a.stt.toolHits === b.stt.toolHits
+  && a.stt.resumeHits === b.stt.resumeHits && a.stt.lastOn?.tool === b.stt.lastOn?.tool;
+const ToolSection = React.memo(ToolSectionView, sameTool);
 
 /* ───────── 2. 噪声稀释 ───────── */
 
-function NoiseSection({ st, stt, write }: Ctx): React.JSX.Element {
+function NoiseSectionView({ st, stt, write }: Ctx): React.JSX.Element {
   /* 滑杆拖动时只改本地显示，松手（onValueCommit）才写回脚本：
      每挪一格就写一次盘既没必要，也会让脚本每帧重新拼一遍请求 */
   const [chars, setChars] = React.useState(st.noiseChars);
@@ -236,10 +240,13 @@ function NoiseSection({ st, stt, write }: Ctx): React.JSX.Element {
     </SettingSection>
   );
 }
+const sameNoise = (a: Ctx, b: Ctx): boolean => a.write === b.write && a.st.noise === b.st.noise && a.st.noiseChars === b.st.noiseChars
+  && a.st.noiseWhere === b.st.noiseWhere && a.stt.lastNoise === b.stt.lastNoise && a.stt.lastOn?.noise === b.stt.lastOn?.noise;
+const NoiseSection = React.memo(NoiseSectionView, sameNoise);
 
 /* ───────── 3. 防路由混淆 ───────── */
 
-function ObfSection({ st, stt, write }: Ctx): React.JSX.Element {
+function ObfSectionView({ st, stt, write }: Ctx): React.JSX.Element {
   return (
     <SettingSection title="防路由混淆" aside={info('防路由混淆', <>
       <p>部分渠道会先用一个审核分类器扫一遍请求，看到 jailbreak、system prompt、CRITICAL INSTRUCTIONS 之类的词就把请求转去更严格的模型或直接拦下。</p>
@@ -256,10 +263,13 @@ function ObfSection({ st, stt, write }: Ctx): React.JSX.Element {
     </SettingSection>
   );
 }
+const sameObf = (a: Ctx, b: Ctx): boolean => a.write === b.write && a.st.obfuscate === b.st.obfuscate && a.st.obMode === b.st.obMode
+  && a.stt.lastObf === b.stt.lastObf && a.stt.lastOn?.obfuscate === b.stt.lastOn?.obfuscate;
+const ObfSection = React.memo(ObfSectionView, sameObf);
 
 /* ───────── 4. 工具声明式上下文 ───────── */
 
-function CtxSection({ st, stt, write }: Ctx): React.JSX.Element {
+function CtxSectionView({ st, stt, write }: Ctx): React.JSX.Element {
   return (
     <SettingSection title="工具声明式上下文" aside={info('工具声明式上下文', <>
       <p>聊天记录很长、模型开始忽略设定或答非所问时，可以试用此功能。</p>
@@ -278,6 +288,9 @@ function CtxSection({ st, stt, write }: Ctx): React.JSX.Element {
     </SettingSection>
   );
 }
+const sameCtx = (a: Ctx, b: Ctx): boolean => a.write === b.write && a.st.ctx === b.st.ctx && a.st.ctxInfo === b.st.ctxInfo
+  && a.stt.lastCtx === b.stt.lastCtx && a.stt.lastOn?.ctx === b.stt.lastOn?.ctx;
+const CtxSection = React.memo(CtxSectionView, sameCtx);
 
 /* ───────── 面板 ───────── */
 
@@ -292,18 +305,20 @@ export function GuardPanel({ api, onClose, compactQuery = '(max-width: 1000px)',
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
   const timer = React.useRef(0);
   React.useEffect(() => () => window.clearTimeout(timer.current), []);
-  const notify = (msg: string, undo?: () => void): void => {
+  const apiRef = React.useRef(api);
+  apiRef.current = api;
+  const notify = React.useCallback((msg: string, undo?: () => void): void => {
     setToast((t) => ({ msg, ...(undo ? { undo } : {}), n: (t?.n || 0) + 1 }));
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setToast(null), 5000);
-  };
+  }, []);
   /* 改一项：先记下改前的值，改完给一条可撤销的提示条 */
-  const write = (patch: Partial<GuardState>, msg: string): void => {
-    const before = revert(patch, api.get());
-    api.set(patch);
+  const write = React.useCallback((patch: Partial<GuardState>, msg: string): void => {
+    const before = revert(patch, apiRef.current.get());
+    apiRef.current.set(patch);
     force();   /* 不指望每一份实现写完都回调订阅：自己再推一帧，面板立刻显示新值 */
-    notify(msg, () => { api.set(before); force(); });
-  };
+    notify(msg, () => { apiRef.current.set(before); force(); });
+  }, [force, notify]);
   /* 电脑上四项排在同一页，按钮恢复全部；手机上一页一项，只恢复当前页签那几项（2026-11-19 审计：
      以前手机上点「恢复本页默认」会把另外三页也一起关掉） */
   const onlyTab = compact && typeof api.defaults === 'function';

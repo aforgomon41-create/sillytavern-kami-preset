@@ -121,6 +121,12 @@ export function MigrateDialog({ info, onConfirm, onExportBackup, onDismiss, onCl
           </p>
         ) : null}
 
+        {phase === 'running' ? (
+          <p role="status" style={{ margin: 0, fontSize: 'var(--k-fs-sm)', color: 'var(--k-on-muted)' }}>
+            正在分批转换并写入存档，请保持当前聊天打开；完成后会自动刷新。
+          </p>
+        ) : null}
+
         {warnings.length > 0 ? (
           <div style={{ padding: '8px 10px', borderRadius: 'var(--k-r-sm)', background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>
             <div style={{ fontWeight: 600, marginBottom: 4 }}>迁移提示（{warnings.length} 条）</div>

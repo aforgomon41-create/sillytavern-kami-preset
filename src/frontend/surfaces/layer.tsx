@@ -52,7 +52,7 @@ export function createLayer(doc: Document, hub: StyleHub, attrs: Record<string, 
   shadow.appendChild(root);
   doc.body.appendChild(host);
   /* 渲染面属性先落到 root 上：环境特效（如全屏天气）在 onRoot 里读配色时需要 data-k-mode / 设计令牌 */
-  for (const [n, v] of Object.entries(attrs)) { root.setAttribute(n, v); }
+  for (const [n, v] of Object.entries(attrs)) { if (root.getAttribute(n) !== v) root.setAttribute(n, v); }
   const offRoot = onRoot ? onRoot(shadow) : null;
 
   const items = new Map<string, React.ReactNode>();
@@ -70,7 +70,7 @@ export function createLayer(doc: Document, hub: StyleHub, attrs: Record<string, 
       </PortalProvider>
     ));
   };
-  const setAttrs = (a: Record<string, string>): void => { for (const [n, v] of Object.entries(a)) { root.setAttribute(n, v); } };
+  const setAttrs = (a: Record<string, string>): void => { for (const [n, v] of Object.entries(a)) { if (root.getAttribute(n) !== v) root.setAttribute(n, v); } };
   setAttrs(attrs);
   paint();
   let disposed = false;

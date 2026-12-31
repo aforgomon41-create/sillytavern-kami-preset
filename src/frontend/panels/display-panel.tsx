@@ -108,15 +108,15 @@ function SkinPreview({ mgr, st, m, trial }: {
   /* 进入视口附近才创建 Shadow DOM 并编译皮肤样式，避免打开面板一次性编译全部皮肤 */
   React.useEffect(() => {
     const h = host.current;
-    if (!h || visible) { return undefined; }
+    if (!h) { return undefined; }
     const W = h.ownerDocument.defaultView as (Window & typeof globalThis) | null;
     if (!W || typeof W.IntersectionObserver !== 'function') { setVisible(true); return undefined; }
     const io = new W.IntersectionObserver((entries) => {
-      if (entries.some((e) => e.isIntersecting)) { setVisible(true); io.disconnect(); }
+      setVisible(entries.some((e) => e.isIntersecting));
     }, { rootMargin: '160px' });
     io.observe(h);
     return () => io.disconnect();
-  }, [visible]);
+  }, []);
 
   React.useLayoutEffect(() => {
     if (!visible) { return undefined; }
@@ -141,7 +141,7 @@ function SkinPreview({ mgr, st, m, trial }: {
     root.setAttribute('data-k-panorama', expanded ? 'expanded' : 'tile');
     sr.appendChild(root);
     setMount({ root, setCss });
-    return () => { root.remove(); setMount(null); };
+    return () => { root.remove(); if (ds) sr.adoptedStyleSheets = []; setMount(null); };
   }, [visible, expanded]);
 
   const dark = useMedia('(prefers-color-scheme: dark)');
@@ -235,15 +235,15 @@ const fmtNum = (p: Extract<ParamDef, { type: 'number' }>, v: number): string => 
  *  用 setTimeout 而不是 requestAnimationFrame：面板代码跑在酒馆助手的隐藏 iframe 里，那里的 rAF 可能永远不触发 */
 function ParamSlider({ p, value, onApply }: { p: Extract<ParamDef, { type: 'number' }>; value: number; onApply: (v: number) => void }): React.JSX.Element {
   const [v, setV] = React.useState(value);
-  const raf = React.useRef(0);
+  const timer = React.useRef(0);
   React.useEffect(() => { setV(value); }, [value]);
-  React.useEffect(() => () => window.clearTimeout(raf.current), []);
+  React.useEffect(() => () => window.clearTimeout(timer.current), []);
   const change = (n: number): void => {
     setV(n);
-    window.clearTimeout(raf.current);
-    raf.current = window.setTimeout(() => onApply(n), 16);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => onApply(n), 80);
   };
-  return <Slider value={v} min={p.min} max={p.max} step={p.step ?? 1} onValueChange={change} format={(x) => fmtNum(p, x)} aria-label={p.name} />;
+  return <Slider value={v} min={p.min} max={p.max} step={p.step ?? 1} onValueChange={change} onValueCommit={(n) => { window.clearTimeout(timer.current); onApply(n); }} format={(x) => fmtNum(p, x)} aria-label={p.name} />;
 }
 
 /* ───────── 各块 ───────── */

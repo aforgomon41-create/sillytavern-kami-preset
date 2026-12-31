@@ -1,15 +1,58 @@
 /* 新前端工具箱（05 号「🧪 工具箱」）的「其他功能」与「更新」两页用的读写桥。
    状态（标签处理档位、常驻指令、继承记录）与逻辑仍留在本脚本；桥只给数据快照、动作和变化通知。 */
   var toolsSubs = [], toolsVer = 0, toolsQueued = false;
-export function toolsNotify() {
+  /* 分模块通知：「其他功能」与「更新」互不连累；不传参数仍是全局通知（预设面板也订阅它） */
+  var toolsChannels = Object.create(null);
+  function toolsChannel(name) {
+    var ch = toolsChannels[name];
+    if (!ch) { ch = toolsChannels[name] = { ver: 0, subs: [], queued: false }; }
+    return ch;
+  }
+  function toolsFlush(list) {
+    var copy = list.slice();
+    for (var i = 0; i < copy.length; i++) { try { copy[i](); } catch (e) { } }
+  }
+  function toolsSchedule(ch) {
+    if (ch.queued || !ch.subs.length) { return; }
+    ch.queued = true;
+    Promise.resolve().then(function () { ch.queued = false; toolsFlush(ch.subs); });
+  }
+export function toolsNotify(module) {
+    if (module) {
+      var only = toolsChannel(String(module));
+      only.ver++;
+      toolsSchedule(only);
+      return;
+    }
     toolsVer++;
+    var names = Object.keys(toolsChannels);
+    for (var n = 0; n < names.length; n++) {
+      var ch = toolsChannels[names[n]];
+      ch.ver++;
+      toolsSchedule(ch);
+    }
     if (toolsQueued || !toolsSubs.length) { return; }
     toolsQueued = true;
-    Promise.resolve().then(function () {
-      toolsQueued = false;
-      var list = toolsSubs.slice();
-      for (var i = 0; i < list.length; i++) { try { list[i](); } catch (e) { } }
-    });
+    Promise.resolve().then(function () { toolsQueued = false; toolsFlush(toolsSubs); });
+  }
+  function toolsLive(name) {
+    var ch = toolsChannel(name);
+    return {
+      version: function () { return ch.ver; },
+      subscribe: function (fn) {
+        ch.subs.push(fn);
+        return function () { ch.subs = ch.subs.filter(function (x) { return x !== fn; }); };
+      }
+    };
+  }
+  function toolsMemoGet(name, build) {
+    var ch = toolsChannel(name), lastVer = -1, lastValue;
+    return function () {
+      if (lastVer === ch.ver) { return lastValue; }
+      lastValue = build();
+      lastVer = ch.ver;
+      return lastValue;
+    };
   }
   function tagFixStatText() {
     if (!tagFixStat.fixed) { return TAGFIX_COPY.statNone; }
@@ -30,22 +73,27 @@ export function toolsNotify() {
     return s;
   }
   var tagPlanSeq = 0, tagPlan = null, slopPlanSeq = 0, slopPlan = null;
+  var otherGet = null, updateGet = null;
   function toolsBridge() {
-    return {
-      version: function () { return toolsVer; },
-      subscribe: function (fn) { toolsSubs.push(fn); return function () { toolsSubs = toolsSubs.filter(function (x) { return x !== fn; }); }; },
-      copy: { tag: TAGFIX_COPY, god: GODCMD_COPY, exp: EXPORT_NOTICE, inherit: INHERIT_COPY, slop: SLOP_COPY, modes: TAGFIX_MODES.map(function (m) { return { id: m.id, label: m.label }; }) },
-      get: function () {
+    if (!otherGet) {
+      otherGet = toolsMemoGet('other', function () {
         var g = readGodCmd();
         return {
           tag: { mode: tagFixMode, all: !!tagFixAll, custom: tagFixCustom.join(' '), stat: tagFixStatText(), api: !!tagFixApiReady() },
           god: { on: !!g.on, text: g.text },
           slop: { on: !!slopOn, rules: slopRules.map(function (r) { return { id: r.id, enabled: r.enabled, target: r.target, replacements: r.replacements.slice() }; }), stat: slopStatText(), api: !!tagFixApiReady() }
         };
-      },
-      setTagMode: function (id) { setTagFixMode(id); toolsNotify(); },
-      setTagAll: function (on) { setTagFixAll(on); toolsNotify(); },
-      setTagCustom: function (text) { var l = setTagFixCustom(text); toolsNotify(); return l.join(' '); },
+      });
+    }
+    var live = toolsLive('other');
+    return {
+      version: live.version,
+      subscribe: live.subscribe,
+      copy: { tag: TAGFIX_COPY, god: GODCMD_COPY, exp: EXPORT_NOTICE, inherit: INHERIT_COPY, slop: SLOP_COPY, modes: TAGFIX_MODES.map(function (m) { return { id: m.id, label: m.label }; }) },
+      get: otherGet,
+      setTagMode: function (id) { setTagFixMode(id); toolsNotify('other'); },
+      setTagAll: function (on) { setTagFixAll(on); toolsNotify('other'); },
+      setTagCustom: function (text) { var l = setTagFixCustom(text); toolsNotify('other'); return l.join(' '); },
       /* 手动处理分两步：先扫（不写）→ 界面里列给用户确认 → 再写。扫描结果带一个序号，写之前核对楼层没变 */
       scanTag: function () {
         if (disposed) { return { ok: false, message: '脚本已关闭' }; }
@@ -91,12 +139,12 @@ export function toolsNotify() {
         } catch (e) {
           toast('error', TAGFIX_COPY.confirmFail + ((e && e.message) || e));
           return false;
-        } finally { toolsNotify(); }
+        } finally { toolsNotify('other'); }
       },
-      setGod: function (on) { var r = toggleGodCmd(!!on); toolsNotify(); return r; },
-      setGodText: function (text) { setGodCmdText(text); if (!String(text || '').replace(/\s/g, '') && readGodCmd().on) { godVarWrite(VAR_GODCMD_ON, '0'); } toolsNotify(); },
-      setSlopOn: function (on) { setSlopOn(on); toolsNotify(); },
-      setSlopRules: function (rules) { var out = setSlopRules(rules); toolsNotify(); return out; },
+      setGod: function (on) { var r = toggleGodCmd(!!on); toolsNotify('other'); return r; },
+      setGodText: function (text) { setGodCmdText(text); if (!String(text || '').replace(/\s/g, '') && readGodCmd().on) { godVarWrite(VAR_GODCMD_ON, '0'); } toolsNotify('other'); },
+      setSlopOn: function (on) { setSlopOn(on); toolsNotify('other'); },
+      setSlopRules: function (rules) { var out = setSlopRules(rules); toolsNotify('other'); return out; },
       slopExamples: function () { return SLOP_EXAMPLE_RULES.map(function (r) { return { id: r.id, enabled: r.enabled, target: r.target, replacements: r.replacements.slice() }; }); },
       scanSlop: function (scope) {
         if (disposed) { return { ok: false, message: '脚本已关闭' }; }
@@ -170,7 +218,7 @@ export function toolsNotify() {
         } catch (e) {
           toast('error', SLOP_COPY.confirmFail + ((e && e.message) || e));
           return false;
-        } finally { toolsNotify(); }
+        } finally { toolsNotify('other'); }
       },
       /* 导出：分片清洗（每片约 60ms，片间让出主线程），onProgress(i, n) 报进度；结果是一句人话 */
       exportChat: function (from, to, aiOnly, onProgress) {
@@ -205,11 +253,8 @@ export function toolsNotify() {
     };
   }
   function updateBridge() {
-    return {
-      version: function () { return toolsVer; },
-      subscribe: function (fn) { toolsSubs.push(fn); return function () { toolsSubs = toolsSubs.filter(function (x) { return x !== fn; }); }; },
-      copy: INHERIT_COPY,
-      get: function () {
+    if (!updateGet) {
+      updateGet = toolsMemoGet('update', function () {
         var api = kamiUpdateApi(), snap = null;
         try { snap = api ? api.status() : null; } catch (e) { snap = null; }
         var pv = presetVersionOf(presetNameNow());
@@ -225,13 +270,20 @@ export function toolsNotify() {
           busy: !!(snap && snap.busy),
           inheritFrom: inheritFromName || '', inheritAt: inheritAtText || ''
         };
-      },
+      });
+    }
+    var live = toolsLive('update');
+    return {
+      version: live.version,
+      subscribe: live.subscribe,
+      copy: INHERIT_COPY,
+      get: updateGet,
       check: function () {
         var api = kamiUpdateApi();
         if (!api) { return Promise.resolve('「🔄 远程更新」脚本没在运行，检查不了'); }
         log('手动检查更新（KamiUpdate.check(true)）');
-        return Promise.resolve(api.check(true)).then(function (r) { toolsNotify(); return updateResultText(r); },
-          function (e) { toolsNotify(); return '检查失败：' + ((e && e.message) || e); });
+        return Promise.resolve(api.check(true)).then(function (r) { toolsNotify('update'); return updateResultText(r); },
+          function (e) { toolsNotify('update'); return '检查失败：' + ((e && e.message) || e); });
       },
       presets: function () { var api = kamiUpdateApi(); try { return (api && api.otherPresetNames()) || { names: [], current: '' }; } catch (e) { return { names: [], current: '' }; } },
       isKami: function (name) { var api = kamiUpdateApi(); try { return !api || api.isKamiName(name) === true; } catch (e) { return true; } },

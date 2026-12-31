@@ -171,7 +171,7 @@ try {
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/art-prompts.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/image-db.mjs')], { stdio: 'inherit' });
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/postproc-chat.mjs')], { stdio: 'inherit' });
-  for (const check of ['world-schema', 'world-engine', 'world-prompts']) {
+  for (const check of ['world-schema', 'world-engine', 'world-prompts', 'image-perf', 'tag-perf', 'panel-perf']) {
     execFileSync(process.execPath, [path.join(ROOT, 'test/harness', check + '.mjs')], { stdio: 'inherit' });
   }
   execFileSync(process.execPath, [path.join(ROOT, 'test/harness/cache-usage.mjs')], { stdio: 'inherit' });

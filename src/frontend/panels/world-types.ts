@@ -69,7 +69,7 @@ export interface WorldSettings {
 export interface WorldData {
   canRefreshHistory?:boolean;
   scene?:string;chatId:string;ready:boolean;error:string;archive:boolean;world:boolean;
-  characters:WorldCharacter[];events:WorldEvent[];stories:WorldStory[];
+  characters:WorldCharacter[];events:WorldEvent[];stories:WorldStory[];hasStories?:boolean;
   settings:WorldSettings;debug:Record<string,unknown>;
 }
 export type PreviewApi = Pick<ImageGenBridge,'getPreviewState'|'subscribePreview'|'selectPreviewReroll'|'cancelPreview'|'uploadPreviewImage'|'deletePreviewReroll'> & {
@@ -104,8 +104,8 @@ export interface WorldApi extends WorldThreadsApi {
   openWorld?:(target:{id?:string;page?:string})=>void;
   flags?:()=>{archive:boolean;world:boolean};
   openImage?:(target:ImageTarget)=>void;
-  snapshot(includeHistory?:boolean):WorldData;
-  messageInfo(floor:number,latest:boolean):Pick<WorldData,'world'|'archive'|'characters'|'events'|'stories'|'chatId'> & Pick<WorldSettings,'display'|'mode'>;
+  snapshot(includeHistory?:boolean,page?:string):WorldData;
+  messageInfo(floor:number,latest:boolean,collapsed?:boolean):Pick<WorldData,'world'|'archive'|'characters'|'events'|'stories'|'chatId'> & Pick<WorldSettings,'display'|'mode'>;
   saveCharacter(id:string,patch:Partial<WorldCharacter>):Promise<void>;
   upsert(id:string,data:Partial<WorldEvent>):Promise<unknown>;
   jump(floor:number):void;

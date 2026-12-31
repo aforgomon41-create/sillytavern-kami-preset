@@ -108,6 +108,24 @@ function useSlotState(api: ImageSlotApi, slotKey: string): ImageSlotState {
   return React.useMemo(() => api.getSlotState(slotKey), [api, slotKey, tick]);
 }
 
+/** 消息插图离屏不加载：离消息区 600px 以外时拿掉 src（释放已解码的位图；data: 原图尤其占内存），靠近再挂回。
+ *  没有 IntersectionObserver 的环境（旧浏览器、单测）始终按原样加载。 */
+function useNearViewport(ref: React.RefObject<Element | null>, enabled: boolean, rootMargin = '600px 0px'): boolean {
+  const [near, setNear] = React.useState(true);
+  React.useEffect(() => {
+    const el = ref.current;
+    const win = el ? el.ownerDocument.defaultView as (Window & typeof globalThis) | null : null;
+    const IO = win ? (win as unknown as { IntersectionObserver?: typeof IntersectionObserver }).IntersectionObserver : undefined;
+    if (!el || !enabled || typeof IO !== 'function') { setNear(true); return; }
+    const io = new IO((entries) => {
+      for (const entry of entries) { setNear(!!entry.isIntersecting); }
+    }, { rootMargin, threshold: 0 });
+    io.observe(el);
+    return () => { io.disconnect(); };
+  }, [ref, enabled, rootMargin]);
+  return near;
+}
+
 function parseWxH(raw: string): { w: string; h: string } {
   const m = /(\d{2,4})\s*[xX×*]\s*(\d{2,4})/.exec(raw || '');
   return m ? { w: m[1]!, h: m[2]! } : { w: '832', h: '1216' };
@@ -310,6 +328,7 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
 
   const activeIdx = st.activeImageId ? st.history.indexOf(st.activeImageId) : -1;
   const hasImg = !!st.activeUrl && st.history.length > 0;
+  const stageNear = useNearViewport(stageRef, hasImg);
   const busy = st.status === 'queued' || st.status === 'encoding' || st.status === 'generating';
   const Wand = ICONS['wand'];
   const Left = ICONS['chevron-left'];
@@ -751,7 +770,7 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
             <Button size="sm" variant="ghost" onClick={() => setLightOpen(false)}>关闭</Button>
           </>}>
           <div ref={lbStageRef} style={{ display: 'grid', gap: 8, touchAction: 'pan-y' }}>
-            <img src={st.activeUrl} alt="" draggable={false}
+            <img src={st.activeUrl} alt="" draggable={false} decoding="async"
               style={{ width: '100%', maxHeight: '64dvh', objectFit: 'contain', borderRadius: 'var(--k-r-md)' }} />
             {meta?.promptSnapshot ? (
               <p style={{ margin: 0, fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', overflowWrap: 'anywhere' }}>
@@ -812,7 +831,8 @@ export function MsgImageCard({ api, slot, seq, total: _total, dialogPortal }: { 
 
       {hasImg ? (
         <div ref={stageRef} {...part('stage')}>
-          <img {...part('img')} src={st.activeUrl} alt={cleanTitle || orderLabel} draggable={false}
+          <img {...part('img')} {...(stageNear ? { src: st.activeUrl } : {})} data-kami-img-deferred={stageNear ? undefined : ''} loading="lazy" decoding="async"
+            alt={cleanTitle || orderLabel} draggable={false}
             onPointerDown={onMouseDown} onPointerMove={onMouseMove} onPointerUp={onMouseUp} onPointerCancel={onMouseUp}
             onClick={() => { if (suppressClickRef.current) { return; } setLightOpen(true); }} />
           {savedTip ? <span {...part('hint')}>{savedTip}</span> : null}

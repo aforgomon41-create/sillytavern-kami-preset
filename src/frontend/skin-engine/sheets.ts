@@ -39,12 +39,14 @@ export class StyleHub {
   texts(): { ds: string; skin: string } { return { ds: this.dsText, skin: this.skinText }; }
 
   setDesignSystem(css: string): void {
+    if (css === this.dsText) return;
     this.dsText = css;
     if (this.dsSheet) { this.dsSheet.replaceSync(css); }
     for (const els of this.roots.values()) { if (els) { els.ds.textContent = css; } }
   }
 
   setSkin(css: string): void {
+    if (css === this.skinText) return;
     this.skinText = css;
     if (this.skinSheet) { this.skinSheet.replaceSync(css); }
     for (const els of this.roots.values()) { if (els) { els.skin.textContent = css; } }

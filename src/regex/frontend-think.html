@@ -225,6 +225,37 @@ body { font-family: inherit; color: inherit; }
     var mdBox = q('.kami-md', root);
     var rawBox = q('.kami-raw', root);
     var raw = payload();
+    var rendered = false;
+
+    /* 按需排版：默认收起的思维链不在 iframe 启动时跑整段 Markdown；第一次展开（或默认展开）才排。
+       字数、标题照常先算好，收起时的外观不变。 */
+    function renderContent() {
+      if (rendered || !raw) { return; }
+      rendered = true;
+      if (rawBox) { rawBox.textContent = raw; }
+      if (!mdBox) { return; }
+      try {
+        mdBox.innerHTML = md(raw);
+        root.setAttribute('data-kami-md-engine', MD_ENGINE);
+      } catch (e) {
+        /* 渲染失败：**绝不**把 raw 填进正文容器。
+           填进去的话容器里装的就是原始文本，一复制标签又出去了 —— 正好退回用户抱怨的老样子
+           （用户 2026-10-05：只复制最终被正则处理出来的正文）。
+           这里只留一句说明并打上失败标记，复制按钮随之置灰（见下面的复制接线）。
+           为什么不"顺手用正则把标签洗掉再给用户"：标签是用户自己那一堆正则定义的，
+           我们列不全，洗出来的东西一定会漏 —— 那正是用户最初抱怨的形态。
+           想拿完整原文的人本来就有酒馆的编辑功能。 */
+        /* 清空要用"不能再抛"的办法：innerHTML 既然刚抛过一次，很可能再抛，
+           真抛在 catch 里就把整个 boot 打断，面板直接死掉（这条是实测踩出来的）。 */
+        try { mdBox.innerHTML = ''; } catch (e2) { }
+        try { while (mdBox.firstChild) { mdBox.removeChild(mdBox.firstChild); } } catch (e3) { }
+        var failNote = createKamiUi(document).element('p');
+        failNote.className = 'kami-empty';
+        failNote.textContent = labelVar(root, 'renderFailed') || '正文渲染失败，暂时不能复制';
+        mdBox.appendChild(failNote);
+        root.setAttribute('data-kami-md-failed', '1');
+      }
+    }
 
     if (!raw) {
       if (mdBox) {
@@ -234,31 +265,6 @@ body { font-family: inherit; color: inherit; }
         emp.textContent = labelVar(root, 'empty') || '未捕获到内容';
         mdBox.appendChild(emp);
       }
-    } else {
-      if (mdBox) {
-        try {
-          mdBox.innerHTML = md(raw);
-          root.setAttribute('data-kami-md-engine', MD_ENGINE);
-        } catch (e) {
-          /* 渲染失败：**绝不**把 raw 填进正文容器。
-             填进去的话容器里装的就是原始文本，一复制标签又出去了 —— 正好退回用户抱怨的老样子
-             （用户 2026-10-05：只复制最终被正则处理出来的正文）。
-             这里只留一句说明并打上失败标记，复制按钮随之置灰（见下面的复制接线）。
-             为什么不"顺手用正则把标签洗掉再给用户"：标签是用户自己那一堆正则定义的，
-             我们列不全，洗出来的东西一定会漏 —— 那正是用户最初抱怨的形态。
-             想拿完整原文的人本来就有酒馆的编辑功能。 */
-          /* 清空要用"不能再抛"的办法：innerHTML 既然刚抛过一次，很可能再抛，
-             真抛在 catch 里就把整个 boot 打断，面板直接死掉（这条是实测踩出来的）。 */
-          try { mdBox.innerHTML = ''; } catch (e2) { }
-          try { while (mdBox.firstChild) { mdBox.removeChild(mdBox.firstChild); } } catch (e3) { }
-          var failNote = createKamiUi(document).element('p');
-          failNote.className = 'kami-empty';
-          failNote.textContent = labelVar(root, 'renderFailed') || '正文渲染失败，暂时不能复制';
-          mdBox.appendChild(failNote);
-          root.setAttribute('data-kami-md-failed', '1');
-        }
-      }
-      if (rawBox) { rawBox.textContent = raw; }
     }
 
     /* 字数（去掉空白后的字符数；不是 token 数） */
@@ -270,6 +276,7 @@ body { font-family: inherit; color: inherit; }
     var open = store(LS_OPEN) === '1';
     function setOpen(v, silent) {
       open = !!v;
+      if (open) { renderContent(); }
       collapse.setAttribute('data-kami-open', open ? '1' : '0');
       head.setAttribute('aria-expanded', open ? 'true' : 'false');
       applyLabels(root, open);

@@ -201,6 +201,10 @@ try{
     else if(name==='环境事件'||name==='场外故事'){
       await root.getByRole('button',{name:'世界推演',exact:true}).click();
       await root.locator('.kwa-sim-nav').getByText(name).click();
+      const story = name==='场外故事';
+      await root.locator('[data-world-page="'+(story?'stories':'events')+'"]').waitFor();
+      assert.equal(await root.locator('.kwa-history').count(),story?1:0);
+      assert.equal(await root.locator('.kwa-events-tools').count(),story?0:1);
     }else await root.locator('.kwa-nav').getByRole('button',{name,exact:true}).click();
 
     await page.waitForTimeout(120);

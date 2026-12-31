@@ -260,7 +260,7 @@ function FavoriteImage({library,imageId,full=false}:{library:Favorites;imageId:s
     }).catch(()=>{if(active)setUrl('');});
     return ()=>{active=false;if(src)URL.revokeObjectURL(src);};
   },[library,imageId,full]);
-  return url ? <img src={url} alt={full?'选中的收藏原图':''} onError={()=>setUrl('')}/> :
+  return url ? <img src={url} alt={full?'选中的收藏原图':''} loading={full?'eager':'lazy'} decoding="async" onError={()=>setUrl('')}/> :
     <small>{url===null?'加载中…':'原图不可用'}</small>;
 }
 

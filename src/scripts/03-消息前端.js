@@ -391,12 +391,28 @@
         unsubs.push(mountKamiCacheMeter(HOST, rt, ctx, on, kamiResponsePipeline(HOST)));
       } catch (e) { log('缓存用量显示未启动：' + e.message); }
       var again = function () { if (cf) { if (typeof cf.rescan === 'function') { cf.rescan(); } else { cf.refresh(); } } };
-      on('GENERATION_STARTED', again);
+      /* 生成开始 / 结束 / 收到新回复：只重查当前与原先最新的 AI 楼层（结束时会连来几个事件）；
+         旧版运行库没有 rescanRecent 时退回全量重查。删楼、切聊天与第三方生图的异常场景仍走 again 全扫兜底。 */
+      var recent = function () {
+        if (!cf) { return; }
+        if (typeof cf.rescanRecent === 'function') { cf.rescanRecent(); }
+        else if (typeof cf.rescan === 'function') { cf.rescan(); }
+        else { cf.refresh(); }
+      };
+      on('GENERATION_STARTED', recent);
       ['OAI_PRESET_CHANGED_AFTER', 'SETTINGS_UPDATED'].forEach(function (n) { on(n, function () { if (cf) { cf.refresh(); } }); });
       var nearTimer, lateTimer;
       var cancelFollowups = function () { clearTimeout(nearTimer); clearTimeout(lateTimer); };
       unsubs.push(cancelFollowups);
-      ['GENERATION_ENDED', 'GENERATION_STOPPED', 'CHAT_CHANGED', 'MESSAGE_RECEIVED'].forEach(function (n) {
+      ['GENERATION_ENDED', 'GENERATION_STOPPED', 'MESSAGE_RECEIVED'].forEach(function (n) {
+        on(n, function () {
+          recent();
+          cancelFollowups();
+          nearTimer = setTimeout(recent, 300);
+          lateTimer = setTimeout(recent, 1200);
+        });
+      });
+      ['CHAT_CHANGED', 'MESSAGE_DELETED'].forEach(function (n) {
         on(n, function () {
           again();
           cancelFollowups();
@@ -406,7 +422,6 @@
       });
       /* 只涉及一楼的事件：只重查那一楼（长聊天里流式每个片段都全部重画太重）；参数不是楼层号时按最后一楼 */
       var one = function (id) { if (cf) { var n = Number(id); cf.touch(isFinite(n) && String(id) !== '' && typeof id !== 'object' ? n : undefined); } };
-      on('MESSAGE_DELETED', again);
       ['MESSAGE_UPDATED', 'MESSAGE_SWIPED', 'MESSAGE_EDITED', 'CHARACTER_MESSAGE_RENDERED', 'MESSAGE_REASONING_EDITED', 'MESSAGE_REASONING_DELETED'].forEach(function (n) { on(n, one); });
       ['STREAM_TOKEN_RECEIVED', 'STREAM_REASONING_DONE'].forEach(function (n) { on(n, function () { one(); }); });
       try {

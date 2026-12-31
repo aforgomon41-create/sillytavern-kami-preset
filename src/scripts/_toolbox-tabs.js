@@ -50,8 +50,13 @@ export function openToolbox(key, sub) {
         providers: { list: webSearchProviders, get: webSearchProvider, endpoint: webSearchEndpoint, request: webSearchRequest, rows: webSearchRows },
         pure: { webSearchTaskGuide: webSearchTaskGuide, webSearchLimitFields: webSearchLimitFields, normalizeWebSearchLimits: normalizeWebSearchLimits, normalizeWebSearchManualSettings: normalizeWebSearchManualSettings, parseWebSearchJSON: parseWebSearchJSON, webSearchSource: webSearchSource, webSearchTag: webSearchTag,
           readWebSearchRecords: readWebSearchRecords, normalizeWebSearchRecord: normalizeWebSearchRecord, attachWebSearchRecord: attachWebSearchRecord },
-        host: HOST, document: HDOC, context: stCtx, changed: function () { bridgeNotify(); },
-        saveNotice: function () { renderStatus(); updateDef(); },
+        host: HOST, document: HDOC, context: stCtx, changed: function () { bridgeNotify('search'); },
+        /* 搜索进度只更新搜索页与手动搜索入口，不再让压缩 / 二次处理 / 生图 / 其他页跟着重画 */
+        saveNotice: function () {
+          if (MANUAL_SEARCH_UI && typeof MANUAL_SEARCH_UI.ping === 'function') { MANUAL_SEARCH_UI.ping(); }
+          bridgeNotify('search');
+          bridgeNotify('manual');
+        },
         profile: withTavernProfile, profiles: tavernCCProfiles,
         legacyConfigs: function () { return cfg.sumConfigs; },
         modelRequest: modelListRequest, responseText: responseTextOf,
@@ -119,9 +124,9 @@ export function openToolbox(key, sub) {
       };
       searchEnv.nativeProbe = createKamiNativeSearchProbe(Object.assign({}, searchEnv, {pipeline:function(){return kamiResponsePipeline(HOST);},transport:createKamiResponseTransport(),canRun:function(){if(pipeline.running)return false;var ctx=stCtx(),processor=ctx&&ctx.streamingProcessor;if(processor&&processor.isFinished===false)return false;var stop=HDOC.getElementById('mes_stop');return !stop||HOST.getComputedStyle(stop).display==='none';}}));
       SEARCH = createKamiSearchService(searchEnv);
-      if (searchEnv.nativeProbe) { try { var offProbe = searchEnv.nativeProbe.subscribe(function () { bridgeNotify(); }); unsubs.push({ stop: offProbe }); } catch (e) { } }
+      if (searchEnv.nativeProbe) { try { var offProbe = searchEnv.nativeProbe.subscribe(function () { bridgeNotify('search'); }); unsubs.push({ stop: offProbe }); } catch (e) { } }
     }
-    MANUAL_SEARCH_UI = createKamiManualSearchUi({search:SEARCH,llmPool:LLM_POOL,host:HOST,changed:function(){bridgeNotify();},copy:COPY,profiles:tavernCCProfiles,
+    MANUAL_SEARCH_UI = createKamiManualSearchUi({search:SEARCH,llmPool:LLM_POOL,host:HOST,changed:function(){bridgeNotify('manual');bridgeNotify('search');},copy:COPY,profiles:tavernCCProfiles,
       defaultTask:normalizeWebSearchManualSettings().llm.prompts.task,fetchModels:fetchLlmModelCatalog,toast:function(kind,text){toast(kind,text,'手动搜索');}});
     MANUAL_SEARCH_UI.ping();
     /* SOLVE Kernel v1（'kami' 命名空间）+ IndexedDB 图片库 + 生图服务 + 二次处理中心 */
@@ -246,7 +251,7 @@ export function openToolbox(key, sub) {
           db: IMAGE_DB,
           host: HOST,
           fetcher: function (u, o) { return (HOST && HOST.fetch ? HOST.fetch(u, o) : fetch(u, o)); },
-          onChanged: function () { bridgeNotify(); }
+          onChanged: function () { bridgeNotify('image'); }
         });
       }
     } catch (e) { log('标签超市初始化失败：' + msgOf(e)); TAG_CATALOG = null; }
@@ -258,7 +263,7 @@ export function openToolbox(key, sub) {
         context: stCtx, localStorage: hostLocalStorage, deferScope: true,
         fetcher: function (u, o) { return (HOST && HOST.fetch ? HOST.fetch(u, o) : fetch(u, o)); },
         toast: function (kind, msg) { toast(kind, msg, '生图'); },
-        onChanged: function () { bridgeNotify(); }
+        onChanged: function () { bridgeNotify('image'); }
       });
       HOST.KamiImageGen = IMAGE_GEN;
     } catch (e) { log('生图服务初始化失败：' + msgOf(e)); IMAGE_GEN = null; }
@@ -312,7 +317,7 @@ export function openToolbox(key, sub) {
         onNarrativeUpdated: function () {
           if (IMAGE_GEN) { IMAGE_GEN.notifyGlobal(); }
         },
-        onChanged: function () { bridgeNotify(); }
+        onChanged: function () { bridgeNotify('postproc'); }
       });
       HOST.KamiPostProc = POSTPROC;
     } catch (e) { log('二次处理服务初始化失败：' + msgOf(e)); POSTPROC = null; }

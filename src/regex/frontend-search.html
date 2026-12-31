@@ -52,12 +52,14 @@ html,body{margin:0;padding:0;background:transparent;border:0}
   var srcBox=root.querySelector('[data-search-sources]');
   var srcList=root.querySelector('[data-search-source-list]');
   var emptyEl=root.querySelector('[data-search-empty]');
-  var disposed=false,retry=null;
+  var disposed=false,retry=null,pendingRecords=null,rendered=false;
 
   function make(tag,className,text){var node=ui.element(tag);if(className){node.className=className;}if(text!==undefined){node.textContent=text;}return node;}
   function hide(node,state){if(node){if(state){node.setAttribute('hidden','');}else{node.removeAttribute('hidden');}}}
   function find(name){var target=window;for(var i=0;i<8;i++){try{if(typeof target[name]==='function'){return target[name].bind(target);}if(target.TavernHelper&&typeof target.TavernHelper[name]==='function'){return target.TavernHelper[name].bind(target.TavernHelper);}if(!target.parent||target.parent===target){break;}target=target.parent;}catch(e){break;}}return null;}
-  function toggle(){var open=shell.getAttribute('data-kami-open')!=='1';shell.setAttribute('data-kami-open',open?'1':'0');head.setAttribute('aria-expanded',open?'true':'false');}
+  /* 按需排版：折叠时只更新标题上的条数与来源数；第一次展开才逐条建事实、来源链接。 */
+  function ensureRendered(){if(rendered||!pendingRecords){return;}rendered=true;show(pendingRecords);}
+  function toggle(){var open=shell.getAttribute('data-kami-open')!=='1';shell.setAttribute('data-kami-open',open?'1':'0');head.setAttribute('aria-expanded',open?'true':'false');if(open){ensureRendered();}}
   head.addEventListener('click',toggle);
   head.addEventListener('keydown',function(event){if(event.key==='Enter'||event.key===' '||event.key==='Spacebar'){event.preventDefault();toggle();}});
 
@@ -136,6 +138,25 @@ html,body{margin:0;padding:0;background:transparent;border:0}
     root.setAttribute('data-search-sources',String(order.length));
   }
 
+  function prepare(records){
+    pendingRecords=records;
+    var total=0,order=[],seen=Object.create(null);
+    records.forEach(function(record){
+      (record.facts||[]).forEach(function(fact){if(fact&&typeof fact.text==='string'){total++;}});
+      (Array.isArray(record.sources)?record.sources:[]).forEach(function(value){
+        var source=webSearchSource(value);
+        if(!source||!source.id||seen[source.id]){return;}
+        seen[source.id]=true;order.push(source.id);
+      });
+    });
+    countEl.textContent=total+' 条';
+    var origin=records.length&&records[0].origin==='native'?'模型原生':'服务检索';
+    originEl.textContent=origin;hide(originEl,false);
+    root.setAttribute('data-search-ready','1');
+    root.setAttribute('data-search-sources',String(order.length));
+    if(shell.getAttribute('data-kami-open')==='1'){ensureRendered();}
+  }
+
   async function boot(attempt){
     if(disposed){return;}
     var current=find('getCurrentMessageId'),messages=find('getChatMessages');
@@ -148,7 +169,7 @@ html,body{margin:0;padding:0;background:transparent;border:0}
       var row=rows&&rows[0];
       var records=readWebSearchRecords(row&&(row.message!==undefined?row.message:row.mes));
       if(!records.length){throw Error('Invalid record');}
-      show(records);
+      prepare(records);
     }catch(e){
       if(!disposed){countEl.textContent='格式不完整';hide(emptyEl,false);emptyEl.textContent='本楼的搜索资料尚不完整，可在消息编辑中核对。';}
     }

@@ -412,11 +412,12 @@ export function createKamiPostProcService(env) {
     }
   }) : null;
   function notifyThreads() {
+    postprocRev++;
     var list = threadSubs.slice();
     for (var i = 0; i < list.length; i++) { try { list[i](); } catch (e) { } }
   }
   var unsubSolveForThreads = (solve && typeof solve.subscribe === 'function') ? solve.subscribe(function () {
-    if (!disposed) { notifyThreads(); }
+    if (!disposed) { notifyThreads(); onChanged(); }
   }) : null;
   function notify() { syncHubButton(); scheduleFloorButtons(); notifyThreads(); onChanged(); }
   function configKey(cur) { return JSON.stringify([cur.source, cur.apiurl, cur.key]); }
@@ -1844,7 +1845,13 @@ export function createKamiPostProcService(env) {
     autoTimer = schedule(runIfCurrent, 350);
   }
 
-  var bridgeCache = null;
+  var bridgeCache = null, postprocRev = 0, postprocSnapRev = -1, postprocSnap = null, postprocImgKey = null;
+  function sameImgKey(a, b) {
+    if (a === b) { return true; }
+    if (!a || !b || a.length !== b.length) { return false; }
+    for (var i = 0; i < a.length; i++) { if (a[i] !== b[i]) { return false; } }
+    return true;
+  }
   function bridge() {
     if (bridgeCache) { return bridgeCache; }
     bridgeCache = {
@@ -1852,9 +1859,12 @@ export function createKamiPostProcService(env) {
         var sv = solve ? solve.status() : { phase: 'offline', ready: false, characterCount: 0, mode: 'none', version: '', error: 'SOLVE 桥未挂载' };
         var range = effectiveCountRange();
         var imgCtx = getImageContext ? getImageContext() : null;
+        var imgKey = imgCtx ? [imgCtx.allowModelSize, imgCtx.openDelim, imgCtx.closeDelim, imgCtx.charTemplates, imgCtx.outfitTemplates, imgCtx.charFolders, imgCtx.outfitFolders] : null;
+        /* 生图文件夹 / 服装模板变化也会影响二次处理的参考范围：把它们的引用并入快照指纹 */
+        if (postprocSnap && postprocSnapRev === postprocRev && sameImgKey(postprocImgKey, imgKey)) { return postprocSnap; }
         var activeModelName = getActiveModelName();
         var detectedAdapter = typeof detectPostProcModelAdapter === 'function' ? detectPostProcModelAdapter(activeModelName) : 'none';
-        return {
+        postprocSnap = {
           illustration: {
             enabled: state.illustration.enabled,
             autoRun: state.illustration.autoRun,
@@ -1880,6 +1890,9 @@ export function createKamiPostProcService(env) {
           runtime: Object.assign({}, runtime),
           solve: sv
         };
+        postprocSnapRev = postprocRev;
+        postprocImgKey = imgKey;
+        return postprocSnap;
       },
       llm: illustrationLlmBridge(),
       illustrationLlm: illustrationLlmBridge(),

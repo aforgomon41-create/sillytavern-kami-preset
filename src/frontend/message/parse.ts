@@ -43,30 +43,62 @@ const dropPartialTag = (s: string): string => s.replace(/<\/?[A-Za-z_]*$/, '');
 
 const KNOWN = ['nyaruko_think', 'out_body', 'introduction', 'content', 'appendix', 'options', 'search_results', 'summary', 'char_setting', 'image', 'medium', 'medium_content', 'image_Tag', 'MakeImage', 'god', 'scene_state'];
 
+/** 数一个固定子串出现几次（indexOf 循环，比额外建正则、扫整段并分配数组便宜） */
+function countOf(raw: string, token: string): number {
+  let n = 0, at = 0;
+  for (;;) {
+    const i = raw.indexOf(token, at);
+    if (i < 0) { return n; }
+    n++; at = i + token.length;
+  }
+}
+
 /** 拆一条回复。没有 <content> 的老消息 / 普通消息：去掉已知的结构标签后整段当正文 */
 export function splitReply(raw: string): Reply {
   // 即使正文或附录缺少闭合标签，也不能把场外故事与存档操作显示给玩家。
-  raw = raw.replace(/<(offstage|world_threads|char_setting)>[\s\S]*?(?:<\/\1>|$)/gi, '');
+  // 只有真的出现隐藏块标签才跑整段正则；绝大多数回复没有，流式时每个片段都扫一遍纯属浪费。
+  if (/<(?:offstage|world_threads|char_setting)>/i.test(raw)) {
+    raw = raw.replace(/<(offstage|world_threads|char_setting)>[\s\S]*?(?:<\/\1>|$)/gi, '');
+  }
   const think = takeTag(raw, 'nyaruko_think');
   const body = takeTag(raw, 'content');
   const opt = takeTag(raw, 'options');
-  const search = readWebSearchRecords(raw) as SearchRecord[];
-  const searchOpen = (raw.match(/<search_results>/g) || []).length;
-  const searchClosed = (raw.match(/<\/search_results>/g) || []).length;
+  const hasSearch = /<search_results>/i.test(raw);
+  const search = hasSearch ? (readWebSearchRecords(raw) as SearchRecord[]) : [];
+  const searchOpen = hasSearch ? countOf(raw, '<search_results>') : 0;
+  const searchClosed = hasSearch ? countOf(raw, '</search_results>') : 0;
   let main = body;
   if (!main) {
     let rest = raw;
     /* 结构外壳（out_body / introduction / appendix）只去掉标签本身，其余已知块整块去掉 */
     rest = rest.replace(/<\/?(?:out_body|introduction|appendix)>/g, '');
-    for (const t of KNOWN) { rest = rest.replace(new RegExp('<' + t + '>[\\s\\S]*?(?:</' + t + '>|$)', 'g'), ''); }
+    /* 没出现的已知标签不建正则、不扫全文；有 <content> 的正常回复根本走不到这里 */
+    for (const t of KNOWN) {
+      if (rest.indexOf('<' + t + '>') >= 0) { rest = rest.replace(new RegExp('<' + t + '>[\\s\\S]*?(?:</' + t + '>|$)', 'g'), ''); }
+    }
     main = rest.trim() ? { text: rest, closed: true } : null;
   }
   return {
     think: think ? { text: dropPartialTag(think.text).trim(), closed: think.closed } : null,
     search, searchPending: searchOpen > searchClosed,
     body: main ? { text: dropPartialTag(main.text), closed: main.closed } : null,
-    options: opt ? { items: opt.closed ? (parseOptions(opt.text) || []) : parsePartialOptions(opt.text), closed: opt.closed } : null
+    options: opt ? { items: opt.text.indexOf('[') < 0 && !opt.closed ? [] : opt.closed ? (parseOptions(opt.text) || []) : parsePartialOptions(opt.text), closed: opt.closed } : null
   };
+}
+
+/** 只在未闭合的正文末尾追加普通文字时复用前缀。改写、半个标签或隐藏块一律完整解析。 */
+export function appendReply(previous: {raw: string; reply: Reply}, raw: string): Reply {
+  const {reply, raw: prefix} = previous;
+  const body = reply.body;
+  if (body && !body.closed && !reply.options && !reply.searchPending && (!reply.think || reply.think.closed)
+      && raw.length > prefix.length && raw.startsWith(prefix) && prefix.indexOf('<content>') === prefix.length - body.text.length - 9
+      && prefix.endsWith('<content>' + body.text) && !/<(?:offstage|world_threads|char_setting)>/i.test(prefix)) {
+    const tail = raw.slice(prefix.length);
+    if (!/[<>]/.test(tail)) {
+      return {...reply, body: {text: body.text + tail, closed: false}};
+    }
+  }
+  return splitReply(raw);
 }
 
 /* ───────── 行动选项 ───────── */

@@ -378,7 +378,59 @@ export function createKamiImageService(env) {
   var state = loadState();
   var globalSubs = [];
   var slotSubs = Object.create(null);
-  var urlCache = Object.create(null); // imageId -> objectURL
+  /* 图片地址缓存：原图与缩略图分开，原图只给槽位预览 / 大图 / 下载使用。
+   * - 有上限的 LRU，回收时调用 revokeObjectURL；仍被槽位或画廊持有的地址不回收。
+   * - 同一张图同一版本的并发读取合并成一个 Promise，避免重复解码与重复建地址。 */
+  var urlCache = Object.create(null);       // imageId -> 原图 objectURL
+  var thumbUrlCache = Object.create(null);  // imageId -> 缩略图 objectURL
+  var urlCacheOrder = [];                   // 原图 LRU（最近使用在末尾）
+  var thumbUrlCacheOrder = [];              // 缩略图 LRU
+  var urlInflight = Object.create(null);    // imageId|variant -> Promise<{url, kind}|null>
+  var urlRefs = Object.create(null);        // objectURL -> 画廊 / 预览持有的引用计数
+  var urlEpoch = Object.create(null);       // imageId -> 删除计数，防止删除后旧异步读取回填缓存
+  var URL_FULL_LIMIT = 16;
+  var URL_THUMB_LIMIT = 160;
+  function urlCacheVariant(key, variant) { return variant === 'thumb' ? thumbUrlCache[key] : urlCache[key]; }
+  function urlCacheOrderOf(variant) { return variant === 'thumb' ? thumbUrlCacheOrder : urlCacheOrder; }
+  function urlIsProtected(id, variant) {
+    var slots = Object.keys(slotMetaCache);
+    for (var i = 0; i < slots.length; i++) {
+      var m = slotMetaCache[slots[i]];
+      if (m && m.activeImageId === id) { return true; }
+    }
+    return false;
+  }
+  function touchUrlCache(id, variant) {
+    var order = urlCacheOrderOf(variant);
+    var at = order.indexOf(id);
+    if (at >= 0) { order.splice(at, 1); }
+    order.push(id);
+  }
+  function revokeObjectUrlSafe(url) {
+    if (!url) { return; }
+    try { URL.revokeObjectURL(url); } catch (e) { }
+  }
+  function evictUrlCache(variant, pendingId) {
+    var cache = variant === 'thumb' ? thumbUrlCache : urlCache;
+    var order = urlCacheOrderOf(variant);
+    var limit = variant === 'thumb' ? URL_THUMB_LIMIT : URL_FULL_LIMIT;
+    // 只走一轮。调用者拿到刚建的地址前，不能把它当作未使用的旧地址回收。
+    for (var i = 0; order.length > limit && i < order.length;) {
+      var id = order[i], url = cache[id];
+      if (id === pendingId || urlRefs[url] > 0 || urlIsProtected(id, variant)) { i++; continue; }
+      order.splice(i, 1);
+      delete cache[id];
+      revokeObjectUrlSafe(url);
+    }
+  }
+  function revokeImageUrls(id) {
+    if (!id) { return; }
+    urlEpoch[id] = (urlEpoch[id] || 0) + 1;
+    var full = urlCache[id], thumb = thumbUrlCache[id];
+    if (full) { delete urlCache[id]; var fi = urlCacheOrder.indexOf(id); if (fi >= 0) { urlCacheOrder.splice(fi, 1); } revokeObjectUrlSafe(full); }
+    if (thumb) { delete thumbUrlCache[id]; var ti = thumbUrlCacheOrder.indexOf(id); if (ti >= 0) { thumbUrlCacheOrder.splice(ti, 1); } revokeObjectUrlSafe(thumb); }
+  }
+  function cachedFullUrl(imageId) { return imageId ? (urlCache[imageId] || '') : ''; }
   var autoTriggered = new Set();
   var slotStatus = Object.create(null); // slotKey -> { status, error, abort }
   var slotMetaCache = Object.create(null); // slotKey -> { history, activeImageId, override }
@@ -395,7 +447,7 @@ export function createKamiImageService(env) {
       var id = ids[i];
       if (!id) { continue; }
       delSet.add(id);
-      if (urlCache[id]) { try { URL.revokeObjectURL(urlCache[id]); } catch (e) { } delete urlCache[id]; }
+      revokeImageUrls(id);
     }
     if (!delSet.size) { return; }
     var keys = Object.keys(slotMetaCache);
@@ -560,18 +612,110 @@ export function createKamiImageService(env) {
   }
   function activeArtistPreset() { return artistPresetById(state.activeArtistPresetId); }
 
-  async function ensureImageUrl(imageId) {
-    if (!imageId) { return ''; }
-    if (urlCache[imageId]) { return urlCache[imageId]; }
-    if (!db) { return ''; }
-    var rec = await db.getImage(imageId);
-    if (!rec || !rec.blob) { return ''; }
-    var blob = rec.blob instanceof Blob ? rec.blob : new Blob([rec.blob], { type: rec.mime || 'image/png' });
-    var url = URL.createObjectURL(blob);
-    urlCache[imageId] = url;
-    return url;
+  function isThumbVariant(opts) {
+    return !!(opts && (opts === 'thumb' || opts.variant === 'thumb' || opts.thumb === true || opts.thumbnail === true));
   }
 
+  /* 读取单张图片地址。默认读原图（槽位预览、大图、下载）；传 { variant: 'thumb' } 优先读缩略图，
+   * 旧图没有缩略图时回退到原图并把回退结果显示为原图地址。并发请求合并，不重复读取。 */
+  async function loadImageUrl(imageId, want) {
+    if (!imageId || !db) { return null; }
+    var cached = urlCacheVariant(imageId, want);
+    if (cached) { touchUrlCache(imageId, want); return { url: cached, kind: want }; }
+    var key = imageId + '|' + want;
+    if (urlInflight[key]) { return urlInflight[key]; }
+    var epoch = urlEpoch[imageId] || 0;
+    var task = (async function () {
+      var payload = null;
+      if (typeof db.getImagePayload === 'function') {
+        payload = await db.getImagePayload(imageId, { variant: want, fallbackFull: want === 'thumb' });
+      } else {
+        /* 兼容未拆分图表的旧数据库对象 */
+        var rec = await db.getImage(imageId);
+        if (rec) {
+          if (want === 'thumb' && rec.thumbBlob) { payload = { blob: rec.thumbBlob, kind: 'thumb' }; }
+          else if (rec.blob) { payload = { blob: rec.blob, kind: 'full' }; }
+          else if (rec.thumbBlob) { payload = { blob: rec.thumbBlob, kind: 'thumb' }; }
+        }
+      }
+      if (!payload || !payload.blob) { return null; }
+      var actual = payload.kind === 'full' ? 'full' : 'thumb';
+      if (disposed || (urlEpoch[imageId] || 0) !== epoch) { return null; }
+      // 旧图只在网格首次需要时生成小图，原始文件和存储设置保持不变。
+      if (actual === 'full' && want === 'thumb' && host.document && typeof host.createImageBitmap === 'function') {
+        var bmp;
+        try {
+          bmp = await host.createImageBitmap(payload.blob, {resizeWidth:320, resizeQuality:'medium'});
+          var small = await makeThumbnail(bmp);
+          if (small) { payload = {blob:small}; actual = 'thumb'; }
+        } catch (e) { /* 不支持解码的图片仍可直接展示 */ }
+        finally { if (bmp && bmp.close) { bmp.close(); } }
+      }
+      if (disposed || (urlEpoch[imageId] || 0) !== epoch) { return null; }
+      /* 回退到原图时若原图已在缓存，直接复用同一地址，避免同一张图建两份地址 */
+      if (actual === 'full' && urlCache[imageId]) {
+        touchUrlCache(imageId, 'full');
+        return { url: urlCache[imageId], kind: 'full' };
+      }
+      var blob = payload.blob instanceof Blob ? payload.blob : new Blob([payload.blob], { type: 'image/png' });
+      var url = URL.createObjectURL(blob);
+      var cache = actual === 'thumb' ? thumbUrlCache : urlCache;
+      var existing = cache[imageId];
+      if (existing) { revokeObjectUrlSafe(url); touchUrlCache(imageId, actual); return { url: existing, kind: actual }; }
+      cache[imageId] = url;
+      touchUrlCache(imageId, actual);
+      evictUrlCache(actual, imageId);
+      return { url: url, kind: actual };
+    })();
+    urlInflight[key] = task;
+    try { return await task; } finally { if (urlInflight[key] === task) { delete urlInflight[key]; } }
+  }
+
+  async function ensureImageUrl(imageId, opts) {
+    if (!imageId) { return ''; }
+    var want = isThumbVariant(opts) ? 'thumb' : 'full';
+    var hit = urlCacheVariant(imageId, want);
+    if (hit) { touchUrlCache(imageId, want); return hit; }
+    if (!db) { return ''; }
+    try {
+      var loaded = await loadImageUrl(imageId, want);
+      return loaded ? loaded.url : '';
+    } catch (e) { return ''; }
+  }
+
+  /* 前端显式持有图片地址（画廊分页窗口）：持有期间不会被 LRU 回收，用完调用 releaseImageUrl。 */
+  async function retainImageUrl(imageId, opts) {
+    var url = await ensureImageUrl(imageId, opts);
+    if (!url) { return ''; }
+    urlRefs[url] = (urlRefs[url] || 0) + 1;
+    return url;
+  }
+  function releaseImageUrl(url) {
+    if (!url || !urlRefs[url]) { return; }
+    urlRefs[url]--;
+    if (urlRefs[url] > 0) { return; }
+    delete urlRefs[url];
+    evictUrlCache("thumb");
+    evictUrlCache("full");
+    /* 仍留在缓存里的地址留给 LRU 复用；已不在缓存中的立即回收 */
+    var stillCached = false;
+    var ids = Object.keys(urlCache);
+    for (var i = 0; i < ids.length; i++) { if (urlCache[ids[i]] === url) { stillCached = true; break; } }
+    if (!stillCached) {
+      var tids = Object.keys(thumbUrlCache);
+      for (var j = 0; j < tids.length; j++) { if (thumbUrlCache[tids[j]] === url) { stillCached = true; break; } }
+    }
+    if (!stillCached) { revokeObjectUrlSafe(url); }
+  }
+
+  async function makeThumbnail(bmp) {
+    var scale = Math.min(1, 320 / Math.max(bmp.width, bmp.height));
+    var tc = host.document.createElement('canvas');
+    tc.width = Math.max(1, Math.round(bmp.width * scale));
+    tc.height = Math.max(1, Math.round(bmp.height * scale));
+    tc.getContext('2d').drawImage(bmp, 0, 0, tc.width, tc.height);
+    return new Promise(function (resolve) { tc.toBlob(resolve, 'image/webp', 0.78); });
+  }
   async function maybeConvertToWebp(bytes, mime) {
     if (!state.webpStorage || mime === 'image/webp' || typeof host.createImageBitmap !== 'function' || !host.document) {
       return { blob: new Blob([bytes], { type: mime }), thumbBlob: null, mime: mime, width: 0, height: 0 };
@@ -585,12 +729,7 @@ export function createKamiImageService(env) {
       var ctx2 = canvas.getContext('2d');
       ctx2.drawImage(bmp, 0, 0);
       var webpBlob = await new Promise(function (resolve) { canvas.toBlob(resolve, 'image/webp', 0.9); });
-      /* 缩略图 320px 宽 */
-      var tw = Math.min(320, w), th = Math.max(1, Math.round(h * (tw / w)));
-      var tc = host.document.createElement('canvas');
-      tc.width = tw; tc.height = th;
-      tc.getContext('2d').drawImage(bmp, 0, 0, tw, th);
-      var thumbBlob = await new Promise(function (resolve) { tc.toBlob(resolve, 'image/webp', 0.78); });
+      var thumbBlob = await makeThumbnail(bmp);
       if (bmp.close) { bmp.close(); }
       if (webpBlob && webpBlob.size < origBlob.size) {
         return { blob: webpBlob, thumbBlob: thumbBlob || null, mime: 'image/webp', width: w, height: h };
@@ -853,7 +992,7 @@ export function createKamiImageService(env) {
       if (r && Array.isArray(r.deletedImages)) {
         for (var i = 0; i < r.deletedImages.length; i++) {
           var imgId = r.deletedImages[i];
-          if (urlCache[imgId]) { try { URL.revokeObjectURL(urlCache[imgId]); } catch (e) { } delete urlCache[imgId]; }
+          revokeImageUrls(imgId);
         }
       }
       bumpSlotEpoch(slotKey);
@@ -907,7 +1046,7 @@ export function createKamiImageService(env) {
         if (res && Array.isArray(res.deletedImages)) {
           for (var di = 0; di < res.deletedImages.length; di++) {
             var imgId = res.deletedImages[di];
-            if (urlCache[imgId]) { try { URL.revokeObjectURL(urlCache[imgId]); } catch (e) { } delete urlCache[imgId]; }
+            revokeImageUrls(imgId);
           }
         }
         if (res && Array.isArray(res.deletedSlots)) {
@@ -1262,6 +1401,10 @@ export function createKamiImageService(env) {
       favorites:db ? {
         albums:db.listGalleries,
         read:async function (imageId,thumb) {
+          if (typeof db.getImagePayload === 'function') {
+            var payload = await db.getImagePayload(imageId, { variant: thumb ? 'thumb' : 'full', fallbackFull: !!thumb });
+            return payload && payload.blob || null;
+          }
           var rec = await db.getImage(imageId);
           return rec && ((thumb && rec.thumbBlob) || rec.blob) || null;
         },
@@ -2155,7 +2298,7 @@ export function createKamiImageService(env) {
           error: st.error || '',
           history: Array.isArray(meta.history) ? meta.history.slice() : [],
           activeImageId: meta.activeImageId || '',
-          activeUrl: meta.activeImageId ? (urlCache[meta.activeImageId] || '') : '',
+          activeUrl: cachedFullUrl(meta.activeImageId),
           override: meta.override || null
         };
       },
@@ -2186,7 +2329,7 @@ export function createKamiImageService(env) {
         if (res && res.slot) {
           slotMetaCache[slotKey] = res.slot;
           if (res.slot.activeImageId) { await ensureImageUrl(res.slot.activeImageId); }
-          if (res.deletedImage && urlCache[imageId]) { try { URL.revokeObjectURL(urlCache[imageId]); } catch (e) { } delete urlCache[imageId]; }
+          if (res.deletedImage) { revokeImageUrls(imageId); }
           notifySlot(slotKey); notifyGlobal();
         }
         return res;
@@ -2259,7 +2402,7 @@ export function createKamiImageService(env) {
         }
         return out;
       },
-      getImageMeta: function (imageId) { return db ? db.getImage(imageId) : Promise.resolve(null); },
+      getImageMeta: function (imageId) { return db ? (typeof db.getImageMeta === 'function' ? db.getImageMeta(imageId) : db.getImage(imageId)) : Promise.resolve(null); },
       ensureImageUrl: ensureImageUrl,
       listArtistPresets: function () { return state.artistPresets.map(function (p) { return { id: p.id, name: p.name }; }); },
       listGalleries: function () { return db ? db.listGalleries() : Promise.resolve([]); },
@@ -2271,50 +2414,95 @@ export function createKamiImageService(env) {
     return slotApiCache;
   }
 
+  var solveViewCache = null, offSolveViews = null;
+  if (solve && typeof solve.subscribe === 'function') {
+    try {
+      offSolveViews = solve.subscribe(function () {
+        solveViewCache = null;
+        // 同步作废工具箱按子页保存的快照，避免切换聊天后显示旧角色。
+        if (!disposed) { onChanged(); }
+      });
+    } catch (e) { }
+  }
+  var OFFLINE_SOLVE_STATUS = { phase: 'offline', ready: false, mode: 'none', version: '', error: '', characterCount: 0 };
+
+  /* 角色 / 衣柜列表按需读取：同一份 SOLVE 数据只构造一次，SOLVE 通知变化时失效。 */
+  function readSolveViews(needOutfits) {
+    if (!solveViewCache) { solveViewCache = { status: null, chars: null, outfits: null, folders: null }; }
+    if (!solveViewCache.status) { solveViewCache.status = solve ? solve.status() : OFFLINE_SOLVE_STATUS; }
+    var ready = false;
+    try { ready = !!(solve && solve.ready()); } catch (e) { ready = false; }
+    if (!solveViewCache.chars) {
+      solveViewCache.chars = (ready && typeof solve.getAllCharacters === 'function') ? (solve.getAllCharacters() || []) : [];
+    }
+    if (needOutfits === false) { return solveViewCache; }
+    if (!solveViewCache.outfits) {
+      solveViewCache.outfits = (ready && typeof solve.getVisualOutfits === 'function') ? (solve.getVisualOutfits() || {}) : {};
+    }
+    if (!solveViewCache.folders) {
+      solveViewCache.folders = (ready && typeof solve.getVisualFolders === 'function') ? (solve.getVisualFolders() || { characters: [], outfits: [] }) : { characters: [], outfits: [] };
+    }
+    return solveViewCache;
+  }
+
+  /* 按当前子页按需生成快照：
+   * - 概览只读连接、开关与队列；画师只读画师串与采样；角色 / 衣柜只读 SOLVE 与模板；画廊只取筛选角色名。
+   * - 不传 section 时与旧行为一致，返回完整状态。 */
+  function getBridgeState(section) {
+    section = section || 'all';
+    var all = section === 'all';
+    var needOverview = all || section === 'overview';
+    var needArtist = all || section === 'artist';
+    var needSolve = all || section === 'characters' || section === 'wardrobe' || section === 'gallery';
+    var needTemplates = all || section === 'characters' || section === 'wardrobe';
+    var pp = needOverview ? getPostProc() : null;
+    var conn = activeConnection();
+    var ap = activeArtistPreset();
+    var sv = needSolve ? readSolveViews(section !== 'gallery') : null;
+    var templateList = needTemplates ? state.charTemplates.slice() : [];
+    var outfitList = needTemplates ? state.outfitTemplates.slice() : [];
+    return {
+      enabled: state.enabled, wrapperEnabled: state.wrapperEnabled, openDelim: state.openDelim, closeDelim: state.closeDelim,
+      autoGenerateLatest: state.autoGenerateLatest, webpStorage: state.webpStorage,
+      vibesEnabled: state.vibesEnabled, followPresetVibes: state.followPresetVibes, useWardrobe: state.useWardrobe,
+      solveCustomSource: state.solveCustomSource,
+      concurrencyEnabled: state.concurrencyEnabled, maxConcurrency: state.maxConcurrency, minIntervalMs: state.minIntervalMs,
+      presetWidth: state.presetWidth, presetHeight: state.presetHeight, allowModelSize: state.allowModelSize, lockOpus1Mp: state.lockOpus1Mp,
+      globalSampling: needArtist ? Object.assign({}, state.globalSampling) : state.globalSampling,
+      globalPrompts: needArtist ? Object.assign({}, state.globalPrompts) : state.globalPrompts,
+      activeConnectionId: state.activeConnectionId,
+      connections: needOverview ? state.connections.map(function (c) { return Object.assign({}, c); }) : [],
+      fetchedModels: needOverview ? Object.assign({}, fetchedModels) : {},
+      fetchingModelsConn: needOverview ? fetchingModelsConn : '',
+      activeArtistPresetId: state.activeArtistPresetId,
+      artistPresets: needArtist ? state.artistPresets.map(function (p) { return Object.assign({}, p, { vibes: (p.vibes || []).slice(), params: Object.assign({}, p.params || {}) }); }) : [],
+      previewConfig: needArtist ? Object.assign({}, state.previewConfig) : state.previewConfig,
+      previewTemplates: needArtist ? ((typeof PREVIEW_ARTIST_TEMPLATES !== 'undefined' && Array.isArray(PREVIEW_ARTIST_TEMPLATES)) ? PREVIEW_ARTIST_TEMPLATES.slice() : []) : [],
+      charTemplates: templateList,
+      outfitTemplates: outfitList,
+      charFolders: (all || section === 'characters') ? state.charFolders.slice() : [],
+      outfitFolders: (all || section === 'wardrobe') ? state.outfitFolders.slice() : [],
+      dismissedBuiltins: (all || section === 'artist' || section === 'characters' || section === 'wardrobe') ? state.dismissedBuiltins.slice() : [],
+      queue: { active: activeCount, pending: queue.length, limit: queueLimit() },
+      linkedPostProc: pp ? pp.isIllustrationLinked() : false,
+      solve: sv ? sv.status : OFFLINE_SOLVE_STATUS,
+      solveCharacters: sv ? sv.chars : [],
+      solveOutfits: (sv && section !== 'gallery') ? sv.outfits : {},
+      solveFolders: (sv && section !== 'gallery') ? sv.folders : { characters: [], outfits: [] },
+      summary: {
+        connName: conn ? conn.name : '未配置',
+        model: conn ? conn.model : '',
+        family: conn ? inferNaiModelFamily(conn.model) : 'v4.5',
+        artistName: ap ? ap.name : '未选择'
+      }
+    };
+  }
+
   var bridgeCache = null;
   function bridge() {
     if (bridgeCache) { return bridgeCache; }
     bridgeCache = {
-      get: function () {
-        var pp = getPostProc();
-        var conn = activeConnection();
-        var ap = activeArtistPreset();
-        return {
-          enabled: state.enabled, wrapperEnabled: state.wrapperEnabled, openDelim: state.openDelim, closeDelim: state.closeDelim,
-          autoGenerateLatest: state.autoGenerateLatest, webpStorage: state.webpStorage,
-          vibesEnabled: state.vibesEnabled, followPresetVibes: state.followPresetVibes, useWardrobe: state.useWardrobe,
-          solveCustomSource: state.solveCustomSource,
-          concurrencyEnabled: state.concurrencyEnabled, maxConcurrency: state.maxConcurrency, minIntervalMs: state.minIntervalMs,
-          presetWidth: state.presetWidth, presetHeight: state.presetHeight, allowModelSize: state.allowModelSize, lockOpus1Mp: state.lockOpus1Mp,
-          globalSampling: Object.assign({}, state.globalSampling),
-          globalPrompts: Object.assign({}, state.globalPrompts),
-          activeConnectionId: state.activeConnectionId,
-          connections: state.connections.map(function (c) { return Object.assign({}, c); }),
-          fetchedModels: Object.assign({}, fetchedModels),
-          fetchingModelsConn: fetchingModelsConn,
-          activeArtistPresetId: state.activeArtistPresetId,
-          artistPresets: state.artistPresets.map(function (p) { return Object.assign({}, p, { vibes: (p.vibes || []).slice(), params: Object.assign({}, p.params || {}) }); }),
-          previewConfig: Object.assign({}, state.previewConfig),
-          previewTemplates: (typeof PREVIEW_ARTIST_TEMPLATES !== 'undefined' && Array.isArray(PREVIEW_ARTIST_TEMPLATES)) ? PREVIEW_ARTIST_TEMPLATES.slice() : [],
-          charTemplates: state.charTemplates.slice(),
-          outfitTemplates: state.outfitTemplates.slice(),
-          charFolders: state.charFolders.slice(),
-          outfitFolders: state.outfitFolders.slice(),
-          dismissedBuiltins: state.dismissedBuiltins.slice(),
-          queue: { active: activeCount, pending: queue.length, limit: queueLimit() },
-          linkedPostProc: pp ? pp.isIllustrationLinked() : false,
-          solve: solve ? solve.status() : { phase: 'offline', ready: false, mode: 'none', version: '', error: '', characterCount: 0 },
-          solveCharacters: (solve && solve.ready()) ? solve.getAllCharacters() : [],
-          solveOutfits: (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') ? solve.getVisualOutfits() : {},
-          solveFolders: (solve && solve.ready() && typeof solve.getVisualFolders === 'function') ? solve.getVisualFolders() : { characters: [], outfits: [] },
-          summary: {
-            connName: conn ? conn.name : '未配置',
-            model: conn ? conn.model : '',
-            family: conn ? inferNaiModelFamily(conn.model) : 'v4.5',
-            artistName: ap ? ap.name : '未选择'
-          }
-        };
-      },
+      get: getBridgeState,
       configure: configure,
       setLinkedPostProc: function (on) { var p = getPostProc(); if (!p) { return { ok: false, msg: '二次处理未就绪' }; } p.setIllustrationLink(!!on); notifyGlobal(); return { ok: true }; },
       isPresetText2ImgOn: function () { return presetSync ? !!presetSync.isText2ImgEnabled() : false; },
@@ -2367,7 +2555,7 @@ export function createKamiImageService(env) {
           error: st.error || '',
           history: Array.isArray(meta.history) ? meta.history.slice() : [],
           activeImageId: meta.activeImageId || '',
-          activeUrl: meta.activeImageId ? (urlCache[meta.activeImageId] || '') : ''
+          activeUrl: cachedFullUrl(meta.activeImageId)
         };
       },
       loadPreviewSlot: refreshSlotCache,
@@ -2393,7 +2581,7 @@ export function createKamiImageService(env) {
         if (res && res.slot) {
           slotMetaCache[slotKey] = res.slot;
           if (res.slot.activeImageId) { await ensureImageUrl(res.slot.activeImageId); }
-          if (res.deletedImage && urlCache[imageId]) { try { URL.revokeObjectURL(urlCache[imageId]); } catch (e) { } delete urlCache[imageId]; }
+          if (res.deletedImage) { revokeImageUrls(imageId); }
           notifySlot(slotKey); notifyGlobal();
         }
         return res;
@@ -2412,6 +2600,9 @@ export function createKamiImageService(env) {
         listImages: db.listImages,
         getImage: db.getImage,
         ensureImageUrl: ensureImageUrl,
+        ensureImageThumbUrl: function (imageId) { return ensureImageUrl(imageId, { variant: 'thumb' }); },
+        retainImageUrl: retainImageUrl,
+        releaseImageUrl: releaseImageUrl,
         deleteImages: function (ids, opts) { return db.deleteImages(ids, opts).then(function (r) { if (r && r.deletedIds && r.deletedIds.length) { purgeDeletedImages(r.deletedIds); } notifyGlobal(); notifyAllSlots(); return r; }); },
         clearCache: function (opts) { return db.clearCache(opts).then(function (r) { if (r && r.deletedIds && r.deletedIds.length) { purgeDeletedImages(r.deletedIds); } notifyGlobal(); notifyAllSlots(); return r; }); },
         listGalleries: db.listGalleries,
@@ -2455,11 +2646,19 @@ export function createKamiImageService(env) {
     clearFloorSlots: clearFloorSlots,
     shutdown: function () {
       disposed = true;
+      if (typeof offSolveViews === 'function') { offSolveViews(); offSolveViews = null; }
+      solveViewCache = null;
       cancelAll();
       if (dispatchTimer) { host.clearTimeout(dispatchTimer); dispatchTimer = null; }
       var ids = Object.keys(urlCache);
-      for (var i = 0; i < ids.length; i++) { try { URL.revokeObjectURL(urlCache[ids[i]]); } catch (e) { } }
-      urlCache = Object.create(null);
+      for (var i = 0; i < ids.length; i++) { revokeObjectUrlSafe(urlCache[ids[i]]); }
+      var tids = Object.keys(thumbUrlCache);
+      for (var ti = 0; ti < tids.length; ti++) { revokeObjectUrlSafe(thumbUrlCache[tids[ti]]); }
+      var refUrls = Object.keys(urlRefs);
+      for (var ri = 0; ri < refUrls.length; ri++) { revokeObjectUrlSafe(refUrls[ri]); }
+      urlCache = Object.create(null); thumbUrlCache = Object.create(null);
+      urlCacheOrder = []; thumbUrlCacheOrder = []; urlInflight = Object.create(null);
+      urlRefs = Object.create(null); urlEpoch = Object.create(null);
       globalSubs = [];
       slotSubs = Object.create(null);
     }

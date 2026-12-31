@@ -79,7 +79,8 @@
   function downloadBackup() {
     var ctx = stCtx();
     var info = detectLegacySolveChat(ctx);
-    var raw = extractLegacySolveData(ctx);
+    /* 只读引用即可：这里只序列化成 JSON，不再额外深拷贝一份大存档 */
+    var raw = readLegacySolveData(ctx);
     if (!raw) { return false; }
     var text = buildMigrationBackupJson(raw, info);
     var blob = new Blob([text], { type: 'application/json;charset=utf-8' });

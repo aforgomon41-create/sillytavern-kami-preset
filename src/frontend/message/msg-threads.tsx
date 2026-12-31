@@ -377,12 +377,13 @@ export function MsgThreads({api,floor=0,latest=true,busy,dialogPortal}:{
 function WorldFold({api,floor,latest,busy,portal}:{api:WorldApi;floor:number;latest:boolean;busy:boolean;portal:HTMLElement|null}) {
   const [,refresh]=React.useReducer((n:number)=>n+1,0);
   React.useEffect(()=>api.subscribe(refresh),[api]);
-  const data=api.messageInfo(floor,latest);
+  const [expanded, setExpanded]=React.useState<boolean>();
+  const data=api.messageInfo(floor,latest,expanded == null ? undefined : !expanded);
   const {mode,display,world,archive}=data;
-  const [open,setOpen]=React.useState(display==='open');
+  const open=expanded ?? (display==='open');
   const [peek,setPeek]=React.useState<Set<string>>(new Set());
   const [target,setTarget]=React.useState<{id?:string;page?:string}|null>(null);
-  React.useEffect(()=>{setOpen(display==='open');setPeek(new Set());setTarget(null);},[display,mode,data.chatId,floor]);
+  React.useEffect(()=>{setExpanded(display==='open');setPeek(new Set());setTarget(null);},[display,mode,data.chatId,floor]);
   const visit=api.openWorld || setTarget;
   const foldId=React.useId();
   const stories=busy || !world || !archive || mode==='hero' ? [] : data.stories;
@@ -391,8 +392,9 @@ function WorldFold({api,floor,latest,busy,portal}:{api:WorldApi;floor:number;lat
   if(display==='hidden' || (!stories.length && !canOpen)) return null;
   const label=latest && world?'世界推演':latest && archive?'世界档案':'场外故事';
   const count=[events.length?events.length+' 件事件':'',stories.length?stories.length+' 则场外':''].filter(Boolean).join(' · ');
-  const person=(id:string)=>data.characters.find(c=>c.id===id);
-  const present=archive && latest ? data.characters.filter(c=>c.tier==='玩家角色'||(mode!=='hero'&&c.present)) : [];
+  const names=open ? new Map(data.characters.map(c=>[c.id,c])) : null;
+  const person=(id:string)=>names?.get(id);
+  const present=open && archive && latest ? data.characters.filter(c=>c.tier==='玩家角色'||(mode!=='hero'&&c.present)) : [];
   const toggle=(key:string)=>setPeek(prev=>{
     const next=new Set(prev);
     if(next.has(key))next.delete(key);else next.add(key);
@@ -403,7 +405,7 @@ function WorldFold({api,floor,latest,busy,portal}:{api:WorldApi;floor:number;lat
   const Icon=ICONS['hourglass'];
   return <section {...k('msg-threads')} className="kwa-fold" data-state={open?'open':'closed'} data-kami-nocopy="">
     <div {...part('head')}>
-      <button type="button" {...part('toggle')} style={{flexWrap:'wrap'}} aria-expanded={open} aria-controls={foldId} onClick={()=>{setOpen(!open);setPeek(new Set());}}>
+      <button type="button" {...part('toggle')} style={{flexWrap:'wrap'}} aria-expanded={open} aria-controls={foldId} onClick={()=>{setExpanded(!open);setPeek(new Set());}}>
         {Icon && <span {...part('icon')}><Icon width="100%" height="100%"/></span>}
         <span {...part('title')}>{label}</span>
         {count && <span {...part('count')} style={{flexShrink:1,whiteSpace:'normal'}}>{count}</span>}

@@ -32,13 +32,16 @@ for (const [label, opts] of [['电脑 1280', { viewport: { width: 1280, height: 
   const errors = []; page.on('pageerror', (e) => errors.push(String(e)));
   await page.goto(URL0 + '?reset=1'); await page.waitForTimeout(700);
   await page.goto(URL0); await page.waitForTimeout(700);
-  /* 手机：切到指定页签（Radix 页签按焦点激活） */
-  const tab = async (i) => { if (!mobile) { return; } await inLayer(page, (r, i) => r.querySelectorAll('[data-k="tabs"] > [data-k-part="list"] [data-k-part="tab"]')[i].focus(), i); await page.waitForTimeout(250); };
+  const tab = async (i) => {
+    const label = ['皮肤','外观','消息','特效与参数'][i];
+    await page.locator('[data-k="tabs"] [data-k-part="tab"], [data-k="nav"] [data-k-part="item"]').filter({hasText:label}).first().click();
+    await page.waitForTimeout(250);
+  };
 
   /* ① 清单生成 */
   const shape = await page.evaluate(() => {
     const m = window.__mgr; const cur = m.current.manifest;
-    return { skins: m.list().length, schemes: Object.keys(cur.schemes).length, effects: (cur.effects || []).length, params: (cur.params || []).length, name: cur.name };
+    return { skins: m.list().length, schemes: Object.keys(cur.schemes).length, effects: (cur.effects || []).length, params: (cur.params || []).filter(p=>p.type==='number').length, name: cur.name };
   });
   await tab(0);
   const cards = await inLayer(page, (r, C) => [...r.querySelectorAll(C)].map((c) => ({ sel: c.getAttribute('data-state') === 'selected', title: c.querySelector('[data-k-part="title"]').textContent })), CARD);
@@ -49,7 +52,7 @@ for (const [label, opts] of [['电脑 1280', { viewport: { width: 1280, height: 
     const h = c.querySelector('[data-k-part="body"] > span[aria-hidden="true"]');
     const sr = h && h.shadowRoot; const root = sr && sr.querySelector('[data-k-surface]');
     const btn = sr && sr.querySelector('[data-k="button"][data-variant="primary"]');
-    return { skin: root && root.getAttribute('data-k-skin'), card: !!(sr && sr.querySelector('[data-k="card"]')), inert: h && h.hasAttribute('inert'), bg: btn && getComputedStyle(btn).backgroundColor, radius: btn && getComputedStyle(btn).borderTopLeftRadius };
+    return { skin: root && root.getAttribute('data-k-skin'), card: !!(sr && sr.querySelector('[data-k-sample-controls]')), inert: h && h.hasAttribute('inert'), bg: btn && getComputedStyle(btn).backgroundColor, radius: btn && getComputedStyle(btn).borderTopLeftRadius };
   }), CARD);
   const ids = await page.evaluate(() => window.__mgr.list().map((m) => m.id));
   ok(prev.every((p, n) => p.skin === ids[n] && p.card && p.inert), '每张皮肤卡用自己的样式渲染真组件预览（只看不点）', prev);
@@ -60,7 +63,7 @@ for (const [label, opts] of [['电脑 1280', { viewport: { width: 1280, height: 
   await tab(3);
   const rows = await inLayer(page, () => ({ sw: document.querySelector('kami-layer').shadowRoot.querySelectorAll('[data-k="setting-row"] [data-k="switch"]').length, sl: [...document.querySelector('kami-layer').shadowRoot.querySelectorAll('[data-k="setting-row"] [role="slider"]')].map((s) => s.getAttribute('aria-label')) }));
   ok(rows.sw === shape.effects, '特效开关数 = 清单特效数', rows);
-  ok(rows.sl.filter((x) => x !== '字号').length === shape.params, '参数滑杆数 = 清单参数数', rows);
+  ok(rows.sl.filter((x) => x !== '字号').length === shape.params, '参数滑杆数 = 清单数值参数数', rows);
 
   /* ② 换皮肤 + 撤销 */
   await tab(0);
@@ -159,7 +162,7 @@ for (const [label, opts] of [['电脑 1280', { viewport: { width: 1280, height: 
   for (const [skin, scheme] of combos) {
     await page.evaluate(([k, s]) => { window.__mgr.select(k); window.__mgr.setScheme(s); }, [skin, scheme]);
     await page.waitForTimeout(150);
-    for (const i of mobile ? [0, 1, 2, 3] : [0]) {
+    for (const i of [0, 1, 2, 3]) {
       await tab(i);
       const a = await page.evaluate(auditInPage, null);
       checked += a.checked; if (a.failures.length) { bad.push(skin + '/' + scheme + '#' + i + ': ' + JSON.stringify(a.failures.slice(0, 2))); }

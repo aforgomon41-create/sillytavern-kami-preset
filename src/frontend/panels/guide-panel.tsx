@@ -62,10 +62,11 @@ const Terms = ({ rows }: { rows: ReadonlyArray<readonly [string, string] | strin
   </dl>
 );
 
+const EMPTY_LIVE: Live[] = [];
 function useLives(list: Live[]): void {
-  const key = list.length;
   const sub = React.useCallback((fn: () => void) => { const offs = list.map((l) => l.subscribe(fn)); return () => offs.forEach((o) => o()); }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
-  React.useSyncExternalStore(sub, () => list.map((l) => l.version()).join(',') + '/' + key);
+  const snap = React.useCallback(() => list.map((l) => l.version()).join(','), [list]);
+  React.useSyncExternalStore(sub, snap);
 }
 
 /* 消息界面那一页的样例回复（只在引导里渲染，不进聊天） */
@@ -134,7 +135,7 @@ function restorePlan(t: Tab, st: State, defaults: Record<string, boolean>): Arra
   return out;
 }
 
-export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], copy, accepted = false, defaults = null, open = {}, onClose, onConfirm, initialStep = 0, compactQuery = '(max-width: 1000px)' }: GuidePanelProps): React.JSX.Element {
+export function GuidePanel({ disclaimer, preset, skins, long = {}, live = EMPTY_LIVE, copy, accepted = false, defaults = null, open = {}, onClose, onConfirm, initialStep = 0, compactQuery = '(max-width: 1000px)' }: GuidePanelProps): React.JSX.Element {
   const G = React.useMemo(() => ({ ...G0, ...(copy || {}) }) as GuideCopy, [copy]);
   const sources = React.useMemo(() => [...(preset ? [preset] : []), ...live], [preset, live]);
   useLives(sources);
@@ -183,22 +184,26 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
   const LANG = tabs.flatMap((t) => t.groups || []).find((g) => /语言/.test(g.name));
   const PRESET_TEXT2IMG_ID = 'prompt_1789310982400_v7fihu3';
   const [t2iConflict, setT2iConflict] = React.useState<{ item: Item; gname: string | null } | null>(null);
-  const fail = (r: { ok: boolean; msg?: string }): void => { if (!r.ok) { notify(r.msg || '写入失败'); } };
-  const act: Act = {
+  const stRef = React.useRef(st);
+  stRef.current = st;
+  const presetRef = React.useRef(preset);
+  presetRef.current = preset;
+  const fail = React.useCallback((r: { ok: boolean; msg?: string }): void => { if (!r.ok) { notify(r.msg || '写入失败'); } }, [notify]);
+  /* act 引用稳定，切一条时只有条目真变了的分组重画 */
+  const act: Act = React.useMemo<Act>(() => ({
     toggle: (g, item) => {
-      if (!preset) { return; }
-      if (g && g.mode === 'one' && st.on[item.id]) { return; }
-      if (item.id === PRESET_TEXT2IMG_ID && !st.on[item.id] && preset.isPostProcIllustrationOn?.()) {
+      const src = presetRef.current, cur = stRef.current;
+      if (!src) { return; }
+      if (g && g.mode === 'one' && cur.on[item.id]) { return; }
+      if (item.id === PRESET_TEXT2IMG_ID && !cur.on[item.id] && src.isPostProcIllustrationOn?.()) {
         setT2iConflict({ item, gname: g ? g.name : null });
         return;
       }
-      fail(preset.toggle(item.id, g ? g.name : null));
+      fail(src.toggle(item.id, g ? g.name : null));
     },
-    setVar: (k, x) => preset?.setVar(k, x) ?? { ok: false, msg: '预设未就绪' },
-    setModel: (m) => { if (preset && m.name !== st.model) { fail(preset.selectModel(m.name)); } }
-  };
-  const comp = long.compress ? long.compress.get() : null;
-  const anti = long.antitrunc ? long.antitrunc.get() : null;
+    setVar: (k, x) => presetRef.current?.setVar(k, x) ?? { ok: false, msg: '预设未就绪' },
+    setModel: (m) => { const src = presetRef.current; if (src && m.name !== stRef.current.model) { fail(src.selectModel(m.name)); } }
+  }), [fail]);
   const layerIntro = G.layerIntro as Record<string, string>;
   const restore = (t: Tab): void => {
     if (!preset || !defaults) { return; }
@@ -209,11 +214,61 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
   };
   const OpenBtn = ({ label, onClick }: { label: string; onClick?: (() => void) | undefined }): React.JSX.Element | null => onClick ? <div><Button size="sm" onClick={onClick}>{label}</Button></div> : null;
 
-  type Step = { id: string; title: string; aside?: React.ReactNode; body: () => React.ReactNode };
+  /* 步骤清单只存标题和绑定的预设层级；正文、恢复默认按钮与压缩 / 防截断读数只给当前这一步生成 */
+  type Step = { id: string; title: string; tab?: Tab };
+  const layerSteps: Step[] = layersOrdered.length
+    ? layersOrdered.map((t) => ({ id: 'layer:' + plain(t.name), title: plain(t.name), tab: t }))
+    : [{ id: 'layers', title: '预设选项' }];
   const STEPS: Step[] = [
-    {
-      id: 'disclaimer', title: G.disclaimerTitle,
-      body: () => (
+    { id: 'disclaimer', title: G.disclaimerTitle },
+    { id: 'tour', title: G.tourTitle },
+    { id: 'skin', title: '外观' },
+    { id: 'model', title: '模型' },
+    ...layerSteps,
+    { id: 'message', title: G.messageTitle },
+    { id: 'long', title: '长文与防护' },
+    { id: 'search', title: G.searchTitle },
+    { id: 'pictures', title: G.pictureTitle },
+    { id: 'tools', title: G.toolsTitle },
+    { id: 'done', title: '完成' }
+  ];
+
+  const go = (n: number): void => {
+    setI(n);
+    const w = body.current?.ownerDocument.defaultView || window;   /* 宿主窗口的 rAF：脚本 iframe 是隐藏的，它的 rAF 可能不触发 */
+    w.requestAnimationFrame(() => {
+      const el = body.current?.closest('[data-k-part="body"]'); if (el) { el.scrollTop = 0; }
+      /* 步骤列表自己滚时，让当前这一步留在列表的可见范围里 */
+      const nv = nav.current, cur = nv ? nv.querySelector('[aria-current]:not([aria-current="false"])') as HTMLElement | null : null;
+      if (nv && cur && nv.scrollHeight > nv.clientHeight) {
+        const t = cur.offsetTop - nv.offsetTop;
+        if (t < nv.scrollTop || t + cur.offsetHeight > nv.scrollTop + nv.clientHeight) { nv.scrollTop = Math.max(0, t - nv.clientHeight / 2 + cur.offsetHeight / 2); }
+      }
+    });
+  };
+  const step = STEPS[Math.min(i, STEPS.length - 1)]!;
+  const last = i >= STEPS.length - 1;
+  const gate = step.id === 'disclaimer' && !confirmed;
+  /* 只有长文页和完成页要读压缩 / 防截断状态，其它步骤不再每次重画都读一遍 */
+  const needLong = step.id === 'long' || step.id === 'done';
+  const comp = needLong && long.compress ? long.compress.get() : null;
+  const anti = needLong && long.antitrunc ? long.antitrunc.get() : null;
+  const counter = fill(G.stepCounter, { n: i + 1, total: STEPS.length });
+  /* 确认前关不掉：没有关闭按钮，Esc / 下拉关闭只提示 */
+  const close = (completed: boolean): void => { if (!confirmed) { notify(G.disclaimerLockedToast); return; } onClose(completed); };
+  const renderStepBody = (): React.ReactNode => {
+    if (step.tab) {
+      const t = step.tab;
+      return (
+        <Stack>
+          {layerIntro[plain(t.name)] ? <Intro>{layerIntro[plain(t.name)]}</Intro> : null}
+          {defaults ? <Intro>{G.layerDefaultHint}</Intro> : null}
+          <LayerBody t={t} st={st} act={act} defaults={defaults} G={G} />
+        </Stack>
+      );
+    }
+    switch (step.id) {
+      case 'disclaimer': return (
         <Stack>
           <Intro>{G.disclaimerIntro}</Intro>
           <div data-k="prose" data-k-level="sunken" data-guide-disclaimer="" style={{ padding: 'var(--k-space-4)', borderRadius: 'var(--k-r-md)', maxWidth: 'none' }}>
@@ -233,51 +288,29 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
             </>
           )}
         </Stack>
-      )
-    },
-    {
-      id: 'tour', title: G.tourTitle,
-      body: () => (
+      );
+      case 'tour': return (
         <Stack>
           <Intro>{G.tourIntro}</Intro>
           <SettingSection title={G.tourButtonsTitle}><Terms rows={G.tourButtons} /></SettingSection>
           <SettingSection title={G.tourMessageTitle}><Intro>{G.tourMessage}</Intro></SettingSection>
         </Stack>
-      )
-    },
-    {
-      id: 'skin', title: '外观',
-      body: () => (
+      );
+      case 'skin': return (
         <Stack>
           <Intro>{G.skinPageIntro}</Intro>
           {skins ? <SkinChoices manager={skins} notify={notify} /> : <Intro>{G.skinDegrade}</Intro>}
           <OpenBtn label={G.openDisplay} onClick={open.display} />
         </Stack>
-      )
-    },
-    {
-      id: 'model', title: '模型',
-      body: () => (
+      );
+      case 'model': return (
         <Stack>
           <Intro>{G.modelPageIntro}</Intro>
           {MODEL_TAB ? <ModelPicker t={MODEL_TAB} st={st} act={act} withItems={false} /> : <Intro>{G.presetDegrade}</Intro>}
         </Stack>
-      )
-    },
-    ...(layersOrdered.length ? layersOrdered.map((t): Step => ({
-      id: 'layer:' + plain(t.name), title: plain(t.name),
-      aside: defaults ? <Button variant="ghost" size="sm" onClick={() => restore(t)}>{G.restoreDefaults}</Button> : undefined,
-      body: () => (
-        <Stack>
-          {layerIntro[plain(t.name)] ? <Intro>{layerIntro[plain(t.name)]}</Intro> : null}
-          {defaults ? <Intro>{G.layerDefaultHint}</Intro> : null}
-          <LayerBody t={t} st={st} act={act} defaults={defaults} G={G} />
-        </Stack>
-      )
-    })) : [{ id: 'layers', title: '预设选项', body: () => <Intro>{G.presetDegrade}</Intro> }]),
-    {
-      id: 'message', title: G.messageTitle,
-      body: () => (
+      );
+      case 'layers': return <Intro>{G.presetDegrade}</Intro>;
+      case 'message': return (
         <Stack>
           <Intro>{G.messageIntro}</Intro>
           <SampleMessage />
@@ -286,11 +319,8 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
           <Intro>{G.messageMore}</Intro>
           <OpenBtn label={G.openDisplay} onClick={open.display} />
         </Stack>
-      )
-    },
-    {
-      id: 'long', title: '长文与防护',
-      body: () => (
+      );
+      case 'long': return (
         <Stack>
           <SettingSection title={G.compressPageTitle}>
             <Intro>{G.compressPageIntro}</Intro>
@@ -319,21 +349,15 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
             ) : <Intro>{G.antitruncDegrade}</Intro>}
           </SettingSection>
         </Stack>
-      )
-    },
-    {
-      id: 'search', title: G.searchTitle,
-      body: () => (
+      );
+      case 'search': return (
         <Stack>
           <Intro>{G.searchIntro}</Intro>
           <Terms rows={G.searchHow} />
           <OpenBtn label={G.openSearch} onClick={open.toolbox ? () => open.toolbox!('search') : undefined} />
         </Stack>
-      )
-    },
-    {
-      id: 'pictures', title: G.pictureTitle,
-      body: () => (
+      );
+      case 'pictures': return (
         <Stack>
           <Intro>{G.pictureIntro}</Intro>
           <Terms rows={G.pictureRows} />
@@ -342,11 +366,8 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
             <Button size="sm" onClick={() => open.toolbox!('image')}>{G.openImage}</Button>
           </div> : null}
         </Stack>
-      )
-    },
-    {
-      id: 'tools', title: G.toolsTitle,
-      body: () => (
+      );
+      case 'tools': return (
         <Stack>
           <Intro>{G.toolsIntro}</Intro>
           <Terms rows={G.toolsList} />
@@ -355,11 +376,8 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
             <Button size="sm" onClick={() => open.toolbox!('update')}>{G.openUpdate}</Button>
           </div> : null}
         </Stack>
-      )
-    },
-    {
-      id: 'done', title: '完成',
-      body: () => {
+      );
+      case 'done': {
         const model = (MODEL_TAB?.models || []).find((m) => m.name === st.model);
         const lang = LANG ? LANG.items.find((x) => st.on[x.id]) : undefined;
         const chips = [
@@ -380,28 +398,9 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
           </Stack>
         );
       }
+      default: return null;
     }
-  ];
-
-  const go = (n: number): void => {
-    setI(n);
-    const w = body.current?.ownerDocument.defaultView || window;   /* 宿主窗口的 rAF：脚本 iframe 是隐藏的，它的 rAF 可能不触发 */
-    w.requestAnimationFrame(() => {
-      const el = body.current?.closest('[data-k-part="body"]'); if (el) { el.scrollTop = 0; }
-      /* 步骤列表自己滚时，让当前这一步留在列表的可见范围里 */
-      const nv = nav.current, cur = nv ? nv.querySelector('[aria-current]:not([aria-current="false"])') as HTMLElement | null : null;
-      if (nv && cur && nv.scrollHeight > nv.clientHeight) {
-        const t = cur.offsetTop - nv.offsetTop;
-        if (t < nv.scrollTop || t + cur.offsetHeight > nv.scrollTop + nv.clientHeight) { nv.scrollTop = Math.max(0, t - nv.clientHeight / 2 + cur.offsetHeight / 2); }
-      }
-    });
   };
-  const step = STEPS[Math.min(i, STEPS.length - 1)]!;
-  const last = i >= STEPS.length - 1;
-  const gate = step.id === 'disclaimer' && !confirmed;
-  const counter = fill(G.stepCounter, { n: i + 1, total: STEPS.length });
-  /* 确认前关不掉：没有关闭按钮，Esc / 下拉关闭只提示 */
-  const close = (completed: boolean): void => { if (!confirmed) { notify(G.disclaimerLockedToast); return; } onClose(completed); };
   const footer = (
     <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', alignItems: 'center', width: '100%' }}>
       {compact ? <span style={{ marginRight: 'auto', color: 'var(--k-on-muted)', fontSize: 'var(--k-fs-sm)' }}>{counter}</span> : null}
@@ -436,9 +435,9 @@ export function GuidePanel({ disclaimer, preset, skins, long = {}, live = [], co
         <div style={{ minWidth: 0 }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 'var(--k-gap-group)' }}>
             <h2 style={{ fontSize: 'var(--k-fs-xl)', margin: 0, flex: '1 1 auto' }}>{step.title}</h2>
-            {step.aside || null}
+            {step.tab && defaults ? <Button variant="ghost" size="sm" onClick={() => restore(step.tab!)}>{G.restoreDefaults}</Button> : null}
           </div>
-          {step.body()}
+          {renderStepBody()}
         </div>
       </div>
       {toast ? <Toast key={toast.n} message={toast.msg} onClose={() => setToast(null)} /> : null}

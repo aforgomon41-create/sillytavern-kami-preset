@@ -83,7 +83,23 @@ const DEFAULT_SETTINGS: WorldSettings = {
   allowHeroModelWrite: false, intimacyInject: 'auto', recentActiveWindow: 10
 };
 
-const CSS_COUNT_LIMIT = 240;   /* 列表一次最多渲染的数量，避免异常存档拖慢手机（正常体量远小于此） */
+// Render one screenful first. The button also works without IntersectionObserver.
+function Batch<T>({items, render, list = false}: {items: T[]; render: (item:T) => React.ReactNode; list?: boolean}) {
+  const [count, setCount] = React.useState(24);
+  const edge = React.useRef<HTMLSpanElement>(null);
+  const more = count < items.length;
+  React.useEffect(() => {
+    const el = edge.current, Observer = el?.ownerDocument.defaultView?.IntersectionObserver;
+    if (!more || !el || !Observer) return;
+    const observer = new Observer(entries => {
+      if (entries.some(e => e.isIntersecting)) setCount(n => n === count ? n + 24 : n);
+    }, {rootMargin:'180px'});
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [more,count]);
+  const next = more && <span ref={edge}><Button size="sm" variant="ghost" onClick={()=>setCount(count+24)}>加载更多</Button></span>;
+  return <>{items.slice(0,count).map(render)}{more && (list ? <li>{next}</li> : next)}</>;
+}
 
 /* ───────────────────────── 通用小工具 ───────────────────────── */
 
@@ -369,15 +385,15 @@ function normalizeData(raw: unknown): WorldData {
     world: r.world === true,
     characters,
     events,
-    stories,
+    stories, hasStories: !!r.hasStories || stories.length > 0,
     settings: normalizeSettings(r.settings),
     debug: isRecord(r.debug) ? r.debug : {}
   };
 }
 
-function safeSnapshot(api: WorldApi): WorldData {
+function safeSnapshot(api: WorldApi, page: string): WorldData {
   try {
-    return normalizeData(api.snapshot());
+    return normalizeData(api.snapshot(page === 'stories' || page === 'home',page));
   } catch (err) {
     return normalizeData({ ready: false, error: '读取世界档案失败：' + msgOf(err) });
   }
@@ -807,7 +823,8 @@ interface SheetProps {
   mode: Mode;
   /** hero：我的角色页看自己；codex：图鉴里看任意人物 */
   context: 'hero' | 'codex';
-  stories: PreparedStory[];
+  storyData: WorldData;
+  storyApi: WorldApi;
   chatId: string;
   onJump: (floor: number) => void;
   onEdit?: () => void;
@@ -855,7 +872,7 @@ function HexacoRadar({ personality }: { personality?: CharacterPersonality | und
   );
 }
 
-function CharacterSheet({ onBack, ch, characters, mode, context, stories, chatId, onJump, onEdit, editLabel, sequence = [], onPerson }: SheetProps): React.JSX.Element {
+function CharacterSheet({ onBack, ch, characters, mode, context, storyData, storyApi, chatId, onJump, onEdit, editLabel, sequence = [], onPerson }: SheetProps): React.JSX.Element {
   const [shown, setShown] = React.useState<Record<string, boolean>>({});
   const resetKey = [chatId, ch.id, mode, context].join('\u0001');
   React.useEffect(() => { setShown({}); }, [resetKey]);
@@ -930,7 +947,6 @@ function CharacterSheet({ onBack, ch, characters, mode, context, stories, chatId
     const c = characters.find((x) => x.id === id);
     return c ? displayName(c) : id + '（未建档）';
   };
-  const linkedStories = showStories ? stories.filter((s) => s.ids.includes(ch.id)) : [];
 
   const { api: art, close, openImage } = React.useContext(ArtContext);
   const [section, setSection] = React.useState(() => (resumeArt(art, chatId, ch.id) ? 'art' : 'now'));
@@ -943,11 +959,17 @@ function CharacterSheet({ onBack, ch, characters, mode, context, stories, chatId
     ...(art ? [['art', '配图']] : [])
   ] as string[][];
   const current = sections.some((s) => s[0] === section) ? section : 'now';
+  const linkedStories = React.useMemo(() => {
+    if (current !== 'stories' || !showStories || !storyData.world) return [];
+    const history = safeSnapshot(storyApi, 'stories');
+    if (history.chatId !== storyData.chatId) return [];
+    return prepareStories(history.stories.filter((story) => story.ids.includes(ch.id)));
+  }, [current, showStories, storyApi, storyData, ch.id]);
   const [initialFrame, setInitialFrame] = React.useState<ArtFrame>('avatar');
   const bust = useSheetImage(art, chatId, ch.id, 'bust', true);
   const full = useSheetImage(art, chatId, ch.id, 'full', true);
   const avatar = useSheetImage(art, chatId, ch.id, 'avatar', !bust && !full, ch.avatar);
-  const scene = useSheetImage(art, chatId, ch.id, 'scene', showStories && mode !== 'hero');
+  const scene = useSheetImage(art, chatId, ch.id, 'scene', current === 'stories' && showStories && mode !== 'hero');
   const [revealedScene, setRevealedScene] = React.useState<string | null>(null);
   const sceneOpen = mode === 'all' || (!!scene && revealedScene === scene.id);
   const navRef = React.useRef<HTMLElement>(null);
@@ -1216,7 +1238,7 @@ function CharacterSheet({ onBack, ch, characters, mode, context, stories, chatId
             </div>)}
             {linkedStories.length === 0 ? <p className="kwa-none">暂无关联的场外经历。</p> : (
               <div className="kwa-seq">
-                {linkedStories.slice(0, CSS_COUNT_LIMIT).map((s) => {
+                <Batch items={linkedStories} render={(s) => {
                   const open = storyRevealed(s.key);
                   if (!open) {
                     return (
@@ -1248,7 +1270,7 @@ function CharacterSheet({ onBack, ch, characters, mode, context, stories, chatId
                       <p className="kwa-story-text">{s.text || '（本则没有留下文字简述）'}</p>
                     </div>
                   );
-                })}
+                }} />
               </div>
             )}
           </section>
@@ -1703,7 +1725,6 @@ function HeroPage({ api, data, characters, mode, onSavedCharacter, notify, onJum
     );
   }
 
-  const stories = data.world?prepareStories(data.stories):[];
 
   return (
     <div className="kwa-page">
@@ -1714,7 +1735,7 @@ function HeroPage({ api, data, characters, mode, onSavedCharacter, notify, onJum
         />
       ) : (
         <CharacterSheet
-          onBack={()=>go('home')} key={data.chatId+mode+hero.id} ch={hero} characters={characters} mode={mode} context="hero" onPerson={id=>go('codex',id)} stories={stories} chatId={data.chatId}
+          onBack={()=>go('home')} key={data.chatId+mode+hero.id} ch={hero} characters={characters} mode={mode} context="hero" onPerson={id=>go('codex',id)} storyApi={api} storyData={data} chatId={data.chatId}
           onJump={onJump} onEdit={startEdit} editLabel="编辑档案"
         />
       )}
@@ -1804,9 +1825,11 @@ function CodexPage({ backRef,go,api, data, characters, mode, wide, seed, onSeedC
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const sorted = React.useMemo(() => sortCharacters(characters), [characters]);
+  const searchText = React.useMemo(() => new Map<WorldCharacter,string>(), [characters,mode]);
   const filtered = React.useMemo(() => {
     const q = query.trim().toLowerCase();
-    const list = sortCharacters(characters).filter((c) => {
+    const list = sorted.filter((c) => {
       const tier = (c.tier || '').trim();
       if (tier==='玩家角色')return false;
       if (tierFilter !== 'all' && tier !== tierFilter) { return false; }
@@ -1814,18 +1837,23 @@ function CodexPage({ backRef,go,api, data, characters, mode, wide, seed, onSeedC
       if (presentFilter === 'away' && c.present !== false) { return false; }
       if (presentFilter === 'unknown' && c.present !== undefined) { return false; }
       if (!q) { return true; }
-      const fields = [
-        c.name, c.id, ...(c.aliases || []), c.role, c.faction, tier, c.gender, c.age,
-        c.appearance, c.publicPersona, c.personality?.surface, c.personality?.speech
-      ];
-      if (mode === 'all' || c.present) { fields.push(AVAILABILITY_LABELS[normAvail(c.availability)], c.condition, c.mood, c.attire, c.location, c.action); }
-      if (mode === 'all') { fields.push(c.background, c.motivation, c.plan); }
-      return fields.some((f) => (f || '').toLowerCase().includes(q));
+      let text = searchText.get(c);
+      if (text === undefined) {
+        const fields = [
+          c.name, c.id, ...(c.aliases || []), c.role, c.faction, tier, c.gender, c.age,
+          c.appearance, c.publicPersona, c.personality?.surface, c.personality?.speech
+        ];
+        if (mode === 'all' || c.present) { fields.push(AVAILABILITY_LABELS[normAvail(c.availability)], c.condition, c.mood, c.attire, c.location, c.action); }
+        if (mode === 'all') { fields.push(c.background, c.motivation, c.plan); }
+        text = fields.join('\n').toLowerCase();
+        searchText.set(c,text);
+      }
+      return text.includes(q);
     });
     return list;
-  }, [characters, query, tierFilter, presentFilter, mode]);
+  }, [sorted, searchText, query, tierFilter, presentFilter, mode]);
 
-    const tiersInUse = React.useMemo(() => {
+  const tiersInUse = React.useMemo(() => {
     const set = new Set<string>();
     for (const c of characters) {
       const t = (c.tier || '').trim();
@@ -2028,7 +2056,7 @@ function CodexPage({ backRef,go,api, data, characters, mode, wide, seed, onSeedC
   } else if (selChar) {
     detailNode = (
       <CharacterSheet
-        onBack={onBack} key={data.chatId+mode+selChar.id} sequence={filtered} onPerson={onSelect} ch={selChar} characters={characters} mode={mode} context="codex" stories={data.world?prepareStories(data.stories):[]} chatId={data.chatId}
+        onBack={onBack} key={data.chatId+mode+selChar.id} sequence={filtered} onPerson={onSelect} ch={selChar} characters={characters} mode={mode} context="codex" storyApi={api} storyData={data} chatId={data.chatId}
         onJump={onJump} onEdit={() => onEdit(selChar.id)} editLabel="编辑档案"
       />
     );
@@ -2071,7 +2099,7 @@ function CodexPage({ backRef,go,api, data, characters, mode, wide, seed, onSeedC
               actions={<Button size="sm" variant="ghost" onClick={clearFilters}>清除筛选</Button>} />
           ) : (
             <div className="kwa-people" data-cards={cards} role="listbox" aria-label="人物列表">
-              {filtered.slice(0, CSS_COUNT_LIMIT).map((c) => {
+              <Batch items={filtered} key={JSON.stringify([query,tierFilter,presentFilter])} render={(c) => {
                 const active = !editing && selId === c.id;
                 const role = (c.role || '').trim();
                 const loc = mode==='all'||c.present ? (c.location || '').trim() : '';
@@ -2090,7 +2118,7 @@ function CodexPage({ backRef,go,api, data, characters, mode, wide, seed, onSeedC
                     {c.present !== undefined ? <span className="kwa-presence" data-present={c.present ? 'true' : 'false'}>{c.present ? '在场' : '离场'}</span> : null}
                   </button>
                 );
-              })}
+              }} />
             </div>
           )}
         </div>
@@ -2152,27 +2180,30 @@ function EventsPage({ api, data, characters, mode, onJump: _unusedJump, notify }
 
   const canEdit = mode !== 'hero';
   const events = data.events;
-  const base = canEdit ? events : events.filter((e) => e.visibility === 'known');
-  const isMaskedHidden = (e: WorldEvent): boolean => mode === 'mask' && e.visibility === 'hidden' && revealed[e.id] !== true;
+  const { base, isMaskedHidden, ordered, byStatus, maskedCount } = React.useMemo(() => {
+    const base = canEdit ? events : events.filter((e) => e.visibility === 'known');
+    const isMaskedHidden = (e: WorldEvent): boolean => mode === 'mask' && e.visibility === 'hidden' && revealed[e.id] !== true;
 
-  const openEvents = base.filter((e) => !isMaskedHidden(e) && (statusFilter === 'all' || e.status === statusFilter));
-  openEvents.sort((a, b) => {
-    const r = STATUS_RANK[a.status] - STATUS_RANK[b.status];
-    if (r !== 0) { return r; }
-    const ra = a.maxSteps > 0 ? a.progress / a.maxSteps : 0;
-    const rb = b.maxSteps > 0 ? b.progress / b.maxSteps : 0;
-    if (rb !== ra) { return rb - ra; }
-    return a.title.localeCompare(b.title, 'zh-Hans-CN');
-  });
-  const maskedEvents = base.filter((e) => isMaskedHidden(e));
-  const ordered = [...openEvents, ...maskedEvents];
+    const openEvents = base.filter((e) => !isMaskedHidden(e) && (statusFilter === 'all' || e.status === statusFilter));
+    openEvents.sort((a, b) => {
+      const r = STATUS_RANK[a.status] - STATUS_RANK[b.status];
+      if (r !== 0) { return r; }
+      const ra = a.maxSteps > 0 ? a.progress / a.maxSteps : 0;
+      const rb = b.maxSteps > 0 ? b.progress / b.maxSteps : 0;
+      if (rb !== ra) { return rb - ra; }
+      return a.title.localeCompare(b.title, 'zh-Hans-CN');
+    });
+    const maskedEvents = base.filter((e) => isMaskedHidden(e));
+    const ordered = [...openEvents, ...maskedEvents];
 
-  /* 概览：防剧透模式下，尚未揭示的暗线不计入状态分布，只计「待揭示」数量；主角视角不显示概览。 */
-  const revealedOrKnown = events.filter((e) => e.visibility === 'known' || (mode === 'all') || revealed[e.id] === true);
-  const byStatus: Record<EventStatus, number> = { active: 0, dormant: 0, resolved: 0 };
-  for (const e of revealedOrKnown) { byStatus[e.status] += 1; }
-  const maskedCount = mode === 'mask' ? events.filter((e) => e.visibility === 'hidden' && revealed[e.id] !== true).length : 0;
+    /* 概览：防剧透模式下，尚未揭示的暗线不计入状态分布，只计「待揭示」数量；主角视角不显示概览。 */
+    const revealedOrKnown = events.filter((e) => e.visibility === 'known' || (mode === 'all') || revealed[e.id] === true);
+    const byStatus: Record<EventStatus, number> = { active: 0, dormant: 0, resolved: 0 };
+    for (const e of revealedOrKnown) { byStatus[e.status] += 1; }
+    const maskedCount = mode === 'mask' ? events.filter((e) => e.visibility === 'hidden' && revealed[e.id] !== true).length : 0;
 
+    return { base, isMaskedHidden, ordered, byStatus, maskedCount };
+  }, [events, mode, revealed, statusFilter, canEdit]);
   const nameOf = (id: string): string => {
     const c = characters.find((x) => x.id === id);
     return c ? displayName(c) : id + '（未建档）';
@@ -2299,7 +2330,7 @@ function EventsPage({ api, data, characters, mode, onJump: _unusedJump, notify }
         )
       ) : (
         <ul className="kwa-events">
-          {ordered.slice(0, CSS_COUNT_LIMIT).map((e) => {
+          <Batch items={ordered} list key={statusFilter} render={(e) => {
             const masked = isMaskedHidden(e);
             if (masked) {
               return (
@@ -2378,7 +2409,7 @@ function EventsPage({ api, data, characters, mode, onJump: _unusedJump, notify }
                 ) : null}
               </li>
             );
-          })}
+          }} />
         </ul>
       )}
 
@@ -2474,21 +2505,24 @@ function StoriesPage({ go,api: _api, data, characters, mode, onJump, onModeChang
   React.useEffect(() => { setQuery(''); setCharFilter('all'); setFloorQuery(''); }, [data.chatId]);
 
   const prepared = React.useMemo(() => prepareStories(data.stories), [data.stories]);
-  const validChar = charFilter !== 'all' && characters.some((c) => c.id === charFilter) ? charFilter : 'all';
-  const nameOf = (id: string): string => {
-    const c = characters.find((x) => x.id === id);
-    return c ? displayName(c) : id + '（未建档）';
-  };
+  const names = React.useMemo(() => new Map(characters.map(c => [c.id, displayName(c)])), [characters]);
+  const validChar = names.has(charFilter) ? charFilter : 'all';
+  const nameOf = (id: string): string => names.get(id) ?? id + '（未建档）';
+  const search = React.useMemo(() => new Map<PreparedStory,string>(), [prepared, names]);
   const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const floorNumRaw = floorQuery.trim() === '' ? null : Number(floorQuery);
   const floorNum = floorNumRaw !== null && Number.isFinite(floorNumRaw) ? Math.round(floorNumRaw) : null;
-  const filtered = prepared.filter((s) => {
+  const filtered = React.useMemo(() => prepared.filter((s) => {
     if (validChar !== 'all' && !s.ids.includes(validChar)) { return false; }
     if (floorNum !== null && s.floor !== floorNum) { return false; }
     if (tokens.length === 0) { return true; }
-    const hay = [String(s.floor), '第' + s.floor + '楼', s.place, s.text, ...s.ids, ...s.ids.map(nameOf)].join('\n').toLowerCase();
+    let hay = search.get(s);
+    if (hay === undefined) {
+      hay = [String(s.floor), '第' + s.floor + '楼', s.place, s.text, ...s.ids, ...s.ids.map(nameOf)].join('\n').toLowerCase();
+      search.set(s,hay);
+    }
     return tokens.every((t) => hay.includes(t));
-  });
+  }), [search, prepared, validChar, floorNum, query]);
   const filtersActive = query.trim() !== '' || validChar !== 'all' || floorQuery.trim() !== '';
   const clearFilters = (): void => { setQuery(''); setCharFilter('all'); setFloorQuery(''); };
   const allRevealed = prepared.length > 0 && prepared.every((s) => shown['story:' + s.key] === true);
@@ -2555,7 +2589,7 @@ function StoriesPage({ go,api: _api, data, characters, mode, onJump, onModeChang
               actions={<Button size="sm" variant="ghost" onClick={clearFilters}>清除筛选</Button>} />
           ) : (
             <ul className="kwa-stories">
-              {filtered.slice(0, CSS_COUNT_LIMIT).map((s) => {
+              <Batch items={filtered} list key={JSON.stringify([query,validChar,floorQuery])} render={(s) => {
                 const key = 'story:' + s.key;
                 if (mode !== 'all' && shown[key] !== true) {
                   return (
@@ -2593,7 +2627,7 @@ function StoriesPage({ go,api: _api, data, characters, mode, onJump, onModeChang
                     <p className="kwa-story-text">{s.text || '（本则没有留下文字简述）'}</p>
                   </li>
                 );
-              })}
+              }} />
             </ul>
           )}
           <p className="kwa-footnote">阅读场外故事只改变你的了解，不会写入角色认知，也不会改动任何人的档案。需要让角色知情时，请到对应人物的「认知来源」里补充。</p>
@@ -2605,11 +2639,11 @@ function StoriesPage({ go,api: _api, data, characters, mode, onJump, onModeChang
 
 /* ───────────────────────── 推演设置 ───────────────────────── */
 
-function SettingsPage({ data, settingsView }: { data: WorldData; settingsView: React.ReactNode }): React.JSX.Element {
+function SettingsPage({ data, settingsView }: { data: WorldData; settingsView: React.ReactNode | ((data:WorldData)=>React.ReactNode) }): React.JSX.Element {
   const hasView = settingsView !== null && settingsView !== undefined && settingsView !== false;
   return (
     <div className="kwa-page">
-      {hasView ? <div className="kwa-settings">{settingsView}</div> : (
+      {hasView ? <div className="kwa-settings">{typeof settingsView === "function" ? settingsView(data) : settingsView}</div> : (
         <EmptyState icon="settings" title="推演设置暂未接入"
           description="调用方没有传入设置页内容。世界档案、人物图鉴、环境事件与场外故事仍可照常使用。" />
       )}
@@ -2681,10 +2715,10 @@ function Overview({ data, characters, mode, go }: PageProps): React.JSX.Element 
             {player?<CoverThumb ch={player} face/>:<MediaCover variant="avatar" initial="+"/>}
             <strong>{player?displayName(player):'创建主角'}</strong>
           </button>
-          {cast&&people.slice(0,CSS_COUNT_LIMIT).map(c=>
+          {cast&&<Batch items={people} render={c=>
             <button key={c.id} type="button" onClick={()=>go('codex',c.id)}>
               <CoverThumb ch={c} face/><strong>{displayName(c)}</strong>
-            </button>)}
+            </button>} />}
         </div>
         {storyBlock}
       </div>}
@@ -2700,7 +2734,7 @@ export interface WorldArchiveProps {
   /** 打开时预先选中的人物编号（会进入人物图鉴并打开详情）；主角视角下忽略。 */
   initialId?: string;
   /** 推演设置页的内容，由调用方传入。 */
-  settingsView: React.ReactNode;
+  settingsView: React.ReactNode | ((data:WorldData)=>React.ReactNode);
 }
 
 export function WorldArchive({ api, initialId: requestedId, initialPage, settingsView, onClose, closeRequest }: WorldArchiveProps): React.JSX.Element {
@@ -2731,7 +2765,7 @@ export function WorldArchive({ api, initialId: requestedId, initialPage, setting
     };
   }, [api]);
 
-  const data = React.useMemo(() => safeSnapshot(api), [api, tick]);
+  const data = React.useMemo(() => safeSnapshot(api,tab), [api, tick, tab]);
   const mode = data.settings.mode;
   const hasSettings = settingsView !== null && settingsView !== undefined && settingsView !== false;
 
@@ -2755,23 +2789,14 @@ export function WorldArchive({ api, initialId: requestedId, initialPage, setting
       if(mode!=='hero') list.push({ key: 'codex', label: '人物图鉴' });
     }
     if (data.world) list.push({ key: 'events', label: '环境事件' });
-    if (mode!=='hero' && data.archive && data.world && (data.settings.actors>0 || data.stories.length)) {
+    if (mode!=='hero' && data.archive && data.world && (data.settings.actors>0 || data.hasStories)) {
       list.push({ key: 'stories', label: '场外故事' });
     }
     if (hasSettings) { list.push({ key: 'settings', label: '推演设置' }); }
     return list;
-  }, [data.archive, data.world, data.settings.actors, data.stories.length, hasSettings, mode]);
+  }, [data.archive, data.world, data.settings.actors, data.hasStories, hasSettings, mode]);
 
   const activeTab = tabs.some((t) => t.key === tab) ? tab : (tabs[0]?.key ?? '');
-
-  React.useLayoutEffect(()=>{
-    const node=containerRef.current;
-    if(!node)return;
-    const body=node.querySelector<HTMLElement>('.kwa-body');
-    if(!body)return;
-    const stories=body.querySelector<HTMLElement>('.kwa-history');
-    body.scrollTop=activeTab==='stories'&&stories?stories.getBoundingClientRect().top-body.getBoundingClientRect().top:0;
-  },[activeTab,data.chatId]);
 
   /* 页签失效（例如模块被关掉）时把状态同步到第一个可用页签 */
   React.useEffect(() => {
@@ -2911,32 +2936,17 @@ export function WorldArchive({ api, initialId: requestedId, initialPage, setting
     api, data, characters, mode, wide, onSavedCharacter, notify, onJump, onModeChange, go, onDirtyChange: handleDirtyChange
   };
 
-  const tabItems = tabs.map((t) => {
-    let content: React.ReactNode = null;
-    switch (t.key) {
-      case 'home':
-        content = <Overview key={data.chatId+':'+mode} {...common}/>;
-        break;
-      case 'hero':
-        content = <HeroPage {...common} />;
-        break;
-      case 'codex':
-        content = <CodexPage {...common} backRef={backRef} seed={seed} onSeedConsumed={onSeedConsumed} />;
-        break;
-      case 'events':
-        content = <EventsPage {...common} />;
-        break;
-      case 'stories':
-        content = <StoriesPage {...common} />;
-        break;
-      case 'settings':
-        content = <SettingsPage data={data} settingsView={settingsView} />;
-        break;
-      default:
-        content = null;
+  function renderPage(): React.ReactNode {
+    switch (activeTab) {
+      case 'home': return <Overview key={mode} {...common}/>;
+      case 'hero': return <HeroPage {...common} />;
+      case 'codex': return <CodexPage {...common} backRef={backRef} seed={seed} onSeedConsumed={onSeedConsumed} />;
+      case 'events': return <EventsPage {...common} />;
+      case 'stories': return <section className="kwa-history"><StoriesPage {...common} /></section>;
+      case 'settings': return <SettingsPage data={data} settingsView={settingsView} />;
+      default: return null;
     }
-    return { value: t.key, label: t.label, content };
-  });
+  }
 
   let inner: React.ReactNode;
   if (!data.ready) {
@@ -2997,11 +3007,8 @@ export function WorldArchive({ api, initialId: requestedId, initialPage, setting
             <Button size="sm" variant="ghost" onClick={retry}>重试</Button>
           </div>
         ) : null}
-        <div className="kwa-body" key={data.chatId+(['events','stories'].includes(activeTab)?'simulation':activeTab)}>
-          {['events','stories'].includes(activeTab)?<>
-            {tabItems.find(t=>t.value==='events')?.content}
-            {tabs.some(t=>t.key==='stories')&&<section className="kwa-history"><h3>场外故事</h3>{tabItems.find(t=>t.value==='stories')?.content}</section>}
-          </>:tabItems.find(t=>t.value===activeTab)?.content}
+        <div className="kwa-body" key={data.chatId+':'+activeTab} data-world-page={activeTab}>
+          {renderPage()}
         </div>
         </div>
       </>

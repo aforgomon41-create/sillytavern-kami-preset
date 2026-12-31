@@ -141,7 +141,7 @@ export class SkinManager {
     };
   }
 
-  setScheme(scheme: string): void { this.change((s) => { (s.perSkin[s.skin] ||= {}).scheme = scheme; }); }
+  setScheme(scheme: string): void { if (this.effectiveScheme() === scheme) return; this.change((s) => { (s.perSkin[s.skin] ||= {}).scheme = scheme; }); }
   setGlobal(patch: Partial<StoredSettings['global']>): void { this.change((s) => { s.global = sanitizeStored({ ...s, global: { ...s.global, ...patch } }, s.skin).global; }); }
   setEffect(id: string, on: boolean): void {
     this.change((s) => {
@@ -153,6 +153,7 @@ export class SkinManager {
     });
   }
   setParam(id: string, value: string | number): void {
+    if (this.state.perSkin[this.state.skin]?.params?.[id] === value) return;
     this.change((s) => {
       const per = (s.perSkin[s.skin] ||= {});
       per.params = { ...per.params, [id]: value };

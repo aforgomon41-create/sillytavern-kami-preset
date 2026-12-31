@@ -3,7 +3,7 @@
    开关、变量、模型、自定义文风都走本脚本原来的写入路径（单选联动、对话模式联动、模型闸门不变）。
    变化通知与 40 号其他桥共用 toolsNotify（refresh / 写入成功后都会叫）。 */
 export function presetFlat(t) { return String(t || '').replace(/\s+/g, ' ').trim(); }
-  var presetCache = null;
+  var presetCache = null, presetStyleCache = null;
   function presetView() {
     if (presetCache && presetCache.ver === toolsVer) { return presetCache.data; }
     var raw = readTree();
@@ -173,7 +173,13 @@ export function presetFlat(t) { return String(t || '').replace(/\s+/g, ' ').trim
           return { ok: false, msg: '二次处理服务未就绪' };
         } catch (e) { return { ok: false, msg: String(e) }; }
       },
-      customStyles: function (anchorCards) { return readCustomStyleState({ anchorCards: anchorCards || null }); },
+      customStyles: function (anchorCards) {
+        var anchors = anchorCards || null;
+        if (!anchors && presetStyleCache && presetStyleCache.ver === toolsVer) { return presetStyleCache.data; }
+        var data = readCustomStyleState({ anchorCards: anchors });
+        if (!anchors) { presetStyleCache = { ver: toolsVer, data: data }; }
+        return data;
+      },
       applyCustomStyles: function (req) {
         return Promise.resolve(applyCustomStyles(req)).then(function (r) { refresh(false); toolsNotify(); return r; },
           function (e) { toolsNotify(); return { ok: false, code: 'APPLY_FAIL', detail: (e && e.message) || String(e) }; });

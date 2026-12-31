@@ -187,6 +187,8 @@ interface SceneState {
   sky?: HTMLCanvasElement | null;
   edgeBand?: { height: number; opacity: number };
   trail?: CanvasGradient;
+  backdrop?: CanvasGradient;
+  beam?: CanvasGradient;
   dead: boolean;
   /** frost / cold：屏幕边缘结霜贴图（按场景尺寸预渲染一次） */
   frostSheet?: HTMLCanvasElement | null;
@@ -1085,12 +1087,15 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, s: SceneState): void {
     const gx = w * 0.92, gy = -h * 0.02;
     const rad = Math.min(Math.max(w, h) / Math.sqrt(3), Math.min(w, h)) * (sun ? 0.66 : 0.48);
     const topA = (sun ? 0.31 : 0.18) * Math.sqrt(WEATHER_LEVEL_SCALE[s.level]) / 3;
-    const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
-    grad.addColorStop(0, rgba(c, topA));
-    grad.addColorStop(0.3, rgba(c, topA * 0.36));
-    grad.addColorStop(0.62, rgba(c, topA * 0.08));
-    grad.addColorStop(1, rgba(c, 0));
-    ctx.fillStyle = grad;
+    if (!s.backdrop) {
+      const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
+      grad.addColorStop(0, rgba(c, topA));
+      grad.addColorStop(0.3, rgba(c, topA * 0.36));
+      grad.addColorStop(0.62, rgba(c, topA * 0.08));
+      grad.addColorStop(1, rgba(c, 0));
+      s.backdrop = grad;
+    }
+    ctx.fillStyle = s.backdrop;
     ctx.fillRect(0, 0, w, h);
     ctx.save();
     ctx.translate(gx, gy);
@@ -1100,10 +1105,12 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, s: SceneState): void {
       const len = rad * (i % 2 ? 0.53 : 0.76);
       const spread = len * (i % 2 ? 0.15 : 0.067);
       ctx.scale(spread, len);
-      const beam = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
-      beam.addColorStop(0, rgba(c, topA * 0.54));
-      beam.addColorStop(1, rgba(c, 0));
-      ctx.fillStyle = beam;
+      if (!s.beam) {
+        s.beam = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+        s.beam.addColorStop(0, rgba(c, topA * 0.54));
+        s.beam.addColorStop(1, rgba(c, 0));
+      }
+      ctx.fillStyle = s.beam;
       ctx.fillRect(-1, -1, 2, 2);
       ctx.restore();
     }
@@ -1111,20 +1118,26 @@ function drawBackdrop(ctx: CanvasRenderingContext2D, s: SceneState): void {
   } else if (s.family === 'moon') {
     /* 月夜：小一圈的右上角月晕 + 小月盘；不再铺出一大片亮雾 */
     const gx = w * 0.86, gy = h * 0.11, rad = Math.max(w, h) * 0.42;
-    const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
-    grad.addColorStop(0, rgba(mix(palette.tint, { r: 255, g: 255, b: 255 }, 0.35), 0.15));
-    grad.addColorStop(0.32, rgba(palette.tint, 0.045));
-    grad.addColorStop(1, rgba(palette.tint, 0));
-    ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
+    if (!s.backdrop) {
+      const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
+      grad.addColorStop(0, rgba(mix(palette.tint, { r: 255, g: 255, b: 255 }, 0.35), 0.15));
+      grad.addColorStop(0.32, rgba(palette.tint, 0.045));
+      grad.addColorStop(1, rgba(palette.tint, 0));
+      s.backdrop = grad;
+    }
+    ctx.fillStyle = s.backdrop; ctx.fillRect(0, 0, w, h);
     ctx.fillStyle = rgba(mix(palette.tint, { r: 255, g: 255, b: 255 }, 0.65), 0.16);
     ctx.beginPath(); ctx.arc(gx, gy, Math.min(w, h) * 0.026, 0, TAU); ctx.fill();
   } else if (s.family === 'heat') {
     const gx = w * 0.5, gy = h * 1.02, rad = Math.max(w, h) * 0.8;
-    const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
-    grad.addColorStop(0, rgba(palette.tint, 0.16));
-    grad.addColorStop(0.5, rgba(palette.tint, 0.06));
-    grad.addColorStop(1, rgba(palette.tint, 0));
-    ctx.fillStyle = grad; ctx.fillRect(0, 0, w, h);
+    if (!s.backdrop) {
+      const grad = ctx.createRadialGradient(gx, gy, 0, gx, gy, rad);
+      grad.addColorStop(0, rgba(palette.tint, 0.16));
+      grad.addColorStop(0.5, rgba(palette.tint, 0.06));
+      grad.addColorStop(1, rgba(palette.tint, 0));
+      s.backdrop = grad;
+    }
+    ctx.fillStyle = s.backdrop; ctx.fillRect(0, 0, w, h);
   }
 }
 
@@ -1343,6 +1356,7 @@ function drawScene(ctx: CanvasRenderingContext2D, s: SceneState, doc: Document, 
 
 export interface WeatherFxOptions {
   motion: () => WeatherMotion;
+  generating?: () => boolean;
   /** 下面三个一般不用传：默认从 localStorage / 系统媒体查询读（测试与预览可覆盖） */
   enabled?: () => boolean;
   level?: () => WeatherLevel;
@@ -1365,6 +1379,8 @@ export class WeatherFx {
   private key = '';
   private raf = 0;
   private lastTs = 0;
+  private mobile = false;
+  private slow = false;
   private disposed = false;
   private state: WeatherFxState = 'idle';
   private w = 0;
@@ -1532,6 +1548,7 @@ export class WeatherFx {
     const h = Math.min(4096, Math.max(1, host.clientHeight || this.win.innerHeight || 1));
     const coarse = !!(this.win.matchMedia && this.win.matchMedia('(pointer: coarse)').matches);
     const mobile = this.isMobile(w, coarse);
+    this.mobile = mobile;
     const frosty = !mobile && !['地下','太空','水下'].includes(sig.environment || '') && (sig.kind === 'frost' || sig.kind === 'cold');
     if (frosty) {
       const blur = sig.kind === 'frost' ? 3.2 : 1.8;
@@ -1551,6 +1568,7 @@ export class WeatherFx {
     const dpr = mobile ? 1 : Math.min(1.5, Math.max(1, this.win.devicePixelRatio || 1));
     const key = JSON.stringify([sig.kind,sig.label,sig.atmosphere,sig.environment,sig.night,sig.season,level,w,h,dpr,palette]);
     if (key !== this.key) {
+      this.stopLoop(); // Draw the new scene immediately, independent of the old frame budget.
       this.releaseScene();
       this.clearSprites();
       this.key = key;
@@ -1562,6 +1580,8 @@ export class WeatherFx {
         this.ctx.clearRect(0, 0, w, h);
       }
       this.scenes = composeAtmosphere(sig,level,w,h,palette,coarse);
+      this.slow = this.scenes.every(s => ['fog','haze','cloud','sun','moon','cold','frost','heat'].includes(s.family)
+        && !s.lightning && !s.windowRain);
       this.box.setAttribute('data-kami-weather-layers',this.scenes.map(s=>s.kind).join(' '));
       this.box.setAttribute('data-kami-weather-particles', String(this.scenes.reduce((sum,s)=>sum+s.particles.length,0)));
     }
@@ -1572,15 +1592,29 @@ export class WeatherFx {
   private startLoop(): void {
     if (this.raf || this.disposed) { return; }
     this.lastTs = 0;
+    // Preserve simulated speed on 60/90/120 Hz displays, even when drawing every other frame.
+    let next = 0, sample = 0, cost = 0, busy = false, underLoad = false;
     const tick = (ts: number): void => {
       this.raf = 0;
       if (this.disposed || this.state !== 'playing' || !this.scenes.length || !this.ctx) { return; }
+      if (ts + 0.8 < next) { this.raf = this.win.requestAnimationFrame(tick); return; }
+      if (ts >= sample) {
+        sample = ts + 500;
+        busy = !!this.o.generating?.();
+        if (cost > 11) underLoad = true;
+        else if (cost < 6) underLoad = false;
+      }
+      const fps = underLoad ? (this.mobile ? 24 : 30) : this.mobile || this.slow || busy ? 30 : 60;
+      const interval = 1000 / fps;
+      next = (next && ts - next < interval ? next : ts) + interval;
+      const start = this.win.performance.now();
       const dt = this.lastTs ? Math.min(0.05, Math.max(0, (ts - this.lastTs) / 1000)) : 0.016;
       this.lastTs = ts;
       for (const scene of this.scenes) {
         updateScene(scene,dt);
         drawScene(this.ctx,scene,this.doc,this.sprites,scene===this.scenes[0]);
       }
+      cost = 0.85 * cost + 0.15 * (this.win.performance.now() - start);
       this.raf = this.win.requestAnimationFrame(tick);
     };
     this.raf = this.win.requestAnimationFrame(tick);

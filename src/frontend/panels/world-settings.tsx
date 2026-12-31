@@ -1,6 +1,6 @@
 import * as React from 'react';
 import { Panel, CollapseCard, Field, Segmented, SettingRow, Slider, Switch, TextArea, TextField } from '../ds';
-import type { IntimacyInjectMode, WorldApi, WorldSettings } from './world-types';
+import type { IntimacyInjectMode, WorldApi, WorldSettings, WorldData } from './world-types';
 import { WorldArchive } from './world-archive';
 
 type Props={api:WorldApi;initialId?:string;initialPage?:string;onClose?:()=>void};
@@ -11,7 +11,7 @@ export function WorldPanel(props:Props & {onClose:()=>void}) {
   </Panel>;
 }
 export function WorldView({api,initialId,initialPage,onClose,closeRequest}:Props & {closeRequest?:React.MutableRefObject<(()=>void)|null>}):React.JSX.Element {
-  return <WorldArchive api={api} onClose={onClose} closeRequest={closeRequest} {...(initialPage?{initialPage}:{})} {...(initialId ? {initialId} : {})} settingsView={<Settings api={api}/>}/>;
+  return <WorldArchive api={api} onClose={onClose} closeRequest={closeRequest} {...(initialPage?{initialPage}:{})} {...(initialId ? {initialId} : {})} settingsView={data=><Settings api={api} data={data}/>}/>;
 }
 
 function Numeric({label,value,max,min=0,step=1,commit}:{label:string;value:number;min?:number;max:number;step?:number;commit:(v:number)=>void}) {
@@ -21,10 +21,8 @@ function Numeric({label,value,max,min=0,step=1,commit}:{label:string;value:numbe
       value={draft} onValueChange={set} onValueCommit={commit}/></div></div>;
 }
 
-function Settings({api}:{api:WorldApi}) {
-  const [,refresh]=React.useReducer((v:number)=>v+1,0);
-  React.useEffect(()=>api.subscribe(refresh),[api]);
-  const data=api.snapshot(false), s=data.settings;
+function Settings({api,data}:{api:WorldApi;data:WorldData}) {
+  const s=data.settings;
   const [error,setError]=React.useState('');
   function change(p:Partial<WorldSettings>) { api.configure(p); setError(''); }
   function scalar(key:keyof WorldSettings,label:string,max:number,step=1,min=0) {

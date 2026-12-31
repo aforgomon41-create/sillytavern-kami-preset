@@ -334,9 +334,13 @@ export interface ImageGenState {
 export interface ImageDbBridge {
   stats(): Promise<ImageDbStats>;
   requestPersist(): Promise<boolean>;
-  listImages(opts?: { chatId?: string; charRef?: string; ungroupedOnly?: boolean; limit?: number; offset?: number }): Promise<{ total: number; items: ImageMetaItem[] }>;
+  listImages(opts?: { chatId?: string; charRef?: string; ungroupedOnly?: boolean; includePreviews?: boolean; galleryId?: string; limit?: number; offset?: number }): Promise<{ total: number; items: ImageMetaItem[] }>;
   getImage(id: string): Promise<Record<string, unknown> | null>;
-  ensureImageUrl(id: string): Promise<string>;
+  getImageMeta?(id: string): Promise<ImageMetaItem | null>;
+  ensureImageUrl(id: string, opts?: { variant?: 'thumb' | 'full'; thumb?: boolean }): Promise<string>;
+  ensureImageThumbUrl?(id: string): Promise<string>;
+  retainImageUrl?(id: string, opts?: { variant?: 'thumb' | 'full'; thumb?: boolean }): Promise<string>;
+  releaseImageUrl?(url: string): void;
   deleteImages(ids: string[], opts?: { forceProtected?: boolean }): Promise<{ deletedCount: number; skippedProtectedCount: number }>;
   clearCache(opts?: { chatId?: string }): Promise<{ deletedCount: number; freedBytes: number; skippedProtectedCount: number }>;
   listGalleries(): Promise<GalleryItem[]>;
@@ -349,7 +353,7 @@ export interface ImageDbBridge {
   download(id: string): Promise<boolean>;
 }
 export interface ImageGenBridge {
-  get(): ImageGenState;
+  get(section?: 'overview' | 'artist' | 'characters' | 'wardrobe' | 'gallery'): ImageGenState;
   configure(patch: Record<string, unknown>): void;
   setLinkedPostProc(on: boolean): void | { ok: boolean; msg?: string };
   isPresetText2ImgOn(): boolean;

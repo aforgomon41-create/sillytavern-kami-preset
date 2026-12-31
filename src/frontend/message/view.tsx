@@ -102,13 +102,20 @@ function Fold({ open, id, children }: { open: boolean; id: string; children: Rea
 /** 思维链头部的原生操作：思维链存在酒馆原生思维链块里时，编辑 / 删除交给酒馆自己的按钮（用户：原生入口要保留） */
 export interface ThinkActions { edit?: () => void; remove?: () => void }
 
-export function MsgThink({ text, streaming, thinker = '奈亚子', actions, slotted }: {
+export function MsgThink({ text, streaming, thinker = '奈亚子', actions, slotted, onOpen }: {
   text: string; streaming: boolean; thinker?: string; actions?: ThinkActions;
   /** 内容由宿主的页面 DOM 经 slot 提供（酒馆里：酒馆渲染、统一管线）；否则用内置的 Markdown 渲染（预览） */
   slotted?: boolean;
+  /** 第一次展开时通知宿主补排内容（收起期间不排版，长思维链不再每次扫描都重排） */
+  onOpen?: () => void;
 }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
   const [raw, setRaw] = React.useState(false);
+  /* 展开过一次后内容一直留在 DOM 里，收起仍用原来的过渡动画 */
+  const [seen, setSeen] = React.useState(false);
+  React.useEffect(() => { if (open && !seen) { setSeen(true); } }, [open, seen]);
+  /* 展开状态提交到 DOM（data-state="open"）后再通知宿主补排，宿主才能看到已展开 */
+  React.useEffect(() => { if (open) { onOpen?.(); } }, [open]);
   const id = React.useId();
   const thinkLive = useFlavor('think.live', '{name}思考中', { name: thinker });
   const thinkDone = useFlavor('think.done', '{name}思考了', { name: thinker });
@@ -135,7 +142,9 @@ export function MsgThink({ text, streaming, thinker = '奈亚子', actions, slot
         ) : null}
       </div>
       <Fold open={open} id={id}>
-        {raw ? <pre {...part('raw')}>{text}</pre> : slotted ? <slot name="content" /> : <div {...part('markdown')} data-k-content="think"><Markdown text={text} /></div>}
+        {open || seen
+          ? (raw ? <pre {...part('raw')}>{text}</pre> : slotted ? <slot name="content" /> : <div {...part('markdown')} data-k-content="think"><Markdown text={text} /></div>)
+          : null}
       </Fold>
     </section>
   );
@@ -143,8 +152,11 @@ export function MsgThink({ text, streaming, thinker = '奈亚子', actions, slot
 
 /* ───────── 搜索资料 ───────── */
 
-export function MsgSearch({ records, pending, slotted }: { records: SearchRecord[]; pending: boolean; slotted?: boolean }): React.JSX.Element {
+export function MsgSearch({ records, pending, slotted, onOpen }: { records: SearchRecord[]; pending: boolean; slotted?: boolean; onOpen?: () => void }): React.JSX.Element {
   const [open, setOpen] = React.useState(false);
+  const [seen, setSeen] = React.useState(false);
+  React.useEffect(() => { if (open && !seen) { setSeen(true); } }, [open, seen]);
+  React.useEffect(() => { if (open) { onOpen?.(); } }, [open]);
   const id = React.useId();
   const sources = records.flatMap((r) => r.sources);
   const searchDone = useFlavor('search.done', '参考了 {n} 个来源', { n: sources.length });
@@ -164,7 +176,7 @@ export function MsgSearch({ records, pending, slotted }: { records: SearchRecord
       </button>
       </div>
       <Fold open={open} id={id}>
-          {slotted ? <slot name="content" /> : records.map((r, ri) => {
+          {!(open || seen) ? null : slotted ? <slot name="content" /> : records.map((r, ri) => {
             const num = new Map(r.sources.map((s, i) => [s.id, i + 1]));
             return (
               <div key={ri} data-k-content="search">

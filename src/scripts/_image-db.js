@@ -1,10 +1,13 @@
-/* IndexedDB 生图仓库：三表引用结构
- * - images:    原图 Blob + 缩略图 Blob + 完整生成快照（Prompt / Seed / 参数 / 画师串 / 尺寸）
- * - slots:     每个插图槽位保存【全部重 roll 历史列表】+ 当前选中项（支持删除任意单张）
- * - galleries: 多个自定义相册（名称 / 简介 / 封面 / imageIds），清理缓存严格跳过所有相册图片！
+/* IndexedDB 生图仓库：四表引用结构（v4 起元数据与原图分表）
+ * - images:      只存元数据（尺寸 / 来源 / 标题 / 角色引用 / 生成快照 / 字节数），列表、统计与分页只读这一张表。
+ * - image_blobs: 原图 Blob + 缩略图 Blob，仅在显示某张图、预览或下载时按 id 读取。
+ * - slots:       每个插图槽位保存【全部重 roll 历史列表】+ 当前选中项（支持删除任意单张）。
+ * - galleries:   多个自定义相册（名称 / 简介 / 封面 / imageIds），清理缓存严格跳过所有相册图片！
+ * - tag_dicts:   词库元数据；tag_dict_entries 存词条数组，避免列表元数据时把几万条词条整表读回。
+ * 旧版 v3 数据在升级时原地拆分迁移；缺缩略图的旧图由服务层按需回退读取原图。
  * 零外部依赖，行首 export；支持传入自定义 indexedDB 工厂以便 Node 离线单测。 */
 var IMAGE_DB_NAME = 'kami-image-db-v1';
-var IMAGE_DB_VER = 3;
+var IMAGE_DB_VER = 4;
 
 function imgDbUid(prefix) {
   return (prefix || 'img') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
@@ -21,6 +24,21 @@ function blobBytes(b) {
   if (typeof b.byteLength === 'number') { return b.byteLength; }
   return 0;
 }
+function hasEmbeddedBlob(rec) {
+  return !!(rec && (Object.prototype.hasOwnProperty.call(rec, 'blob') || Object.prototype.hasOwnProperty.call(rec, 'thumbBlob')));
+}
+function tagMetaOnly(rec) {
+  return {
+    id: rec.id,
+    etag: rec.etag || '',
+    updatedAt: rec.updatedAt || 0,
+    source: rec.source || '',
+    count: typeof rec.count === 'number' ? rec.count : (Array.isArray(rec.entries) ? rec.entries.length : 0)
+  };
+}
+function indexUsable(store, name) {
+  return !!(store && typeof store.index === 'function' && (!store.indexNames || !store.indexNames.contains || store.indexNames.contains(name)));
+}
 
 export function createKamiImageDb(env) {
   env = env || {};
@@ -34,19 +52,30 @@ export function createKamiImageDb(env) {
     if (dbPromise) { return dbPromise; }
     dbPromise = new Promise(function (resolve, reject) {
       var req = dbFactory.open(dbName, IMAGE_DB_VER);
-      req.onupgradeneeded = function () {
+      req.onupgradeneeded = function (ev) {
         var db = req.result;
-        var tx = req.transaction;
+        var tx = req.transaction || null;
+        var oldVersion = (ev && typeof ev.oldVersion === 'number') ? ev.oldVersion : 0;
         var imgs;
         if (!db.objectStoreNames.contains('images')) {
           imgs = db.createObjectStore('images', { keyPath: 'id' });
-          imgs.createIndex('chatId', 'chatId', { unique: false });
-          imgs.createIndex('createdAt', 'createdAt', { unique: false });
-        } else {
+          if (typeof imgs.createIndex === 'function') {
+            try { imgs.createIndex('chatId', 'chatId', { unique: false }); } catch (e) { }
+            try { imgs.createIndex('createdAt', 'createdAt', { unique: false }); } catch (e) { }
+          }
+        } else if (tx) {
           imgs = tx.objectStore('images');
         }
-        if (imgs && typeof imgs.createIndex === 'function' && (!imgs.indexNames || !imgs.indexNames.contains('charRefs'))) {
-          imgs.createIndex('charRefs', 'charRefs', { unique: false, multiEntry: true });
+        if (imgs && typeof imgs.createIndex === 'function' && (!imgs.indexNames || !imgs.indexNames.contains || !imgs.indexNames.contains('charRefs'))) {
+          try { imgs.createIndex('charRefs', 'charRefs', { unique: false, multiEntry: true }); } catch (e) { }
+        }
+        if (imgs && imgs.indexNames && typeof imgs.indexNames.contains === 'function') {
+          if (!imgs.indexNames.contains('chatId')) imgs.createIndex('chatId','chatId');
+          if (!imgs.indexNames.contains('source')) imgs.createIndex('source','source');
+          if (!imgs.indexNames.contains('createdAt')) imgs.createIndex('createdAt','createdAt');
+        }
+        if (!db.objectStoreNames.contains('image_blobs')) {
+          db.createObjectStore('image_blobs', { keyPath: 'id' });
         }
         if (!db.objectStoreNames.contains('slots')) {
           db.createObjectStore('slots', { keyPath: 'slotKey' });
@@ -56,6 +85,45 @@ export function createKamiImageDb(env) {
         }
         if (!db.objectStoreNames.contains('tag_dicts')) {
           db.createObjectStore('tag_dicts', { keyPath: 'id' });
+        }
+        if (!db.objectStoreNames.contains('tag_dict_entries')) {
+          db.createObjectStore('tag_dict_entries', { keyPath: 'id' });
+        }
+        /* v3 -> v4：把旧记录里的原图/缩略图移入 image_blobs，图片表只留元数据。
+         * 迁移用游标链（在 onsuccess 内继续发请求），保持升级事务存活；
+         * 不支持游标的极简替身或全新库没有旧记录时直接跳过，读取路径仍兼容带内嵌 Blob 的旧记录。 */
+        if (tx && oldVersion > 0 && oldVersion < 4) {
+          var blobs = null, tagEntries = null;
+          try { blobs = tx.objectStore('image_blobs'); } catch (e) { }
+          if (imgs && blobs && typeof imgs.openCursor === 'function') {
+            var imgCur = imgs.openCursor();
+            imgCur.onsuccess = function () {
+              var cur = imgCur.result;
+              if (!cur) { return; }
+              var rec = cur.value;
+              if (hasEmbeddedBlob(rec)) {
+                blobs.put({ id: rec.id, blob: rec.blob || null, thumbBlob: rec.thumbBlob || null });
+                cur.update(metaOnly(rec, true));
+              }
+              cur.continue();
+            };
+          }
+          try { tagEntries = tx.objectStore('tag_dict_entries'); } catch (e) { }
+          var tds = null;
+          try { tds = tx.objectStore('tag_dicts'); } catch (e) { }
+          if (tds && tagEntries && typeof tds.openCursor === 'function') {
+            var tagCur = tds.openCursor();
+            tagCur.onsuccess = function () {
+              var cur = tagCur.result;
+              if (!cur) { return; }
+              var rec = cur.value;
+              if (rec && Array.isArray(rec.entries)) {
+                tagEntries.put({ id: rec.id, entries: rec.entries });
+                cur.update(tagMetaOnly(rec));
+              }
+              cur.continue();
+            };
+          }
         }
       };
       req.onsuccess = function () {
@@ -102,15 +170,18 @@ export function createKamiImageDb(env) {
     return set;
   }
 
-  function metaOnly(rec) {
+  function metaOnly(rec, keepBytes) {
     if (!rec) { return null; }
+    var total = keepBytes && typeof rec.bytes === 'number' && rec.bytes > 0
+      ? rec.bytes
+      : (rec.bytes && !hasEmbeddedBlob(rec) ? rec.bytes : (blobBytes(rec.blob) + blobBytes(rec.thumbBlob)));
     return {
       id: rec.id,
       mime: rec.mime,
       width: rec.width,
       height: rec.height,
-      bytes: rec.bytes || blobBytes(rec.blob),
-      thumbBytes: blobBytes(rec.thumbBlob),
+      bytes: total,
+      thumbBytes: typeof rec.thumbBytes === 'number' ? rec.thumbBytes : blobBytes(rec.thumbBlob),
       chatId: rec.chatId || '',
       mesIndex: typeof rec.mesIndex === 'number' ? rec.mesIndex : -1,
       swipeId: typeof rec.swipeId === 'number' ? rec.swipeId : 0,
@@ -120,6 +191,12 @@ export function createKamiImageDb(env) {
       promptSnapshot: rec.promptSnapshot || null,
       createdAt: rec.createdAt || 0
     };
+  }
+
+  function deleteImageRec(tx, id) {
+    var reqs = [idbWrap(tx.objectStore('images').delete(id))];
+    reqs.push(idbWrap(tx.objectStore('image_blobs').delete(id)));
+    return reqs;
   }
 
   function saveGeneratedImage(entry) {
@@ -146,8 +223,10 @@ export function createKamiImageDb(env) {
       promptSnapshot: entry.promptSnapshot || null,
       createdAt: now
     };
-    return withTx(['images', 'slots'], 'readwrite', async function (tx) {
-      await idbWrap(tx.objectStore('images').put(rec));
+    var meta = metaOnly(rec, true);
+    return withTx(['images', 'image_blobs', 'slots'], 'readwrite', async function (tx) {
+      await idbWrap(tx.objectStore('images').put(meta));
+      await idbWrap(tx.objectStore('image_blobs').put({ id: imageId, blob: entry.blob || null, thumbBlob: entry.thumbBlob || null }));
       var slot = null;
       if (slotKey) {
         var ss = tx.objectStore('slots');
@@ -161,13 +240,60 @@ export function createKamiImageDb(env) {
         slot.updatedAt = now;
         await idbWrap(ss.put(slot));
       }
-      return { image: metaOnly(rec), slot: slot };
+      return { image: meta, slot: slot };
     });
   }
 
+  /* 合并返回元数据与原图，仅供下载 / 复制 / 旧调用方按需读取单张。 */
   function getImage(id) {
-    return withTx(['images'], 'readonly', function (tx) {
-      return idbWrap(tx.objectStore('images').get(id));
+    return withTx(['images', 'image_blobs'], 'readonly', async function (tx) {
+      var pair = await Promise.all([
+        idbWrap(tx.objectStore('images').get(id)),
+        idbWrap(tx.objectStore('image_blobs').get(id))
+      ]);
+      var meta = pair[0], blobs = pair[1];
+      if (!meta && !blobs) { return undefined; }
+      var out = Object.assign({}, meta || { id: id });
+      if (blobs) {
+        out.blob = blobs.blob || null;
+        out.thumbBlob = blobs.thumbBlob || null;
+      } else if (meta) {
+        out.blob = meta.blob || null;
+        out.thumbBlob = meta.thumbBlob || null;
+      }
+      return out;
+    });
+  }
+
+  /* 只读元数据，不触碰原图。 */
+  function getImageMeta(id) {
+    return withTx(['images'], 'readonly', async function (tx) {
+      var rec = await idbWrap(tx.objectStore('images').get(id));
+      return rec ? metaOnly(rec, true) : null;
+    });
+  }
+
+  /* 按需读取单张载荷：variant='thumb' 优先缩略图；opts.fallbackFull 允许缺缩略图的旧图回退读原图。
+   * 返回 { blob, kind }，kind 为实际读到的版本（'thumb' / 'full'），由服务层决定缓存与回收。 */
+  function getImagePayload(id, opts) {
+    opts = opts || {};
+    var want = opts.variant === 'full' ? 'full' : 'thumb';
+    return withTx(['images', 'image_blobs'], 'readonly', async function (tx) {
+      var blobs = null;
+      try { blobs = await idbWrap(tx.objectStore('image_blobs').get(id)); } catch (e) { blobs = null; }
+      if (!blobs) {
+        /* 旧库尚未拆分时兼容内嵌 Blob 的记录 */
+        var rec = await idbWrap(tx.objectStore('images').get(id));
+        if (rec && (rec.blob || rec.thumbBlob)) { blobs = { blob: rec.blob || null, thumbBlob: rec.thumbBlob || null }; }
+      }
+      if (!blobs) { return null; }
+      if (want === 'thumb') {
+        if (blobs.thumbBlob) { return { blob: blobs.thumbBlob, kind: 'thumb' }; }
+        if (opts.fallbackFull && blobs.blob) { return { blob: blobs.blob, kind: 'full' }; }
+        return null;
+      }
+      if (blobs.blob) { return { blob: blobs.blob, kind: 'full' }; }
+      return null;
     });
   }
 
@@ -204,7 +330,7 @@ export function createKamiImageDb(env) {
 
   /* 删除某槽位中的一张重 roll：若被任意相册引用，只解除槽位引用，不删原图 */
   function deleteSlotReroll(slotKey, imageId) {
-    return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
+    return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var ss = tx.objectStore('slots');
       var slot = await idbWrap(ss.get(String(slotKey)));
       if (!slot || !Array.isArray(slot.history)) { return { removedFromSlot: false, deletedImage: false, keptByGallery: false, slot: null }; }
@@ -230,7 +356,7 @@ export function createKamiImageDb(env) {
           if (Array.isArray(allSlots[i].history) && allSlots[i].history.indexOf(imageId) >= 0) { stillInOtherSlot = true; break; }
         }
         if (!stillInOtherSlot) {
-          await idbWrap(tx.objectStore('images').delete(imageId));
+          await Promise.all(deleteImageRec(tx, imageId));
           deletedImage = true;
         }
       }
@@ -238,36 +364,114 @@ export function createKamiImageDb(env) {
     });
   }
 
+  function matchesListFilter(r, opts, wantChar, prot) {
+    if (!r) { return false; }
+    if (opts.includePreviews !== true && r.source === 'preview') { return false; }
+    if (opts.chatId && r.chatId !== opts.chatId) { return false; }
+    if (wantChar && (!Array.isArray(r.charRefs) || r.charRefs.indexOf(wantChar) < 0)) { return false; }
+    if (opts.ungroupedOnly && prot.has(r.id)) { return false; }
+    return true;
+  }
+
+  /* 列表只读元数据表，不再把原图 Blob 读进内存。
+   * opts: { chatId, charRef, ungroupedOnly, includePreviews, galleryId, offset, limit }
+   * 指定 galleryId 时按相册内的收藏顺序返回（与旧版前端按 imageIds 映射的顺序一致）。 */
   function listImages(opts) {
     opts = opts || {};
     var wantChar = opts.charRef ? String(opts.charRef).trim() : '';
+    var wantChat = opts.chatId ? String(opts.chatId) : '';
     return withTx(['images', 'galleries'], 'readonly', async function (tx) {
       var imgStore = tx.objectStore('images');
-      var rows;
-      if (wantChar && imgStore.indexNames && imgStore.indexNames.contains('charRefs') && typeof imgStore.index === 'function') {
-        rows = await idbWrap(imgStore.index('charRefs').getAll(wantChar));
-      } else {
-        rows = await idbWrap(imgStore.getAll());
-      }
       var galleries = await idbWrap(tx.objectStore('galleries').getAll());
       var prot = collectProtected(galleries);
+      var offset = Math.max(0, Math.floor(Number(opts.offset) || 0));
+      var limit = Number(opts.limit) > 0 ? Math.floor(Number(opts.limit)) : 0;
+
+      var gal = null;
+      if (opts.galleryId) {
+        for (var gi = 0; gi < galleries.length; gi++) {
+          if (galleries[gi] && galleries[gi].id === opts.galleryId) { gal = galleries[gi]; break; }
+        }
+        if (!gal || !Array.isArray(gal.imageIds) || !gal.imageIds.length) {
+          return { total: 0, items: [] };
+        }
+      }
+      // 先用索引取编号、筛选和排序，只读本页的提示词快照。
+      if (limit && imgStore.indexNames && typeof imgStore.indexNames.contains === 'function' &&
+          ['source','createdAt','charRefs','chatId'].every(function(name) {
+            return imgStore.indexNames.contains(name) && typeof imgStore.index(name).getAllKeys === 'function';
+          })) {
+        var keys = function (name, match) { return idbWrap(imgStore.index(name).getAllKeys(match)); };
+        var sets = await Promise.all([
+          keys('createdAt'), opts.includePreviews === true ? [] : keys('source','preview'),
+          wantChat ? keys('chatId',wantChat) : null, wantChar ? keys('charRefs',wantChar) : null
+        ]);
+        var previews = new Set(sets[1]), chats = sets[2] && new Set(sets[2]), chars = sets[3] && new Set(sets[3]);
+        var orderedIds = sets[0].reverse();
+        if (gal) {
+          var existing = new Set(orderedIds);
+          orderedIds = Array.from(new Set(gal.imageIds)).filter(function(id) { return existing.has(id); });
+        }
+        var ids = orderedIds.filter(function(id) {
+          return !previews.has(id) && (!chats || chats.has(id)) && (!chars || chars.has(id)) &&
+            (!opts.ungroupedOnly || !prot.has(id));
+        });
+        var selected = await Promise.all(ids.slice(offset,offset+limit).map(function(id) { return idbWrap(imgStore.get(id)); }));
+        return {total:ids.length,items:selected.map(function(rec) {
+          var meta = metaOnly(rec,true);
+          meta.inGallery = prot.has(rec.id);
+          return meta;
+        })};
+      }
+      if (gal) {
+        var rows = await Promise.all(Array.from(new Set(gal.imageIds)).filter(Boolean).map(function(id) {
+          return idbWrap(imgStore.get(id));
+        }));
+        var byId = new Map();
+        for (var ri = 0; ri < rows.length; ri++) {
+          if (rows[ri]) { byId.set(rows[ri].id, rows[ri]); }
+        }
+        var ordered = [];
+        var seenIds = new Set();
+        for (var ii = 0; ii < gal.imageIds.length; ii++) {
+          var gid = gal.imageIds[ii];
+          if (!gid || seenIds.has(gid)) { continue; }
+          seenIds.add(gid);
+          var row = byId.get(gid);
+          if (!row || !matchesListFilter(row, opts, wantChar, prot)) { continue; }
+          ordered.push(row);
+        }
+        var slice = limit > 0 ? ordered.slice(offset, offset + limit) : ordered.slice(offset);
+        return {
+          total: ordered.length,
+          items: slice.map(function (r) {
+            var m = metaOnly(r, true);
+            m.inGallery = true;
+            return m;
+          })
+        };
+      }
+
+      var candidate;
+      if (wantChar && indexUsable(imgStore, 'charRefs')) {
+        candidate = await idbWrap(imgStore.index('charRefs').getAll(wantChar));
+      } else if (wantChat && indexUsable(imgStore, 'chatId')) {
+        candidate = await idbWrap(imgStore.index('chatId').getAll(wantChat));
+      } else {
+        candidate = await idbWrap(imgStore.getAll());
+      }
       var filtered = [];
-      for (var i = 0; i < rows.length; i++) {
-        var r = rows[i];
-        if (!r) { continue; }
-        if (opts.includePreviews !== true && r.source === 'preview') { continue; }
-        if (opts.chatId && r.chatId !== opts.chatId) { continue; }
-        if (wantChar && (!Array.isArray(r.charRefs) || r.charRefs.indexOf(wantChar) < 0)) { continue; }
-        if (opts.ungroupedOnly && prot.has(r.id)) { continue; }
+      for (var i = 0; i < candidate.length; i++) {
+        var r = candidate[i];
+        if (!matchesListFilter(r, opts, wantChar, prot)) { continue; }
         filtered.push(r);
       }
       filtered.sort(function (a, b) { return (b.createdAt || 0) - (a.createdAt || 0); });
-      var offset = Math.max(0, Number(opts.offset) || 0);
-      var limit = Number(opts.limit) > 0 ? Number(opts.limit) : filtered.length;
+      var page = limit > 0 ? filtered.slice(offset, offset + limit) : filtered.slice(offset);
       return {
         total: filtered.length,
-        items: filtered.slice(offset, offset + limit).map(function (r) {
-          var m = metaOnly(r);
+        items: page.map(function (r) {
+          var m = metaOnly(r, true);
           m.inGallery = prot.has(r.id);
           return m;
         })
@@ -279,10 +483,11 @@ export function createKamiImageDb(env) {
     opts = opts || {};
     var targetSet = new Set(Array.isArray(ids) ? ids : []);
     if (!targetSet.size) { return Promise.resolve({ deletedCount: 0, skippedProtectedCount: 0, deletedIds: [] }); }
-    return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
+    return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var gs = tx.objectStore('galleries');
       var ss = tx.objectStore('slots');
       var imgs = tx.objectStore('images');
+      var blobs = tx.objectStore('image_blobs');
       var pair = await Promise.all([idbWrap(gs.getAll()), idbWrap(ss.getAll())]);
       var galleries = pair[0];
       var slots = pair[1];
@@ -292,6 +497,7 @@ export function createKamiImageDb(env) {
       for (var id of targetSet) {
         if (prot.has(id)) { skipped++; continue; }
         reqs.push(idbWrap(imgs.delete(id)));
+        reqs.push(idbWrap(blobs.delete(id)));
         deleted.add(id);
       }
       if (deleted.size) {
@@ -398,10 +604,11 @@ export function createKamiImageDb(env) {
 
   function deleteGallery(galleryId, opts) {
     opts = opts || {};
-    return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
+    return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var gs = tx.objectStore('galleries');
       var ss = tx.objectStore('slots');
       var imgs = tx.objectStore('images');
+      var blobs = tx.objectStore('image_blobs');
       var readPair = await Promise.all([idbWrap(gs.getAll()), idbWrap(ss.getAll())]);
       var allGalleries = readPair[0];
       var slots = readPair[1];
@@ -421,6 +628,7 @@ export function createKamiImageDb(env) {
           var id = candidates[i];
           if (!id || stillProtected.has(id) || removedSet.has(id)) { continue; }
           reqs.push(idbWrap(imgs.delete(id)));
+          reqs.push(idbWrap(blobs.delete(id)));
           removedSet.add(id);
         }
         if (removedSet.size) {
@@ -448,11 +656,13 @@ export function createKamiImageDb(env) {
     });
   }
 
-  /* 清理缓存：严格跳过所有相册（galleries）引用的图片与预览图（source === 'preview'）！ */
+  /* 清理缓存：严格跳过所有相册（galleries）引用的图片与预览图（source === 'preview'）！
+   * 只遍历元数据表计算释放空间，并同步删掉原图载荷记录，不把整图读入内存。 */
   function clearCache(opts) {
     opts = opts || {};
-    return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
+    return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var imgs = tx.objectStore('images');
+      var blobs = tx.objectStore('image_blobs');
       var ss = tx.objectStore('slots');
       var gs = tx.objectStore('galleries');
       var triple = await Promise.all([idbWrap(imgs.getAll()), idbWrap(gs.getAll()), idbWrap(ss.getAll())]);
@@ -468,6 +678,7 @@ export function createKamiImageDb(env) {
         if (opts.chatId && r.chatId !== opts.chatId) { continue; }
         if (r.source === 'preview' || prot.has(r.id)) { skippedProtectedCount++; continue; }
         reqs.push(idbWrap(imgs.delete(r.id)));
+        reqs.push(idbWrap(blobs.delete(r.id)));
         deleted.add(r.id);
         freedBytes += (r.bytes || blobBytes(r.blob));
       }
@@ -553,35 +764,46 @@ export function createKamiImageDb(env) {
 
   function getTagDict(id) {
     if (!id) { return Promise.resolve(null); }
-    return withTx(['tag_dicts'], 'readonly', function (tx) {
-      return idbWrap(tx.objectStore('tag_dicts').get(id));
+    return withTx(['tag_dicts', 'tag_dict_entries'], 'readonly', async function (tx) {
+      var pair = await Promise.all([
+        idbWrap(tx.objectStore('tag_dicts').get(id)),
+        idbWrap(tx.objectStore('tag_dict_entries').get(id))
+      ]);
+      var meta = pair[0], entries = pair[1];
+      if (!meta && !entries) { return null; }
+      var out = Object.assign({}, meta || { id: id });
+      if (entries && Array.isArray(entries.entries)) { out.entries = entries.entries; }
+      else if (!Array.isArray(out.entries)) { out.entries = []; }
+      out.count = typeof out.count === 'number' ? out.count : out.entries.length;
+      return out;
     }).then(function (r) { return r || null; });
   }
   function putTagDict(rec) {
     if (!rec || !rec.id) { return Promise.resolve(null); }
-    return withTx(['tag_dicts'], 'readwrite', function (tx) {
-      return idbWrap(tx.objectStore('tag_dicts').put(rec));
+    var meta = tagMetaOnly(rec);
+    return withTx(['tag_dicts', 'tag_dict_entries'], 'readwrite', async function (tx) {
+      await idbWrap(tx.objectStore('tag_dicts').put(meta));
+      if (Array.isArray(rec.entries)) {
+        await idbWrap(tx.objectStore('tag_dict_entries').put({ id: rec.id, entries: rec.entries }));
+      } else {
+        await idbWrap(tx.objectStore('tag_dict_entries').delete(rec.id));
+      }
     }).then(function () { return rec; });
   }
   function deleteTagDict(id) {
     if (!id) { return Promise.resolve(false); }
-    return withTx(['tag_dicts'], 'readwrite', function (tx) {
-      return idbWrap(tx.objectStore('tag_dicts').delete(id));
+    return withTx(['tag_dicts', 'tag_dict_entries'], 'readwrite', async function (tx) {
+      await Promise.all([
+        idbWrap(tx.objectStore('tag_dicts').delete(id)),
+        idbWrap(tx.objectStore('tag_dict_entries').delete(id))
+      ]);
     }).then(function () { return true; });
   }
   function listTagDictMeta() {
     return withTx(['tag_dicts'], 'readonly', function (tx) {
       return idbWrap(tx.objectStore('tag_dicts').getAll());
     }).then(function (rows) {
-      return (rows || []).map(function (r) {
-        return {
-          id: r.id,
-          etag: r.etag || '',
-          updatedAt: r.updatedAt || 0,
-          source: r.source || '',
-          count: typeof r.count === 'number' ? r.count : (Array.isArray(r.entries) ? r.entries.length : 0)
-        };
-      });
+      return (rows || []).map(tagMetaOnly);
     });
   }
 
@@ -589,9 +811,10 @@ export function createKamiImageDb(env) {
   function deleteSlot(slotKey) {
     var key = String(slotKey || '');
     if (!key) { return Promise.resolve({ deletedSlot: false, deletedImages: [] }); }
-    return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
+    return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var ss = tx.objectStore('slots');
       var imgs = tx.objectStore('images');
+      var blobs = tx.objectStore('image_blobs');
       var triple = await Promise.all([idbWrap(ss.getAll()), idbWrap(tx.objectStore('galleries').getAll())]);
       var allSlots = triple[0];
       var galleries = triple[1];
@@ -622,6 +845,7 @@ export function createKamiImageDb(env) {
           if (!imgId || prot.has(imgId) || usedElsewhere.has(imgId) || seenDel.has(imgId)) { continue; }
           seenDel.add(imgId);
           reqs.push(idbWrap(imgs.delete(imgId)));
+          reqs.push(idbWrap(blobs.delete(imgId)));
           deletedImages.push(imgId);
         }
       }
@@ -634,9 +858,10 @@ export function createKamiImageDb(env) {
   function deleteSlotsByPrefix(prefix) {
     var p = String(prefix || '');
     if (!p) { return Promise.resolve({ deletedSlots: [], deletedImages: [] }); }
-    return withTx(['images', 'slots', 'galleries'], 'readwrite', async function (tx) {
+    return withTx(['images', 'image_blobs', 'slots', 'galleries'], 'readwrite', async function (tx) {
       var ss = tx.objectStore('slots');
       var imgs = tx.objectStore('images');
+      var blobs = tx.objectStore('image_blobs');
       var pair = await Promise.all([idbWrap(ss.getAll()), idbWrap(tx.objectStore('galleries').getAll())]);
       var allSlots = pair[0];
       var galleries = pair[1];
@@ -680,6 +905,7 @@ export function createKamiImageDb(env) {
           var imgId = candidates[c];
           if (!imgId || prot.has(imgId) || usedElsewhere.has(imgId)) { continue; }
           reqs.push(idbWrap(imgs.delete(imgId)));
+          reqs.push(idbWrap(blobs.delete(imgId)));
           deletedImages.push(imgId);
         }
       }
@@ -691,6 +917,8 @@ export function createKamiImageDb(env) {
   return {
     saveGeneratedImage: saveGeneratedImage,
     getImage: getImage,
+    getImageMeta: getImageMeta,
+    getImagePayload: getImagePayload,
     getSlot: getSlot,
     deleteSlot: deleteSlot,
     deleteSlotsByPrefix: deleteSlotsByPrefix,

@@ -41,8 +41,47 @@ export const info = (label: string, note: string | undefined): React.ReactNode =
 type WriteResult = { ok: boolean; msg?: string };
 export type Act = { toggle: (g: Group | null, item: Item) => void; setVar: (k: string, v: number) => WriteResult; setModel: (m: Model) => void };
 
+/* 开关卡片很密：切一条时只重画内容真变了的那一组，其余组直接复用上一次的结果 */
+function sameItem(a: Item, b: Item): boolean {
+  return a === b || (a.id === b.id && a.name === b.name && a.on === b.on && a.note === b.note && a.locked === b.locked);
+}
+function sameItems(a: Item[] | undefined, b: Item[] | undefined): boolean {
+  if (a === b) { return true; }
+  if (!a || !b || a.length !== b.length) { return false; }
+  for (let i = 0; i < a.length; i++) { if (!sameItem(a[i]!, b[i]!)) { return false; } }
+  return true;
+}
+function sameGroup(a: Group, b: Group): boolean {
+  return a === b || (a.name === b.name && a.mode === b.mode && a.note === b.note && sameItems(a.items, b.items));
+}
+function sameVarCard(a: VarCard, b: VarCard): boolean {
+  if (a === b) { return true; }
+  if (a.name !== b.name || a.note !== b.note || a.fields.length !== b.fields.length) { return false; }
+  for (let i = 0; i < a.fields.length; i++) {
+    const x = a.fields[i]!, y = b.fields[i]!;
+    if (x.kind !== y.kind || x.keys.length !== y.keys.length) { return false; }
+    for (let k = 0; k < x.keys.length; k++) { if (x.keys[k] !== y.keys[k] || x.values[k] !== y.values[k]) { return false; } }
+  }
+  return true;
+}
+function sameModels(a: Model[] | undefined, b: Model[] | undefined): boolean {
+  if (a === b) { return true; }
+  if (!a || !b || a.length !== b.length) { return false; }
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i]!, y = b[i]!;
+    if (x.name !== y.name || x.label !== y.label || x.emoji !== y.emoji || !sameItems(x.items, y.items)) { return false; }
+  }
+  return true;
+}
+
 /** defaults：出厂开关（条目 id → 开 / 关），给了就在出厂开着的卡片上标「默认」（引导用） */
-export function GroupCards({ g, st, act, defaults, defaultLabel = '默认' }: { g: Group; st: State; act: Act; defaults?: Record<string, boolean> | null; defaultLabel?: string }): React.JSX.Element {
+interface GroupCardsProps { g: Group; st: State; act: Act; defaults?: Record<string, boolean> | null; defaultLabel?: string }
+function sameGroupCards(a: GroupCardsProps, b: GroupCardsProps): boolean {
+  if (a.act !== b.act || a.defaults !== b.defaults || a.defaultLabel !== b.defaultLabel || !sameGroup(a.g, b.g)) { return false; }
+  for (const i of a.g.items) { if ((a.st.on[i.id] ?? i.on) !== (b.st.on[i.id] ?? i.on)) { return false; } }
+  return true;
+}
+function GroupCardsView({ g, st, act, defaults, defaultLabel = '默认' }: GroupCardsProps): React.JSX.Element {
   return (
     <SettingSection title={<EntryLabel name={groupLabel(g.name)} />} badge={<Badge>{g.mode === 'one' ? '单选' : '多选'}</Badge>}
       aside={<span style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
@@ -57,6 +96,7 @@ export function GroupCards({ g, st, act, defaults, defaultLabel = '默认' }: { 
     </SettingSection>
   );
 }
+export const GroupCards = React.memo(GroupCardsView, sameGroupCards);
 
 /** 中英文名称用两级排版。单语名称沿用普通条目规则。 */
 function ModelLabel({ model }: { model: Model }): React.JSX.Element {
@@ -70,7 +110,17 @@ function ModelLabel({ model }: { model: Model }): React.JSX.Element {
   );
 }
 
-export function ModelPicker({ t, st, act, withItems }: { t: Tab; st: State; act: Act; withItems: boolean }): React.JSX.Element {
+interface ModelPickerProps { t: Tab; st: State; act: Act; withItems: boolean }
+function sameModelPicker(a: ModelPickerProps, b: ModelPickerProps): boolean {
+  if (a.act !== b.act || a.withItems !== b.withItems || a.st.model !== b.st.model) { return false; }
+  if (a.t !== b.t && (a.t.name !== b.t.name || a.t.note !== b.t.note || !sameModels(a.t.models, b.t.models))) { return false; }
+  const cur = (a.t.models || []).find((m) => m.name === a.st.model);
+  if (a.withItems && cur) {
+    for (const i of cur.items) { if (!!a.st.on[i.id] !== !!b.st.on[i.id]) { return false; } }
+  }
+  return true;
+}
+function ModelPickerView({ t, st, act, withItems }: ModelPickerProps): React.JSX.Element {
   const cur = (t.models || []).find((m) => m.name === st.model);
   return (
     <>
@@ -89,6 +139,7 @@ export function ModelPicker({ t, st, act, withItems }: { t: Tab; st: State; act:
     </>
   );
 }
+export const ModelPicker = React.memo(ModelPickerView, sameModelPicker);
 
 /** 数字框：打字时只改草稿，失焦或回车才写回（真实预设每次写回都要存盘） */
 function VarInput({ value, onCommit, label }: { value: number | undefined; onCommit: (v: number) => WriteResult; label: string }): React.JSX.Element {
@@ -123,7 +174,13 @@ function VarInput({ value, onCommit, label }: { value: number | undefined; onCom
   </>;
 }
 
-export function VarFields({ v, st, act }: { v: VarCard; st: State; act: Act }): React.JSX.Element {
+interface VarFieldsProps { v: VarCard; st: State; act: Act }
+function sameVarFields(a: VarFieldsProps, b: VarFieldsProps): boolean {
+  if (a.act !== b.act || !sameVarCard(a.v, b.v)) { return false; }
+  for (const f of a.v.fields) { for (const k of f.keys) { if (a.st.vars[k] !== b.st.vars[k]) { return false; } } }
+  return true;
+}
+function VarFieldsView({ v, st, act }: VarFieldsProps): React.JSX.Element {
   return (
     <SettingSection title={<EntryLabel name={v.name} />} aside={info(plain(v.name), v.note)}>
       {v.fields.map((f) => (
@@ -139,6 +196,7 @@ export function VarFields({ v, st, act }: { v: VarCard; st: State; act: Act }): 
     </SettingSection>
   );
 }
+export const VarFields = React.memo(VarFieldsView, sameVarFields);
 
 /* ───────── 自定义文风（预设设置「写作指导」页与引导共用；旧版 _custom-style-ui.js 的功能与文案） ─────────
  * 规矩照旧：改动先攒着（待保存 / 待删除），点「保存」才一次写进预设；保存前可以撤销单条。

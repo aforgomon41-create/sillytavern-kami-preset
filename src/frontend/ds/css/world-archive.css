@@ -890,8 +890,6 @@
 
 .kwa-details .kwa-bio-nav{background:var(--k-sticky-fill,var(--k-here,var(--k-surface-1)));backdrop-filter:blur(16px)}
 
-.kwa-history{padding-top:20px;margin-top:20px;border-top:1px solid var(--k-divider)}
-.kwa-history h3{font-size:var(--k-fs-lg);margin:0 0 12px}
 .kwa-history .kwa-stories{border-inline-start:1px solid var(--k-divider);padding-inline-start:15px;margin-inline-start:6px}
 .kwa-history .kwa-story{position:relative;overflow:visible}
 .kwa-history .kwa-story:before{content:"";position:absolute;inset:18px auto auto -20px;width:8px;height:8px;border-radius:50%;background:var(--k-accent)}

@@ -453,6 +453,118 @@ export function transformV1V2ToV3(rawData, meta) {
   };
 }
 
+function dmYield() {
+  return new Promise(function (resolve) {
+    if (typeof setTimeout === 'function') { setTimeout(resolve, 0); } else { resolve(); }
+  });
+}
+
+/**
+ * 与 transformV1V2ToV3 输出一致的分批版本：角色 / 服装 / 插图槽按块让出主线程，
+ * 大存档迁移时界面仍能刷新进度，不会一口气卡到写完。
+ */
+export async function transformV1V2ToV3Batched(rawData, meta, yieldFn) {
+  const tick = typeof yieldFn === 'function' ? yieldFn : dmYield;
+  const src = rawData && typeof rawData === 'object' ? rawData : {};
+  const warnings = [];
+  const oldNarrChars = (src.narrative && src.narrative.characters && typeof src.narrative.characters === 'object')
+    ? src.narrative.characters
+    : {};
+  const nextNarrChars = {};
+  const nIds = Object.keys(oldNarrChars);
+  await tick();
+  for (let i = 0; i < nIds.length; i++) {
+    const id = dmTrim(nIds[i]);
+    const ch = oldNarrChars[nIds[i]];
+    if (id && ch && typeof ch === 'object') {
+      if (dmTrim(ch.tier) === '配角') {
+        warnings.push('角色「' + (ch.name || id) + '」分级「配角」已映射为「次要配角」');
+      }
+      if (dmTrim(ch.relationships) && !(ch.relations && Object.keys(ch.relations).length)) {
+        warnings.push('角色「' + (ch.name || id) + '」的旧版人际关系文字已附加到背景末尾');
+      }
+      nextNarrChars[id] = dmMigrateCharV1V2ToV3(ch, meta);
+    }
+    if ((i + 1) % 24 === 0) { await tick(); }
+  }
+
+  const oldVis = src.visual && typeof src.visual === 'object' ? src.visual : {};
+  const oldVisChars = oldVis.characters && typeof oldVis.characters === 'object' ? oldVis.characters : {};
+  const nextVisChars = {};
+  const visIds = Object.keys(oldVisChars);
+  for (let i = 0; i < visIds.length; i++) {
+    const id = visIds[i], cleanId = dmTrim(id);
+    if (cleanId && oldVisChars[id] && typeof oldVisChars[id] === 'object') {
+      nextVisChars[cleanId] = dmMigrateVisualCharV1V2ToV3(oldVisChars[id], cleanId);
+    }
+    if ((i + 1) % 48 === 0) { await tick(); }
+  }
+
+  const oldOutfits = oldVis.outfits && typeof oldVis.outfits === 'object' ? oldVis.outfits : {};
+  const nextOutfits = {};
+  const outfitIds = Object.keys(oldOutfits);
+  for (let i = 0; i < outfitIds.length; i++) {
+    const oid = outfitIds[i], cleanOid = dmTrim(oid);
+    if (cleanOid && oldOutfits[oid] && typeof oldOutfits[oid] === 'object') {
+      nextOutfits[cleanOid] = dmMigrateOutfitV1V2ToV3(oldOutfits[oid], cleanOid);
+    }
+    if ((i + 1) % 48 === 0) { await tick(); }
+  }
+
+  const oldFolders = oldVis.folders && typeof oldVis.folders === 'object' ? oldVis.folders : {};
+  const nextFolders = {
+    characters: dmTagArr(oldFolders.characters),
+    outfits: dmTagArr(oldFolders.outfits)
+  };
+
+  const oldTags = src.imagetags && typeof src.imagetags === 'object' ? src.imagetags : {};
+  const nextTags = {};
+  const floorKeys = Object.keys(oldTags);
+  await tick();
+  for (let i = 0; i < floorKeys.length; i++) {
+    const fk = floorKeys[i], slot = oldTags[fk];
+    if (slot && typeof slot === 'object') {
+      nextTags[fk] = {
+        floor: Number.isFinite(Number(slot.floor)) ? Math.floor(Number(slot.floor)) : 0,
+        swipeId: Number.isFinite(Number(slot.swipeId)) ? Math.floor(Number(slot.swipeId)) : 0,
+        updatedAt: Number.isFinite(Number(slot.updatedAt)) ? Number(slot.updatedAt) : 0,
+        items: Array.isArray(slot.items) ? slot.items.map(dmMigrateImagetagItemV1V2ToV3) : []
+      };
+    }
+    if ((i + 1) % 80 === 0) { await tick(); }
+  }
+
+  const oldNarr = src.narrative && typeof src.narrative === 'object' ? src.narrative : {};
+  await tick();
+  const oldThreads = (oldNarr.threads && typeof oldNarr.threads === 'object')
+    ? dmClone(oldNarr.threads)
+    : ((src.world && src.world.threads && typeof src.world.threads === 'object') ? dmClone(src.world.threads) : {});
+  const oldOffstage = (oldNarr.offstage && typeof oldNarr.offstage === 'object')
+    ? dmClone(oldNarr.offstage)
+    : ((src.world && src.world.offstage && typeof src.world.offstage === 'object') ? dmClone(src.world.offstage) : {});
+  const oldBoredom = Number.isFinite(Number(oldNarr.boredom)) ? Number(oldNarr.boredom) : 0;
+  await tick();
+  const oldWorldMemory = (oldNarr.worldMemory && typeof oldNarr.worldMemory === 'object')
+    ? dmClone(oldNarr.worldMemory)
+    : ((src.world && src.world.worldMemory && typeof src.world.worldMemory === 'object') ? dmClone(src.world.worldMemory) : {});
+
+  return {
+    data: {
+      meta: { schemaVersion: 3, updatedAt: Date.now() },
+      narrative: {
+        characters: nextNarrChars,
+        threads: oldThreads,
+        offstage: oldOffstage,
+        boredom: oldBoredom,
+        worldMemory: oldWorldMemory
+      },
+      visual: { characters: nextVisChars, outfits: nextOutfits, folders: nextFolders },
+      imagetags: nextTags
+    },
+    warnings: warnings
+  };
+}
+
 /**
  * 声明式迁移步骤表：以后新增结构升级（如 v3 → v4）只需在此追加一项。
  */
@@ -462,7 +574,8 @@ export const MIGRATIONS = [
     toVersion: 3,
     label: 'v0.94 (kami-state-v1) → v0.95 (kami-state-v2)',
     description: '扁平化叙事角色、拆分性别/年龄/外观/着装/状态、建立 HEXACO+依恋性格域与 6 维亲密域、数组转按键字典、清理旧视觉字段、简化插图服装 6→3 键并补齐 background/lighting/composition 槽位。',
-    transform: transformV1V2ToV3
+    transform: transformV1V2ToV3,
+    transformAsync: transformV1V2ToV3Batched
   }
 ];
 
@@ -479,20 +592,25 @@ function dmLatestGenesis(archive) {
   return null;
 }
 
-export function extractLegacySolveData(ctx) {
+/* 只读指针：检测与备份只需要读取，不必为了几个计数把整份大存档深拷贝一遍 */
+export function readLegacySolveData(ctx) {
   if (!ctx || typeof ctx !== 'object') { return null; }
   const cm = ctx.chatMetadata;
   if (!cm || typeof cm !== 'object') { return null; }
   const live = cm.variables && cm.variables.kami && cm.variables.kami.data;
-  if (live && typeof live === 'object') { return dmClone(live); }
+  if (live && typeof live === 'object') { return live; }
   const genesis = dmLatestGenesis(cm.kami);
   if (genesis && genesis.state && genesis.state.data && typeof genesis.state.data === 'object') {
-    return dmClone(genesis.state.data);
+    return genesis.state.data;
   }
   if (cm.kami && cm.kami.data && typeof cm.kami.data === 'object') {
-    return dmClone(cm.kami.data);
+    return cm.kami.data;
   }
   return null;
+}
+export function extractLegacySolveData(ctx) {
+  const raw = readLegacySolveData(ctx);
+  return raw ? dmClone(raw) : null;
 }
 
 function dmCountFloor(ctx) {
@@ -520,7 +638,7 @@ export function detectLegacySolveChat(ctx) {
 
   const genesis = dmLatestGenesis(archive);
   const defId = dmTrim((genesis && genesis.definition && genesis.definition.id) || (archive && archive.definitionId) || (live && live.definitionId) || '');
-  const raw = extractLegacySolveData(ctx);
+  const raw = readLegacySolveData(ctx);
   const schemaVerRaw = raw && raw.meta && raw.meta.schemaVersion != null ? Number(raw.meta.schemaVersion) : NaN;
   const hasLegacyDef = defId === 'kami-state-v1';
   if ((defId && !hasLegacyDef && defId !== TARGET_DEF_ID) || schemaVerRaw > CURRENT_SOLVE_SCHEMA_VERSION) {
@@ -565,9 +683,10 @@ export function detectLegacySolveChat(ctx) {
   };
 }
 
-export function runMigrationChain(rawData, fromVersion, meta) {
+export function runMigrationChain(rawData, fromVersion, meta, reuseData) {
   let curVer = Number.isFinite(Number(fromVersion)) ? Math.floor(Number(fromVersion)) : 0;
-  let curData = dmClone(rawData || {});
+  /* 调用方已经拿到一份独立副本时（迁移执行前刚深拷贝过）不必再克隆一遍 */
+  let curData = reuseData ? (rawData || {}) : dmClone(rawData || {});
   const stepsApplied = [];
   const warnings = [];
   let guard = 0;
@@ -596,7 +715,40 @@ export function runMigrationChain(rawData, fromVersion, meta) {
   return { ok: true, data: curData, stepsApplied: stepsApplied, warnings: warnings };
 }
 
+/** 异步迁移链：优先走分步让出主线程的 transformAsync，未提供的步骤仍同步执行 */
+export async function runMigrationChainAsync(rawData, fromVersion, meta, yieldFn, reuseData) {
+  let curVer = Number.isFinite(Number(fromVersion)) ? Math.floor(Number(fromVersion)) : 0;
+  let curData = reuseData ? (rawData || {}) : dmClone(rawData || {});
+  const stepsApplied = [];
+  const warnings = [];
+  let guard = 0;
+  while (curVer < CURRENT_SOLVE_SCHEMA_VERSION && guard < 20) {
+    guard += 1;
+    let step = null;
+    for (let i = 0; i < MIGRATIONS.length; i++) {
+      if (MIGRATIONS[i].fromVersions.includes(curVer)) { step = MIGRATIONS[i]; break; }
+    }
+    if (!step) {
+      return { ok: false, error: '找不到从 schemaVersion ' + curVer + ' 出发的迁移步骤', data: null, stepsApplied: stepsApplied, warnings: warnings };
+    }
+    const res = typeof step.transformAsync === 'function'
+      ? await step.transformAsync(curData, meta || {}, yieldFn)
+      : step.transform(curData, meta || {});
+    curData = res && res.data ? res.data : res;
+    if (res && Array.isArray(res.warnings)) {
+      for (let j = 0; j < res.warnings.length; j++) { warnings.push(res.warnings[j]); }
+    }
+    stepsApplied.push({ from: curVer, to: step.toVersion, label: step.label, description: step.description });
+    curVer = step.toVersion;
+  }
+  if (curVer !== CURRENT_SOLVE_SCHEMA_VERSION) {
+    return { ok: false, error: '迁移链未到达目标版本 ' + CURRENT_SOLVE_SCHEMA_VERSION + '（停在 ' + curVer + '）', data: null, stepsApplied: stepsApplied, warnings: warnings };
+  }
+  return { ok: true, data: curData, stepsApplied: stepsApplied, warnings: warnings };
+}
+
 export function buildMigrationBackupJson(rawData, info) {
+  /* 备份是同程序读的 JSON：去掉缩进可少生成三成以上文本，大存档导出快很多 */
   return JSON.stringify({
     format: 'kami-solve-backup',
     exportedAt: new Date().toISOString(),
@@ -605,7 +757,7 @@ export function buildMigrationBackupJson(rawData, info) {
     fromDefId: info && info.defId || '',
     toVersion: CURRENT_SOLVE_SCHEMA_VERSION,
     data: rawData
-  }, null, 2);
+  });
 }
 
 function dmSnapshotAllKami(ctx) {
@@ -726,7 +878,8 @@ export async function executeChatMigration(env) {
   if (!raw) {
     throw new Error('未能读取旧版 SOLVE 存档数据');
   }
-  const chain = runMigrationChain(raw, info.fromVersion, { currentFloor: dmCountFloor(ctx) });
+  /* raw 已是独立副本：分批转换并让出主线程，转换链里不再重复深拷贝 */
+  const chain = await runMigrationChainAsync(raw, info.fromVersion, { currentFloor: dmCountFloor(ctx) }, dmYield, true);
   if (!chain.ok || !chain.data) {
     throw new Error(chain.error || '迁移转换失败');
   }

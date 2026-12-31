@@ -22,7 +22,7 @@ import type { StyleHub } from '../skin-engine/sheets';
 import { mountSurface } from '../surfaces/messages';
 import { protectMath, typesetTex } from './math';
 import { EXTERNAL_IMG_SEL, TEXT_ATTR, bodyCss, isExternalImgNode, isResumeBarNode, markBody, unmarkBody } from './body-style';
-import { splitReply, takeTag, siteOf, type SearchRecord } from './parse';
+import { appendReply, splitReply, takeTag, siteOf, type SearchRecord } from './parse';
 import { MsgBodyShell, MsgOptions, MsgPart, MsgSearch, MsgSign, MsgThink, searchMissed, type OptionItem, type OptionMode, type OptionPickHandler, type ThinkActions } from './view';
 import { MsgImageCard, type ImageSlotApi, type ImageSlotContext } from './msg-image';
 import { MsgResume, type ResumeBarApi } from './msg-resume';
@@ -92,7 +92,7 @@ export interface ChatFrontendOptions {
 export type MsgPartId = 'body' | 'think' | 'search' | 'options';
 export const MSG_PARTS: readonly MsgPartId[] = ['body', 'think', 'search', 'options'];
 
-interface Surface { host: HTMLElement; surface: Element | null; render: (node: React.ReactNode) => void; dispose: () => void; last: string; body: boolean }
+interface Surface { host: HTMLElement; surface: Element | null; render: (node: React.ReactNode) => void; dispose: () => void; last: string; body: boolean; node?: React.ReactNode }
 type Kind = 'think' | 'search' | 'clock' | 'threads' | 'options' | 'resume' | 'sign';
 
 const MES_ATTR = 'data-kami-msg';
@@ -177,8 +177,16 @@ export class ChatFrontend {
   /** 全屏天气：按楼层缓存解析出的时计视图（按 id + 原文精确键控） */
   private readonly weatherCache = new Map<number, { raw: string; view: SceneClockViewModel | null }>();
   private lastWeatherKey = '';
+  private weatherFloor = -1;
+  private weatherEnd = -2;
   /** 被接管隐藏的 .TH-render 原始子节点（暂存以消除 96KB 文本与活 iframe 对第三方生图插件的污染，停止或关闭分块时无损还原） */
   private readonly stashedTh = new WeakMap<Element, Node[]>();
+  /* 上次画给各渲染面的节点：皮肤图标/文案变化时只重渲染这些节点，不重扫楼层、不清渲染键 */
+  private lastAttrs = '';
+  private lastIcons = '';
+  private lastColors = '';
+  private iconsSeen = false;
+  private lastBodyKey = '';
   private readonly onStorage = (e: StorageEvent): void => {
     if (e.key === OPT_FOLD_KEY || e.key === 'kami-option-mode' || e.key === 'kami.options.mode' || e.key === OPT_CONFIRM_KEY) { this.refresh(); }
   };
@@ -231,6 +239,11 @@ export class ChatFrontend {
     this.bodyStyle();
     const win = this.o.doc.defaultView as Window & typeof globalThis;
     this.observer = new win.MutationObserver((records) => { if (!this.busy && this.note(records)) { this.schedule(); } });
+    /* 基线：start 时挂载的渲染面就是按这组属性/图标画的，第一次 refreshAttrs 只处理之后真正变掉的部分 */
+    try { this.lastAttrs = JSON.stringify(this.o.attrs ? this.o.attrs() : {}); } catch (e) { this.lastAttrs = ''; }
+    try { this.lastIcons = JSON.stringify(this.o.icons ? this.o.icons() : {}); } catch (e) { this.lastIcons = ''; }
+    this.lastColors = this.colors();
+    this.iconsSeen = true;
     this.all = true;
     this.observer.observe(chat, { childList: true, subtree: true, characterData: true });
     try { win.addEventListener('storage', this.onStorage); } catch (e) { /* 没有 storage 事件 */ }
@@ -238,11 +251,15 @@ export class ChatFrontend {
   }
 
   /** 内容排版样式：设计系统 + 当前皮肤里的内容规则，改写后放进宿主文档 */
-  private bodyStyle(): void {
+  private bodyStyle(texts?: { ds: string; skin: string }): void {
     const doc = this.o.doc;
     let st = doc.getElementById(BODY_STYLE_ID);
     if (!st) { st = doc.createElement('style'); st.id = BODY_STYLE_ID; doc.head.appendChild(st); }
-    const t = this.o.hub.texts();
+    const t = texts || this.o.hub.texts();
+    /* 样式原文没变就不重新解析整份设计系统与皮肤（每次解析都要把成千上万条规则过一遍） */
+    const key = t.ds + '\u0000' + t.skin;
+    if (st.isConnected && key === this.lastBodyKey && st.textContent) { return; }
+    this.lastBodyKey = key;
     st.textContent = bodyCss(doc.defaultView as Window & typeof globalThis, [t.ds, t.skin]);
   }
 
@@ -261,6 +278,22 @@ export class ChatFrontend {
   rescan(): void {
     if (this.stopped) { return; }
     this.all = true;
+    this.schedule();
+  }
+
+  /** 生成开始/结束、收到新回复：只重查当前最新与原先最新的 AI 楼层。
+   *  生成结束会连续来好几个事件（结束、停止、收到、300ms/1200ms 补偿），整聊天重扫没有必要；
+   *  删除楼层等会移位的情况由调用方继续走 rescan()，异常时这里退回全扫。 */
+  rescanRecent(): void {
+    if (this.stopped) { return; }
+    const chat = this.o.chat();
+    if (!chat) { this.all = true; this.schedule(); return; }
+    const latest = this.latestAi();
+    for (const id of [latest, this.prevLatest]) {
+      if (!(id >= 0)) { continue; }
+      const mes = this.mesById(chat, id);
+      if (mes) { this.dirty.add(mes); } else { this.all = true; }
+    }
     this.schedule();
   }
 
@@ -395,13 +428,25 @@ export class ChatFrontend {
     const lastId = this.o.count() - 1;
     const on = this.on();
     const clockOn = this.o.sceneClockEnabled ? this.o.sceneClockEnabled() : false;
-    /* 最新一条换了（新回复、删除）：上一条的行动选项要收掉，全部重查 */
-    if (latest !== this.prevLatest) { this.all = true; this.prevLatest = latest; }
+    /* 最新一条换了（新回复、删除）：只重查原最新与当前最新——上一条的行动选项/看板娘要收掉，新回复要补最终标记；
+       原来这里退回整聊天重扫，长聊天每次生成结束都会把所有楼重新过一遍。找不到旧楼层（删除/重排）时才整聊天兜底。 */
+    if (latest !== this.prevLatest) {
+      if (this.prevLatest >= 0) {
+        const old = this.mesById(chat, this.prevLatest);
+        if (old) { this.dirty.add(old); } else { this.all = true; }
+      }
+      this.prevLatest = latest;
+      if (latest >= 0) {
+        const cur = this.mesById(chat, latest);
+        if (cur) { this.dirty.add(cur); } else { this.all = true; }
+      }
+    }
     if (this.touchLast) {
       this.touchLast = false;
       const last = this.mesById(chat, lastId);
       if (last) { this.dirty.add(last); } else { this.all = true; }
     }
+    const fullScan = this.all;
     const list = this.all ? Array.from(chat.querySelectorAll('.mes[mesid]')) : Array.from(this.dirty).filter((m) => m.isConnected && chat.contains(m));
     this.all = false;
     this.dirty.clear();
@@ -427,9 +472,11 @@ export class ChatFrontend {
         if (kd && on[kd]) { this.hideTh(pre, kd); }
         else if (pre.hasAttribute(HIDE_ATTR)) { this.restoreTh(pre); }
       }
-      const cached = streaming ? undefined : this.parsed.get(text);
-      const reply = cached?.raw === msg.mes ? cached.reply : splitReply(msg.mes);
-      if (!streaming && reply !== cached?.reply) { this.parsed.set(text, { raw: msg.mes, reply }); }
+      /* 流式时也按原文键控：原文没变的重复扫描（结束后的几次补偿、别的楼触发）直接复用上次拆分结果 */
+      const cached = this.parsed.get(text);
+      const reply = cached && cached.raw === msg.mes ? cached.reply :
+        streaming && cached ? appendReply(cached, msg.mes) : splitReply(msg.mes);
+      if (reply !== cached?.reply) { this.parsed.set(text, { raw: msg.mes, reply }); }
       if (on.think) { this.think(mes, text, id, msg, streaming); } else { mes.removeAttribute(NATIVE_THINK); mes.removeAttribute(THINK_EDIT); this.dropKind(text, 'think'); }
       if (on.search) { this.search(text, id, reply.search, streaming && reply.searchPending); } else { this.dropKind(text, 'search'); }
       const clockFields = this.sceneClockFields(text, msg.mes, clockOn);
@@ -449,14 +496,35 @@ export class ChatFrontend {
       this.images(text, id, msg, streaming, editing);
       this.sign(text, on.body && id === latest, streaming ? 'think' : searchMissed(reply.search) ? 'oops' : 'done');
     }
-    this.publishWeather(clockOn);
+    this.publishWeather(clockOn, fullScan, lastId, list);
   }
 
   /** 从最新一条有效时计取当前场景天气并发布给全屏天气层（只在值变化时发布；关闭时计条目 / 停止时发 null） */
-  private publishWeather(clockOn: boolean): void {
+  private publishWeather(clockOn: boolean, full: boolean, end: number, changed: Element[]): void {
     let next: SceneWeatherSignal | null = null;
+    if (!clockOn || full || this.weatherEnd > end) {
+      this.weatherEnd = -2;
+      this.weatherFloor = -1;
+      this.weatherCache.clear();
+    }
     if (clockOn) {
-      for (let id = this.o.count() - 1; id >= 0; id--) {
+      // A missing weather signal is also a valid cached result. Check only new or edited
+      // messages above the last known clock, unless that clock itself was replaced.
+      const candidates = new Set<number>();
+      let rebuild = this.weatherEnd === -2;
+      if (!rebuild) {
+        for (const el of changed) {
+          const id = Number(el.getAttribute('mesid'));
+          if (id === this.weatherFloor) { rebuild = true; break; }
+          if (id > this.weatherFloor && id <= end) candidates.add(id);
+        }
+        for (let id = this.weatherEnd + 1; id <= end; id++) candidates.add(id);
+      }
+      this.weatherEnd = end;
+      const ids = rebuild ? [] : Array.from(candidates).sort((a,b)=>b-a);
+      if (rebuild) this.weatherFloor = -1;
+      for (let i = 0; i < (rebuild ? end + 1 : ids.length); i++) {
+        const id = rebuild ? end - i : ids[i]!;
         const msg = this.o.getMessage(id);
         if (!msg || msg.isUser || msg.isSystem) { continue; }
         if (String(msg.mes || '').indexOf('scene_state') < 0) { continue; }
@@ -469,6 +537,7 @@ export class ChatFrontend {
         }
         const v = hit.view;
         if (v && v.hasWeather && v.weatherLabel) {
+          this.weatherFloor = id;
           next = { kind: v.weatherKind, label: v.weatherLabel, tint: v.tint, flavor: v.flavor };
           if (v.atmosphere) {
             const month=Number(v.month.replace(/月$/,''));
@@ -480,6 +549,7 @@ export class ChatFrontend {
           break;
         }
       }
+      if (!next && !rebuild) return;
     }
     const key = next ? JSON.stringify(next) : '';
     if (key !== this.lastWeatherKey) {
@@ -596,11 +666,13 @@ export class ChatFrontend {
     /* 生成中思维链默认收着、内容看不见：收着时不渲染内容（每个片段都把整段交给酒馆渲染一遍，越长越慢），
        展开了才填；展开后下一个片段到来时就会填上，生成结束按完整内容填一次 */
     const sec = host.shadowRoot ? host.shadowRoot.querySelector('[data-k="msg-think"]') : null;
-    const shut = live && !!sec && sec.getAttribute('data-state') !== 'open';
-    const slotted = shut ? !!this.o.format : this.fill(this.box(host, 'content'), src, id, 'think', true, !live);
+    /* 收起时不排版：思维链通常很长，第一次展开时由 onOpen 回调再交给统一管线；展开后照常边流边填 */
+    const shut = !sec || sec.getAttribute('data-state') !== 'open';
+    let slotted = false;
+    if (this.o.format) { slotted = shut ? true : this.fill(this.box(host, 'content'), src, id, 'think', true, !live); }
     /* 流式时外壳不必每个片段重画（内容经 slot 显示，自己会长）：按 400 字一档；结束后按精确内容重画一次 */
     this.paint(host, 'think|' + (live ? 'live:' + Math.floor(src.length / 400) : src.length + ':' + src.slice(-48)) + '|' + live + '|' + !!actions.edit + '|' + slotted,
-      <MsgPart kind="think"><MsgThink text={src} streaming={live} actions={actions} slotted={slotted} {...(this.o.thinker ? { thinker: this.o.thinker } : {})} /></MsgPart>);
+      <MsgPart kind="think"><MsgThink text={src} streaming={live} actions={actions} slotted={slotted} onOpen={() => { this.think(mes, text, id, msg, streaming); }} {...(this.o.thinker ? { thinker: this.o.thinker } : {})} /></MsgPart>);
   }
 
   /* ───── 搜索资料：事实逐条走统一管线，来源是链接 ───── */
@@ -609,8 +681,11 @@ export class ChatFrontend {
     const host = this.hostFor(text, 'search');
     const key = JSON.stringify(records);
     const box = this.box(host, 'content');
+    /* 搜索资料通常也不展开：收起时不逐条 Markdown 排版，第一次展开由 onOpen 补齐；已展开时随流式更新 */
+    const sec = host.shadowRoot ? host.shadowRoot.querySelector('[data-k="msg-search"]') : null;
+    const closed = !sec || sec.getAttribute('data-state') !== 'open';
     let slotted = !!this.o.format;
-    if (slotted && this.written.get(box) !== key) {
+    if (slotted && !closed && this.written.get(box) !== key) {
       const fmt = (s: string): string => this.o.format!(protectMath(s), { id }) ?? esc(s);
       box.innerHTML = records.map((r) => {
         const num = new Map(r.sources.map((s, i) => [s.id, i + 1]));
@@ -632,7 +707,7 @@ export class ChatFrontend {
     }
     if (!this.o.format) { slotted = false; box.innerHTML = ''; }
     this.paint(host, 'search|' + key.length + '|' + pending + '|' + slotted,
-      <MsgPart kind="search"><MsgSearch records={records} pending={pending} slotted={slotted} /></MsgPart>);
+      <MsgPart kind="search"><MsgSearch records={records} pending={pending} slotted={slotted} onOpen={() => { this.search(text, id, records, pending); }} /></MsgPart>);
   }
 
   /* ───── 正文：.mes_text 本身当宿主 ───── */
@@ -1044,6 +1119,7 @@ export class ChatFrontend {
       this.surfaces.set(host, s);
       this.mounts++;
     }
+    s.node = node;
     if (s.last === key) { return; }
     s.last = key;
     this.paints++;
@@ -1069,18 +1145,41 @@ export class ChatFrontend {
     this.refresh();
   }
 
-  /** 皮肤属性变化：同步到所有渲染面根、重建内容样式并重画 */
+  /** 皮肤属性变化：同步到所有渲染面根、必要时重建内容样式。
+   *  属性/配色变化只改根元素，不重排正文；图标与文案映射变化才用上次的节点重渲染各面。
+   *  不再清空渲染键、不再整聊天重扫——皮肤切换通常只换令牌，消息内容与 DOM 完全没变。 */
   refreshAttrs(): void {
     if (this.stopped) { return; }
     const a = this.o.attrs ? this.o.attrs() : {};
     const c = this.colors();
-    for (const s of this.surfaces.values()) {
-      if (s.surface) { for (const [n, v] of Object.entries(a)) { s.surface.setAttribute(n, v); } s.surface.setAttribute('data-k-colors', c); }
-      s.last = '';
+    const aKey = JSON.stringify(a);
+    let iconKey = '';
+    try { iconKey = JSON.stringify(this.o.icons ? this.o.icons() : {}); } catch (e) { iconKey = ''; }
+    const attrsChanged = aKey !== this.lastAttrs;
+    const iconsChanged = !this.iconsSeen || iconKey !== this.lastIcons;
+    const colorsChanged = c !== this.lastColors;
+    this.lastAttrs = aKey;
+    this.lastIcons = iconKey;
+    this.lastColors = c;
+    this.iconsSeen = true;
+    if (attrsChanged || colorsChanged) {
+      for (const s of this.surfaces.values()) {
+        if (!s.surface) { continue; }
+        if (attrsChanged) {
+          for (const [n, v] of Object.entries(a)) { if (s.surface.getAttribute(n) !== v) { s.surface.setAttribute(n, v); } }
+        }
+        if (s.surface.getAttribute('data-k-colors') !== c) { s.surface.setAttribute('data-k-colors', c); }
+      }
+    }
+    if (iconsChanged) {
+      /* 图标映射经 React 上下文下发，只重渲染已有渲染面（同一份节点、同一渲染键）才能可靠换图标；
+         不重扫楼层、不重新解析正文。单个面重渲染失败时清掉它的键，下次扫描会重建。 */
+      for (const s of this.surfaces.values()) {
+        if (s.node === undefined) { continue; }
+        try { s.render(s.node); this.paints++; } catch (e) { s.last = ''; }
+      }
     }
     this.bodyStyle();
-    this.all = true;
-    this.scan();
   }
 
   get size(): number { return this.surfaces.size; }
@@ -1093,6 +1192,11 @@ export class ChatFrontend {
     try { this.o.doc.defaultView!.removeEventListener('storage', this.onStorage); } catch (e) { /* 已卸载 */ }
     for (const s of this.surfaces.values()) { s.dispose(); }
     this.surfaces.clear();
+    this.lastAttrs = '';
+    this.lastIcons = '';
+    this.lastColors = '';
+    this.iconsSeen = false;
+    this.lastBodyKey = '';
     const chat = this.o.chat();
     if (chat) {
       for (const el of Array.from(chat.querySelectorAll('.mes_text[' + TEXT_ATTR + ']'))) { unmarkBody(el); }

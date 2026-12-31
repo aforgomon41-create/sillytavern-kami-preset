@@ -130,7 +130,7 @@ function TextCommit({ value, label, placeholder, type, onCommit }: {
 function OverviewTab({ api, notify, onJumpPostProc, onSub }: {
   api: ImageGenBridge; notify: (m: string) => void; onJumpPostProc: () => void; onSub: (s: string) => void;
 }): React.JSX.Element {
-  const s = api.get();
+  const s = api.get('overview');
   const External = ICONS['external-link'];
   const Eye = ICONS['eye']; const EyeOff = ICONS['eye-off'];
   const Refresh = ICONS['refresh'];
@@ -348,7 +348,7 @@ function ArtistWallTile({ api, preset, active, onSelect }: {
 /* ───────── 子页 2：画师串、氛围转移 & 全局采样参数（默认收起） ───────── */
 function ArtistTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) => void }): React.JSX.Element {
   const win = useHostWindow();
-  const s = api.get();
+  const s = api.get('artist');
   const gs = s.globalSampling;
   const fam = s.summary.family;
   const [search, setSearch] = React.useState('');
@@ -363,8 +363,11 @@ function ArtistTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) =
   const [encoding, setEncoding] = React.useState(false);
   const [vibeInfo, setVibeInfo] = React.useState(1);
   const importTaRef = React.useRef<HTMLTextAreaElement>(null);
+  const [wallLimit, setWallLimit] = React.useState(24);
+  React.useEffect(() => { setWallLimit(24); }, [search]);
 
   const filtered = s.artistPresets.filter((p) => !search.trim() || p.name.toLowerCase().includes(search.trim().toLowerCase()));
+  const wallPresets = filtered.slice(0, wallLimit);
   const cur = s.artistPresets.find((p) => p.id === s.activeArtistPresetId) || null;
   const ovCount = cur ? api.countOverrides(cur.params) : 0;
   const Trash = ICONS['trash']; const Plus = ICONS['plus']; const Download = ICONS['download']; const Upload = ICONS['upload'];
@@ -439,10 +442,15 @@ function ArtistTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) =
                 ) : null}
               </div>
               <div data-k-swipe="off" style={{ display: 'flex', gap: 8, overflowX: 'auto', paddingBottom: 4, scrollbarWidth: 'thin', touchAction: 'pan-x', WebkitOverflowScrolling: 'touch' }}>
-                {filtered.map((p) => (
+                {wallPresets.map((p) => (
                   <ArtistWallTile key={p.id} api={api} preset={p} active={p.id === s.activeArtistPresetId}
                     onSelect={() => api.configure({ activeArtistPresetId: p.id })} />
                 ))}
+                {filtered.length > wallPresets.length ? (
+                  <Button size="sm" variant="ghost" style={{ flexShrink: 0, alignSelf: 'center' }} onClick={() => setWallLimit((n) => n + 24)}>
+                    显示更多（{wallPresets.length}/{filtered.length}）
+                  </Button>
+                ) : null}
               </div>
             </div>
           ) : null}
@@ -930,10 +938,11 @@ function DataImportDialog<T extends { id: string; name: string }>({
   const [items, setItems] = React.useState<T[] | null>(null);
   const [picked, setPicked] = React.useState<Record<string, boolean>>({});
   const [busy, setBusy] = React.useState(false);
+  const [showLimit, setShowLimit] = React.useState(24);
   const taRef = React.useRef<HTMLTextAreaElement>(null);
 
   React.useEffect(() => {
-    if (open) { setText(''); setFileName(''); setError(''); setItems(null); setPicked({}); setBusy(false); }
+    if (open) { setText(''); setFileName(''); setError(''); setItems(null); setPicked({}); setBusy(false); setShowLimit(24); }
   }, [open]);
 
   if (!open) { return null; }
@@ -947,6 +956,7 @@ function DataImportDialog<T extends { id: string; name: string }>({
       list.forEach((it) => { init[it.id] = true; });
       setPicked(init);
       setItems(list);
+      setShowLimit(24);
     } catch (err) {
       const msg = '导入失败：' + (err instanceof Error ? err.message : String(err));
       setError(msg);
@@ -1003,10 +1013,15 @@ function DataImportDialog<T extends { id: string; name: string }>({
           </Row>
           {error ? <Note tone="danger">{error}</Note> : null}
           <div style={{ display: 'grid', gap: 6, maxHeight: '48dvh', overflowY: 'auto' }}>
-            {items.map((it) => (
+            {items.slice(0, showLimit).map((it) => (
               <SettingRow key={it.id} label={it.name} description={describe(it) || undefined}
                 control={<Switch size="sm" disabled={busy} checked={!!picked[it.id]} onCheckedChange={(v) => setPicked((prev) => ({ ...prev, [it.id]: v }))} />} />
             ))}
+            {items.length > showLimit ? (
+              <Button size="sm" variant="ghost" disabled={busy} onClick={() => setShowLimit((n) => n + 40)}>
+                显示更多（{Math.min(showLimit, items.length)}/{items.length}）
+              </Button>
+            ) : null}
           </div>
         </div>
       ) : (
@@ -1050,10 +1065,12 @@ function DataExportDialog<T extends { id: string; name: string }>({
 }): React.JSX.Element | null {
   const win = useHostWindow();
   const [picked, setPicked] = React.useState<Record<string, boolean>>({});
+  const [showLimit, setShowLimit] = React.useState(24);
   const hasFilter = !!filteredIds && filteredIds.length < items.length;
 
   React.useEffect(() => {
     if (!open) { return; }
+    setShowLimit(24);
     const init: Record<string, boolean> = {};
     const seedIds = filteredIds && filteredIds.length ? new Set(filteredIds) : null;
     items.forEach((it) => { init[it.id] = seedIds ? seedIds.has(it.id) : true; });
@@ -1101,10 +1118,15 @@ function DataExportDialog<T extends { id: string; name: string }>({
           <Note>已选 {chosen.length} / {items.length}</Note>
         </Row>
         <div style={{ display: 'grid', gap: 6, maxHeight: '48dvh', overflowY: 'auto' }}>
-          {items.map((it) => (
+          {items.slice(0, showLimit).map((it) => (
             <SettingRow key={it.id} label={it.name} description={describe(it) || undefined}
               control={<Switch size="sm" checked={!!picked[it.id]} onCheckedChange={(v) => setPicked((prev) => ({ ...prev, [it.id]: v }))} />} />
           ))}
+          {items.length > showLimit ? (
+            <Button size="sm" variant="ghost" onClick={() => setShowLimit((n) => n + 40)}>
+              显示更多（{Math.min(showLimit, items.length)}/{items.length}）
+            </Button>
+          ) : null}
         </div>
       </div>
     </Dialog>
@@ -1113,7 +1135,7 @@ function DataExportDialog<T extends { id: string; name: string }>({
 
 /* ───────── 子页 3：角色库（原创 / 同人 + 结构化视觉特征 + 绑定共享衣柜 + 文件夹） ───────── */
 function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) => void }): React.JSX.Element {
-  const s = api.get();
+  const s = api.get('characters');
   const catalog = api.tagCatalog || null;
   const traitFields = catalog?.traitFields || TRAIT_FIELDS_FALLBACK;
   const Plus = ICONS['plus'];
@@ -1151,6 +1173,8 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
   const activeFolder = view === 'chat' ? chatFolder : tplFolder;
   const setActiveFolder = view === 'chat' ? setChatFolder : setTplFolder;
   const activeFolders = view === 'chat' ? chatFolders : tplFolders;
+  const [listLimit, setListLimit] = React.useState(20);
+  React.useEffect(() => { setListLimit(20); }, [view, chatFolder, tplFolder, chatId]);
 
   React.useEffect(() => {
     if (chatFolder !== FOLDER_ALL && chatFolder !== FOLDER_NONE && !chatFolders.includes(chatFolder)) { setChatFolder(FOLDER_ALL); }
@@ -1164,8 +1188,16 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
     const nm = String(f || '').trim();
     return sel === FOLDER_NONE ? !nm : nm === sel;
   };
-  const visibleChatChars = s.solveCharacters.filter((c) => matchFolder(c.visual?.folder, chatFolder));
-  const visibleTplChars = s.charTemplates.filter((t) => matchFolder(t.folder, tplFolder));
+  const filteredChatChars = React.useMemo(
+    () => s.solveCharacters.filter((c) => matchFolder(c.visual?.folder, chatFolder)),
+    [s.solveCharacters, chatFolder]
+  );
+  const filteredTplChars = React.useMemo(
+    () => s.charTemplates.filter((t) => matchFolder(t.folder, tplFolder)),
+    [s.charTemplates, tplFolder]
+  );
+  const visibleChatChars = React.useMemo(() => filteredChatChars.slice(0, listLimit), [filteredChatChars, listLimit]);
+  const visibleTplChars = React.useMemo(() => filteredTplChars.slice(0, listLimit), [filteredTplChars, listLimit]);
 
   const outfitLabel = (o: OutfitRecord, prefix: string): string => prefix + (o.folder ? ('[' + o.folder + '] ') : '') + o.name;
   const chatOutfitIds = new Set(chatOutfitsList.map((o) => o.id));
@@ -1274,7 +1306,9 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
       ) : null}
 
       {view === 'chat' ? (
-        visibleChatChars.length ? visibleChatChars.map((c) => {
+        filteredChatChars.length ? (
+          <>
+          {visibleChatChars.map((c) => {
           const nm = String((c.narrative && c.narrative.name) || (c.visual && c.visual.name) || c.id);
           const v = c.visual || {};
           const n = c.narrative || {};
@@ -1342,9 +1376,18 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
               </div>
             </CollapseCard>
           );
-        }) : <Empty title={s.solveCharacters.length ? '该文件夹暂无角色' : '当前聊天暂无角色'} description={s.solveCharacters.length ? '可切换其他文件夹，或点击右上角「新建角色」。' : '可点击右上角「新建角色」，或从「全局模板」带入预设角色（如无脸男）。'} />
+          })}
+          {filteredChatChars.length > visibleChatChars.length ? (
+            <Button size="sm" variant="ghost" onClick={() => setListLimit((n) => n + 20)}>
+              显示更多角色（{visibleChatChars.length}/{filteredChatChars.length}）
+            </Button>
+          ) : null}
+          </>
+        ) : <Empty title={s.solveCharacters.length ? '该文件夹暂无角色' : '当前聊天暂无角色'} description={s.solveCharacters.length ? '可切换其他文件夹，或点击右上角「新建角色」。' : '可点击右上角「新建角色」，或从「全局模板」带入预设角色（如无脸男）。'} />
       ) : (
-        visibleTplChars.length ? visibleTplChars.map((t: CharTemplate) => {
+        filteredTplChars.length ? (
+          <>
+          {visibleTplChars.map((t: CharTemplate) => {
           const traits = normTraits(t);
           const flat = flattenTraitsArr(traits);
           const proseList = normProseList(t.prose);
@@ -1398,7 +1441,14 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
               </div>
             </CollapseCard>
           );
-        }) : <Empty title={s.charTemplates.length ? '该文件夹暂无角色' : '暂无全局角色模板'} description={s.charTemplates.length ? '可切换其他文件夹，或点击右上角「新建角色」。' : '保存常驻角色（如无脸男）或点击「恢复内置」重新生成预设自带角色。'} />
+          })}
+          {filteredTplChars.length > visibleTplChars.length ? (
+            <Button size="sm" variant="ghost" onClick={() => setListLimit((n) => n + 20)}>
+              显示更多角色（{visibleTplChars.length}/{filteredTplChars.length}）
+            </Button>
+          ) : null}
+          </>
+        ) : <Empty title={s.charTemplates.length ? '该文件夹暂无角色' : '暂无全局角色模板'} description={s.charTemplates.length ? '可切换其他文件夹，或点击右上角「新建角色」。' : '保存常驻角色（如无脸男）或点击「恢复内置」重新生成预设自带角色。'} />
       )}
 
       {editing ? (
@@ -1630,7 +1680,7 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
               desc: [t.folder, t.kind === 'fandom' ? '同人' : '原创', flat.length ? (flat.length + ' 词') : '', t.prose?.length ? (t.prose.length + ' 段自然语言') : ''].filter(Boolean).join(' · ')
             };
           })}
-        filteredIds={view === 'chat' ? visibleChatChars.map((c) => c.id) : visibleTplChars.map((t) => t.id)}
+        filteredIds={view === 'chat' ? filteredChatChars.map((c) => c.id) : filteredTplChars.map((t) => t.id)}
         describe={(it) => it.desc}
         buildData={(chosen) => api.exportCharactersData ? api.exportCharactersData(chosen.map((c) => c.raw)) : { format: 'kami-characters-v1', characters: chosen.map((c) => c.raw) }}
         notify={notify}
@@ -1641,13 +1691,14 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
 
 /* ───────── 子页 4：衣柜（独立衣服串库，一套衣服可给多名角色同时穿戴 + 文件夹） ───────── */
 function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) => void }): React.JSX.Element {
-  const s = api.get();
+  const s = api.get('wardrobe');
   const catalog = api.tagCatalog || null;
   const outfitFields = catalog?.outfitFields || OUTFIT_FIELDS_FALLBACK;
   const Plus = ICONS['plus'];
   const Upload = ICONS['upload'];
   const Download = ICONS['download'];
   const [view, setView] = React.useState<'tpl' | 'chat'>('tpl');
+  const [listLimit, setListLimit] = React.useState(20);
   const [tplFolder, setTplFolder] = React.useState<string>(FOLDER_ALL);
   const [chatFolder, setChatFolder] = React.useState<string>(FOLDER_ALL);
   const [quickFolderOpen, setQuickFolderOpen] = React.useState(false);
@@ -1687,6 +1738,8 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
   const activeFolder = view === 'tpl' ? tplFolder : chatFolder;
   const setActiveFolder = view === 'tpl' ? setTplFolder : setChatFolder;
   const activeFolders = view === 'tpl' ? tplFolders : chatFolders;
+  const chatIdForList = api.currentChatId?.() || '';
+  React.useEffect(() => { setListLimit(20); }, [view, tplFolder, chatFolder, chatIdForList]);
   const hasDismissedBuiltin = (s.dismissedBuiltins || []).some((id) => id.startsWith('builtin-outfit-'));
 
   React.useEffect(() => {
@@ -1701,8 +1754,16 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
     const nm = String(f || '').trim();
     return sel === FOLDER_NONE ? !nm : nm === sel;
   };
-  const visibleGlobalOutfits = globalOutfits.filter((o) => matchFolder(o.folder, tplFolder));
-  const visibleChatOutfits = chatOutfits.filter((o) => matchFolder(o.folder, chatFolder));
+  const filteredGlobalOutfits = React.useMemo(
+    () => globalOutfits.filter((o) => matchFolder(o.folder, tplFolder)),
+    [globalOutfits, tplFolder]
+  );
+  const filteredChatOutfits = React.useMemo(
+    () => chatOutfits.filter((o) => matchFolder(o.folder, chatFolder)),
+    [chatOutfits, chatFolder]
+  );
+  const visibleGlobalOutfits = React.useMemo(() => filteredGlobalOutfits.slice(0, listLimit), [filteredGlobalOutfits, listLimit]);
+  const visibleChatOutfits = React.useMemo(() => filteredChatOutfits.slice(0, listLimit), [filteredChatOutfits, listLimit]);
   const folderOptionsFor = (list: string[]): Array<{ value: string; label: string }> => [
     { value: FOLDER_NONE, label: '（未分组）' },
     ...list.map((fn) => ({ value: fn, label: fn }))
@@ -1776,7 +1837,9 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
       ) : null}
 
       {view === 'tpl' ? (
-        visibleGlobalOutfits.length ? visibleGlobalOutfits.map((o: OutfitRecord) => {
+        filteredGlobalOutfits.length ? (
+          <>
+          {visibleGlobalOutfits.map((o: OutfitRecord) => {
           const flat = flattenPartsArr(normParts(o));
           const proseList = normProseList(o.prose);
           const wearers = wearersOf(o.id);
@@ -1825,9 +1888,18 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
               </div>
             </CollapseCard>
           );
-        }) : <Empty title={globalOutfits.length ? '该文件夹暂无衣服串' : '暂无全局衣服串'} description={globalOutfits.length ? '可切换其他文件夹，或点击右上角「新建衣服」。' : '点击「恢复内置」可恢复全裸与常用服装，或点击「新建衣服」。'} />
+          })}
+          {filteredGlobalOutfits.length > visibleGlobalOutfits.length ? (
+            <Button size="sm" variant="ghost" onClick={() => setListLimit((n) => n + 20)}>
+              显示更多衣服串（{visibleGlobalOutfits.length}/{filteredGlobalOutfits.length}）
+            </Button>
+          ) : null}
+          </>
+        ) : <Empty title={globalOutfits.length ? '该文件夹暂无衣服串' : '暂无全局衣服串'} description={globalOutfits.length ? '可切换其他文件夹，或点击右上角「新建衣服」。' : '点击「恢复内置」可恢复全裸与常用服装，或点击「新建衣服」。'} />
       ) : (
-        visibleChatOutfits.length ? visibleChatOutfits.map((o: OutfitRecord) => {
+        filteredChatOutfits.length ? (
+          <>
+          {visibleChatOutfits.map((o: OutfitRecord) => {
           const flat = flattenPartsArr(normParts(o));
           const proseList = normProseList(o.prose);
           const wearers = wearersOf(o.id);
@@ -1879,7 +1951,14 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
               </div>
             </CollapseCard>
           );
-        }) : <Empty title={chatOutfits.length ? '该文件夹暂无衣服串' : '当前聊天暂无专属衣服串'} description={chatOutfits.length ? '可切换其他文件夹，或点击右上角「新建衣服」。' : '全局衣服串可直接给当前聊天角色穿戴，也可新建仅用于本聊天的服装。'} />
+          })}
+          {filteredChatOutfits.length > visibleChatOutfits.length ? (
+            <Button size="sm" variant="ghost" onClick={() => setListLimit((n) => n + 20)}>
+              显示更多衣服串（{visibleChatOutfits.length}/{filteredChatOutfits.length}）
+            </Button>
+          ) : null}
+          </>
+        ) : <Empty title={chatOutfits.length ? '该文件夹暂无衣服串' : '当前聊天暂无专属衣服串'} description={chatOutfits.length ? '可切换其他文件夹，或点击右上角「新建衣服」。' : '全局衣服串可直接给当前聊天角色穿戴，也可新建仅用于本聊天的服装。'} />
       )}
 
       {editing ? (
@@ -1973,7 +2052,7 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
         unit="套衣服"
         filePrefix={'kami-outfits-' + view}
         items={view === 'tpl' ? globalOutfits : chatOutfits}
-        filteredIds={(view === 'tpl' ? visibleGlobalOutfits : visibleChatOutfits).map((o) => o.id)}
+        filteredIds={(view === 'tpl' ? filteredGlobalOutfits : filteredChatOutfits).map((o) => o.id)}
         describe={(o) => {
           const flat = flattenPartsArr(normParts(o));
           return [o.folder, flat.length + ' 词', o.prose?.length ? (o.prose.length + ' 段自然语言') : '', o.uc?.length ? ('排除 ' + o.uc.length + ' 词') : ''].filter(Boolean).join(' · ');
@@ -1988,12 +2067,14 @@ function WardrobeTab({ api, notify }: { api: ImageGenBridge; notify: (m: string)
 /* ───────── 子页 4：画廊（大图预览 + 好点多选 + 卡片直达收藏） ───────── */
 function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) => void }): React.JSX.Element {
   const db = api.db;
+  const PAGE_SIZE = 24;
+  const galleryChat = api.currentChatId?.() || '';
   const [view, setView] = React.useState<'history' | 'albums'>('history');
   const [stats, setStats] = React.useState<ImageDbStats | null>(null);
   const [items, setItems] = React.useState<ImageMetaItem[]>([]);
+  const [total, setTotal] = React.useState(0);
   const [urls, setUrls] = React.useState<Record<string, string>>({});
   const urlsRef = React.useRef<Record<string, string>>({});
-  const [pageLimit, setPageLimit] = React.useState(24);
   const [albums, setAlbums] = React.useState<GalleryItem[]>([]);
   const [activeAlbumId, setActiveAlbumId] = React.useState('');
   const [selectMode, setSelectMode] = React.useState(false);
@@ -2003,10 +2084,17 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
   const [newAlbOpen, setNewAlbOpen] = React.useState(false);
   const [newAlbName, setNewAlbName] = React.useState('');
   const [previewId, setPreviewId] = React.useState('');
+  const [previewUrl, setPreviewUrl] = React.useState('');
+  const [previewLoading, setPreviewLoading] = React.useState(false);
   const [failedId, setFailedId] = React.useState('');
-  const [retry, setRetry] = React.useState(0);
+  const [previewRetry, setPreviewRetry] = React.useState(0);
+  const [thumbRetry, setThumbRetry] = React.useState(0);
+  const [refreshNonce, setRefreshNonce] = React.useState(0);
+  const [loading, setLoading] = React.useState(false);
+  const [loadingMore, setLoadingMore] = React.useState(false);
   const request = React.useRef(0);
-  const scope = React.useMemo(() => ({ active: false }), [db, onlyChat, charFilter, view, api]);
+  const loadMoreLock = React.useRef(false);
+  const itemsRef = React.useRef<ImageMetaItem[]>([]);
   const [armedClear, setArmedClear] = React.useState(false);
   const [pickAlbumOpen, setPickAlbumOpen] = React.useState(false);
   const [pendingIds, setPickIds] = React.useState<string[]>([]);
@@ -2016,78 +2104,156 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
   const FolderPlus = ICONS['folder-plus']; const Download = ICONS['download']; const Star = ICONS['star'];
   const Check = ICONS['check-mark'];
 
-  const reload = React.useCallback(async () => {
-    if (!db || !scope.active) { return; }
-    const seq = ++request.current;
-    const result = await Promise.all([
-      db.stats(),
-      view === 'albums'
-        ? db.listImages({ limit: 0 })
-        : db.listImages({ ...(onlyChat ? { chatId: api.currentChatId() } : {}), ...(charFilter ? { charRef: charFilter } : {}), limit: 300 }),
-      db.listGalleries()
-    ]).catch(() => null);
-    if (!scope.active || request.current !== seq) { return; }
-    if (!result) { notify('无法读取画廊，请刷新重试'); return; }
-    const [st, list, gals] = result;
-    const liveIds = new Set(list.items.map((x) => x.id));
-    let pruned = false;
-    for (const k of Object.keys(urlsRef.current)) {
-      if (!liveIds.has(k)) { delete urlsRef.current[k]; pruned = true; }
+  /* 释放画廊自己持有的缩略图地址；服务层引用计数归零后才会在 LRU 回收时撤销地址。 */
+  const releaseOwnedUrls = React.useCallback((clearState: boolean) => {
+    const owned = urlsRef.current;
+    urlsRef.current = {};
+    for (const key of Object.keys(owned)) {
+      const url = owned[key];
+      if (url && db?.releaseImageUrl) { try { db.releaseImageUrl(url); } catch { /* 忽略 */ } }
     }
-    if (pruned) { setUrls({ ...urlsRef.current }); }
-    setSelected((prev) => Object.fromEntries(Object.entries(prev).filter(([id]) => liveIds.has(id))));
-    setStats(st); setItems(list.items); setAlbums(gals);
-  }, [db, onlyChat, charFilter, view, api, scope]);
+    if (clearState) { setUrls({}); }
+  }, [db]);
 
+  React.useEffect(() => () => { request.current++; releaseOwnedUrls(false); }, [releaseOwnedUrls]);
+
+  const reload = React.useCallback((): void => { setRefreshNonce((n) => n + 1); }, []);
+
+  /* 第一页：按视图 / 相册 / 筛选只取 24 条元数据，不再整库拉取后由前端过滤。 */
   React.useEffect(() => {
-    scope.active = true;
-    void reload();
-    return () => { scope.active = false; };
-  }, [reload, scope]);
-  React.useEffect(() => { setPageLimit(24); }, [view, activeAlbumId, onlyChat, charFilter]);
-  React.useEffect(() => { if (!armedClear) { return; } const t = setTimeout(() => setArmedClear(false), 3500); return () => clearTimeout(t); }, [armedClear]);
+    if (!db) { return undefined; }
+    let cancelled = false;
+    const seq = ++request.current;
+    releaseOwnedUrls(true);
+    setItems([]); itemsRef.current = []; setTotal(0); setSelected({}); setPreviewId(''); setLoading(true);
+    const run = async (): Promise<void> => {
+      const empty = view === 'albums' && !activeAlbumId;
+      if (empty) {
+        const [st, gals] = await Promise.all([db.stats(), db.listGalleries()]);
+        if (cancelled || request.current !== seq) { return; }
+        setStats(st); setAlbums(gals); return;
+      }
+      const opts: { chatId?: string; charRef?: string; galleryId?: string; limit: number; offset: number } = { limit: PAGE_SIZE, offset: 0 };
+      if (view === 'albums') { opts.galleryId = activeAlbumId; }
+      else {
+        if (onlyChat) { opts.chatId = galleryChat; }
+        if (charFilter) { opts.charRef = charFilter; }
+      }
+      const [st, list, gals] = await Promise.all([db.stats(), db.listImages(opts), db.listGalleries()]);
+      if (cancelled || request.current !== seq) { return; }
+      setStats(st); setAlbums(gals);
+      if (view === 'albums' && activeAlbumId && !gals.some((g) => g.id === activeAlbumId)) {
+        setActiveAlbumId(''); return;
+      }
+      setTotal(list.total); itemsRef.current = list.items; setItems(list.items);
+    };
+    void run().catch(() => {
+      if (!cancelled && request.current === seq) { notify('无法读取画廊，请刷新重试'); }
+    }).finally(() => {
+      if (!cancelled && request.current === seq) { setLoading(false); }
+    });
+    return () => { cancelled = true; };
+  }, [db, view, activeAlbumId, onlyChat, charFilter, refreshNonce, releaseOwnedUrls, galleryChat]);
+
+  /* 加载下一页：沿用当前筛选 / 相册，按 offset 追加并去重；同一时刻只允许一个加载请求。 */
+  const loadMore = async (): Promise<void> => {
+    if (!db || loadMoreLock.current) { return; }
+    if (view === 'albums' && !activeAlbumId) { return; }
+    const seq = request.current;
+    loadMoreLock.current = true; setLoadingMore(true);
+    try {
+      const opts: { chatId?: string; charRef?: string; galleryId?: string; limit: number; offset: number } = { limit: PAGE_SIZE, offset: itemsRef.current.length };
+      if (view === 'albums') { opts.galleryId = activeAlbumId; }
+      else {
+        if (onlyChat) { opts.chatId = galleryChat; }
+        if (charFilter) { opts.charRef = charFilter; }
+      }
+      const list = await db.listImages(opts);
+      if (request.current !== seq) { return; }
+      const have = new Set(itemsRef.current.map((it) => it.id));
+      const fresh = list.items.filter((it) => !have.has(it.id));
+      if (!fresh.length) { setTotal(itemsRef.current.length); return; }
+      const next = [...itemsRef.current, ...fresh];
+      itemsRef.current = next; setItems(next); setTotal(list.total);
+    } catch {
+      if (request.current === seq) { notify('无法加载更多图片，请刷新重试'); }
+    } finally {
+      loadMoreLock.current = false; setLoadingMore(false);
+    }
+  };
+
+  React.useEffect(() => { if (!armedClear) { return undefined; } const t = setTimeout(() => setArmedClear(false), 3500); return () => clearTimeout(t); }, [armedClear]);
 
   const activeAlbum = albums.find((g) => g.id === activeAlbumId) || null;
-  const shownItems = React.useMemo(() => {
-    if (view !== 'albums') { return items; }
-    if (!activeAlbum) { return []; }
-    const byId = new Map(items.map((it) => [it.id, it]));
-    return activeAlbum.imageIds.map((id) => byId.get(id)).filter((it): it is ImageMetaItem => !!it);
-  }, [items, view, activeAlbum]);
+  const shownItems = items;
   const shownIds = React.useMemo(() => new Set(shownItems.map((it) => it.id)), [shownItems]);
   const selIds = Object.keys(selected).filter((id) => selected[id] && shownIds.has(id));
   const pickIds = pendingIds.filter((id) => shownIds.has(id));
   const previewIdx = previewId ? shownItems.findIndex((it) => it.id === previewId) : -1;
-  const previewImg = shownItems[previewIdx];
-  const visibleItems = shownItems.slice(0, pageLimit);
-  // 大图可翻到尚未展开的页，只额外取当前这一张。
+  const previewImg = previewIdx >= 0 ? shownItems[previewIdx] : undefined;
   const requestedIds = React.useMemo(() => {
-    const ids = shownItems.slice(0, pageLimit).map((it) => it.id);
-    if (previewImg) { ids.unshift(previewImg.id); }
+    const ids = shownItems.map((it) => it.id);
+    if (previewImg && ids.indexOf(previewImg.id) < 0) { ids.unshift(previewImg.id); }
     return Array.from(new Set(ids));
-  }, [shownItems, pageLimit, previewImg]);
+  }, [shownItems, previewImg]);
+  const requestedKey = requestedIds.join('\n');
+  const galleryChars = api.get('gallery').solveCharacters;
 
-  /* 按分页窗口、并发上限 6 懒加载图片 URL，已缓存项直接跳过 */
+  /* 网格缩略图：按窗口并发上限 6 懒加载，读缩略图；旧图没有缩略图时由服务层回退到原图。
+   * 已加载 / 尚未完成的请求由 ref 去重，重复渲染或切换大图不会重复读取同一张缩略图。 */
   React.useEffect(() => {
-    if (!db || !requestedIds.length) { return undefined; }
-    const missing = requestedIds.filter((id) => id && !urlsRef.current[id]);
+    if (!db || !requestedKey) { return undefined; }
+    const ids = requestedKey.split('\n');
+    const missing = ids.filter((id) => id && !urlsRef.current[id]);
     if (!missing.length) { return undefined; }
     let cancelled = false;
     let cursor = 0;
     const workers = Array.from({ length: Math.min(6, missing.length) }, async () => {
       while (!cancelled && cursor < missing.length) {
         const id = missing[cursor++]!;
-        const u = await db.ensureImageUrl(id).catch(() => null);
-        if (!u && !cancelled && id === previewId) { setFailedId(id); }
-        if (u && !cancelled) {
-          urlsRef.current[id] = u;
-          setUrls((prev) => (prev[id] === u ? prev : { ...prev, [id]: u }));
+        let url = '';
+        try {
+          if (db.retainImageUrl) { url = await db.retainImageUrl(id, { variant: 'thumb' }); }
+          else if (db.ensureImageThumbUrl) { url = await db.ensureImageThumbUrl(id); }
+          else { url = await db.ensureImageUrl(id, { variant: 'thumb' }); }
+        } catch { url = ''; }
+        if (cancelled) {
+          if (url && db.releaseImageUrl) { try { db.releaseImageUrl(url); } catch { /* 忽略 */ } }
+          continue;
         }
+        if (!url) { continue; }
+        urlsRef.current[id] = url;
+        setUrls((prev) => (prev[id] === url ? prev : { ...prev, [id]: url }));
       }
     });
     void Promise.all(workers);
     return () => { cancelled = true; };
-  }, [db, requestedIds, previewId, retry]);
+  }, [db, requestedKey, thumbRetry]);
+
+  /* 大图独立按需读取原图，只在预览弹窗打开时持有，关闭或切换后释放。 */
+  React.useEffect(() => {
+    if (!db || !previewId) { setPreviewUrl(''); setPreviewLoading(false); return undefined; }
+    let cancelled = false;
+    let held = '';
+    setPreviewUrl(''); setPreviewLoading(true); setFailedId('');
+    void (async () => {
+      let url = '';
+      try {
+        if (db.retainImageUrl) { url = await db.retainImageUrl(previewId, { variant: 'full' }); }
+        else { url = await db.ensureImageUrl(previewId, { variant: 'full' }); }
+      } catch { url = ''; }
+      if (cancelled) {
+        if (url && db.releaseImageUrl) { try { db.releaseImageUrl(url); } catch { /* 忽略 */ } }
+        return;
+      }
+      if (!url) { setPreviewLoading(false); setFailedId(previewId); return; }
+      held = url; setPreviewUrl(url); setPreviewLoading(false);
+    })();
+    return () => {
+      cancelled = true;
+      if (held && db.releaseImageUrl) { try { db.releaseImageUrl(held); } catch { /* 忽略 */ } }
+    };
+  }, [db, previewId, previewRetry]);
 
   if (!db) { return <Empty title="图片库未就绪" description="请确认浏览器支持 IndexedDB 并重启工具箱。" />; }
   const showBatchBar = selectMode || selIds.length > 0;
@@ -2134,7 +2300,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
                 <Select size="sm" aria-label="按角色筛选" value={charFilter || '__all__'}
                   options={[
                     { value: '__all__', label: '全部角色' },
-                    ...api.get().solveCharacters.map((c) => ({ value: c.id, label: String((c.narrative && c.narrative.name) || (c.visual && c.visual.name) || c.id) }))
+                    ...galleryChars.map((c) => ({ value: c.id, label: String((c.narrative && c.narrative.name) || (c.visual && c.visual.name) || c.id) }))
                   ]}
                   onValueChange={(v) => { setCharFilter(v === '__all__' ? '' : v); setItems([]); setSelected({}); setPreviewId(''); }} />
               </span>
@@ -2146,7 +2312,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
               </Button>
               {activeAlbum ? (
                 <Button size="sm" variant="danger" onClick={() => {
-                  void db.deleteGallery(activeAlbum.id, { deleteUnusedImages: false }).then(() => { setActiveAlbumId(''); notify('已解散相册（原图保留）'); return reload(); });
+                  void db.deleteGallery(activeAlbum.id, { deleteUnusedImages: false }).then(() => { setActiveAlbumId(''); notify('已解散相册（原图保留）'); reload(); });
                 }}>解散相册</Button>
               ) : null}
             </>
@@ -2159,9 +2325,9 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
           <Button size="sm" variant={armedClear ? 'danger' : 'ghost'} onClick={() => {
             if (!armedClear) { setArmedClear(true); return; }
             setArmedClear(false);
-            void db.clearCache().then((r) => { notify('已清理 ' + r.deletedCount + ' 张未收藏缓存，跳过保护 ' + r.skippedProtectedCount + ' 张'); return reload(); });
+            void db.clearCache().then((r) => { notify('已清理 ' + r.deletedCount + ' 张未收藏缓存，跳过保护 ' + r.skippedProtectedCount + ' 张'); reload(); });
           }}>{armedClear ? '再点确认' : '清理缓存'}</Button>
-          <IconButton size="sm" variant="ghost" label="刷新图片列表" onClick={() => void reload()}>
+          <IconButton size="sm" variant="ghost" label="刷新图片列表" onClick={() => reload()}>
             {Refresh ? <Refresh width={14} height={14} /> : '刷'}
           </IconButton>
         </div>
@@ -2189,14 +2355,14 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
               shownItems.forEach((it) => { all[it.id] = true; });
               setSelected(all);
             }
-          }}>{selIds.length === shownItems.length && shownItems.length > 0 ? '清空选择' : '全选'}</Button>
+          }}>{selIds.length === shownItems.length && shownItems.length > 0 ? '清空选择' : '全选已加载'}</Button>
           <Button size="sm" variant="primary" disabled={!selIds.length} onClick={() => openPickFor(selIds)}>
             {FolderPlus ? <FolderPlus width={13} height={13} aria-hidden="true" /> : null} 收入相册
           </Button>
           {view === 'albums' && activeAlbum ? (
-            <Button size="sm" disabled={!selIds.length} onClick={() => { void db.removeImagesFromGallery(activeAlbum.id, selIds).then(() => { setSelected({}); notify('已从相册移出'); return reload(); }); }}>移出相册</Button>
+            <Button size="sm" disabled={!selIds.length} onClick={() => { void db.removeImagesFromGallery(activeAlbum.id, selIds).then(() => { setSelected({}); notify('已从相册移出'); reload(); }); }}>移出相册</Button>
           ) : (
-            <Button size="sm" variant="danger" disabled={!selIds.length} onClick={() => { void db.deleteImages(selIds).then((r) => { setSelected({}); notify('已删除 ' + r.deletedCount + ' 张（保护跳过 ' + r.skippedProtectedCount + ' 张）'); return reload(); }); }}>删除所选</Button>
+            <Button size="sm" variant="danger" disabled={!selIds.length} onClick={() => { void db.deleteImages(selIds).then((r) => { setSelected({}); notify('已删除 ' + r.deletedCount + ' 张（保护跳过 ' + r.skippedProtectedCount + ' 张）'); reload(); }); }}>删除所选</Button>
           )}
           <Button size="sm" variant="ghost" style={{ marginLeft: 'auto' }} onClick={() => { setSelectMode(false); setSelected({}); }}>完成</Button>
         </div>
@@ -2206,7 +2372,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
       {shownItems.length ? (
         <>
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(108px, 1fr))', gap: 6 }}>
-          {visibleItems.map((it) => {
+          {shownItems.map((it) => {
             const isSel = !!selected[it.id];
             const src = urls[it.id];
             return (
@@ -2251,9 +2417,9 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
                       onClick={() => {
                         if (!it.inGallery) { openPickFor([it.id]); return; }
                         if (view === 'albums' && activeAlbum) {
-                          void db.removeImagesFromGallery(activeAlbum.id, [it.id]).then(() => { notify('已从「' + activeAlbum.name + '」移出'); return reload(); });
+                          void db.removeImagesFromGallery(activeAlbum.id, [it.id]).then(() => { notify('已从「' + activeAlbum.name + '」移出'); reload(); });
                         } else if (db.removeImageFromAllGalleries) {
-                          void db.removeImageFromAllGalleries(it.id).then(() => { notify('已取消收藏'); return reload(); });
+                          void db.removeImageFromAllGalleries(it.id).then(() => { notify('已取消收藏'); reload(); });
                         } else {
                           openPickFor([it.id]);
                         }
@@ -2271,15 +2437,16 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
             );
           })}
         </div>
-        {shownItems.length > visibleItems.length ? (
-          <div style={{ display: 'flex', justifyContent: 'center', paddingTop: 4 }}>
-            <Button size="sm" onClick={() => setPageLimit((n) => n + 24)}>
-              加载更多（{visibleItems.length}/{shownItems.length}）
+        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 8, paddingTop: 4 }}>
+          <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>已加载 {shownItems.length} / {Math.max(total, shownItems.length)} 张</span>
+          {shownItems.length < total ? (
+            <Button size="sm" busy={loadingMore} disabled={loadingMore} onClick={() => void loadMore()}>
+              加载更多（{shownItems.length}/{total}）
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
         </>
-      ) : <Empty title={view === 'albums' && !activeAlbum ? (albums.length ? '请选择一个相册' : '暂无画廊相册') : '暂无图片记录'} description="生成后的图片与重 roll 历史都会显示在这里。" />}
+      ) : loading ? <Spinner label="读取画廊" /> : <Empty title={view === 'albums' && !activeAlbum ? (albums.length ? '请选择一个相册' : '暂无画廊相册') : '暂无图片记录'} description="生成后的图片与重 roll 历史都会显示在这里。" />}
 
       {/* 新建相册 */}
       {newAlbOpen ? (
@@ -2288,7 +2455,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
             <Button size="sm" variant="ghost" onClick={() => setNewAlbOpen(false)}>取消</Button>
             <Button size="sm" variant="primary" onClick={() => {
               const nm = newAlbName.trim(); if (!nm) { return; }
-              void db.createGallery({ name: nm }).then((g) => { setNewAlbOpen(false); setActiveAlbumId(g.id); setSelected({}); notify('已创建相册'); return reload(); });
+              void db.createGallery({ name: nm }).then((g) => { setNewAlbOpen(false); setActiveAlbumId(g.id); setSelected({}); notify('已创建相册'); reload(); });
             }}>创建</Button>
           </>}>
           <TextField size="sm" placeholder="输入相册名称" value={newAlbName} onChange={(e) => setNewAlbName(e.target.value)} />
@@ -2302,7 +2469,7 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
             {albums.map((g) => (
               <Button key={g.id} size="sm" onClick={() => {
                 void db.addImagesToGallery(g.id, pickIds).then((r) => {
-                  setPickAlbumOpen(false); setSelected({}); setSelectMode(false); notify('已加入「' + g.name + '」（新增 ' + (r?.added || 0) + ' 张）'); return reload();
+                  setPickAlbumOpen(false); setSelected({}); setSelectMode(false); notify('已加入「' + g.name + '」（新增 ' + (r?.added || 0) + ' 张）'); reload();
                 });
               }}>{g.name}（{g.imageIds.length}）</Button>
             ))}
@@ -2310,14 +2477,14 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
               <span style={{ flex: 1, minWidth: 0 }}><TextField size="sm" placeholder="或输入新相册名…" value={newAlbName} onChange={(e) => setNewAlbName(e.target.value)} /></span>
               <Button size="sm" variant="primary" onClick={() => {
                 const nm = newAlbName.trim(); if (!nm) { return; }
-                void db.createGallery({ name: nm, imageIds: pickIds }).then((g) => { setNewAlbName(''); setPickAlbumOpen(false); setSelected({}); setSelectMode(false); notify('已新建「' + g.name + '」并收入'); return reload(); });
+                void db.createGallery({ name: nm, imageIds: pickIds }).then((g) => { setNewAlbName(''); setPickAlbumOpen(false); setSelected({}); setSelectMode(false); notify('已新建「' + g.name + '」并收入'); reload(); });
               }}>新建并收入</Button>
             </Row>
           </div>
         </Dialog>
       ) : null}
 
-      {/* 大图预览 */}
+      {/* 大图预览（原图按需读取，不占网格缩略图流量） */}
       {previewImg ? (
         <Dialog clean open dismissOnOutsideClick onOpenChange={(o) => { if (!o) { setPreviewId(''); } }}
           title={previewImg.width + '×' + previewImg.height + ' · ' + fmtBytes(previewImg.bytes)} size="lg"
@@ -2335,17 +2502,17 @@ function GalleryTab({ api, notify }: { api: ImageGenBridge; notify: (m: string) 
             ) : null}
             <Button size="sm" onClick={() => openPickFor([previewImg.id])}>{FolderPlus ? <FolderPlus width={14} height={14} aria-hidden="true" /> : null} 收藏</Button>
             <Button size="sm" onClick={() => void db.download(previewImg.id)}>{Download ? <Download width={14} height={14} aria-hidden="true" /> : null} 下载</Button>
-            <Button size="sm" variant="danger" disabled={!urls[previewImg.id] || failedId === previewImg.id} onClick={() => {
+            <Button size="sm" variant="danger" disabled={!previewUrl || failedId === previewImg.id} onClick={() => {
               void db.deleteImages([previewImg.id]).then((r) => {
-                if (r.skippedProtectedCount) { notify('该图受画廊相册保护，请先移出相册'); } else { setPreviewId(''); notify('已删除'); void reload(); }
+                if (r.skippedProtectedCount) { notify('该图受画廊相册保护，请先移出相册'); } else { setPreviewId(''); notify('已删除'); reload(); }
               });
             }}>删除</Button>
             <Button size="sm" variant="ghost" onClick={() => setPreviewId('')}>关闭</Button>
           </>}>
           <div style={{ display: 'grid', gap: 8 }}>
-            {failedId === previewImg.id ? <Button onClick={() => {
-              delete urlsRef.current[previewImg.id]; setUrls({ ...urlsRef.current }); setFailedId(''); setRetry((x) => x + 1);
-            }}>图片加载失败，点击重试</Button> : urls[previewImg.id] ? <img key={previewImg.id} src={urls[previewImg.id]} onError={() => setFailedId(previewImg.id)} alt={'预览第 ' + (previewIdx + 1) + ' 张'} style={{ width: '100%', maxHeight: '64dvh', objectFit: 'contain', borderRadius: 'var(--k-r-md)' }} /> : <span role="status">正在加载图片…</span>}
+            {failedId === previewImg.id && !previewLoading ? <Button onClick={() => {
+              setFailedId(''); setPreviewRetry((x) => x + 1); setThumbRetry((x) => x + 1);
+            }}>图片加载失败，点击重试</Button> : previewUrl ? <img key={previewImg.id + ':' + previewRetry} src={previewUrl} onError={() => setFailedId(previewImg.id)} alt={'预览第 ' + (previewIdx + 1) + ' 张'} style={{ width: '100%', maxHeight: '64dvh', objectFit: 'contain', borderRadius: 'var(--k-r-md)' }} /> : <span role="status">正在加载图片…</span>}
             {previewImg.promptSnapshot ? (
               <Note>
                 {[

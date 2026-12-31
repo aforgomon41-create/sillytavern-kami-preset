@@ -211,13 +211,18 @@ for (const [label, opts] of [["电脑 1280", { viewport: { width: 1280, height: 
   await page.goto(G0 + '?reset=1'); await page.waitForTimeout(700);
   const d = await inLayer(page, (r) => ({ ol: r.querySelectorAll('[data-k="prose"] ol').length, table: r.querySelectorAll('[data-k="prose"] table tr').length, h: r.querySelectorAll('[data-k="prose"] h4, [data-k="prose"] h5').length, foot: r.querySelector('[data-k="panel"] > [data-k-part="foot"]').textContent }));
   ok(d.h >= 2 && d.table >= 3 && d.ol <= d.h + 1, '免责声明由预设条目排版：标题、表格，编号列表不被空行拆散', d);
-  ok(/我已阅读并确认/.test(d.foot) && !/下一步|上一步/.test(d.foot), '确认前只有「我已阅读并确认」', d.foot);
+  const confirm = page.getByRole('button',{name:'同意并继续',exact:true});
+  ok(await confirm.isDisabled() && !/下一步|上一步/.test(d.foot), '勾选前不能确认或跳步', d.foot);
+  const title = () => inLayer(page, r=>r.querySelector('[data-k="panel"] > [data-k-part="body"] h2').textContent);
   if (!opts.isMobile) {
-    await clickText(page, '[data-k="nav"] [data-k-part="item"]', '模型'); await page.waitForTimeout(150);
-    ok((await inLayer(page, (r) => r.querySelector('[data-k="panel"] > [data-k-part="body"] h2').textContent)) === '免责声明', '确认前点侧栏的后面步骤没反应');
+    await clickText(page, '[data-k="nav"] [data-k-part="item"]', '模型');
+    ok((await title())==='免责声明与开源许可','确认前不能跳步');
   }
-  await clickText(page, '[data-k="panel"] > [data-k-part="foot"] [data-k="button"]', '我已阅读并确认'); await page.waitForTimeout(200);
-  ok((await inLayer(page, (r) => r.querySelector('[data-k="panel"] > [data-k-part="body"] h2').textContent)) === '外观', '确认后进入「外观」');
+  await page.locator('[data-guide-agree] [role="checkbox"]').click();
+  await confirm.click();
+  ok((await title())==='先认识一下','确认后显示功能介绍');
+  await page.getByRole('button',{name:'下一步',exact:true}).click();
+  ok((await title())==='外观','介绍后进入外观');
   const skin0 = await inLayer(page, (r) => r.querySelector('[data-k-surface]').getAttribute('data-k-skin'));
   await inLayer(page, (r) => r.querySelectorAll('[data-k="card"][data-role="choice"]')[1].querySelector('[data-k-part="select"]').click()); await page.waitForTimeout(200);
   const skin1 = await inLayer(page, (r) => r.querySelector('[data-k-surface]').getAttribute('data-k-skin'));
@@ -225,13 +230,13 @@ for (const [label, opts] of [["电脑 1280", { viewport: { width: 1280, height: 
   await inLayer(page, (r) => r.querySelectorAll('[data-k="card"][data-role="choice"]')[0].querySelector('[data-k-part="select"]').click()); await page.waitForTimeout(150);
   const next = () => clickText(page, '[data-k="panel"] > [data-k-part="foot"] [data-k="button"]', '^下一步$').then(() => page.waitForTimeout(200));
   await next();
-  const modelName = await inLayer(page, (r) => { const c = [...r.querySelectorAll('[data-k="card"][data-role="choice"]')].find((x) => x.getAttribute('data-state') !== 'selected'); c.querySelector('[data-k-part="select"]').click(); return c.querySelector('[data-k-part="title"]').textContent; });
+  const modelName = await inLayer(page, (r) => { const c = [...r.querySelectorAll('[data-k="card"][data-role="choice"]')].find((x) => x.getAttribute('data-state') !== 'selected'); c.querySelector('[data-k-part="select"]').click(); return c.querySelector('[data-k-model]')?.title || c.querySelector('[data-k-part="title"]').textContent; });
   await page.waitForTimeout(150);
-  await next(); await next(); await next();
-  const done = await inLayer(page, (r) => ({ h: r.querySelector('[data-k="panel"] > [data-k-part="body"] h2').textContent, t: r.querySelector('[data-k="panel"]').textContent, foot: r.querySelector('[data-k="panel"] > [data-k-part="foot"]').textContent }));
+  for (let n=0;n<40 && await title()!=='完成';n++) await next();
+  const done = await inLayer(page, (r) => ({ h: r.querySelector('[data-k="panel"] > [data-k-part="body"] h2').textContent, t: r.querySelector('[data-guide-summary]').textContent, foot: r.querySelector('[data-k="panel"] > [data-k-part="foot"]').textContent }));
   const short = modelName.split('/').pop().trim();
   ok(done.h === '完成' && done.t.includes(short) && done.t.includes('皮肤 · 碎光'), '完成页汇总这次的选择（模型 ' + short + '）', done.t.slice(-200));
-  ok(/完成配置并进入对话/.test(done.foot), '最后一步是「完成配置并进入对话」');
+  ok(/完成引导，开始游玩/.test(done.foot), '最后一步是「完成引导，开始游玩」');
   const bad2 = []; let checked2 = 0;
   for (const scheme of ['light', 'dark']) {
     for (let s = 0; s < 6; s++) {

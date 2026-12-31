@@ -226,7 +226,9 @@ export function TagSupermarketDialog({ open, onClose, catalog, defaultCategory, 
     if (open) { setCat(defaultCategory || 'all'); setQuery(''); setStatusMsg(''); }
   }, [open, defaultCategory]);
 
-  const results = React.useMemo(() => open && catalog ? catalog.searchTags(query, { category: cat, limit: 80 }) : [], [open, catalog, query, cat, revision]);
+  /* 输入框保持即时响应；大词库检索在后台以较低优先级跟进，避免每个按键都阻塞输入。 */
+  const deferredQuery = React.useDeferredValue(query);
+  const results = React.useMemo(() => open && catalog ? catalog.searchTags(deferredQuery, { category: cat, limit: 80 }) : [], [open, catalog, deferredQuery, cat, revision]);
   if (!open || !catalog) { return null; }
   const cats = catalog.categories();
   const st = catalog.status();
@@ -312,7 +314,8 @@ export function FandomCharPickerDialog({ open, onClose, catalog, onPick, notify 
   const [revision, bump] = React.useReducer((x: number) => x + 1, 0);
 
   React.useEffect(() => { if (open) { setQuery(''); setStatusMsg(''); } }, [open]);
-  const hits = React.useMemo(() => open && catalog ? catalog.searchFandomCharacters(query, { limit: 48 }) : [], [open, catalog, query, revision]);
+  const deferredQuery = React.useDeferredValue(query);
+  const hits = React.useMemo(() => open && catalog ? catalog.searchFandomCharacters(deferredQuery, { limit: 48 }) : [], [open, catalog, deferredQuery, revision]);
   if (!open || !catalog) { return null; }
 
   const st = catalog.status();
@@ -426,10 +429,12 @@ export function TagCapsuleInput({ value, onChange, catalog, category, placeholde
     if (add) { addMany(tag); } else { removeOne(tag); }
   };
 
+  const deferredDraft = React.useDeferredValue(draft);
   const suggestions = React.useMemo(() => {
-    if (!catalog || !focused || !draft.trim()) { return []; }
-    return catalog.searchTags(draft.trim(), { ...(category ? { category } : {}), limit: 8 });
-  }, [catalog, focused, draft, category]);
+    const q = deferredDraft.trim();
+    if (!catalog || !focused || !q) { return []; }
+    return catalog.searchTags(q, { ...(category ? { category } : {}), limit: 8 });
+  }, [catalog, focused, deferredDraft, category]);
 
   return (
     <div style={{ display: 'grid', gap: 4, position: 'relative' }}>

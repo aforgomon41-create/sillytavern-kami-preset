@@ -475,7 +475,8 @@
   }
   function refreshRecord(rec) {
     if (!rec || disposed) { return; }
-    var raw = reasoningOf(rec.idx);
+    /* 记录自己持有的思维链节点还在时直接读它，不再每次按楼层号查整楼 DOM */
+    var raw = (rec.reasoning && rec.reasoning.isConnected) ? String(rec.reasoning.textContent || '') : reasoningOf(rec.idx);
     var count = countText(raw);
     rec.sub.textContent = count ? (count + ' ' + '字') : '';
     if (rec.rawEl && rec.rawEl.textContent !== raw) { rec.rawEl.textContent = raw; }
@@ -689,10 +690,24 @@
     if (disposed) { return; }
     try {
       pruneRecords();
+      /* 消息前端接管思维链时本脚本只负责搬流，不扫描、不装饰 */
+      if (yielded()) { return; }
       var chat = HDOC.getElementById('chat');
       if (!chat) { return; }
       var list = chat.querySelectorAll('.mes[mesid]');
-      for (var i = 0; i < list.length; i++) { dress(list[i]); }
+      for (var i = 0; i < list.length; i++) {
+        var mes = list[i];
+        var details = mes.querySelector('details.mes_reasoning_details');
+        if (!details) { continue; }
+        var rec = findRecord(details);
+        if (rec) {
+          /* 已装饰的楼：内容变化由记录自己的观察器刷新，这里只在楼层号移位时更新字数与编号 */
+          var idx = Number(mes.getAttribute('mesid'));
+          if (isFinite(idx) && idx >= 0 && rec.idx !== idx) { rec.idx = idx; refreshRecord(rec); }
+          continue;
+        }
+        dress(mes);
+      }
     } catch (e) { log('扫描失败：' + ((e && e.message) || e)); }
   }
   function scheduleScan(ms) {

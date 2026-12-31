@@ -19,7 +19,7 @@ import { MsgResume } from '../message/msg-resume';
 import { MsgPart } from '../message/view';
 import { FALLBACK_SKIN } from './fallback-skin';
 import { Fracture } from '../fx/fracture';
-import { Motifs } from '../fx/motifs';
+import { Motifs, MOTIF_IDS } from '../fx/motifs';
 import { Ambient } from '../fx/ambient';
 import { WeatherFx, publishSceneWeather } from '../fx/weather';
 import { loadFonts, probeImage, type LoadState } from './remote';
@@ -77,8 +77,16 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
     const hasToggle = (manifest.effects || []).some((f) => f.id === id);
     return !hasToggle || composed.attrs['data-k-effects']!.split(' ').includes(id);
   };
-  const ambients = new Set<Ambient>();
+  const effects = new Set<() => void>();
+  const motion = (): 'full' | 'calm' | 'off' => composed.attrs['data-k-motion'] as 'full' | 'calm' | 'off';
+  function enabledModules() {
+    const active = motion() !== 'off';
+    return { fracture:active && moduleOn('fracture'), motifs:active && MOTIF_IDS.some(moduleOn),
+      ambient:active && moduleOn('ambient') };
+  }
+  let enabled = enabledModules();
   const weathers = new Set<WeatherFx>();
+  const streams = new Map<ChatFrontend, () => boolean>();
   /* 皮肤给组件的映射表：emoji → 图标（契约 6.7），外加「风格文案」槽位（契约第 11 节，键前缀 flavor:） */
   const skinStrings = (): Record<string, string> => {
     const out: Record<string, string> = { ...(manifest.icons || {}) };
@@ -88,17 +96,30 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
   /* 消息渲染面（.mes_text / 思维链宿主 / 行动选项宿主 / 图片卡……）共用的挂载：只建皮肤自己的碎光、纹样、环境层。
      ⚠️ 全屏天气绝不能放这里：onRoot 会被每个消息渲染面各调一次，天气层挂进楼层后会跟着楼层高度被拉伸、且与整屏层重复。 */
   const onSurfaceRoot = (root: ShadowRoot): (() => void) => {
-    const motion = (): 'full' | 'calm' | 'off' => composed.attrs['data-k-motion'] as 'full' | 'calm' | 'off';
-    const fx = new Fracture(root, { enabled: () => moduleOn('fracture'), motion });
-    const mf = new Motifs(root, { enabled: moduleOn, motion });
-    const amb = new Ambient(root, { enabled: () => moduleOn('ambient'), motion });
-    ambients.add(amb);
-    return () => { fx.dispose(); mf.dispose(); amb.dispose(); ambients.delete(amb); };
+    let fx: Fracture | undefined, mf: Motifs | undefined, amb: Ambient | undefined;
+    const sync = () => {
+      if (enabled.fracture) fx ??= new Fracture(root, { enabled: () => moduleOn('fracture'), motion });
+      else if (fx) { fx.dispose(); fx = undefined; }
+      if (enabled.motifs) mf ??= new Motifs(root, { enabled: moduleOn, motion });
+      else if (mf) { mf.dispose(); mf = undefined; }
+      if (enabled.ambient) {
+        if (amb) amb.refresh();
+        else amb = new Ambient(root, { enabled: () => moduleOn('ambient'), motion });
+      } else if (amb) { amb.dispose(); amb = undefined; }
+    };
+    effects.add(sync);
+    sync();
+    return () => { effects.delete(sync); fx?.dispose(); mf?.dispose(); amb?.dispose(); };
   };
   /* 只给唯一的整面浮层 <kami-layer> 用：皮肤自己的三层 + 全屏天气（全场只有这一份 canvas；在面板/弹窗下面、酒馆界面上面） */
   const onLayerRoot = (root: ShadowRoot): (() => void) => {
     const offSurface = onSurfaceRoot(root);
-    const wx = new WeatherFx(root, { motion: () => composed.attrs['data-k-motion'] as 'full' | 'calm' | 'off' });
+    const wx = new WeatherFx(root, { motion, generating() {
+      for (const check of streams.values()) {
+        try { if (check()) return true; } catch { /* detached host */ }
+      }
+      return false;
+    } });
     weathers.add(wx);
     return () => { wx.dispose(); weathers.delete(wx); offSurface(); };
   };
@@ -115,6 +136,7 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
     const origStop = inst.stop.bind(inst);
     inst.stop = () => {
       mounts.delete(inst);
+      if (inst instanceof ChatFrontend) streams.delete(inst);
       origStop();
     };
     return inst;
@@ -147,10 +169,17 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
       return l;
     },
     applySkin(m, settings = {}, opts = {}) {
+      const previous = composed, prevManifest = manifest;
       const errs = validateManifest(m);
       if (errs.length) { throw new Error('皮肤清单不合法：' + errs.join('；')); }
       composed = composeSkin(m, { ...DEFAULT_SETTINGS, ...settings }, { systemDark: systemDark(), ...opts });
       manifest = m;
+      const changed = (key: string) => previous.attrs[key] !== composed.attrs[key];
+      const newSkin = m !== prevManifest || changed('data-k-skin');
+      const iconsChanged = newSkin && (m.icons !== prevManifest.icons || m.flavor !== prevManifest.flavor);
+      const fxChanged = newSkin || changed('data-k-effects') || changed('data-k-motion');
+      const attrsChanged = newSkin || Object.keys(composed.attrs).some(changed);
+      if (fxChanged) enabled = enabledModules();
       /* 外链资源：字体后台注册；图片先用包内兜底（opts.assetUrls），外链能加载再换上去 */
       const rev = revision + 1;
       const fontsP = loadFonts(doc0, m.fonts || []);
@@ -167,10 +196,16 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
       });
       remoteStatus = Promise.all([fontsP, assetsP]).then(([fonts, assets]) => ({ fonts, assets }));
       for (const h of hubs.values()) { h.setSkin(composed.css); }
-      for (const l of layers.values()) { l.setAttrs(composed.attrs); l.refresh(); }
-      for (const mm of mounts) { mm.refreshAttrs(); }
-      for (const a of ambients) { a.refresh(); }
-      for (const w of weathers) { w.refresh(); }
+      if (attrsChanged) for (const l of layers.values()) {
+        l.setAttrs(composed.attrs);
+        if (iconsChanged || changed('data-k-settings-layout')) l.refresh();
+      }
+      // Light-DOM message CSS still needs the new token sheet after parameter-only changes.
+      if (attrsChanged || previous.css !== composed.css) for (const mm of mounts) mm.refreshAttrs();
+      if (fxChanged) for (const sync of effects) sync();
+      if (fxChanged || changed('data-k-scheme') || changed('data-k-mode')) {
+        for (const w of weathers) w.refresh();
+      }
       revision++;
       if (composed.corrections.length) { try { host.console.warn('[运行库] 皮肤 ' + m.id + ' 有 ' + composed.corrections.length + ' 处自动校正', composed.corrections); } catch (e) { /* 无控制台 */ } }
       try { doc0.dispatchEvent(new host.CustomEvent('kami:skin-changed', { detail: { revision, skin: m.id, mode: composed.mode } })); } catch (e) { /* 旧浏览器 */ }
@@ -188,6 +223,7 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
       const doc = o.doc || doc0;
       const cf = wrapMount(new ChatFrontend({ ...o, doc, hub: hub(doc), attrs: () => composed.attrs, onRoot: onSurfaceRoot, icons: skinStrings, dialogPortal: () => rt.layer(doc).portal, onSceneWeather: (s) => { publishSceneWeather(doc, s); if (s) { try { rt.layer(doc); } catch (e) { /* 图层起不来时只影响天气展示 */ } } } }));
       mounts.add(cf);
+      streams.set(cf, () => o.generating());
       return cf;
     },
     mountSurface(el, render, opts = {}) {
@@ -229,10 +265,9 @@ export function createRuntime(host: Window & typeof globalThis): Runtime {
       if (dead) { return; }
       dead = true;
       for (const mm of Array.from(mounts)) { mm.stop(); }
-      for (const a of Array.from(ambients)) { try { a.dispose(); } catch (e) { /* 已释放 */ } }
       for (const w of Array.from(weathers)) { try { w.dispose(); } catch (e) { /* 已释放 */ } }
       for (const l of layers.values()) { l.dispose(); }
-      mounts.clear(); ambients.clear(); weathers.clear(); layers.clear(); hubs.clear();
+      mounts.clear(); effects.clear(); weathers.clear(); layers.clear(); hubs.clear();
     }
   };
   return rt;

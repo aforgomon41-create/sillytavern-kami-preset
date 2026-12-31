@@ -1081,7 +1081,13 @@
     try { HOST.addEventListener(EVT_DEF, defEvtHandler); } catch (e) { }
     if (HOST !== window) { try { window.addEventListener(EVT_DEF, defEvtHandler); } catch (e) { } }
 
-    try { pollTimer = setInterval(refresh, POLL_MS); } catch (e) { }
+    // Keep the liveness check separate from the expensive DOM / registration audit.
+    var lastAudit = Date.now();
+    try { pollTimer = setInterval(function () {
+      if (api.disposed || HDOC.hidden) return;
+      if (Date.now() - lastAudit >= 15000) { lastAudit = Date.now(); refresh(); return; }
+      if (collect()) { ensureButtons(true); bindEvents(); paint(); auditNames(); }
+    }, POLL_MS); } catch (e) { }
     resizeHandler = function () { scheduleFit(); };
     try { HOST.addEventListener('resize', resizeHandler); } catch (e) { }
 

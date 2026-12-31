@@ -189,9 +189,29 @@ export function createWorldEngine(env) {
     var change = roll && (roll.score || roll.ids.length || (f.archive && s.actors)) ? worldCommit(n,roll,delta,key) : null;
     return {blocks:eventBlocks,change:change,cap:s.events,done:function () { if (pending===p) pending=null; }};
   }
+  // Message identity handles chat switches. Compare text and ordinal for edits, swipes and deletions.
+  var storyRows = new WeakMap();
+  function rowStories(m, floor) {
+    if (!m || m.is_user || m.is_system) return [];
+    var old = storyRows.get(m);
+    if (old && old.raw === m.mes && old.floor === floor) return old.items;
+    var items = /<offstage>/i.test(m.mes) ? worldStories(m.mes,floor) : [];
+    storyRows.set(m,{raw:m.mes,floor:floor,items:items});
+    return items;
+  }
   function storiesAt(floor) {
-    var ctx = env.context(), m = ctx && ctx.chat && ctx.chat[floor];
-    return !m || m.is_user || m.is_system ? [] : worldStories(m.mes,floor);
+    var ctx = env.context();
+    return rowStories(ctx && ctx.chat && ctx.chat[floor],floor);
+  }
+  function collectStories(chat, firstOnly) {
+    var rows = [];
+    for (var i = chat.length - 1; i >= 0; i--) {
+      var items = rowStories(chat[i],i);
+      if (!items.length) continue;
+      if (firstOnly) return [items[0]];
+      rows.push(items);
+    }
+    return rows.reverse().flat();
   }
   function avatar(ctx, ch) {
     if (typeof ctx.getThumbnailUrl!=='function' || !ch.name || ch.tier==='玩家角色') return '';
@@ -199,16 +219,17 @@ export function createWorldEngine(env) {
     if (!card || !card.avatar || card.name!==ch.name || card.avatar==='none') return '';
     return ctx.getThumbnailUrl('avatar',card.avatar);
   }
-  function snapshot(includeHistory) {
+  function snapshot(includeHistory, page) {
     var ctx = env.context() || {}, s = settings(), n = state(), f = flags();
     var mem = n.worldMemory || {}, roll = mem.last || {};
-    var stories = [];
-    if (includeHistory!==false && s.mode!=='hero') (ctx.chat || []).forEach(function (msg,i) {
-      if (msg && !msg.is_user && !msg.is_system && /<offstage>/i.test(msg.mes)) stories.push.apply(stories,worldStories(msg.mes,i));
-    });
+    var summary = page === 'home';
+    var needsHistory = includeHistory !== false && s.mode !== 'hero' && (!page || (f.archive && f.world));
+    var stories = needsHistory ? collectStories(ctx.chat || [],summary) : [];
+    var hasStories = !!stories.length || (!needsHistory && s.mode !== 'hero' && f.archive && f.world &&
+      !s.actors && collectStories(ctx.chat || [],true).length > 0);
     // 与当前候选一致，只取最近 AI 楼层的场景信息，未开场景时钟时留空。
     var scene = '';
-    if (includeHistory !== false && env.preset && env.preset.sceneClockEnabled && env.preset.sceneClockEnabled()) {
+    if ((!page || summary) && includeHistory !== false && env.preset && env.preset.sceneClockEnabled && env.preset.sceneClockEnabled()) {
       for (var i=(ctx.chat || []).length-1;i>=0;i--) {
         var row=ctx.chat[i];
         if (!row || row.is_user || row.is_system) continue;
@@ -220,8 +241,8 @@ export function createWorldEngine(env) {
     var info = env.api().solveStatus();
     return {scene:scene,chatId:String(ctx.chatId || ''),ready:info.ready,error:info.waitingForHistory ? '' : info.error || '',
       canRefreshHistory:!!info.canRefreshHistory,
-      world:f.world,archive:f.archive,events:env.api().list(),settings:s,stories:stories,
-      characters:Object.entries(n.characters || {}).map(function (entry) {
+      world:f.world,archive:f.archive,events:!page || summary || page === "events" ? env.api().list() : [],settings:s,stories:stories,hasStories:hasStories,
+      characters:page === "settings" ? [] : Object.entries(n.characters || {}).map(function (entry) {
         return Object.assign({},entry[1],{id:entry[0],name:entry[1].name || entry[0],avatar:avatar(ctx,entry[1])});
       }),
       debug:!s.debug || s.mode==='hero' ? {} : {'无聊值':n.boredom || 0,'推进系数':roll.pace,'上轮触发概率':roll.odds==null ? '—' : roll.odds+'%',
@@ -317,7 +338,7 @@ export function createWorldEngine(env) {
     await solve.submitOps(ops,{atomic:true});
     env.notify();
   }
-  function messageInfo(floor, latest) {
+  function messageInfo(floor, latest, collapsed) {
     var s=settings(), f=flags(), stories=s.mode==='hero'?[]:storiesAt(floor);
     return {
       mode:s.mode,display:s.display,world:f.world,archive:f.archive,stories:stories,
@@ -325,7 +346,7 @@ export function createWorldEngine(env) {
         return t.status==='active' && (s.mode!=='hero' || t.visibility==='known');
       }) : [],
       chatId:(env.context() || {}).chatId,
-      characters:latest || stories.length ? Object.entries(state().characters || {}).map(function (pair) {
+      characters:(collapsed == null ? s.display === 'open' : !collapsed) && (latest || stories.length) ? Object.entries(state().characters || {}).map(function (pair) {
         return {id:pair[0],name:pair[1].name || pair[0],present:pair[1].present,tier:pair[1].tier};
       }) : []
     };

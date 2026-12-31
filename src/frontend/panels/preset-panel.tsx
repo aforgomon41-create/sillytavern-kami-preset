@@ -57,7 +57,35 @@ function currentChips(tabs: Tab[], st: State): Array<{ key: string; text: string
   return out;
 }
 
-function Overview({ tabs, st, act, compact }: { tabs: Tab[]; st: State; act: Act; compact: boolean }): React.JSX.Element {
+interface OverviewProps { tabs: Tab[]; st: State; act: Act; compact: boolean }
+function sameOverview(a: OverviewProps, b: OverviewProps): boolean {
+  if (a.act !== b.act || a.compact !== b.compact) { return false; }
+  const shape = (tabs: Tab[]): string => {
+    const mt = tabs.find((t) => t.kind === 'model');
+    const models = mt ? (mt.name + '\u0002' + (mt.note || '') + '\u0002' + (mt.models || []).map((m) => m.name + '\u0003' + m.label + '\u0003' + m.emoji).join('\u0001')) : '';
+    const vars = tabs.flatMap((t) => t.vars || []).map((v) => v.name + '\u0003' + v.note + '\u0003' + v.fields.map((f) => f.kind + ':' + f.keys.join(',')).join('\u0002')).join('\u0001');
+    return models + '\u0004' + vars;
+  };
+  if (a.tabs !== b.tabs) {
+    if (shape(a.tabs) !== shape(b.tabs)) { return false; }
+  }
+  if (a.st.model !== b.st.model) { return false; }
+  if (JSON.stringify(currentChips(a.tabs, a.st)) !== JSON.stringify(currentChips(b.tabs, b.st))) { return false; }
+  const av = a.tabs.flatMap((t) => t.vars || []), bv = b.tabs.flatMap((t) => t.vars || []);
+  if (av.length !== bv.length) { return false; }
+  for (let i = 0; i < av.length; i++) {
+    for (let fi = 0; fi < av[i]!.fields.length; fi++) {
+      const af = av[i]!.fields[fi]!, bf = bv[i]!.fields[fi]!;
+      if (af.kind !== bf.kind || af.keys.length !== bf.keys.length) { return false; }
+      for (let k = 0; k < af.keys.length; k++) {
+        if (af.keys[k] !== bf.keys[k] || af.values[k] !== bf.values[k]) { return false; }
+        if (a.st.vars[af.keys[k]!] !== b.st.vars[af.keys[k]!]) { return false; }
+      }
+    }
+  }
+  return true;
+}
+function OverviewView({ tabs, st, act, compact }: OverviewProps): React.JSX.Element {
   const chips = currentChips(tabs, st);
   /* 宽屏利用空余高度展示摘要，窄屏保留横滑，也可展开换行。 */
   const CHIP_LIMIT = 6;
@@ -84,6 +112,7 @@ function Overview({ tabs, st, act, compact }: { tabs: Tab[]; st: State; act: Act
     </div>
   );
 }
+const Overview = React.memo(OverviewView, sameOverview);
 
 /* ───────── 自定义文风：读 40 号的现有条目，保存时算出增 / 改 / 删交给它一次写入 ───────── */
 
@@ -157,39 +186,44 @@ export function PresetPanel({ api, onClose, onOpenGuide, styleCopy, compactQuery
   const [compact, setNarrow] = usePanelLayout(compactQuery, defaultSize.w);
   const v = api.view();
   const tabs = v.tabs, st = v.state;
+  const stRef = React.useRef(st);
+  stRef.current = st;
   const PRESET_TEXT2IMG_ID = 'prompt_1789310982400_v7fihu3';
   const [cur, setCur] = usePersistedTab('preset', 'overview', undefined, undefined, ['merge']);
   const [t2iConflict, setT2iConflict] = React.useState<{ item: Item; gname: string | null } | null>(null);
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
   const timer = React.useRef(0);
   React.useEffect(() => () => window.clearTimeout(timer.current), []);
-  const notify = (msg: string, undo?: () => void): void => {
+  const notify = React.useCallback((msg: string, undo?: () => void): void => {
     setToast((t) => ({ msg, ...(undo ? { undo } : {}), n: (t?.n || 0) + 1 }));
     window.clearTimeout(timer.current);
     timer.current = window.setTimeout(() => setToast(null), 5000);
-  };
-  const fail = (r: PresetResult): boolean => { if (!r.ok) { notify(r.msg || '写入失败'); return true; } return false; };
-  const act: Act = {
+  }, []);
+  const fail = React.useCallback((r: PresetResult): boolean => { if (!r.ok) { notify(r.msg || '写入失败'); return true; } return false; }, [notify]);
+  /* act 的引用保持稳定，memo 过的卡片组才能跳过没改动的组 */
+  const act: Act = React.useMemo<Act>(() => ({
     toggle: (g, item) => {
-      const wasOn = !!st.on[item.id];
+      const cur = stRef.current;
+      const wasOn = !!cur.on[item.id];
       const gname = g ? g.name : null;
       if (item.id === PRESET_TEXT2IMG_ID && !wasOn && api.isPostProcIllustrationOn?.()) {
         setT2iConflict({ item, gname });
         return;
       }
-      const prev = g && g.mode === 'one' && !wasOn ? g.items.find((x) => x.id !== item.id && st.on[x.id]) : undefined;
+      const prev = g && g.mode === 'one' && !wasOn ? g.items.find((x) => x.id !== item.id && cur.on[x.id]) : undefined;
       if (fail(api.toggle(item.id, gname))) { return; }
       const msg = (g && g.mode === 'one' && !wasOn ? '已切换为「' : (wasOn ? '已关闭「' : '已开启「')) + plain(item.name) + '」';
       notify(msg, () => { fail(prev ? api.toggle(prev.id, gname) : api.toggle(item.id, gname)); });
     },
     setVar: (k, x) => api.setVar(k, x),
     setModel: (m) => {
-      const prev = st.model;
+      const cur = stRef.current;
+      const prev = cur.model;
       if (m.name === prev) { return; }
       if (fail(api.selectModel(m.name))) { return; }
       notify('已切换到「' + m.label + '」', prev ? () => { fail(api.selectModel(prev)); } : undefined);
     }
-  };
+  }), [api, fail, notify]);
   const OVERVIEW: Tab = { id: 'overview', kind: 'layer', name: '概览' };
   const all = [OVERVIEW, ...tabs];
   const tab = all.find((t) => t.id === cur) || OVERVIEW;

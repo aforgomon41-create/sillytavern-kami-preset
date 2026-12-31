@@ -55,6 +55,24 @@ function useLive(src: Live | null | undefined): number {
   return React.useSyncExternalStore(sub, () => (src ? src.version() : 0));
 }
 
+/** 分模块订阅：新版桥带 scope(name)，只在本模块变化时重画；旧实现 / 预览退回整桥订阅 */
+type ScopedBridge = Live & { scope?: (name: string) => Live };
+const COMPRESS_MODULES = ['compress'];
+const SEARCH_MODULES = ['search', 'manual'];
+const POSTPROC_MODULES = ['postproc'];
+const IMAGE_MODULES = ['image'];
+function useModules(src: Live | null | undefined, names: string[]): string {
+  const key = names.join('|');
+  const scoped = React.useMemo(() => {
+    if (!src) { return [] as Live[]; }
+    const s = src as ScopedBridge;
+    return typeof s.scope === 'function' ? names.map((n) => s.scope!(n)) : [src];
+  }, [src, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sub = React.useCallback((fn: () => void) => { const offs = scoped.map((l) => l.subscribe(fn)); return () => { for (const off of offs) { off(); } }; }, [scoped]);
+  const snap = React.useCallback(() => scoped.map((l) => l.version()).join(':'), [scoped]);
+  return React.useSyncExternalStore(sub, snap);
+}
+
 const info = (label: string, text: string): React.ReactNode => <InfoPopover label={'关于「' + label + '」'}><p>{text}</p></InfoPopover>;
 const Note = ({ children, tone }: { children: React.ReactNode; tone?: 'danger' | 'warning' }): React.JSX.Element => (
   <p style={{ color: tone ? 'var(--k-' + tone + ')' : 'var(--k-on-muted)', fontSize: 'var(--k-fs-sm)' }}>{children}</p>
@@ -817,13 +835,17 @@ export function UpdateProgressDialog({ view: v, stages = UPDATE_STAGES, onRetry,
 }
 
 const KIND: Record<string, string> = { prompt: '两边都改过', delete: '删除与新版改动撞了', order: '排列两边都调过', regex: '正则两边都改过' };
+const MERGE_BATCH = 24;
 export function MergeReviewDialog({ plan, onDone }: { plan: MergePlan; onDone: (plan: MergePlan | null) => void }): React.JSX.Element {
   const inh = !!plan.inherit;
   const W = inh
     ? { title: '合并到当前预设', mine: '保留旧预设', next: '用现在这份', allMine: '全部保留旧预设', allNext: '全部用现在这份', tail: '没有列进来的（开关、采样参数、脚本设置、正则开关、新增/删除的条目）一律以你挑的那份旧预设为准，不会被现在这份覆盖。' }
     : { title: '合并到新版本', mine: '保留我的', next: '用新版', allMine: '全部保留我的', allNext: '全部用新版', tail: '没有列进来的（开关、采样参数、脚本设置、正则开关、新增/删除的条目）一律以你现在的预设为准，不会被新版覆盖。' };
   const [pick, setPick] = React.useState<Record<string, 'mine' | 'next'>>(() => Object.fromEntries(plan.conflicts.map((c) => [c.key, c.choice === 'next' ? 'next' : 'mine'])));
+  /* 冲突很多时先画一批，其余按需追加；全部冲突仍然参与默认值、全选与最终应用 */
+  const [shown, setShown] = React.useState(MERGE_BATCH);
   const finish = (): void => { for (const c of plan.conflicts) { c.choice = pick[c.key] || 'mine'; } onDone(plan); };
+  const rest = plan.conflicts.length - shown;
   return (
     <Dialog open onOpenChange={(v) => { if (!v) { onDone(null); } }} title={W.title + '：' + plan.conflicts.length + ' 处要你裁决'} size="lg"
       footer={<>
@@ -833,12 +855,15 @@ export function MergeReviewDialog({ plan, onDone }: { plan: MergePlan; onDone: (
       </>}>
       <div data-merge-review="" style={{ display: 'grid', gap: 'var(--k-gap-group)' }}>
         <Note>{'每一项二选一：' + W.mine + ' / ' + W.next + '（默认' + W.mine + '）。' + W.tail + (plan.degraded ? '（你的旧版认不出来，所有差异都当成「两边都改过」处理，宁可少更新也不动你的东西。）' : '') + ' 关掉窗口 = 这次不合并，什么都不会写。'}</Note>
-        {plan.conflicts.map((c) => (
+        {plan.conflicts.slice(0, shown).map((c) => (
           <SettingSection key={c.key} title={c.name || c.id || c.key} badge={<Badge>{KIND[c.kind || ''] || '两边都改过'}</Badge>}>
             {c.fields && c.fields.length ? <Note>{'改了：' + c.fields.join('、')}</Note> : null}
             <Segmented label={c.name || c.key} options={[{ value: 'mine', label: W.mine }, { value: 'next', label: W.next }]} value={pick[c.key] || 'mine'} onValueChange={(v) => setPick({ ...pick, [c.key]: v as 'mine' | 'next' })} />
           </SettingSection>
         ))}
+        {rest > 0 ? (
+          <div><Button size="sm" onClick={() => setShown((n) => n + MERGE_BATCH)}>{'再显示 ' + Math.min(rest, MERGE_BATCH) + ' 处（还有 ' + rest + ' 处）'}</Button></div>
+        ) : null}
       </div>
     </Dialog>
   );
@@ -850,6 +875,35 @@ export function MergeReviewDialog({ plan, onDone }: { plan: MergePlan; onDone: (
 function tabLabel(icon: string, text: string): React.ReactNode {
   const I = ICONS[icon];
   return <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>{I ? <I width="1.05em" height="1.05em" strokeWidth={1.75} aria-hidden="true" /> : null}{text}</span>;
+}
+
+/* 每个页签只订阅自己的模块：搜索进度、生图队列、二次处理的变化不会连带重画别的页 */
+function CompressTab({ bridge }: { bridge: ToolboxBridge }): React.JSX.Element {
+  useModules(bridge, COMPRESS_MODULES);
+  return <Compress bridge={bridge} />;
+}
+function SearchTab({ bridge, openManual }: { bridge: ToolboxBridge; openManual: () => void }): React.JSX.Element {
+  useModules(bridge, SEARCH_MODULES);
+  return <Search bridge={bridge} openManual={openManual} />;
+}
+function PostProcTab({ bridge, notify, onJump }: { bridge: ToolboxBridge; notify: Notify; onJump: (tab: string, subTab?: string) => void }): React.JSX.Element {
+  useModules(bridge, POSTPROC_MODULES);
+  return <PostProcPanel api={bridge.postproc!} notify={notify} onJump={onJump}
+    renderModel={(api, title, note) => <ModelConfig api={api} title={title} note={note} />} />;
+}
+function ImageTab({ bridge, notify, subTab, onSubTabChange, onJumpPostProc }: {
+  bridge: ToolboxBridge; notify: Notify; subTab: string; onSubTabChange: (s: string) => void; onJumpPostProc: () => void;
+}): React.JSX.Element {
+  useModules(bridge, IMAGE_MODULES);
+  const archive = bridge.world;
+  const [, force] = React.useReducer((x: number) => x + 1, 0);
+  React.useEffect(() => (archive && typeof archive.subscribe === 'function' ? archive.subscribe(() => force()) : () => undefined), [archive]);
+  const pendingArt = archive && resumeArt(archive.art, bridge.imageGen?.currentChatId?.() || '');
+  return <>
+    {pendingArt && archive?.openWorld && archive.flags?.().archive !== false
+      && <Button size="sm" variant="ghost" onClick={() => archive.openWorld?.({ id: pendingArt.id })}>‹ 返回人物配图</Button>}
+    <ImagePanel api={bridge.imageGen!} notify={notify} subTab={subTab} onSubTabChange={onSubTabChange} onJumpPostProc={onJumpPostProc} />
+  </>;
 }
 
 export interface ToolboxPanelProps {
@@ -871,7 +925,6 @@ export interface ToolboxPanelProps {
 }
 
 export function ToolboxPanel({ toolbox, other, update, onMigrate, onClose, onManualSearch, tab: tab0, imageSubTab: imgSub0, onTabChange, compactQuery = '(max-width: 1000px)', defaultSize = { w: 860, h: 780 } }: ToolboxPanelProps): React.JSX.Element {
-  useLive(toolbox);
   const [compact, setNarrow] = usePanelLayout(compactQuery, defaultSize.w);
   const [tab, setTabState] = React.useState(tab0 || 'compress');
   const [imgSub, setImgSub] = usePersistedTab('toolbox:imgSub', 'overview', ['overview', 'artist', 'characters', 'wardrobe', 'gallery'], imgSub0);
@@ -881,8 +934,6 @@ export function ToolboxPanel({ toolbox, other, update, onMigrate, onClose, onMan
     if (sub && t === 'image') { setImgSub(sub === 'api' ? 'overview' : sub); }
     setTab(t);
   }, [setImgSub, setTab]);
-  const archive = toolbox?.world;
-  const pendingArt = tab==='image' && resumeArt(archive?.art,toolbox?.imageGen?.currentChatId?.() || '');
   const jumpPostProc = React.useCallback((): void => { jumpTab('postproc'); }, [jumpTab]);
   const [toast, setToast] = React.useState<{ msg: string; undo?: () => void; n: number } | null>(null);
   const timer = React.useRef(0);
@@ -898,16 +949,14 @@ export function ToolboxPanel({ toolbox, other, update, onMigrate, onClose, onMan
     <CopyCtx.Provider value={copy}>
       <Panel onNarrowChange={setNarrow} title="工具箱" onClose={onClose} defaultSize={defaultSize}>
         <Tabs label="工具箱" swipe={compact} sticky sidebar={compact ? undefined : 'tabs'} value={tab} onValueChange={setTab} items={[
-          { value: 'compress', label: tabLabel('archive', '压缩'), content: toolbox ? <Compress bridge={toolbox} /> : missing },
-          { value: 'search', label: tabLabel('search', '网络搜索'), content: toolbox ? <Search bridge={toolbox} openManual={() => { if (onManualSearch) { onManualSearch(); } }} /> : missing },
+          { value: 'compress', label: tabLabel('archive', '压缩'), content: toolbox ? <CompressTab bridge={toolbox} /> : missing },
+          { value: 'search', label: tabLabel('search', '网络搜索'), content: toolbox ? <SearchTab bridge={toolbox} openManual={() => { if (onManualSearch) { onManualSearch(); } }} /> : missing },
           { value: 'postproc', label: tabLabel('wand', '二次处理'), content: toolbox?.postproc ? (
-            <PostProcPanel api={toolbox.postproc} notify={notify} onJump={jumpTab}
-              renderModel={(api, title, note) => <ModelConfig api={api} title={title} note={note} />} />
+            <PostProcTab bridge={toolbox} notify={notify} onJump={jumpTab} />
           ) : missing },
           { value: 'image', label: tabLabel('image', '生图'), content: toolbox?.imageGen ? (
-            <>{pendingArt && archive?.openWorld && archive.flags?.().archive!==false && <Button size="sm" variant="ghost" onClick={()=>archive.openWorld?.({id:pendingArt.id})}>‹ 返回人物配图</Button>}
-            <ImagePanel api={toolbox.imageGen} notify={notify} subTab={imgSub} onSubTabChange={setImgSub}
-              onJumpPostProc={jumpPostProc} /></>
+            <ImageTab bridge={toolbox} notify={notify} subTab={imgSub} onSubTabChange={setImgSub}
+              onJumpPostProc={jumpPostProc} />
           ) : missing },
           { value: 'other', label: tabLabel('wrench', '其他功能'), content: <Other api={other || undefined} notify={notify} /> },
           { value: 'update', label: tabLabel('refresh', '更新'), content: <Update api={update || undefined} onMigrate={onMigrate} /> }

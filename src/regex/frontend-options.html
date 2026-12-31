@@ -164,17 +164,29 @@ body { font-family: inherit; color: inherit; }
    * 保留的只有启动期兜底：首帧那几次重测还没跑到时，内容已经比 iframe 高（iframe 内是 overflow:hidden，
    * 表现成「点了没反应」），所以在 0/80/260/600ms 各量一次；之后一律交给平台。
    * 量法只有一种：body.scrollHeight（documentElement.scrollHeight 至少等于视口高度，会让 iframe 只增不减）。 */
+  var heightTimers = [];
   function syncHeight() {
     try {
       var fe = window.frameElement;
-      if (!fe) { return; }
+      if (!fe) { return -1; }
       var h = Math.max(document.body.scrollHeight, 40);
-      fe.style.height = h + 'px';
-    } catch (e) { }
+      /* 高度没变不写：重复写同一个值也会让父页重新布局，等于把平台的高度同步又做了一遍 */
+      if (fe.style.height !== h + 'px') { fe.style.height = h + 'px'; }
+      return h;
+    } catch (e) { return -1; }
   }
   function scheduleHeightSync() {
-    /* 渲染有过渡，过早测量会偏小，所以补几个时间点 */
-    [0, 80, 260, 600].forEach(function (t) { setTimeout(syncHeight, t); });
+    /* 渲染有过渡，过早测量会偏小，所以补几个时间点；重复触发先取消上一轮计划，且高度稳定后不再写 */
+    heightTimers.forEach(function (id) { clearTimeout(id); });
+    heightTimers = [];
+    var last = -1;
+    [0, 80, 260, 600].forEach(function (t) {
+      heightTimers.push(setTimeout(function () {
+        var h = syncHeight();
+        if (h === last) { return; }
+        last = h;
+      }, t));
+    });
   }
 
   /* ---------- 与酒馆交互 ---------- */
