@@ -1686,7 +1686,11 @@ export function createKamiImageService(env) {
           title: it.title || '',
           anchor: it.anchor,
           parsed: {
-            scene: it.scene || '', negative: it.negative || '',
+            scene: it.scene || '',
+            background: it.background || '',
+            lighting: it.lighting || '',
+            composition: it.composition || '',
+            negative: it.negative || '',
             sizeHint: it.size || '', presetHint: it.preset || '',
             characters: Array.isArray(it.characters) ? it.characters : [],
             isMultiChar: Array.isArray(it.characters) && it.characters.length > 0

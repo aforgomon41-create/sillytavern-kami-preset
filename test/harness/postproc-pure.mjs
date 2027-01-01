@@ -408,4 +408,15 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   eq(neckOps.ops[0].$set['visual.outfits.o_choker'].prose[0].zone, 'neck', 'sanitizeIllustrationSolveOps 保留并小写化 neck 区域');
 }
 
+/* 回归：ds_glm 适配器尾部硬约束与默认衣柜提示词清理旧字段名残留并覆盖 background/lighting/composition */
+{
+  const dsBuilt = buildIllustrationPromptMessages({ activeModelName: 'deepseek-chat', targetText: '测试段。' });
+  const dsTail = dsBuilt.messages.find(m => m.section === 'adapter_tail')?.content || '';
+  for (const k of ['background', 'lighting', 'composition', 'add', 'remove']) {
+    ok(dsTail.includes(k), 'ds_glm adapter_tail 包含字段：' + k);
+  }
+  ok(!dsTail.includes('tempAdd') && !dsTail.includes('tempRemove'), 'ds_glm adapter_tail 不含旧字段名 tempAdd/tempRemove');
+  ok(!DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('tempAdd') && !DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('tempRemove'), 'DEFAULT_POSTPROC_WARDROBE_PROMPT 不含旧字段名 tempAdd/tempRemove');
+}
+
 console.log('✓ 二次处理纯逻辑：' + count + ' 项通过');

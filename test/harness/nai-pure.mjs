@@ -1060,4 +1060,53 @@ pvSvc.shutdown();
   ok(v5mPayload.parameters.characterPrompts[0].prompt.includes('-1.5::skirt::'), 'V5 Medium 自动将角色/衣柜 uc 折叠进末尾负权重生效');
 }
 
+/* 回归：getFloorSlots 从 SOLVE imagetags 透传 background / lighting / composition 到 parsed、previewPrompt 与 compileSlot */
+{
+  const ppLs = new Map();
+  const fakeStorage = {
+    getItem: k => ppLs.has(k) ? ppLs.get(k) : null,
+    setItem: (k, v) => ppLs.set(k, String(v)),
+    removeItem: k => ppLs.delete(k)
+  };
+  const svc = createKamiImageService({
+    host: { localStorage: fakeStorage, setTimeout, clearTimeout },
+    localStorage: () => fakeStorage,
+    readVariables: () => ({}),
+    writeVariables: () => {},
+    context: () => ({ chatId: 'c_pp', chat: [{ mes: '雨巷正文', swipe_id: 0 }] }),
+    solve: {
+      ready: () => true,
+      getFloorImagetags: (fk) => fk === 'f0_s0' ? [{
+        id: 'img1',
+        title: '雨巷',
+        anchor: { p: 1, quote: '雨巷正文' },
+        scene: '1girl, medium shot',
+        background: 'wet narrow alley, bokeh',
+        lighting: 'warm neon rim light, cool blue shadows',
+        composition: 'a girl glances back in the rain',
+        negative: 'blurry',
+        size: 'landscape',
+        characters: []
+      }] : [],
+      getVisualCharacters: () => ({}),
+      getVisualOutfits: () => ({}),
+      getAllCharacters: () => []
+    }
+  });
+  svc.bridge().configure({ enabled: true });
+  const slots = svc.slotApi().getFloorSlots(0, '雨巷正文');
+  eq(slots.postprocItems.length, 1, 'getFloorSlots 返回 SOLVE imagetags 槽位');
+  eq(slots.postprocItems[0].parsed.background, 'wet narrow alley, bokeh', 'getFloorSlots 透传 background');
+  eq(slots.postprocItems[0].parsed.lighting, 'warm neon rim light, cool blue shadows', 'getFloorSlots 透传 lighting');
+  eq(slots.postprocItems[0].parsed.composition, 'a girl glances back in the rain', 'getFloorSlots 透传 composition');
+  const prevOut = svc.slotApi().previewPrompt(slots.postprocItems[0]);
+  const compOut = svc.slotApi().compileSlot(slots.postprocItems[0]);
+  for (const [label, res] of [['previewPrompt', prevOut], ['compileSlot', compOut]]) {
+    ok(res.baseCaption.includes('wet narrow alley, bokeh'), label + ' 包含 background');
+    ok(res.baseCaption.includes('warm neon rim light, cool blue shadows'), label + ' 包含 lighting');
+    ok(res.baseCaption.includes('a girl glances back in the rain'), label + ' 包含 composition');
+  }
+  svc.shutdown();
+}
+
 console.log('✓ NAI 纯引擎与解析器：' + count + ' 项通过');
