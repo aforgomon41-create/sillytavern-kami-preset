@@ -5,6 +5,7 @@ import path from 'node:path';
 import * as postprocPure from '../../src/scripts/_postproc-pure.js';
 import { createKamiPostProcService } from '../../src/scripts/_postproc-service.js';
 import { createKamiLlmBridge, createKamiLlmSettingsController } from '../../src/scripts/_llm-settings.js';
+import { createKamiTagCatalogService } from '../../src/scripts/_tag-catalog.js';
 
 Object.assign(globalThis, postprocPure);
 Object.assign(globalThis, { createKamiLlmBridge, createKamiLlmSettingsController });
@@ -122,7 +123,7 @@ function makeEnv(opts = {}) {
     return typeof next === 'function' ? next(req, rawCalls.length) : next;
   };
   const pp = createKamiPostProcService({
-    host, solve, llmPool: {},
+    host, solve, llmPool: {}, tagCatalog: opts.tagCatalog || null,
     context: () => holder.ctx,
     raw,
     stopRaw: id => stops.push(id),
@@ -544,6 +545,18 @@ for (const [label, first, expected, stream = true] of [
   eq(Object.keys(events), [], '卸载监听');
   eq(postprocPure.cleanChatMessageForPostProc('正文<offstage>[A] 私下</offstage>'), '正文','场外不是插图目标');
   eq(postprocPure.extractSummarySnippet('<summary>正文摘要\n场外故事（另计）：\n旁人密谋</summary>'),'正文摘要','历史摘要不带场外');
+}
+
+/* 端到端：二次插图服务接线 tagCatalog，previewPrompt 自动注入同人候选表 */
+{
+  const tagCatalog = createKamiTagCatalogService({});
+  const ctx = makeCtx('chat-sao', '在刀剑神域的咖啡馆里，<n>朝田诗乃</n>端起热茶。');
+  const env = makeEnv({ ctx, tagCatalog });
+  const built = await env.pp.bridge().previewPrompt();
+  const payloadText = built.messages.find(m => m.section === 'payload')?.content || '';
+  ok(built.stats.fandomHintCount >= 2, 'previewPrompt 统计同人候选数量 >= 2');
+  ok(payloadText.includes('Danbooru 同人角色标准 Tag 词库候选') && payloadText.includes('asada shino') && payloadText.includes('"nameTag":"sinon"'), 'previewPrompt 自动注入现实与虚拟诗乃双形态标准 Tag 候选');
+  env.pp.shutdown();
 }
 
 console.log('postproc-chat: ' + count + ' 项通过');

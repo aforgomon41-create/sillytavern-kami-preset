@@ -154,6 +154,65 @@ function naiUid(prefix) {
   return (prefix || 'id') + '-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
 }
 function naiTrim(v) { return String(v === undefined || v === null ? '' : v).trim(); }
+function naiNormFandomTag(raw) {
+  return naiTrim(raw).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function naiNormUnderscoreTags(raw) {
+  var s = String(raw === undefined || raw === null ? '' : raw);
+  if (!s || s.indexOf('_') < 0) { return s; }
+  /* 保留末尾 Text: ... 原文（如招牌/信纸字面内容）不改写 */
+  var textTail = '';
+  var textM = /(?:^|[,\s;])Text\s*:\s*[\s\S]*$/i.exec(s);
+  if (textM) {
+    var lead = textM[0].charAt(0);
+    var splitAt = (lead === ',' || lead === ';' || /\s/.test(lead)) ? textM.index + 1 : textM.index;
+    textTail = s.slice(splitAt);
+    s = s.slice(0, splitAt);
+  }
+  function normAtom(atom) {
+    if (!atom || atom.indexOf('_') < 0) { return atom; }
+    var leadSp = atom.match(/^\s*/)[0];
+    var trailSp = atom.match(/\s*$/)[0];
+    var core = atom.slice(leadSp.length, atom.length - trailSp.length);
+    var wOpen = '', wClose = '', body = core;
+    var wm = /^([-+]?\d+(?:\.\d+)?::|::)([\s\S]*?)(::)$/.exec(core);
+    if (wm) { wOpen = wm[1]; body = wm[2]; wClose = wm[3]; }
+    var actPrefix = '';
+    var am = /^((?:source|target|mutual)#)([\s\S]*)$/i.exec(body);
+    if (am) { actPrefix = am[1]; body = am[2]; }
+    var trimmedBody = body.trim();
+    /* 保护颜文字（如 ^_^, o_o, t_t, >_<, 0_0, ;_;） */
+    if (/^[a-z0-9^><;=:@~-]{1,2}_[a-z0-9^><;=:@~-]{1,2}$/i.test(trimmedBody)) {
+      return atom;
+    }
+    var nextBody = body, prevBody;
+    do {
+      prevBody = nextBody;
+      nextBody = nextBody.replace(/([a-z0-9):']+)_([a-z0-9(])/gi, '$1 $2');
+    } while (nextBody !== prevBody);
+    return leadSp + wOpen + actPrefix + nextBody + wClose + trailSp;
+  }
+  var out = '', cur = '', inNum = false, depth = 0;
+  for (var i = 0; i < s.length; i++) {
+    var ch = s.charAt(i);
+    if (ch === ':' && i + 1 < s.length && s.charAt(i + 1) === ':') {
+      cur += '::'; i++;
+      if (!inNum) { if (/[-+]?\d+(?:\.\d+)?::$/.test(cur)) { inNum = true; } }
+      else { inNum = false; }
+      continue;
+    }
+    if (!inNum && (ch === '{' || ch === '[')) { depth++; cur += ch; continue; }
+    if (!inNum && (ch === '}' || ch === ']') && depth > 0) { depth--; cur += ch; continue; }
+    if (!inNum && depth === 0 && (ch === ',' || ch === '，')) {
+      out += normAtom(cur) + ch;
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  out += normAtom(cur);
+  return out + textTail;
+}
 function naiIsBlank(v) { return v === undefined || v === null || (typeof v === 'string' && !v.trim()); }
 function naiNum(v) {
   if (naiIsBlank(v)) { return undefined; }
@@ -1179,7 +1238,8 @@ export function formatVisualIndexBlock(index) {
       var label = al.length ? (nm + '/' + al.join('/')) : nm;
       var curO = naiTrim(c.activeOutfitId);
       if (!curO && c.kind === 'fandom' && c.useDefaultOutfit) { curO = '__fandom_default__'; }
-      return c.id + '(' + label + (curO ? (', 当前衣柜:' + curO) : '') + ')';
+      var tagHint = (c.kind === 'fandom' && naiTrim(c.nameTag)) ? (', 同人:' + naiNormFandomTag(c.nameTag)) : '';
+      return c.id + '(' + label + tagHint + (curO ? (', 当前衣柜:' + curO) : '') + ')';
     });
     lines.push('可用视觉角色（|ref:ID）：' + charParts.join('; '));
   }
@@ -1801,6 +1861,7 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
   var allowNegWeights = family !== 'v3';
   var matched = useWardrobe ? matchVisualChar(entry, visualChars) : null;
   if (!matched) {
+    dynPrompt = naiNormUnderscoreTags(dynPrompt);
     var soloExp = detectCharExposureState({
       effectiveOutfitId: entry.outfit || '',
       fullClothingPos: [naiTagsToArray(addTags).join(', '), dynPrompt].join(', '),
@@ -1844,7 +1905,9 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
   var outfitProse = [];
   var fullClothingPosForExp = '';
   var effectiveOutfitId = '';
-  var isFandom = matched.kind === 'fandom';
+  var rawNameTag = naiTrim(matched.nameTag || '');
+  var rawCopyright = naiTrim(matched.copyright || '');
+  var isFandom = matched.kind === 'fandom' || !!rawCopyright || (!!rawNameTag && /\([^)]+\)/.test(rawNameTag));
   var explicitOutfit = naiTrim(entry.outfit);
   var effOv = resolveEffectiveOverride(entry, matched, explicitOutfit);
   if (effOv && framing && framing !== 'full') {
@@ -1855,7 +1918,7 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
   }
   var traitStruct = flattenVisualTraitsStructured(matched);
   var traitStr = pruneTraitsForViewport(traitStruct.slots, vp);
-  var headTag = isFandom ? naiDedupeJoin(matched.nameTag || '', matched.copyright || '') : naiTrim(matched.nameTag || '');
+  var headTag = isFandom ? naiDedupeJoin(naiNormFandomTag(rawNameTag), naiNormFandomTag(rawCopyright)) : rawNameTag;
   var defaultUcStr = Array.isArray(matched.defaultUc) ? naiDedupeJoin(matched.defaultUc) : naiTrim(matched.defaultUc || '');
   var genderHay = [naiTagsToArray(traitStruct.slots.gender).join(', '), headTag, dynPrompt, sceneText || ''].join(', ');
   var isMaleChar = naiDetectIsMale(genderHay);
@@ -1957,6 +2020,13 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
   if (outfitUc) {
     outfitUc = filterSuppressionAgainstPositive(naiTagsToArray(outfitUc), posSources).join(', ');
   }
+  var fandomOutfitUc = '';
+  if (isFandom && effectiveOutfitId !== '__fandom_default__' && !expState.upperBare && !!naiTrim(outfitPos)) {
+    var posCanonHay = posSources.map(naiPositiveTagsExcludeNegPhrases).join(' , ');
+    if (!naiHasAnyPhrase(posCanonHay, ['official outfit', 'default outfit', 'canon outfit'])) {
+      fandomOutfitUc = 'official outfit';
+    }
+  }
   var suppressClean = suppressRaw.length ? filterSuppressionAgainstPositive(suppressRaw, posSources) : [];
   var negWeightTail = '';
   if (suppressClean.length && allowNegWeights) {
@@ -1974,7 +2044,7 @@ function buildCharPromptWithWardrobe(entry, visualChars, visualOutfits, useWardr
     dynPrompt,
     negWeightTail
   );
-  var finalUc = naiDedupeJoin(defaultUcStr, outfitUc, suppressClean, dynUc);
+  var finalUc = naiDedupeJoin(defaultUcStr, outfitUc, fandomOutfitUc, suppressClean, dynUc);
   return {
     prompt: sanitizeNaiWeightSyntax(finalPrompt),
     uc: sanitizeNaiWeightSyntax(finalUc),

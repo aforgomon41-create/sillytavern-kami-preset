@@ -81,7 +81,7 @@ export function detectPostProcModelAdapter(modelName) {
   return 'none';
 }
 
-export var POSTPROC_DEFAULT_PROMPT_REV = 6;
+export var POSTPROC_DEFAULT_PROMPT_REV = 7;
 
 export var DEFAULT_POSTPROC_PROMPT_CONFIG = {
   modelAdapter: 'auto', // 'auto' | 'gemini' | 'ds_glm' | 'claude' | 'none'
@@ -123,8 +123,9 @@ export var DEFAULT_POSTPROC_WARDROBE_PROMPT = [
   '  - 裸体围裙 / 敞开外套 / 湿衣透视示例：同步写明 `naked apron / sideboob / bare back / bare breasts / nipples` 或 `wet clothes, see-through, nipples through clothes`。',
   '  - **保留反差配饰**：切换半裸/全裸套装时，若正文未明确脱下丝袜、过膝袜、吊带袜、项圈、手套、高跟鞋或发饰，可保留这些贴身饰物以增强织物与肌肤的反差色气。',
   '- **角色建档细则**：',
-  '  - 原创：`kind: "oc"`、`nameTag: ""`，在 10 维 `traits`（`gender / age / body / hairColor / hairStyle / eyes / face / species / accessories / extra`）中填入丰富英文标签，核心辨识特征大胆加权（如 `1.4::silver hair::`、`1.3::mole under eye::`）；`gender` 写 `girl` / `boy`（不带数字，防干扰总人数）；可附带 `narrativeHint`（一句中文简述，仅当角色无叙事记录时落入 `narrative`）。',
-  '  - 同人：`kind: "fandom"`、`nameTag` 填标准 Danbooru 角色 Tag（如 `furina (genshin impact)`），`copyright` 填作品 Tag；穿原作常服时 `useDefaultOutfit: true`。',
+  '  - **同人角色（优先判定，严禁误建为原创）**：凡出自已知动漫、游戏、轻小说、漫画的原作角色，**一律必须设 `kind: "fandom"`**，严禁当原创角色建成 `kind: "oc"`！`nameTag` 填 Danbooru 实际标准角色 Tag（**统一小写、空格分隔**，如 `asuna (sao)`、`kafka (honkai: star rail)`、`sinon`、`leafa (sao)`），`copyright` 填完整作品全称 Tag（如 `sword art online`、`honkai: star rail`），严禁把作品缩写写进 `copyright`（禁 `sao`、`hsr`）或错拼；若 `<reference_library>` 附带了「Danbooru 同人角色标准 Tag 词库候选」，优先直接选用对应当前形态的准确 `nameTag` 与 `copyright`；若不确定冷门角色标准 Tag，写最接近的官方英文全名 + 作品全称 Tag。建档同人角色时**仍须填写 `gender`（不带数字）与当前形态核心辨识 `traits`（发色/发型/瞳色/标志配饰）**以稳脸防跑偏；穿原作常服时 `useDefaultOutfit: true`，穿共享/自建新衣时 `useDefaultOutfit: false` 并绑定 `activeOutfitId`；必要时在 `defaultUc` 排除原作装甲/武器或错形态特征（如 `official outfit`、现实形态排 `cat ears, cat tail`）。',
+  '  - **多形态独立分卡（严禁跨形态缝合）**：存在「现实 / 游戏虚拟 / 变身 / 异格」等外貌差异显著的多形态同人角色，**按形态分别建立独立角色 ID**（如现实朝田诗乃 `asada_shino` 填 `nameTag: "asada shino"` + 黑短发/黑瞳/半框眼镜，GGO 诗乃 `sinon_ggo` 填 `nameTag: "sinon"` + 水蓝短发/青瞳且无眼镜；现实直叶 `kirigaya_suguha` 与 ALO 莉法 `leafa (sao)` 分卡），分镜严格按当前剧情世界与形态选用对应 `ref`，严禁把另一形态特征混入当前档案。',
+  '  - **原创角色**：仅当角色确属原创（无已知原作出处）时才设 `kind: "oc"`、`nameTag: ""`、`copyright: ""`，在 10 维 `traits`（`gender / age / body / hairColor / hairStyle / eyes / face / species / accessories / extra`）中填入丰富英文标签，核心辨识特征大胆加权（如 `1.4::silver hair::`、`1.3::mole under eye::`）；`gender` 写 `girl` / `boy`（不带数字，防干扰总人数）；可附带 `narrativeHint`（一句中文简述，仅当角色无叙事记录时落入 `narrative`）。',
   '- **新衣服签名细则**：`visual.outfits.<id>` 含 `name`、`parts`（`top / bottom / dress / outer / legwear / footwear / accessories / extra`）、`uc`；每件服装写明颜色 + 款式 + 长度（裙/靴/袜/外套必标长度），核心材质与主色大胆加权 `1.2~1.5::...::`。',
   '- **自然语言描述段 `prose`（复杂结构、复合装饰与部位连接关系）**：',
   '  - 简单基础特征（发色/瞳色/肤色/单品颜色长度等）继续写结构化 `traits.*` / `parts.*`，便于标签检索、`remove` 局部脱衣与复用；',
@@ -184,6 +185,7 @@ export var DEFAULT_POSTPROC_TASK = [
   '  - `scene` 只写总人数、景别机位与镜头语言；`background` 写环境道具与景深；`lighting` 写光影色温与高光；`composition` 写多人空间方位短句。',
   '  - 入画角色独立放入 `characters[]`；已有角色填 `ref` 后，固定外貌与常服由引擎自动拼装，禁止重复抄写固定发色瞳色，**并按本帧景别显式填写 `framing`（`"head"` / `"upper"` / `"cowboy"` / `"full"`）**由程序自动裁剪视口外特征与衣物部件。',
   '  - 动态 `prompt` 与 `add` 必须严格匹配所选 `framing`：`head` 只写面部微表情、眼神光/瞳孔变化、视线、唇舌/喘息、汗泪红晕与颈肩；`upper` 只写上半身动作、胸肩衣衫与神态；`cowboy` 写膝上身姿、腿臀与衣袜互动；`full` 写全身姿态与体位。',
+  '  - **未入库同人角色兜底与多形态防缝合**：当同人角色未绑定 `ref`（如关闭衣柜维护或历史楼层重画）时，严禁当原创只写外貌，必须在 `characters[].prompt` **最开头**写出小写空格格式的 Danbooru 标准角色 Tag + 作品全称 Tag（如 `asuna (sao), sword art online`、`sinon, sword art online`）及当前形态标志外貌锚点；多形态角色仅写当前剧情所处形态对应特征（严禁跨形态缝合），换装时保留角色/作品 Tag 并在 `uc` 排除 `official outfit` 或错形态特征。',
   '  - **无脸局部特写的 `ref` 防拉远处理**：当拍纯手部、足部、衣角等**不包含面部**的极近局部特写时，为防止 `ref` 自动拼装的发色瞳色与全身常服把镜头强行拉远，优先使用 `remove` 移除视口外的全身服饰，或在无需角色面容识别时省略 `ref`，仅在描述中精准写出可见的局部特征（如袖口款式、配饰、肤色、指甲、袜边与具体动作）。',
   '    - **视口外不省略 `outfit` 绑定**：无论采用半身（`upper body` / `bust`）、头像/面部特写（`portrait` / `close-up` / `face focus`）、下身局部特写还是纯背影，**严禁因局部画幅省略角色 `outfit`**（如角色全裸拍头像/半身仍必须显式填 `outfit: "builtin-outfit-nude"`），并须在 `prompt` 与 `scene` 补写当前视口内**真正可见**的边缘状态锚点（如全裸半身/头像必写 `bare shoulders, collarbone, bare upper chest`，下身真空腿部特写写可见的下身裸露锚点，纯背影不写瞳色与正面特征）；',
   '    - 局部肢体特写：**只写**该入画部位的动作、肌理、接触状态与局部衣物边缘，**严禁**写面部表情或视线。',
@@ -198,6 +200,12 @@ export var DEFAULT_POSTPROC_TASK = [
 export var DEFAULT_POSTPROC_SYSTEM = DEFAULT_POSTPROC_TASK;
 
 function ppTrim(v) { return String(v === undefined || v === null ? '' : v).trim(); }
+function ppNormDanbooruTag(v) {
+  return ppTrim(v).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function ppLooksLikeFandomTag(nameTag, copyright) {
+  return !!ppTrim(copyright) || /\([^)]+\)/.test(ppTrim(nameTag));
+}
 
 function ppStripWeight(tag) {
   var s = ppTrim(tag);
@@ -913,6 +921,13 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
             var hint = typeof vObj.narrativeHint === 'string' ? ppTrim(vObj.narrativeHint) : '';
             delete vObj.narrativeHint;
             var normV = ppNormalizeSetLeafValue(cls.segs, vObj);
+            if (ppLooksLikeFandomTag(normV.nameTag, normV.copyright)) {
+              normV.kind = 'fandom';
+            }
+            if (normV.kind === 'fandom') {
+              if (typeof normV.nameTag === 'string' && normV.nameTag) { normV.nameTag = ppNormDanbooruTag(normV.nameTag); }
+              if (typeof normV.copyright === 'string' && normV.copyright) { normV.copyright = ppNormDanbooruTag(normV.copyright); }
+            }
             if (Object.prototype.hasOwnProperty.call(normV, 'outfitOverride')) {
               charOverrideTouched[cls.id] = true;
             }
@@ -951,7 +966,25 @@ export function sanitizeIllustrationSolveOps(rawOps, opts) {
             }
           }
           var setMap = {};
-          setMap[cls.path] = ppNormalizeSetLeafValue(cls.segs, val);
+          var leafVal = ppNormalizeSetLeafValue(cls.segs, val);
+          if (cls.kind === 'characters' && cls.segs.length === 4) {
+            var leafPrevChar = existingVisual[cls.id];
+            if (cls.segs[3] === 'copyright' && ppTrim(leafVal)) {
+              leafVal = ppNormDanbooruTag(leafVal);
+              if (!leafPrevChar || leafPrevChar.kind !== 'fandom') {
+                setMap['visual.characters.' + cls.id + '.kind'] = 'fandom';
+              }
+            } else if (cls.segs[3] === 'nameTag' && typeof leafVal === 'string') {
+              var hasDisambig = /\([^)]+\)/.test(ppTrim(leafVal));
+              if (hasDisambig || (leafPrevChar && leafPrevChar.kind === 'fandom')) {
+                leafVal = ppNormDanbooruTag(leafVal);
+              }
+              if (hasDisambig && (!leafPrevChar || leafPrevChar.kind !== 'fandom')) {
+                setMap['visual.characters.' + cls.id + '.kind'] = 'fandom';
+              }
+            }
+          }
+          setMap[cls.path] = leafVal;
           ops.push({ $set: setMap });
         } else if (op === '$push' || op === '$pull') {
           if (cls.kind === 'narrative') {
@@ -1352,6 +1385,20 @@ function ppBuildDynamicProtocolText(opts) {
       },
       {
         $set: {
+          'visual.characters.asuna_sao': {
+            name: '亚丝娜',
+            kind: 'fandom',
+            nameTag: 'asuna (sao)',
+            copyright: 'sword art online',
+            useDefaultOutfit: false,
+            traits: { gender: ['girl'], hairColor: ['orange hair'], eyes: ['hazel eyes'] },
+            activeOutfitId: 'o_trench',
+            defaultUc: ['official outfit']
+          }
+        }
+      },
+      {
+        $set: {
           'visual.characters.lin_yue': {
             name: '林月',
             kind: 'oc',
@@ -1485,6 +1532,26 @@ export function buildIllustrationPromptMessages(opts) {
     libSections.push('#### 可用共享衣柜索引（聊天 + 全局，可直接填 activeOutfitId / outfit 复用）\n' + JSON.stringify(outfitLines));
   }
 
+  var rawFandomHints = Array.isArray(opts.fandomTagHints) ? opts.fandomTagHints : [];
+  var cleanHints = [];
+  for (var fhi = 0; fhi < rawFandomHints.length; fhi++) {
+    var fh = rawFandomHints[fhi];
+    if (!fh || typeof fh !== 'object') { continue; }
+    var fhTag = ppNormDanbooruTag(fh.nameTag || fh.tag || '');
+    if (!fhTag) { continue; }
+    var hintObj = {
+      nameTag: fhTag,
+      copyright: ppNormDanbooruTag(fh.copyright || ''),
+      zh: ppTrim(fh.zh || '')
+    };
+    var fhNotes = ppTrim(fh.notes || '');
+    if (fhNotes) { hintObj.notes = fhNotes; }
+    cleanHints.push(hintObj);
+  }
+  if (cleanHints.length) {
+    libSections.push('#### Danbooru 同人角色标准 Tag 词库候选（仅作拼写参考：仅对当前剧情实际出场且对应当前形态的角色选用其准确 nameTag 与 copyright；多形态角色严禁跨形态混用）\n' + JSON.stringify(cleanHints));
+  }
+
   var referenceStats = [];
   var refLimit = Math.min(24000, Math.max(500, Math.floor(Number(cfg.referenceChars) || 6000)));
   function appendReference(enabled, tag, title, source) {
@@ -1594,6 +1661,7 @@ export function buildIllustrationPromptMessages(opts) {
       charCount: chatChars.length,
       globalCharCount: globalChars.length,
       outfitCount: outfitLines.length,
+      fandomHintCount: cleanHints.length,
       hasCardRef: !!cardAttached, references: referenceStats,
       hasPrevShots: prevShots.length > 0
     }

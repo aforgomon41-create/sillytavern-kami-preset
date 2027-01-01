@@ -12,6 +12,7 @@ export function createKamiPostProcService(env) {
   var host = env.host || (typeof window !== 'undefined' ? window : globalThis);
   var pool = env.llmPool;
   var solve = env.solve;
+  var tagCatalog = env.tagCatalog || null;
   var presetSync = env.presetSync || null;
   var getImageDelims = env.getImageDelims || function () { return { openDelim: 'image###', closeDelim: '###' }; };
   var getImageContext = env.getImageContext || null;
@@ -687,6 +688,48 @@ export function createKamiPostProcService(env) {
     }
     var chatChars = (solve && solve.ready()) ? solve.getAllCharacters() : [];
     var chatOutfits = (solve && solve.ready() && typeof solve.getVisualOutfits === 'function') ? solve.getVisualOutfits() : {};
+    var fandomTagHints = [];
+    if (tagCatalog && typeof tagCatalog.matchFandomHints === 'function') {
+      try {
+        var entityNames = [], entSeen = Object.create(null);
+        function pushEnt(rawNm) {
+          var nm = String(rawNm === undefined || rawNm === null ? '' : rawNm).trim();
+          if (!nm) { return; }
+          var keyNm = nm.toLowerCase();
+          if (entSeen[keyNm]) { return; }
+          entSeen[keyNm] = 1;
+          entityNames.push(nm);
+        }
+        if (ctx) {
+          if (ctx.name2) { pushEnt(ctx.name2); }
+          if (ctx.name1) { pushEnt(ctx.name1); }
+          var cardsMap = ctx.characters || {};
+          var cardObj = !ctx.groupId ? cardsMap[ctx.characterId] : null;
+          if (cardObj && cardObj.name) { pushEnt(cardObj.name); }
+        }
+        for (var cni = 0; cni < chatChars.length; cni++) {
+          var cc = chatChars[cni];
+          if (!cc) { continue; }
+          if (cc.narrative && cc.narrative.name) { pushEnt(cc.narrative.name); }
+          if (cc.visual && cc.visual.name) { pushEnt(cc.visual.name); }
+          if (cc.visual && Array.isArray(cc.visual.aliases)) {
+            for (var cai = 0; cai < cc.visual.aliases.length; cai++) { pushEnt(cc.visual.aliases[cai]); }
+          }
+        }
+        var nSources = [String(mesText || '')];
+        for (var nhi = Math.max(0, historyMessages.length - 2); nhi < historyMessages.length; nhi++) {
+          if (historyMessages[nhi] && historyMessages[nhi].text) { nSources.push(String(historyMessages[nhi].text)); }
+        }
+        var nTagRe = /<n>([^<]{1,24})<\/n>/gi;
+        for (var nsi = 0; nsi < nSources.length; nsi++) {
+          var nmMatch;
+          nTagRe.lastIndex = 0;
+          while ((nmMatch = nTagRe.exec(nSources[nsi]))) { pushEnt(nmMatch[1]); }
+        }
+        var hintContext = [refs.card, refs.persona, worldRef, String(mesText || '')].filter(Boolean).join('\n').slice(0, 16000);
+        fandomTagHints = tagCatalog.matchFandomHints({ entityNames: entityNames, contextText: hintContext, limit: 8 }) || [];
+      } catch (eHint) { fandomTagHints = []; }
+    }
     var activeModel = getActiveModelName();
     var built = buildIllustrationPromptMessages({
       promptConfig: state.illustration.promptConfig,
@@ -702,6 +745,7 @@ export function createKamiPostProcService(env) {
       chatOutfits: chatOutfits,
       globalCharacters: imgCtx.charTemplates || [],
       globalOutfits: imgCtx.outfitTemplates || [],
+      fandomTagHints: fandomTagHints,
       cardRefText: refs.card, personaRefText: refs.persona, worldRefText: worldRef, namedWorld: !!book,
       historyMessages: historyMessages,
       prevFloorShots: prevFloorShots,

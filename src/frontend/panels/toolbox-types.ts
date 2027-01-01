@@ -143,6 +143,7 @@ export interface PostProcPromptPreview {
     charCount: number;
     globalCharCount: number;
     outfitCount: number;
+    fandomHintCount?: number;
     hasCardRef: boolean;
     references?: Array<{ title: string; chars: number; truncated: boolean }>;
     hasPrevShots: boolean;

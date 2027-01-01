@@ -363,11 +363,11 @@ export function FandomCharPickerDialog({ open, onClose, catalog, onPick, notify 
               textAlign: 'left', display: 'grid', gap: 2, padding: '7px 9px', borderRadius: 'var(--k-r-sm)', cursor: 'pointer',
               border: 'var(--k-border-w) solid var(--k-divider)', background: 'var(--k-surface-2)', color: 'var(--k-on)'
             }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                 <strong style={{ fontSize: 'var(--k-fs-sm)' }}>{ch.zh || ch.tag}</strong>
                 {ch.copyrightZh || ch.copyright ? <Badge>{ch.copyrightZh || ch.copyright}</Badge> : null}
               </div>
-              <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>{ch.tag}</span>
+              <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>{ch.tag}{ch.copyright ? (' · ' + ch.copyright) : ''}</span>
               {ch.notes ? <span style={{ fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ch.notes}</span> : null}
             </button>
           )) : <p style={{ margin: '12px 0', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>未找到匹配角色{!charMeta.count ? '，请点击上方「下载 3.5万角色库」获取完整列表' : ''}</p>}
@@ -499,6 +499,51 @@ export function TagCapsuleInput({ value, onChange, catalog, category, placeholde
       {catalog ? (
         <TagSupermarketDialog open={shopOpen} onClose={() => setShopOpen(false)} catalog={catalog}
           {...(category ? { defaultCategory: category } : {})} selected={value} onToggle={toggleTag} notify={notify} />
+      ) : null}
+    </div>
+  );
+}
+
+/** 作品 / 系列 Tag 联想输入（支持搜中文作品名或英文缩写点选标准 Danbooru 作品 Tag） */
+export function CopyrightTagInput({ value, onChange, catalog, placeholder }: {
+  value: string;
+  onChange: (next: string) => void;
+  catalog?: TagCatalogBridge | null | undefined;
+  placeholder?: string;
+}): React.JSX.Element {
+  const [focused, setFocused] = React.useState(false);
+  const deferredVal = React.useDeferredValue(value);
+  const suggestions = React.useMemo(() => {
+    const q = deferredVal.trim();
+    if (!catalog || !focused || !q) { return []; }
+    const list = catalog.searchCopyrights(q, { limit: 8 });
+    if (list.length === 1 && list[0]!.tag.toLowerCase() === q.toLowerCase()) { return []; }
+    return list;
+  }, [catalog, focused, deferredVal]);
+
+  return (
+    <div style={{ display: 'grid', gap: 4 }}>
+      <TextField size="sm" value={value}
+        placeholder={placeholder || '如 genshin impact、sword art online'}
+        onFocus={() => setFocused(true)}
+        onBlur={() => { window.setTimeout(() => setFocused(false), 160); }}
+        onChange={(e) => onChange(e.target.value)} />
+      {suggestions.length ? (
+        <div style={{
+          display: 'flex', flexWrap: 'wrap', gap: 4, padding: 6, borderRadius: 'var(--k-r-sm)',
+          background: 'var(--k-surface-1)', border: 'var(--k-border-w) solid var(--k-divider)'
+        }}>
+          {suggestions.map((sg) => (
+            <button key={sg.tag} type="button" onMouseDown={(e) => { e.preventDefault(); onChange(sg.tag); setFocused(false); }} style={{
+              display: 'inline-flex', alignItems: 'center', gap: 4, padding: '2px 6px', borderRadius: 999,
+              fontSize: 'var(--k-fs-xs)', cursor: 'pointer', border: 'var(--k-border-w) solid var(--k-divider)',
+              background: 'var(--k-surface-2)', color: 'var(--k-on)'
+            }}>
+              {sg.zh ? <span style={{ fontWeight: 600 }}>{sg.zh}</span> : null}
+              <span style={{ color: sg.zh ? 'var(--k-on-muted)' : 'var(--k-on)' }}>{sg.tag}</span>
+            </button>
+          ))}
+        </div>
       ) : null}
     </div>
   );

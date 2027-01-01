@@ -539,6 +539,7 @@ export function PostProcPanel({ api, notify, onJump, renderModel }: PostProcPane
             <span style={{ marginRight: 'auto', fontSize: 'var(--k-fs-xs)', color: 'var(--k-on-muted)' }}>
               适配器：{ADAPTER_LABELS[preview.adapterId] || preview.adapterId}
               {' · '}历史 {preview.stats.historyCount} 楼 · 聊天角色 {preview.stats.charCount} · 全局角色 {preview.stats.globalCharCount} · 衣柜 {preview.stats.outfitCount}
+              {(preview.stats.fandomHintCount || 0) > 0 ? (' · 同人候选 ' + preview.stats.fandomHintCount) : ''}
             </span>
             <Button size="sm" variant="primary" onClick={() => setPreview(null)}>关闭</Button>
           </>}>

@@ -12,7 +12,7 @@ import {
   Badge, Button, CollapseCard, Dialog, Empty, Field, IconButton, InfoPopover, Segmented, Select, SettingRow,
   Slider, Spinner, Switch, Tabs, TextArea, TextField, ICONS, useHostWindow
 } from '../ds';
-import { FandomCharPickerDialog, TagCapsuleInput, TagChipList } from './tag-picker';
+import { CopyrightTagInput, FandomCharPickerDialog, TagCapsuleInput, TagChipList } from './tag-picker';
 import { ProsePreviewList, ProseSegmentEditor, normProseList } from './prose-editor';
 import type {
   ArtistPreset, CharTemplate, GalleryItem, ImageDbStats, ImageGenBridge, ImageMetaItem, NaiConnection, NaiSampling, NaiVibeItem,
@@ -1526,7 +1526,10 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
                   onChange={(e) => setEditing({ ...editing, nameTag: e.target.value })} />
               </Field>
               {editing.kind === 'fandom' ? (
-                <Field label="作品 / 系列 Tag"><TextField size="sm" value={editing.copyright} placeholder="如 genshin impact" onChange={(e) => setEditing({ ...editing, copyright: e.target.value })} /></Field>
+                <Field label="作品 / 系列 Tag">
+                  <CopyrightTagInput value={editing.copyright} catalog={catalog}
+                    onChange={(v) => setEditing({ ...editing, copyright: v })} />
+                </Field>
               ) : (
                 <Field label="剧情定位"><TextField size="sm" value={editing.role} onChange={(e) => setEditing({ ...editing, role: e.target.value })} /></Field>
               )}
@@ -1626,16 +1629,19 @@ function CharactersTab({ api, notify }: { api: ImageGenBridge; notify: (m: strin
       <FandomCharPickerDialog open={fandomOpen} onClose={() => setFandomOpen(false)} catalog={catalog} notify={notify}
         onPick={(ch) => {
           if (!editing) { return; }
+          const nextCopyright = ch.copyright || (editing.nameTag && editing.nameTag !== ch.tag ? '' : editing.copyright);
           setEditing({
             ...editing,
             kind: 'fandom',
             name: ch.zh || editing.name || ch.tag,
             aliases: ch.aliases.length ? ch.aliases.join(', ') : editing.aliases,
             nameTag: ch.tag,
-            copyright: ch.copyright || editing.copyright,
+            copyright: nextCopyright,
             appearance: editing.appearance || ch.notes || ''
           });
-          notify('已填入同人角色「' + (ch.zh || ch.tag) + '」');
+          notify(ch.copyright
+            ? ('已填入同人角色「' + (ch.zh || ch.tag) + '」与作品「' + (ch.copyrightZh || ch.copyright) + '」')
+            : ('已填入同人角色「' + (ch.zh || ch.tag) + '」（该词条未标注作品，可在「作品 / 系列 Tag」框内搜中文补填）'));
         }} />
 
       <DataImportDialog<CharTemplate>

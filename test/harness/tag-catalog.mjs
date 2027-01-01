@@ -507,4 +507,93 @@ ok(Array.isArray(nude.prose) && nude.prose.length === 1 && nude.prose[0].weight 
   await ieSolve.dispose();
 }
 
+/* ⑦ matchFandomHints 词库自动查表（纯原创零污染 + SAO 多形态与同名消歧 + 远程词库命中 + normalizeVisualChar 纠偏） */
+{
+  const normMisFandom = tc.normalizeVisualChar({ id: 'a1', kind: 'oc', name: '亚丝娜', nameTag: 'Asuna_(Sword_Art_Online)', copyright: 'Sword_Art_Online' });
+  eq([normMisFandom.kind, normMisFandom.nameTag, normMisFandom.copyright], ['fandom', 'asuna (sword art online)', 'sword art online'], 'normalizeVisualChar 自动纠偏同人 kind 并规范下划线');
+  const normPureOc = tc.normalizeVisualChar({ id: 'o1', kind: 'oc', name: '原创', nameTag: 'alice_oc', copyright: '' });
+  eq([normPureOc.kind, normPureOc.nameTag], ['oc', 'alice_oc'], 'normalizeVisualChar 保留纯 OC 自定义 nameTag');
+
+  const hCat = tc.createKamiTagCatalogService({ db: fakeDb, fetcher: fakeFetch });
+  await hCat.syncRemoteDict('copyright');
+  await hCat.syncRemoteDict('character');
+  eq(hCat.matchFandomHints({ entityNames: ['林月'], contextText: '原创都市雨巷故事' }), [], '纯原创上下文返回空候选，零污染');
+
+  const saoHints = hCat.matchFandomHints({ entityNames: ['朝田诗乃', '明日奈'], contextText: '这里是刀剑神域世界线，大家刚从 GGO 回到现实咖啡馆。', limit: 8 });
+  ok(saoHints.some(h => h.nameTag === 'asada shino' && h.copyright === 'sword art online'), 'SAO 上下文命中现实朝田诗乃');
+  ok(saoHints.some(h => h.nameTag === 'sinon' && h.copyright === 'sword art online'), 'SAO 上下文同时列出 GGO 诗乃形态供副模型区分');
+  ok(saoHints.some(h => h.nameTag === 'asuna (sao)'), 'SAO 上下文下「明日奈」命中 sword art online 版本');
+  ok(!saoHints.some(h => h.nameTag === 'asuna (blue archive)'), 'SAO 上下文下排除 blue archive 同名明日奈');
+
+  const remoteHints = hCat.matchFandomHints({ entityNames: ['测试英雄'], contextText: '测试作品剧情' });
+  ok(remoteHints.some(h => h.nameTag === 'custom hero (test series)' && h.copyright === 'test series'), '远程同步词库也可命中 matchFandomHints');
+}
+
+/* ⑧ 方案 A：远程同人库作品多级反查 / 别名归一化 / 形态词防误撞 / 基础角色继承 / searchCopyrights 别名搜索 */
+{
+  const planADict = new Map();
+  const planADb = {
+    getTagDict: async id => planADict.get(id) || null,
+    putTagDict: async rec => { planADict.set(rec.id, rec); return rec; },
+    deleteTagDict: async id => { planADict.delete(id); return true; },
+    listTagDictMeta: async () => [...planADict.values()].map(r => ({ id: r.id, etag: r.etag, updatedAt: r.updatedAt, source: r.source, count: r.count }))
+  };
+  const copyCsvA = [
+    'tag,category,aliases,zh,count,notes',
+    'touhou,3,Touhou Project|东方,东方Project,1088705,弹幕射击',
+    'ghost_of_(series),3,ghost,幽灵系列,50,干扰冷门作品别名',
+    'sword_art_online,3,SAO,刀剑神域,19166,虚拟现实轻小说',
+    'kantai_collection,3,kancolle|舰娘,舰队Collection,500000,舰娘',
+    'fate_(series),3,Fate,Fate系列,400000,Fate',
+    'fate/grand_order,3,FGO|Fate/Grand Order,命运-冠位指定,300000,FGO',
+    'mahou_shoujo_madoka_magica,3,madoka_magica|魔圆,魔法少女小圆,120000,魔法少女',
+    'hololive,3,Hololive|ホロライブ,hololive,250000,VTuber',
+    'example_remote_work,3,示例别名,示例远程作品,8000,测试'
+  ].join('\n');
+  const charCsvA = [
+    'tag,category,aliases,zh,count,notes',
+    'remote_book_char,4,,书名号测试角色,3000,《魔法少女小圆》中的远程测试角色',
+    'remote_zh_paren_char,4,,括号测试角色（示例远程作品）,2500,无书名号简介',
+    'remote_alias_cp_char,4,alias_role_(example_remote_work)|别名,别名测试角色,2200,无书名号简介',
+    'remote_holo_vtuber,4,,远程虚拟主播,5000,hololive EN 的虚拟YouTuber',
+    'asuna_(sao),4,yuuki_asuna|结城明日奈,亚丝娜（刀剑神域）,6078,《刀剑神域》的女主角',
+    'admiral_(kancolle),4,teitoku,提督（舰队Collection）,38988,《舰队Collection》的玩家角色',
+    'artoria_pendragon_(fate),4,saber,阿尔托莉雅·潘德拉贡（Fate系列）,46018,《Fate》系列骑士王',
+    'konpaku_youmu_(ghost),4,半灵,魂魄妖梦（半灵）,22784,《东方Project》中魂魄妖梦的幽灵半身',
+    'fujimaru_ritsuka_(female),4,咕哒子,藤丸立香（女）,15000,《Fate/Grand Order》的女主人公',
+    'kaname_madoka,4,小圆,鹿目圆,29627,《魔法少女小圆》的主角',
+    'kaname_madoka_(magical_girl),4,,鹿目圆（魔法少女形态）,9000,鹿目圆变身魔法少女后的姿态'
+  ].join('\n');
+  const planAFetch = async (url) => {
+    const u = String(url);
+    const body = u.includes('copyright.csv') ? copyCsvA : charCsvA;
+    return { ok: true, status: 200, headers: { get: () => 'W/"a1"' }, text: async () => body };
+  };
+  const aCat = tc.createKamiTagCatalogService({ db: planADb, fetcher: planAFetch });
+  await aCat.syncRemoteDict('copyright');
+  await aCat.syncRemoteDict('character');
+
+  const findChar = (tag) => aCat.searchFandomCharacters(tag, { limit: 12 }).find(x => x.tag === tag);
+  eq([findChar('remote book char')?.copyright, findChar('remote book char')?.copyrightZh], ['mahou shoujo madoka magica', '魔法少女小圆'], '无括号远程角色通过 notes 《...》 反查作品');
+  eq([findChar('remote zh paren char')?.copyright, findChar('remote zh paren char')?.copyrightZh], ['example remote work', '示例远程作品'], '无括号远程角色通过中文名末尾（...）反查作品');
+  eq([findChar('remote alias cp char')?.copyright, findChar('remote alias cp char')?.copyrightZh], ['example remote work', '示例远程作品'], '无括号远程角色通过 aliases (...) 反查作品');
+  eq([findChar('remote holo vtuber')?.copyright, findChar('remote holo vtuber')?.copyrightZh], ['hololive', 'hololive'], '无括号远程角色通过无书名号关键词识别 hololive');
+
+  eq([findChar('asuna (sao)')?.copyright, findChar('asuna (sao)')?.copyrightZh], ['sword art online', '刀剑神域'], 'asuna (sao) 归一化为 sword art online');
+  eq([findChar('admiral (kancolle)')?.copyright, findChar('admiral (kancolle)')?.copyrightZh], ['kantai collection', '舰队Collection'], 'admiral (kancolle) 归一化为 kantai collection');
+  eq([findChar('artoria pendragon (fate)')?.copyright, findChar('artoria pendragon (fate)')?.copyrightZh], ['fate (series)', 'Fate系列'], 'artoria pendragon (fate) 归一化为 fate (series)');
+
+  eq([findChar('konpaku youmu (ghost)')?.copyright, findChar('konpaku youmu (ghost)')?.copyrightZh], ['touhou', '东方Project'], 'konpaku youmu (ghost) 不会被冷门 ghost 别名误撞，正确识别为 touhou');
+  eq([findChar('fujimaru ritsuka (female)')?.copyright, findChar('fujimaru ritsuka (female)')?.copyrightZh], ['fate/grand order', '命运-冠位指定'], 'fujimaru ritsuka (female) 识别为 fate/grand order');
+
+  eq([findChar('kaname madoka (magical girl)')?.copyright, findChar('kaname madoka (magical girl)')?.copyrightZh], ['mahou shoujo madoka magica', '魔法少女小圆'], 'kaname madoka (magical girl) 继承基础角色作品');
+
+  ok(aCat.searchCopyrights('SAO').some(x => x.tag === 'sword art online'), 'searchCopyrights 支持英文缩写别名 SAO');
+  ok(aCat.searchCopyrights('舰娘').some(x => x.tag === 'kantai collection'), 'searchCopyrights 支持中文别名 舰娘');
+
+  const aHints = aCat.matchFandomHints({ entityNames: ['书名号测试角色', '鹿目圆'], contextText: '在魔法少女小圆的世界里战斗', limit: 8 });
+  ok(aHints.some(h => h.nameTag === 'remote book char' && h.copyright === 'mahou shoujo madoka magica'), 'matchFandomHints 利用反查后的远程作品 Tag 命中');
+  ok(aHints.some(h => h.nameTag === 'kaname madoka' && h.copyright === 'mahou shoujo madoka magica'), 'matchFandomHints 正确归属基础角色作品');
+}
+
 console.log('✓ 标签超市与结构化角色/衣柜：' + count + ' 项通过');

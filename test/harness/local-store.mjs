@@ -380,7 +380,7 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const ilUpg2 = ppUpg2.getState().illustration;
-  eq(ilUpg2.defaultPromptRev, 6, 'rev2 状态升级到当前默认提示词版本 6');
+  eq(ilUpg2.defaultPromptRev, 7, 'rev2 状态升级到当前默认提示词版本 7');
   eq(ilUpg2.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev2 旧默认任务提示词升级为新版');
   eq(ilUpg2.promptTpls.find(t => t.name === '默认').task, postprocPure.DEFAULT_POSTPROC_TASK, '「默认」模板同步换成新版');
   eq(ilUpg2.promptTpls.find(t => t.name === '我的模板').task, '保留我的自定义任务', '自定义任务模板不被升级覆盖');
@@ -407,7 +407,7 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const ilUpg3 = ppUpg3.getState().illustration;
-  eq(ilUpg3.defaultPromptRev, 6, 'rev3 状态平滑升级到 rev6');
+  eq(ilUpg3.defaultPromptRev, 7, 'rev3 状态平滑升级到 rev7');
   eq(ilUpg3.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev3 未自定义默认任务同步更新至新版');
   eq(ilUpg3.promptTpls.find(t => t.name === '定制').task, '保留定制模板', 'rev3 升级保留自定义模板');
   ppUpg3.shutdown();
@@ -432,11 +432,36 @@ function makeHost(ls, fetchImpl) {
     createLocalStore: createKamiLocalStore
   });
   const ilUpg4 = ppUpg4.getState().illustration;
-  eq(ilUpg4.defaultPromptRev, 6, 'rev4 状态平滑升级到 rev6');
+  eq(ilUpg4.defaultPromptRev, 7, 'rev4 状态平滑升级到 rev7');
   eq(ilUpg4.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev4 未自定义默认任务自动升级为轻小说插图新版');
   eq(ilUpg4.promptTpls.find(t => t.name === '私人').task, '保留私人模板', 'rev4 升级保留自定义模板');
   eq(ilUpg4.promptConfig.wardrobePrompt, '', 'rev4 未自定义衣柜提示词重置以跟随 rev5 默认');
   ppUpg4.shutdown();
+
+  /* rev6 未自定义默认任务平滑升级到 rev7（同人优先与多形态分卡），自定义模板保留 */
+  const lsUpg6 = makeMemLs();
+  const rev6Task = '### 插图分镜规范（NovelAI V5 · 顶层 `shouldDraw` / `imagetags`）\n旧版 rev6 默认任务';
+  lsUpg6.setItem('kami-store-v1:local:postproc', JSON.stringify({
+    _ts: 4000, v2: true,
+    illustration: {
+      enabled: true, autoRun: false, minChars: 100, writeMode: 'solve', maintainWardrobe: true,
+      defaultPromptRev: 6, taskCustom: false, wardrobeCustom: false,
+      promptConfig: { modelAdapter: 'auto', wardrobePrompt: '' },
+      prompts: { head: [], taskRole: 'system', task: rev6Task, tail: [] },
+      promptTpls: [{ name: '默认', head: [], taskRole: 'system', task: rev6Task, tail: [] }, { name: '专属', head: [], taskRole: 'system', task: '保留专属模板', tail: [] }],
+      promptTplCurrent: '默认'
+    }
+  }));
+  const ppUpg6 = createKamiPostProcService({
+    host: makeHost(lsUpg6), localStorage: () => lsUpg6, llmPool: pool,
+    readVariables: () => ({}), writeVariables: () => {},
+    createLocalStore: createKamiLocalStore
+  });
+  const ilUpg6 = ppUpg6.getState().illustration;
+  eq(ilUpg6.defaultPromptRev, 7, 'rev6 状态平滑升级到 rev7');
+  eq(ilUpg6.prompts.task, postprocPure.DEFAULT_POSTPROC_TASK, 'rev6 未自定义默认任务自动升级到 rev7');
+  eq(ilUpg6.promptTpls.find(t => t.name === '专属').task, '保留专属模板', 'rev6 升级保留自定义模板');
+  ppUpg6.shutdown();
 
   /* 主模型 <char_setting> 独立于二次处理开关落库、幂等去重与叙事注入解耦 */
   const submittedOps = [];

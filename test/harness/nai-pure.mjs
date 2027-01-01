@@ -1109,4 +1109,60 @@ pvSvc.shutdown();
   svc.shutdown();
 }
 
+/* 回归：同人角色下划线转空格（保护颜文字与 Text:）、自动纠偏 kind、换装排除 official outfit 与索引展示 */
+{
+  const rawFandom = composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: {
+      scene: '1girl, upper body',
+      negative: '',
+      characters: [{ prompt: '1.3::asuna_(sword_art_online)::, sword_art_online, light_blue_hair, source#hand_hold, ^_^, o_o, Text: foo_bar' }]
+    },
+    useWardrobe: false
+  });
+  const rawP = rawFandom.charCaptions[0].prompt;
+  ok(rawP.includes('1.3::asuna (sword art online)::') && rawP.includes('sword art online') && rawP.includes('light blue hair') && rawP.includes('source#hand hold'), '未入库同人直出下划线自动转为空格');
+  ok(rawP.includes('^_^') && rawP.includes('o_o') && rawP.includes('Text: foo_bar'), '保留颜文字与 Text: 字面内容不被改写');
+
+  const fanChars = {
+    mis_asuna: { name: '亚丝娜', kind: 'oc', nameTag: 'Asuna_(Sword_Art_Online)', copyright: 'Sword_Art_Online', traits: { gender: ['girl'], hairColor: ['orange hair'] }, activeOutfitId: 'o_casual', defaultUc: [] },
+    def_miku: { name: '初音', kind: 'fandom', nameTag: 'hatsune_miku', copyright: 'vocaloid', useDefaultOutfit: true, traits: { gender: ['girl'] }, defaultUc: [] },
+    pure_oc: { name: '爱丽丝', kind: 'oc', nameTag: 'alice_oc', traits: { gender: ['girl'] }, activeOutfitId: 'o_casual', defaultUc: [] }
+  };
+  const fanOutfits = {
+    o_casual: { id: 'o_casual', name: '便服', parts: { top: ['white knit sweater'] }, uc: [] }
+  };
+  const compMis = composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, upper body', negative: '', characters: [{ ref: 'mis_asuna', outfit: 'o_casual', prompt: 'smiling' }] },
+    visualChars: fanChars, visualOutfits: fanOutfits, useWardrobe: true
+  });
+  ok(compMis.charCaptions[0].prompt.includes('asuna (sword art online), sword art online'), '误标 oc 但含 copyright/括号的角色自动补齐 copyright 并转小写空格');
+  ok(compMis.charCaptions[0].uc.includes('official outfit'), '同人角色换穿新衣自动加入 official outfit 至 UC');
+
+  const compDef = composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, upper body', negative: '', characters: [{ ref: 'def_miku', prompt: 'singing' }] },
+    visualChars: fanChars, visualOutfits: fanOutfits, useWardrobe: true
+  });
+  ok(!compDef.charCaptions[0].uc.includes('official outfit'), '同人角色穿原作常服时不压制 official outfit');
+
+  const compOc = composeNaiPrompt({
+    model: 'nai-diffusion-5-full',
+    parsed: { scene: '1girl, upper body', negative: '', characters: [{ ref: 'pure_oc', outfit: 'o_casual', prompt: 'smiling' }] },
+    visualChars: fanChars, visualOutfits: fanOutfits, useWardrobe: true
+  });
+  ok(compOc.charCaptions[0].prompt.includes('alice_oc') && !compOc.charCaptions[0].uc.includes('official outfit'), '纯 OC 保留 alice_oc 且不注入 official outfit');
+
+  const fanIdxBlock = naiPure.formatVisualIndexBlock({
+    chars: [
+      { id: 'sinon_ggo', name: '诗乃', aliases: ['GGO'], kind: 'fandom', nameTag: 'Sinon', activeOutfitId: 'o_casual' },
+      { id: 'pure_oc', name: '林月', aliases: [], kind: 'oc', nameTag: 'lin_yue', activeOutfitId: 'o_casual' }
+    ],
+    outfits: [{ id: 'o_casual', name: '便服' }]
+  });
+  ok(fanIdxBlock.includes('sinon_ggo(诗乃/GGO, 同人:sinon, 当前衣柜:o_casual)'), 'formatVisualIndexBlock 为同人角色输出标准同人标签摘要');
+  ok(fanIdxBlock.includes('pure_oc(林月, 当前衣柜:o_casual)'), 'formatVisualIndexBlock 保持 OC 原格式');
+}
+
 console.log('✓ NAI 纯引擎与解析器：' + count + ' 项通过');

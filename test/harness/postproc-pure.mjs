@@ -156,7 +156,7 @@ ok(onTask.includes('solve_ops'), '开启维护角色衣柜时注入 SOLVE 算子
 ok(onBuilt.messages.some(m => m.section === 'adapter_prefill' && m.content === '{'), 'Claude 开启预填时末尾加 assistant {');
 
 /* 角色/衣柜管理提示词独立导出 + 自定义覆写 + 裸露部位规则 + 关闭时严格排除 */
-ok(POSTPROC_DEFAULT_PROMPT_REV === 6, 'POSTPROC_DEFAULT_PROMPT_REV = 6：v0.95 分镜与 3 键服装升级');
+ok(POSTPROC_DEFAULT_PROMPT_REV === 7, 'POSTPROC_DEFAULT_PROMPT_REV = 7：同人优先、多形态分卡与词库查表升级');
 ok(DEFAULT_POSTPROC_TASK.includes('characters[].outfit') && DEFAULT_POSTPROC_TASK.includes('anchor.p'), '新版任务提示词保留单楼多次换装逐帧绑定提醒');
 ok(DEFAULT_POSTPROC_TASK.startsWith('### 插图分镜规范（NovelAI V5 · 顶层 `shouldDraw` / `imagetags`）'), '新版任务提示词首句正确');
 for (const h of ['#### 轻小说插图定位与 NSFW 配额法则', '#### 构图节奏与轻小说画集色气语法', '#### 纯 NovelAI V5 语法与视口自洽规范', '#### 精准段落锚点']) { ok(DEFAULT_POSTPROC_TASK.includes(h), '新版任务提示词含章节：' + h); }
@@ -417,6 +417,61 @@ ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('单楼多次换装') && DEFAULT_PO
   }
   ok(!dsTail.includes('tempAdd') && !dsTail.includes('tempRemove'), 'ds_glm adapter_tail 不含旧字段名 tempAdd/tempRemove');
   ok(!DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('tempAdd') && !DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('tempRemove'), 'DEFAULT_POSTPROC_WARDROBE_PROMPT 不含旧字段名 tempAdd/tempRemove');
+}
+
+/* 回归：同人优先判定、多形态分卡、双范例 JSON、solve_ops 自动纠偏 kind/下划线与 fandomTagHints 注入 */
+{
+  ok(DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('同人角色（优先判定') && DEFAULT_POSTPROC_WARDROBE_PROMPT.includes('多形态独立分卡'), '衣柜提示词包含同人优先与多形态独立分卡规则');
+  ok(DEFAULT_POSTPROC_TASK.includes('未入库同人角色兜底与多形态防缝合'), '主任务提示词包含未入库同人兜底规则');
+  const dualBuilt = buildIllustrationPromptMessages({
+    allowModelSize: false,
+    maintainWardrobe: true,
+    fandomTagHints: [
+      { nameTag: 'asada_shino', copyright: 'sword_art_online', zh: '朝田诗乃', notes: 'SAO现实形态：黑短发黑瞳半框眼镜' },
+      { nameTag: 'sinon', copyright: 'sword art online', zh: '诗乃', notes: 'GGO虚拟形态：水蓝短发青瞳无眼镜' }
+    ],
+    targetText: '测试段。'
+  });
+  const dualTask = dualBuilt.messages.find(m => m.section === 'task_protocol').content;
+  const dualPayload = dualBuilt.messages.find(m => m.section === 'payload').content;
+  ok(dualTask.includes('"visual.characters.asuna_sao"') && dualTask.includes('"kind": "fandom"') && dualTask.includes('"kind": "oc"'), 'JSON 示例同时包含同人与原创两种建档范例');
+  ok(dualPayload.includes('Danbooru 同人角色标准 Tag 词库候选') && dualPayload.includes('"nameTag":"asada shino"') && dualPayload.includes('"copyright":"sword art online"'), 'payload 注入规范化后的同人候选表');
+  eq(dualBuilt.stats.fandomHintCount, 2, 'stats.fandomHintCount 统计候选条数');
+
+  const noHintBuilt = buildIllustrationPromptMessages({ fandomTagHints: [], targetText: '纯原创段落。' });
+  ok(!noHintBuilt.messages.find(m => m.section === 'payload').content.includes('Danbooru 同人角色标准 Tag 词库候选'), '无候选时不注入同人提示块');
+  eq(noHintBuilt.stats.fandomHintCount, 0, '无候选时 fandomHintCount 为 0');
+
+  const fandomSan = sanitizeIllustrationSolveOps([
+    {
+      $set: {
+        'visual.characters.mis_asuna': {
+          name: '亚丝娜',
+          kind: 'oc',
+          nameTag: 'Asuna_(Sword_Art_Online)',
+          copyright: 'Sword_Art_Online',
+          traits: { gender: ['girl'] }
+        },
+        'visual.characters.pure_oc': {
+          name: '原创甲',
+          kind: 'oc',
+          nameTag: 'alice_oc',
+          copyright: '',
+          traits: { gender: ['girl'] }
+        },
+        'visual.characters.leaf_char.nameTag': 'Kafka_(Honkai:_Star_Rail)',
+        'visual.characters.leaf_cp.copyright': 'Honkai:_Star_Rail'
+      }
+    }
+  ], { existingVisual: { leaf_char: { kind: 'oc' }, leaf_cp: { kind: 'oc' } } });
+  const asunaObj = fandomSan.ops.find(o => o.$set && o.$set['visual.characters.mis_asuna']).$set['visual.characters.mis_asuna'];
+  eq([asunaObj.kind, asunaObj.nameTag, asunaObj.copyright], ['fandom', 'asuna (sword art online)', 'sword art online'], '误标 oc 且含 copyright/括号的角色自动纠偏为 fandom 并规范空格小写');
+  const ocObj = fandomSan.ops.find(o => o.$set && o.$set['visual.characters.pure_oc']).$set['visual.characters.pure_oc'];
+  eq([ocObj.kind, ocObj.nameTag], ['oc', 'alice_oc'], '纯原创无括号无 copyright 的自定义 nameTag 保持原样');
+  const leafNameOp = fandomSan.ops.find(o => o.$set && o.$set['visual.characters.leaf_char.nameTag']).$set;
+  eq([leafNameOp['visual.characters.leaf_char.nameTag'], leafNameOp['visual.characters.leaf_char.kind']], ['kafka (honkai: star rail)', 'fandom'], '叶子更新括号 nameTag 自动纠偏 kind 并规范化');
+  const leafCpOp = fandomSan.ops.find(o => o.$set && o.$set['visual.characters.leaf_cp.copyright']).$set;
+  eq([leafCpOp['visual.characters.leaf_cp.copyright'], leafCpOp['visual.characters.leaf_cp.kind']], ['honkai: star rail', 'fandom'], '叶子更新 copyright 自动纠偏 kind 并规范化');
 }
 
 console.log('✓ 二次处理纯逻辑：' + count + ' 项通过');

@@ -2246,6 +2246,8 @@ export function createKamiImageService(env) {
           name: String(n.name || v.name || e.id),
           aliases: Array.isArray(v.aliases) ? v.aliases : [],
           kind: v.kind === 'fandom' ? 'fandom' : 'oc',
+          nameTag: String(v.nameTag || '').trim(),
+          copyright: String(v.copyright || '').trim(),
           useDefaultOutfit: !!v.useDefaultOutfit,
           activeOutfitId: String(v.activeOutfitId || ''),
           scope: 'chat'
@@ -2261,6 +2263,8 @@ export function createKamiImageService(env) {
         name: String(ct.name || ct.id),
         aliases: Array.isArray(ct.aliases) ? ct.aliases : [],
         kind: ct.kind === 'fandom' ? 'fandom' : 'oc',
+        nameTag: String(ct.nameTag || '').trim(),
+        copyright: String(ct.copyright || '').trim(),
         useDefaultOutfit: !!ct.useDefaultOutfit,
         activeOutfitId: String(ct.activeOutfitId || ''),
         scope: 'global'

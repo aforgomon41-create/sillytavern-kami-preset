@@ -320,7 +320,17 @@ export var BUILTIN_FANDOM_CHARS = [
   { tag: 'asuka langley', zh: '明日香', aliases: ['香香'], copyright: 'neon genesis evangelion', copyrightZh: '新世纪福音战士', notes: '红发双马尾驾驶员' },
   { tag: 'ayanami rei', zh: '绫波丽', aliases: ['丽'], copyright: 'neon genesis evangelion', copyrightZh: '新世纪福音战士', notes: '蓝短发红瞳三无少女' },
   { tag: 'tifa lockhart', zh: '蒂法', aliases: ['tifa'], copyright: 'final fantasy vii', copyrightZh: '最终幻想VII', notes: '黑长发红瞳格斗家' },
-  { tag: '2b (nier:automata)', zh: '2B', aliases: ['寄叶二号B型'], copyright: 'nier:automata', copyrightZh: '尼尔：机械纪元', notes: '银发眼罩黑裙人造人' }
+  { tag: '2b (nier:automata)', zh: '2B', aliases: ['寄叶二号B型'], copyright: 'nier:automata', copyrightZh: '尼尔：机械纪元', notes: '银发眼罩黑裙人造人' },
+  { tag: 'asuna (sao)', zh: '结城明日奈', aliases: ['亚丝娜', '明日奈', 'asuna', 'yuuki asuna', 'asuna (sword art online)'], copyright: 'sword art online', copyrightZh: '刀剑神域', notes: '栗色长发琥珀瞳' },
+  { tag: 'sinon', zh: '诗乃', aliases: ['西农', 'sinon', '朝田诗乃', 'sinon (sword art online)'], copyright: 'sword art online', copyrightZh: '刀剑神域', notes: 'GGO虚拟形态：水蓝短发青瞳无眼镜' },
+  { tag: 'asada shino', zh: '朝田诗乃', aliases: ['诗乃', 'shino', 'asada shino'], copyright: 'sword art online', copyrightZh: '刀剑神域', notes: 'SAO现实形态：黑短发黑瞳半框眼镜' },
+  { tag: 'kirigaya suguha', zh: '桐谷直叶', aliases: ['直叶', 'suguha'], copyright: 'sword art online', copyrightZh: '刀剑神域', notes: 'SAO现实形态：黑短发' },
+  { tag: 'leafa (sao)', zh: '莉法', aliases: ['桐谷直叶', '直叶', 'leafa', 'lyfa'], copyright: 'sword art online', copyrightZh: '刀剑神域', notes: 'ALO妖精形态：金长发马尾绿瞳尖耳' },
+  { tag: 'kirito', zh: '桐人', aliases: ['桐谷和人', 'kirito'], copyright: 'sword art online', copyrightZh: '刀剑神域', notes: '黑短发黑瞳剑士' },
+  { tag: 'changli (wuthering waves)', zh: '长离', aliases: ['changli'], copyright: 'wuthering waves', copyrightZh: '鸣潮', notes: '赤橙渐变长发金瞳' },
+  { tag: 'jinhsi (wuthering waves)', zh: '今汐', aliases: ['jinhsi'], copyright: 'wuthering waves', copyrightZh: '鸣潮', notes: '银白长发青瞳龙角' },
+  { tag: 'danjin (wuthering waves)', zh: '丹瑾', aliases: ['danjin'], copyright: 'wuthering waves', copyrightZh: '鸣潮', notes: '绯红双马尾红瞳' },
+  { tag: 'camellya (wuthering waves)', zh: '椿', aliases: ['camellya'], copyright: 'wuthering waves', copyrightZh: '鸣潮', notes: '银白红尖双马尾红瞳' }
 ];
 
 export var BUILTIN_GLOBAL_OUTFITS = [
@@ -914,18 +924,22 @@ export function normalizeVisualChar(raw, fallbackId) {
   if (!hasTraits && typeof raw.base === 'string' && tcTrim(raw.base)) {
     traits.extra = normalizeTagList(raw.base);
   }
+  var rawNameTag = tcTrim(raw.nameTag || '');
+  var rawCopyright = tcTrim(raw.copyright || '');
+  var isFandom = raw.kind === 'fandom' || !!rawCopyright || (!!rawNameTag && /\([^)]+\)/.test(rawNameTag));
+  var normFandomTag = function (s) { return tcTrim(s).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim(); };
   var ovRaw = raw.outfitOverride && typeof raw.outfitOverride === 'object' ? raw.outfitOverride : {};
   var out = {
     id: tcTrim(raw.id || fallbackId || ''),
     builtin: !!raw.builtin,
     userEdited: !!raw.userEdited,
-    kind: raw.kind === 'fandom' ? 'fandom' : 'oc',
+    kind: isFandom ? 'fandom' : 'oc',
     name: tcTrim(raw.name || fallbackId || '未命名角色'),
     folder: tcTrim(raw.folder || ''),
     aliases: Array.isArray(raw.aliases) ? raw.aliases.map(tcTrim).filter(Boolean)
       : (typeof raw.aliases === 'string' ? raw.aliases.split(/[,，]/).map(tcTrim).filter(Boolean) : []),
-    nameTag: tcTrim(raw.nameTag || ''),
-    copyright: tcTrim(raw.copyright || ''),
+    nameTag: isFandom ? normFandomTag(rawNameTag) : rawNameTag,
+    copyright: isFandom ? normFandomTag(rawCopyright) : rawCopyright,
     useDefaultOutfit: !!raw.useDefaultOutfit,
     traits: traits,
     prose: normalizeProseList(raw.prose),
@@ -1193,7 +1207,9 @@ export function createKamiTagCatalogService(env) {
   var generalEntries = [];                 // remote general tuples
   var characterEntries = [];               // remote character tuples
   var copyrightEntries = [];               // remote copyright tuples
-  var copyrightMap = Object.create(null);  // normKey -> { tag, zh }
+  var copyrightMap = Object.create(null);  // normKey -> { tag, zh, aliases, count }
+  var copyrightByZh = Object.create(null); // normZh -> { tag, zh, count }
+  var copyrightByAlias = Object.create(null); // normAlias -> { tag, zh, count }
   var metaMap = Object.create(null);       // kind -> { etag, updatedAt, source, count }
   var syncing = Object.create(null);       // kind -> bool
   var hydrated = false;
@@ -1204,6 +1220,99 @@ export function createKamiTagCatalogService(env) {
   var generalIndex = [], generalByCount = [];
   var characterIndex = [], characterByCount = [];
   var copyrightIndex = [];
+  var fandomRecords = [];
+  var fandomExactMap = Object.create(null);
+  var fandomByCopyright = Object.create(null);
+  var BUILTIN_COPYRIGHT_ALIASES = [
+    ['刀剑神域', 'sword art online'], ['sao', 'sword art online'], ['ggo', 'sword art online'], ['alo', 'sword art online'],
+    ['星穹铁道', 'honkai: star rail'], ['星铁', 'honkai: star rail'], ['hsr', 'honkai: star rail'],
+    ['崩坏3', 'honkai impact 3rd'], ['honkai impact', 'honkai impact 3rd'],
+    ['蔚蓝档案', 'blue archive'], ['碧蓝档案', 'blue archive'],
+    ['原神', 'genshin impact'],
+    ['明日方舟', 'arknights'],
+    ['鸣潮', 'wuthering waves'],
+    ['东方project', 'touhou'],
+    ['葬送的芙莉莲', 'sousou no frieren'],
+    ['间谍过家家', 'spy x family'],
+    ['电锯人', 'chainsaw man'], ['链锯人', 'chainsaw man'],
+    ['新世纪福音战士', 'neon genesis evangelion'],
+    ['尼尔', 'nier:automata'],
+    ['最终幻想7', 'final fantasy vii'], ['ff7', 'final fantasy vii'],
+    ['ff14', 'final fantasy xiv'], ['ffxiv', 'final fantasy xiv'],
+    ['kancolle', 'kantai collection'], ['舰娘', 'kantai collection'],
+    ['re:zero', 're:zero kara hajimeru isekai seikatsu'],
+    ['madoka', 'mahou shoujo madoka magica'],
+    ['danganronpa', 'danganronpa (series)'], ['弹丸论破', 'danganronpa (series)'],
+    ['super mario', 'mario (series)'], ['马力欧', 'mario (series)'], ['马里奥', 'mario (series)'],
+    ['sonic', 'sonic (series)'], ['索尼克', 'sonic (series)'],
+    ['love live', 'love live!'],
+    ['fgo', 'fate (series)'], ['fate', 'fate (series)']
+  ];
+  var TC_NON_CP_PAREN_RE = /^(cosplay|series|male|female|ghost|young|adult|old|child|kid|alter|lily|santa|summer|swimsuit|bunny|maid|bride|idol|magical girl|school uniform|casual|dress|armor|suit|uniform|form|mode|ver\.?.*|\d+(st|nd|rd|th)\s+costume|costume|outfit|skin|default|original|sv|utau|synthv|cevio|voicepeak|append|dark|light|evil|shadow|clone|robot|mecha|chibi|mini|pet|familiar|spirit|true form|human|humanoid|dragon|cat|fox|wolf|dog|horse|vampire|demon|angel|elf|witch|knight|princess|queen|king|empress|emperor|general|captain|doctor|nurse|teacher|student|pilot|race queen|cheerleader|kimono|yukata|qipao|cheongsam|chinese dress|wedding|halloween|christmas|new year|valentine|easter|spring|autumn|winter|artist|character|oc)$/i;
+  var TC_NOTE_COPYRIGHT_PATTERNS = [
+    [/\bhololive\b|ホロライブ/i, 'hololive'],
+    [/\bnijisanji\b|彩虹社|にじさんじ/i, 'nijisanji'],
+    [/\bvocaloid\b|synthesizer v|utau|cevio|voicepeak/i, 'vocaloid'],
+    [/\bvshojo\b/i, 'vshojo'],
+    [/\bphase connect\b/i, 'phase connect'],
+    [/宝可梦|口袋妖怪|pok[eé]mon/i, 'pokemon'],
+    [/舰队collection|舰娘|kancolle/i, 'kantai collection'],
+    [/三丽鸥|sanrio/i, 'sanrio'],
+    [/偶像大师|idolmaster/i, 'idolmaster'],
+    [/赛马娘|umamusume/i, 'umamusume'],
+    [/love\s*live/i, 'love live!'],
+    [/弹丸论破|danganronpa/i, 'danganronpa (series)'],
+    [/马力欧|马里奥|super mario/i, 'mario (series)'],
+    [/索尼克|sonic the hedgehog/i, 'sonic (series)'],
+    [/东方project/i, 'touhou'],
+    [/fate\/grand order|\bfgo\b/i, 'fate/grand order'],
+    [/原神/i, 'genshin impact'],
+    [/星穹铁道/i, 'honkai: star rail'],
+    [/崩坏3/i, 'honkai impact 3rd'],
+    [/绝区零/i, 'zenless zone zero'],
+    [/蔚蓝档案|碧蓝档案/i, 'blue archive'],
+    [/明日方舟/i, 'arknights'],
+    [/鸣潮/i, 'wuthering waves'],
+    [/碧蓝航线/i, 'azur lane'],
+    [/碧蓝幻想/i, 'granblue fantasy'],
+    [/刀剑神域/i, 'sword art online']
+  ];
+  function tcPutBestCp(map, key, info) {
+    if (!key || !info) { return; }
+    var prev = map[key];
+    if (!prev || (info.count || 0) > (prev.count || 0)) { map[key] = info; }
+  }
+  function lookupCopyrightInfo(raw) {
+    var k = normalizeTagKey(raw);
+    if (!k) { return null; }
+    var hit = copyrightMap[k] || copyrightByZh[k] || copyrightByAlias[k] || null;
+    if (!hit && /系列$/.test(k) && k.length >= 4) {
+      var trimmed = k.slice(0, -2);
+      hit = copyrightByZh[trimmed] || copyrightByAlias[trimmed] || null;
+    }
+    return hit;
+  }
+  var TC_CJK_RE = /[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]/;
+  function tcEscRe(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function tcHasAsciiWord(hay, term) {
+    if (!hay || !term) { return false; }
+    try { return new RegExp('(?:^|[^a-z0-9])' + tcEscRe(term) + '(?:$|[^a-z0-9])', 'i').test(hay); }
+    catch (e) { return hay.indexOf(term) >= 0; }
+  }
+  function tcIsHintTokenValid(k) {
+    if (!k) { return false; }
+    return TC_CJK_RE.test(k) ? k.length >= 2 : (k.length >= 3 || k === '2b');
+  }
+  function tcBaseNameOfTag(tag) {
+    return tcTrim(String(tag || '').replace(/\s*\([^)]*\)\s*$/, '')).toLowerCase().replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  function tcPushExact(key, rec) {
+    if (!tcIsHintTokenValid(key)) { return; }
+    var arr = fandomExactMap[key];
+    if (!arr) { fandomExactMap[key] = [rec]; return; }
+    for (var i = 0; i < arr.length; i++) { if (arr[i].key === rec.key) { return; } }
+    arr.push(rec);
+  }
   var searchCache = new Map();
   var fandomCache = new Map();
   var copyrightCache = new Map();
@@ -1236,6 +1345,7 @@ export function createKamiTagCatalogService(env) {
       la: ((fc.aliases || []).join('|') + '|' + fc.copyright + '|' + (fc.copyrightZh || '')).toLowerCase()
     });
   }
+  rebuildCopyrightMap();
   rebuildSearchIndexes();
 
   function cacheGet(cache, key) { return cache.get(key); }
@@ -1261,15 +1371,50 @@ export function createKamiTagCatalogService(env) {
   }
   function rebuildCopyrightMap() {
     copyrightMap = Object.create(null);
+    copyrightByZh = Object.create(null);
+    copyrightByAlias = Object.create(null);
     for (var fi = 0; fi < BUILTIN_FANDOM_CHARS.length; fi++) {
       var fc = BUILTIN_FANDOM_CHARS[fi];
       var fk = normalizeTagKey(fc.copyright);
-      if (fk && !copyrightMap[fk]) { copyrightMap[fk] = { tag: fc.copyright, zh: fc.copyrightZh || '' }; }
+      if (fk && !copyrightMap[fk]) {
+        var bInfo = { tag: fc.copyright, zh: fc.copyrightZh || '', aliases: '', count: 0 };
+        copyrightMap[fk] = bInfo;
+        var bzk = normalizeTagKey(bInfo.zh);
+        if (bzk) {
+          tcPutBestCp(copyrightByZh, bzk, bInfo);
+          if (/系列$/.test(bzk) && bzk.length >= 4) { tcPutBestCp(copyrightByZh, bzk.slice(0, -2), bInfo); }
+        }
+      }
     }
     for (var m = 0; m < copyrightEntries.length; m++) {
       var pr = copyrightEntries[m];
       var pk = normalizeTagKey(pr[0]);
-      if (pk) { copyrightMap[pk] = { tag: pr[0], zh: pr[1] || '' }; }
+      if (!pk) { continue; }
+      var cZh = pr[1] || '';
+      var cAliases = typeof pr[2] === 'string' ? pr[2] : '';
+      var cCount = Number(pr[3]) || 0;
+      var cInfo = { tag: pr[0], zh: cZh, aliases: cAliases, count: cCount };
+      copyrightMap[pk] = cInfo;
+      var czk = normalizeTagKey(cZh);
+      if (czk) {
+        tcPutBestCp(copyrightByZh, czk, cInfo);
+        if (/系列$/.test(czk) && czk.length >= 4) { tcPutBestCp(copyrightByZh, czk.slice(0, -2), cInfo); }
+      }
+      if (cAliases) {
+        var alParts = cAliases.split('|');
+        for (var ai = 0; ai < alParts.length; ai++) {
+          var ak = normalizeTagKey(alParts[ai]);
+          if (ak) { tcPutBestCp(copyrightByAlias, ak, cInfo); }
+        }
+      }
+    }
+    for (var bi = 0; bi < BUILTIN_COPYRIGHT_ALIASES.length; bi++) {
+      var pair = BUILTIN_COPYRIGHT_ALIASES[bi];
+      var bAk = normalizeTagKey(pair[0]);
+      var bTk = normalizeTagKey(pair[1]);
+      var target = copyrightMap[bTk];
+      if (!target && bAk) { continue; }
+      if (bAk && !copyrightByAlias[bAk]) { copyrightByAlias[bAk] = target; }
     }
   }
   function rebuildSearchIndexes() {
@@ -1284,14 +1429,111 @@ export function createKamiTagCatalogService(env) {
       });
     }
     generalByCount = generalIndex.slice().sort(function (a, b) { return b.count - a.count; });
+
+    /* 预建无括号基础角色 -> 标准作品映射（Pass 1 用内置角色预填，再填远程无括号角色） */
+    var baseCpMap = Object.create(null);
+    for (var bci = 0; bci < BUILTIN_FANDOM_CHARS.length; bci++) {
+      var bfcItem = BUILTIN_FANDOM_CHARS[bci];
+      var bfcTag = tcTrim(bfcItem.tag || '').toLowerCase();
+      if (bfcTag && !/\([^()]+\)\s*$/.test(bfcTag) && bfcItem.copyright) {
+        var bfcCpInfo = copyrightMap[normalizeTagKey(bfcItem.copyright)];
+        baseCpMap[normalizeTagKey(bfcTag)] = {
+          tag: (bfcCpInfo && bfcCpInfo.tag) || bfcItem.copyright,
+          zh: (bfcCpInfo && bfcCpInfo.zh) || bfcItem.copyrightZh || ''
+        };
+      }
+    }
+
     characterIndex = []; characterByCount = [];
     for (var j = 0; j < characterEntries.length; j++) {
       var cr = characterEntries[j];
+      var cTag = String(cr[0] || '');
+      var cZh = cr[1] || '';
+      var cAliases = cr[2] || '';
+      var cNotes = cr[4] || '';
+      var cKey = normalizeTagKey(cTag);
+      var cLt = cTag.toLowerCase();
+      var cHit = null;
+      var pm = /\(([^()]+)\)\s*$/.exec(cLt);
+      /* 1) 标签末尾括号：先排除形态/性别/服装词，避免误撞鬼/服装类冷门作品别名 */
+      if (pm) {
+        var pInner = tcTrim(pm[1]);
+        if (pInner && !TC_NON_CP_PAREN_RE.test(pInner)) {
+          cHit = lookupCopyrightInfo(pInner);
+        }
+      }
+      /* 2) 简介 notes 中的《作品名》 */
+      if (!cHit && cNotes && cNotes.indexOf('《') >= 0) {
+        var bookMatches = cNotes.match(/《([^《》]+)》/g);
+        if (bookMatches) {
+          for (var bm = 0; bm < bookMatches.length; bm++) {
+            cHit = lookupCopyrightInfo(bookMatches[bm].slice(1, -1));
+            if (cHit) { break; }
+          }
+        }
+      }
+      /* 3) 中文名末尾的（作品名） */
+      if (!cHit && cZh && cZh.indexOf('（') >= 0) {
+        var zm = /（([^（）]+)）\s*$/.exec(cZh);
+        if (zm) { cHit = lookupCopyrightInfo(zm[1]); }
+      }
+      /* 4) 别名 aliases 中的括号词 */
+      if (!cHit && cAliases && cAliases.indexOf('(') >= 0) {
+        var alArr = cAliases.split('|');
+        for (var ax = 0; ax < alArr.length; ax++) {
+          var am = /\(([^()]+)\)\s*$/.exec(alArr[ax].replace(/_/g, ' '));
+          if (am) {
+            var aInner = tcTrim(am[1]);
+            if (aInner && !TC_NON_CP_PAREN_RE.test(aInner)) {
+              cHit = lookupCopyrightInfo(aInner);
+              if (cHit) { break; }
+            }
+          }
+        }
+      }
+      /* 5) 高频无书名号作品关键词 */
+      if (!cHit && cNotes) {
+        for (var ni = 0; ni < TC_NOTE_COPYRIGHT_PATTERNS.length; ni++) {
+          var np = TC_NOTE_COPYRIGHT_PATTERNS[ni];
+          if (np[0].test(cNotes)) {
+            var npKey = normalizeTagKey(np[1]);
+            cHit = copyrightMap[npKey] || { tag: np[1], zh: '' };
+            break;
+          }
+        }
+      }
+      var cpTag = cHit ? cHit.tag : '';
+      var cpZh = cHit ? (cHit.zh || '') : '';
+      if (cpTag && !pm && cKey) {
+        baseCpMap[cKey] = { tag: cpTag, zh: cpZh };
+      }
       characterIndex.push({
-        tag: cr[0], zh: cr[1] || '', aliases: cr[2] || '', notes: cr[4] || '', count: cr[3] || 0,
-        key: normalizeTagKey(cr[0]),
-        lt: String(cr[0] || '').toLowerCase(), lz: String(cr[1] || '').toLowerCase(), la: String(cr[2] || '').toLowerCase()
+        tag: cTag, zh: cZh, aliases: cAliases, notes: cNotes, count: cr[3] || 0,
+        key: cKey, lt: cLt, lz: String(cZh).toLowerCase(), la: String(cAliases).toLowerCase(),
+        cpTag: cpTag, cpZh: cpZh, laCp: ''
       });
+    }
+    /* Pass 2：变体/形态角色继承基础角色作品；仍未命中且括号非形态词时向后兼容回退括号原词 */
+    for (var j2 = 0; j2 < characterIndex.length; j2++) {
+      var ciObj = characterIndex[j2];
+      if (!ciObj.cpTag) {
+        var stripped = normalizeTagKey(ciObj.lt.replace(/(\s*\([^()]*\))+$/, ''));
+        if (stripped && stripped !== ciObj.key && baseCpMap[stripped]) {
+          ciObj.cpTag = baseCpMap[stripped].tag;
+          ciObj.cpZh = baseCpMap[stripped].zh || '';
+        } else {
+          var pm2 = /\(([^()]+)\)\s*$/.exec(ciObj.lt);
+          if (pm2) {
+            var inner2 = tcTrim(pm2[1]);
+            if (inner2.length >= 2 && !TC_NON_CP_PAREN_RE.test(inner2)) {
+              ciObj.cpTag = inner2;
+              var cpFallback = copyrightMap[normalizeTagKey(inner2)];
+              ciObj.cpZh = cpFallback ? (cpFallback.zh || '') : '';
+            }
+          }
+        }
+      }
+      ciObj.laCp = ciObj.la + '|' + String(ciObj.cpTag || '').toLowerCase() + '|' + String(ciObj.cpZh || '').toLowerCase();
     }
     characterByCount = characterIndex.slice().sort(function (a, b) { return b.count - a.count; });
     copyrightIndex = [];
@@ -1300,7 +1542,99 @@ export function createKamiTagCatalogService(env) {
       var item = copyrightMap[keys[ci]];
       if (!item) { continue; }
       copyrightIndex.push({
-        tag: item.tag, zh: item.zh, lt: String(item.tag || '').toLowerCase(), lz: String(item.zh || '').toLowerCase()
+        tag: item.tag, zh: item.zh, count: Number(item.count) || 0,
+        lt: String(item.tag || '').toLowerCase(),
+        lz: String(item.zh || '').toLowerCase(),
+        la: String(item.aliases || '').toLowerCase()
+      });
+    }
+    fandomRecords = [];
+    fandomExactMap = Object.create(null);
+    fandomByCopyright = Object.create(null);
+    var recMap = Object.create(null);
+    function addFandomRec(rec) {
+      if (!rec || !rec.key) { return; }
+      var exist = recMap[rec.key];
+      if (exist) {
+        if (!exist.count && rec.count) { exist.count = rec.count; }
+        if (!exist.notes && rec.notes) { exist.notes = rec.notes; }
+        if (!exist.copyright && rec.copyright) {
+          exist.copyright = rec.copyright;
+          exist.copyrightKey = normalizeTagKey(rec.copyright);
+        }
+        if (rec.aliases && rec.aliases.length) {
+          var seenAl = Object.create(null);
+          for (var eai = 0; eai < exist.aliases.length; eai++) { seenAl[exist.aliases[eai]] = 1; }
+          for (var rai = 0; rai < rec.aliases.length; rai++) {
+            var al = rec.aliases[rai];
+            if (al && !seenAl[al]) { seenAl[al] = 1; exist.aliases.push(al); }
+          }
+        }
+        return;
+      }
+      recMap[rec.key] = rec;
+      fandomRecords.push(rec);
+    }
+    for (var bfi = 0; bfi < BUILTIN_FANDOM_CHARS.length; bfi++) {
+      var bfc = BUILTIN_FANDOM_CHARS[bfi];
+      var bfk = normalizeTagKey(bfc.tag);
+      var bcp = tcTrim(bfc.copyright || '').toLowerCase();
+      addFandomRec({
+        key: bfk, tag: tcTrim(bfc.tag).toLowerCase(), zh: tcTrim(bfc.zh || ''),
+        aliases: Array.isArray(bfc.aliases) ? bfc.aliases.map(tcTrim).filter(Boolean) : [],
+        copyright: bcp, copyrightKey: normalizeTagKey(bcp),
+        notes: tcTrim(bfc.notes || ''), count: 0, builtin: true
+      });
+    }
+    for (var rfi = 0; rfi < characterIndex.length; rfi++) {
+      var rfc = characterIndex[rfi];
+      var rcp = String(rfc.cpTag || '').toLowerCase();
+      addFandomRec({
+        key: rfc.key, tag: tcTrim(rfc.tag).toLowerCase(), zh: tcTrim(rfc.zh || ''),
+        aliases: rfc.aliases ? rfc.aliases.split(/[|,，]/).map(tcTrim).filter(Boolean) : [],
+        copyright: rcp, copyrightKey: normalizeTagKey(rcp),
+        notes: tcTrim(rfc.notes || ''), count: Number(rfc.count) || 0, builtin: false
+      });
+    }
+    for (var fri = 0; fri < fandomRecords.length; fri++) {
+      var rec = fandomRecords[fri];
+      rec.baseName = tcBaseNameOfTag(rec.tag);
+      rec.cjkTerms = [];
+      var termSeen = Object.create(null);
+      function pushCjkTerm(rawTerm) {
+        var nk = normalizeTagKey(rawTerm);
+        if (!nk || !TC_CJK_RE.test(nk) || nk.length < 2 || termSeen[nk]) { return; }
+        termSeen[nk] = 1;
+        rec.cjkTerms.push(nk);
+      }
+      tcPushExact(rec.key, rec);
+      tcPushExact(rec.baseName, rec);
+      if (rec.zh) {
+        var zhNorm = normalizeTagKey(rec.zh);
+        tcPushExact(zhNorm, rec);
+        pushCjkTerm(rec.zh);
+        if (/[·・]/.test(rec.zh)) {
+          var zhFirst = normalizeTagKey(rec.zh.split(/[·・]/)[0]);
+          if (zhFirst && zhFirst.length >= 2) {
+            tcPushExact(zhFirst, rec);
+            pushCjkTerm(zhFirst);
+          }
+        }
+      }
+      for (var ali = 0; ali < rec.aliases.length; ali++) {
+        var alNorm = normalizeTagKey(rec.aliases[ali]);
+        tcPushExact(alNorm, rec);
+        pushCjkTerm(rec.aliases[ali]);
+      }
+      if (rec.copyrightKey) {
+        if (!fandomByCopyright[rec.copyrightKey]) { fandomByCopyright[rec.copyrightKey] = []; }
+        fandomByCopyright[rec.copyrightKey].push(rec);
+      }
+    }
+    var cKeys = Object.keys(fandomByCopyright);
+    for (var cki = 0; cki < cKeys.length; cki++) {
+      fandomByCopyright[cKeys[cki]].sort(function (a, b) {
+        return (b.builtin ? 1 : 0) - (a.builtin ? 1 : 0) || b.count - a.count;
       });
     }
     searchCache.clear(); fandomCache.clear(); copyrightCache.clear();
@@ -1457,10 +1791,9 @@ export function createKamiTagCatalogService(env) {
         var r = cpPool[j];
         var rk = r.key;
         if (seen[rk]) { continue; }
-        var cpTag = extractCopyrightFromCharTag(r.tag);
-        var cpInfo = cpTag ? copyrightMap[normalizeTagKey(cpTag)] : null;
-        var cpZh = cpInfo ? cpInfo.zh : '';
-        var rsc = matchScoreLower(r.lt, r.lz, r.la + '|' + String(cpTag || '').toLowerCase() + '|' + String(cpZh || '').toLowerCase(), r.count, q);
+        var cpTag = r.cpTag || '';
+        var cpZh = r.cpZh || '';
+        var rsc = matchScoreLower(r.lt, r.lz, r.laCp || r.la, r.count, q);
         if (rsc > 0) {
           seen[rk] = 1;
           out.push({
@@ -1497,15 +1830,129 @@ export function createKamiTagCatalogService(env) {
     var out = [];
     for (var i = 0; i < copyrightIndex.length; i++) {
       var item = copyrightIndex[i];
-      var sc = matchScoreLower(item.lt, item.lz, '', 0, q);
+      var sc = matchScoreLower(item.lt, item.lz, item.la || '', item.count || 0, q);
       if (sc > 0) {
-        out.push({ tag: item.tag, zh: item.zh, score: sc });
+        out.push({ tag: item.tag, zh: item.zh, count: item.count || 0, score: sc });
       }
     }
-    out.sort(function (a, b) { return b.score - a.score; });
+    out.sort(function (a, b) { return b.score - a.score || b.count - a.count; });
     var result = out.slice(0, limit).map(function (x) { return { tag: x.tag, zh: x.zh }; });
     cacheSet(copyrightCache, cacheKey, result);
     return result;
+  }
+
+  function matchFandomHints(opts) {
+    opts = opts || {};
+    var limit = Math.max(1, Math.min(16, Math.floor(Number(opts.limit) || 8)));
+    var entityNames = Array.isArray(opts.entityNames) ? opts.entityNames : [];
+    var contextText = String(opts.contextText || '').slice(0, 16000);
+    var combinedLower = (contextText + '\n' + entityNames.join('\n')).toLowerCase().replace(/_/g, ' ');
+    if (!tcTrim(combinedLower)) { return []; }
+
+    /* 1) 识别当前作品上下文 */
+    var matchedCopyrights = Object.create(null);
+    for (var ai = 0; ai < BUILTIN_COPYRIGHT_ALIASES.length; ai++) {
+      var pair = BUILTIN_COPYRIGHT_ALIASES[ai];
+      var alias = pair[0], cpNorm = normalizeTagKey(pair[1]);
+      if (TC_CJK_RE.test(alias)) {
+        if (alias.length >= 2 && combinedLower.indexOf(alias) >= 0) { matchedCopyrights[cpNorm] = 1; }
+      } else if (alias.length >= 3 && tcHasAsciiWord(combinedLower, alias)) {
+        matchedCopyrights[cpNorm] = 1;
+      }
+    }
+    for (var ci = 0; ci < copyrightIndex.length; ci++) {
+      var cpItem = copyrightIndex[ci];
+      var cpk = normalizeTagKey(cpItem.tag);
+      if (!cpk || matchedCopyrights[cpk]) { continue; }
+      if (cpItem.lz && TC_CJK_RE.test(cpItem.lz) && cpItem.lz.length >= 2 && combinedLower.indexOf(cpItem.lz) >= 0) {
+        matchedCopyrights[cpk] = 1;
+      } else if (cpItem.lt && !TC_CJK_RE.test(cpItem.lt) && cpItem.lt.length >= 4 && tcHasAsciiWord(combinedLower, cpItem.lt)) {
+        matchedCopyrights[cpk] = 1;
+      }
+    }
+
+    var hits = Object.create(null);
+    var blockedByDisambig = Object.create(null);
+    var disambiguatedTerms = Object.create(null);
+    function addHit(rec, score) {
+      if (!rec || !rec.key) { return; }
+      var prev = hits[rec.key];
+      if (!prev || score > prev.score) { hits[rec.key] = { rec: rec, score: score }; }
+    }
+
+    /* 2) 高信噪比实体名精确查表（作品上下文优先消歧同名角色） */
+    var tokenSeen = Object.create(null);
+    for (var ei = 0; ei < entityNames.length; ei++) {
+      var rawEnt = tcTrim(entityNames[ei]);
+      if (!rawEnt) { continue; }
+      var parts = [rawEnt].concat(rawEnt.split(/[·・/／、()（）【】\[\]]+/));
+      for (var pi = 0; pi < parts.length; pi++) {
+        var q = normalizeTagKey(parts[pi]);
+        if (!tcIsHintTokenValid(q) || tokenSeen[q]) { continue; }
+        tokenSeen[q] = 1;
+        var exactList = fandomExactMap[q];
+        if (!exactList || !exactList.length) { continue; }
+        var hasCpHit = false;
+        for (var xi = 0; xi < exactList.length; xi++) {
+          if (exactList[xi].copyrightKey && matchedCopyrights[exactList[xi].copyrightKey]) { hasCpHit = true; break; }
+        }
+        if (hasCpHit) { disambiguatedTerms[q] = 1; }
+        for (var xj = 0; xj < exactList.length; xj++) {
+          var cand = exactList[xj];
+          var cpMatched = !!(cand.copyrightKey && matchedCopyrights[cand.copyrightKey]);
+          if (hasCpHit && !cpMatched) { blockedByDisambig[cand.key] = 1; continue; }
+          addHit(cand, 1000 + (cpMatched ? 500 : 0) + (cand.builtin ? 100 : 0));
+        }
+      }
+    }
+
+    /* 3) 上下文回退匹配：先扫命中作品桶（前 500 高热角色）并记录已归属词，再扫其余内置精选避免同名误串作品 */
+    var scannedKeys = Object.create(null);
+    function scanRecForContext(rec, inCpBucket) {
+      if (!rec || scannedKeys[rec.key]) { return; }
+      scannedKeys[rec.key] = 1;
+      var cpMatched = !!(rec.copyrightKey && matchedCopyrights[rec.copyrightKey]);
+      if (!cpMatched && blockedByDisambig[rec.key]) { return; }
+      var matched = false;
+      for (var ti = 0; ti < rec.cjkTerms.length; ti++) {
+        var term = rec.cjkTerms[ti];
+        if (!cpMatched && disambiguatedTerms[term]) { continue; }
+        if (combinedLower.indexOf(term) >= 0) {
+          matched = true;
+          if (cpMatched) { disambiguatedTerms[term] = 1; }
+        }
+      }
+      if (!matched && inCpBucket && rec.baseName && !TC_CJK_RE.test(rec.baseName) && rec.baseName.length >= 4) {
+        matched = tcHasAsciiWord(combinedLower, rec.baseName);
+      }
+      if (matched) {
+        addHit(rec, 300 + (cpMatched ? 500 : 0) + (rec.builtin ? 100 : 0));
+      }
+    }
+    var cpKeys = Object.keys(matchedCopyrights);
+    for (var mci = 0; mci < cpKeys.length; mci++) {
+      var bucket = fandomByCopyright[cpKeys[mci]];
+      if (!bucket) { continue; }
+      for (var bi = 0; bi < bucket.length && bi < 500; bi++) {
+        scanRecForContext(bucket[bi], true);
+      }
+    }
+    for (var fri = 0; fri < fandomRecords.length; fri++) {
+      if (fandomRecords[fri].builtin) { scanRecForContext(fandomRecords[fri], false); }
+    }
+
+    var sorted = Object.keys(hits).map(function (k) { return hits[k]; });
+    sorted.sort(function (a, b) {
+      return b.score - a.score || (b.rec.builtin ? 1 : 0) - (a.rec.builtin ? 1 : 0) || b.rec.count - a.rec.count;
+    });
+    return sorted.slice(0, limit).map(function (x) {
+      return {
+        nameTag: x.rec.tag,
+        copyright: x.rec.copyright || '',
+        zh: x.rec.zh || '',
+        notes: x.rec.notes || ''
+      };
+    });
   }
 
   async function syncRemoteDict(kind, opts) {
@@ -1604,6 +2051,7 @@ export function createKamiTagCatalogService(env) {
     searchTags: searchTags,
     searchFandomCharacters: searchFandomCharacters,
     searchCopyrights: searchCopyrights,
+    matchFandomHints: matchFandomHints,
     syncRemoteDict: syncRemoteDict,
     loadCustomDict: loadCustomDict,
     clearDict: clearDict,

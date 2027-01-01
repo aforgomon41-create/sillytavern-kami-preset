@@ -283,7 +283,7 @@ export function openToolbox(key, sub) {
         openWorld: function (target) { openToolbox('world',target); },
         openImage: function (sub) { openToolbox('image',sub); },
         archiveArt: IMAGE_GEN && IMAGE_GEN.archiveArt ? IMAGE_GEN.archiveArt() : null,
-        host: HOST, llmPool: LLM_POOL, solve: SOLVE_BRIDGE, presetSync: presetSync,
+        host: HOST, llmPool: LLM_POOL, solve: SOLVE_BRIDGE, tagCatalog: TAG_CATALOG, presetSync: presetSync,
         getImageDelims: function () {
           var stImg = IMAGE_GEN ? IMAGE_GEN.getState() : null;
           return { openDelim: (stImg && stImg.openDelim) || 'image###', closeDelim: (stImg && stImg.closeDelim) || '###' };
